@@ -11,6 +11,7 @@ add_executable(${BINARY_NAME} WIN32
   "flutter_window.cpp"
   "main.cpp"
   "msg_watch.cpp"
+  "proc_sample.cpp"
   "utils.cpp"
   "win32_window.cpp"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
@@ -41,7 +42,7 @@ target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
 target_compile_options(${BINARY_NAME} PRIVATE "/utf-8")
 # Shell_NotifyIconW (Windows notifications, desktop_channel.cpp)
 target_link_libraries(${BINARY_NAME} PRIVATE "shell32.lib")
-# GetProcessMemoryInfo (server memory on the dashboard, desktop_channel.cpp)
+# GetProcessMemoryInfo (server memory on the dashboard, desktop_channel.cpp; diag samples, proc_sample.cpp)
 target_link_libraries(${BINARY_NAME} PRIVATE "psapi.lib")
 # SetWindowSubclass (file drop on the Flutter view window, desktop_channel.cpp)
 target_link_libraries(${BINARY_NAME} PRIVATE "comctl32.lib")

@@ -763,8 +763,10 @@ pub(crate) mod tests {
 
     #[test]
     fn check_stops_asking_after_the_deadline() {
-        // 후보 20개, 요청마다 30ms. 마감 250ms면 댓글을 다 읽기 전에 멈추고, 기준 시각은 넘기지 않는다.
-        let candidates: Vec<Value> = (1..=20)
+        // 후보 100개, 요청마다 30ms(다 읽으면 3초 넘게 걸린다). 마감 1.5초면 댓글을 다 읽기 전에 멈추고,
+        // 기준 시각은 넘기지 않는다. 마감 전 필수 요청(나·할당·댓글 검색)이 여유 있게 끝나도록 넉넉히 잡는다:
+        // macOS CI는 sleep이 길게 늘어나 250ms 마감이 필수 요청 중에 지나 Unreachable이 난 적이 있다.
+        let candidates: Vec<Value> = (1..=100)
             .map(|i| json!({ "key": format!("PW-{i}"), "fields": { "summary": "s" } }))
             .collect();
         let f = FakeJira {
@@ -778,12 +780,12 @@ pub(crate) mod tests {
             &jira(JiraKind::Server, "me"),
             &secret(),
             6,
-            std::time::Duration::from_millis(250),
+            std::time::Duration::from_millis(1500),
         )
         .unwrap();
         assert!(!r.complete, "다 읽지 못했다");
-        assert!(slow.count() < 23, "{} 요청", slow.count());
-        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        assert!(slow.count() < 100, "{} 요청", slow.count());
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 
     #[test]

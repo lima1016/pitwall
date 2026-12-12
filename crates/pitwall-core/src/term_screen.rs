@@ -25,6 +25,8 @@ struct History {
     rows: VecDeque<Box<str>>,
     bytes: usize,
     cap: usize,
+    /// 제목으로 새로 받은 컨텍스트 사용률(%). [`TermScreen::take_context`]가 꺼낸다.
+    context: Option<u8>,
 }
 
 impl History {
@@ -52,6 +54,19 @@ impl vt100::Callbacks for History {
             self.push(format_row(&row));
         }
     }
+
+    fn set_window_title(&mut self, _: &mut vt100::Screen, title: &[u8]) {
+        if let Some(percent) = context_in_title(title) {
+            self.context = Some(percent);
+        }
+    }
+}
+
+/// Codex가 `tui.terminal_title=["context-used"]`일 때 보내는 제목 `Context N% used`의 N (DESIGN.md 4.8).
+fn context_in_title(title: &[u8]) -> Option<u8> {
+    let n = title.strip_prefix(b"Context ")?.strip_suffix(b"% used")?;
+    let n = std::str::from_utf8(n).ok()?.parse::<u8>().ok()?;
+    (n <= 100).then_some(n)
 }
 
 /// 줄 하나를 기본 속성에서 시작해 속성을 되돌리고 끝나는 서식 텍스트로 만든다. 앞 줄을 버려도 남은 줄의 색이
@@ -135,6 +150,7 @@ impl TermScreen {
             rows: VecDeque::new(),
             bytes: 0,
             cap: history_bytes,
+            context: None,
         };
         // 스크롤백 0: 밀려나는 줄은 해석기 대신 History가 서식 텍스트로 받는다.
         let parser = vt100::Parser::new_with_callbacks(non_zero(rows), non_zero(cols), 0, history);
@@ -178,6 +194,7 @@ impl TermScreen {
             rows: std::mem::take(&mut old.rows),
             bytes: std::mem::take(&mut old.bytes),
             cap: old.cap,
+            context: old.context,
         };
         self.parser = vt100::Parser::new_with_callbacks(non_zero(rows), non_zero(cols), 0, history);
         self.modes = ModeTracker::default();
@@ -195,6 +212,11 @@ impl TermScreen {
             data = &data[end..];
         }
         self.parser.process(data);
+    }
+
+    /// 지난번에 꺼낸 뒤 제목으로 새로 온 컨텍스트 사용률(%).
+    pub fn take_context(&mut self) -> Option<u8> {
+        self.parser.callbacks_mut().context.take()
     }
 
     /// 크기를 바꾼다. 줄어들어 화면 위로 밀려난 줄은 남긴 줄에 들어간다.
@@ -285,6 +307,38 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn context_comes_from_the_codex_title() {
+        let mut s = TermScreen::new(80, 24);
+        s.feed(b"hello \x1b]0;C:\\node.exe\x07");
+        assert_eq!(s.take_context(), None);
+        // 조각이 나뉘어 와도, OSC 0·2 어느 쪽이어도, 끝이 BEL·ST 어느 쪽이어도 읽는다.
+        s.feed(b"\x1b]0;Context 4");
+        assert_eq!(s.take_context(), None);
+        s.feed(b"2% used\x07");
+        assert_eq!(s.take_context(), Some(42));
+        assert_eq!(s.take_context(), None, "한 번만 꺼낸다");
+        s.feed(b"\x1b]2;Context 7% used\x1b\\");
+        assert_eq!(s.take_context(), Some(7));
+    }
+
+    #[test]
+    fn other_titles_are_not_context() {
+        for t in [
+            "",
+            "Context",
+            "Context 12% left",
+            "Context 101% used",
+            "Context -1% used",
+            "app | Context 5% used",
+            "Context % used",
+        ] {
+            assert_eq!(context_in_title(t.as_bytes()), None, "{t:?}");
+        }
+        assert_eq!(context_in_title(b"Context 0% used"), Some(0));
+        assert_eq!(context_in_title(b"Context 100% used"), Some(100));
     }
 
     fn numbered(n: usize) -> Vec<u8> {

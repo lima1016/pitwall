@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "msg_watch.h"
+#include "proc_sample.h"
 #include "resource.h"
 #include "utils.h"
 
@@ -328,6 +329,42 @@ void DesktopChannel::HandleMethodCall(
     result->Success();
   } else if (method == "diagMessagesStop") {
     result->Success(msg_watch::Stop());
+  } else if (method == "diagSample") {
+    // pid가 없거나 숫자가 아니면 0: 시스템·앱 값만 잰다.
+    int64_t pid = 0;
+    if (const auto* map = std::get_if<EncodableMap>(call.arguments())) {
+      const auto it = map->find(EncodableValue("pid"));
+      if (it != map->end() && (std::holds_alternative<int32_t>(it->second) ||
+                               std::holds_alternative<int64_t>(it->second))) {
+        pid = it->second.LongValue();
+      }
+    }
+    result->Success(proc_sample::Sample(pid));
+  } else if (method == "diagRingStart") {
+    int64_t pid = 0;
+    if (const auto* map = std::get_if<EncodableMap>(call.arguments())) {
+      const auto it = map->find(EncodableValue("pid"));
+      if (it != map->end() && (std::holds_alternative<int32_t>(it->second) ||
+                               std::holds_alternative<int64_t>(it->second))) {
+        pid = it->second.LongValue();
+      }
+    }
+    proc_sample::StartRing(pid);
+    result->Success();
+  } else if (method == "diagRingStop") {
+    proc_sample::StopRing();
+    result->Success();
+  } else if (method == "diagWindow") {
+    // [from_ms, to_ms]. 모양이 틀리면 null.
+    const auto* list = std::get_if<flutter::EncodableList>(call.arguments());
+    const auto num = [](const EncodableValue& v) {
+      return std::holds_alternative<int32_t>(v) || std::holds_alternative<int64_t>(v);
+    };
+    if (list == nullptr || list->size() != 2 || !num((*list)[0]) || !num((*list)[1])) {
+      result->Success();
+      return;
+    }
+    result->Success(proc_sample::Window((*list)[0].LongValue(), (*list)[1].LongValue()));
   } else {
     result->NotImplemented();
   }

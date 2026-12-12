@@ -1,4 +1,4 @@
-// 팀 API 타입 (DESIGN.md 4.8, 6.1 "팀", 6.2 `team.*`). Rust 정의: crates/pitwall-core/src/team/{book,log}.rs
+// 팀 API 타입 (DESIGN.md 4.9, 6.1 "팀", 6.2 `team.*`). Rust 정의: crates/pitwall-core/src/team/{book,log}.rs
 // 파싱 원칙은 types.dart와 같다: 모르는 필드·상태값에 크래시하지 않고, 못 읽는 항목만 건너뛴다.
 
 T? _as<T>(Object? v) => v is T ? v : null;

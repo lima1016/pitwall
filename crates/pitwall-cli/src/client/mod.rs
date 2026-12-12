@@ -55,7 +55,7 @@ pub struct Ctx {
     pub runtime_path: PathBuf,
     /// `--existing`의 상대 경로 기준.
     pub cwd: PathBuf,
-    /// `PITWALL_SESSION_TAG`: pitwall이 띄운 세션 안에서만 있다 (`team` 명령용, 4.8).
+    /// `PITWALL_SESSION_TAG`: pitwall이 띄운 세션 안에서만 있다 (`team` 명령용, 4.9).
     pub session_tag: Option<String>,
 }
 

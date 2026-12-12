@@ -45,7 +45,7 @@ pub enum BoardEvent {
         seq: u64,
         sites: serde_json::Value,
     },
-    /// 팀 전체 (DESIGN.md 4.8). 만들기·이름·팀원·멈춤이 바뀔 때.
+    /// 팀 전체 (DESIGN.md 4.9). 만들기·이름·팀원·멈춤이 바뀔 때.
     #[serde(rename = "team.upserted")]
     TeamUpserted { team: Box<Team> },
     #[serde(rename = "team.removed")]

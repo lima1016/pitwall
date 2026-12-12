@@ -6,6 +6,7 @@ use chrono::{DateTime, TimeZone, Utc};
 use uuid::Uuid;
 
 use super::*;
+use crate::agent::Agent;
 use crate::git;
 use crate::hooks::{HookKind, HookPayload};
 use crate::launch::Launcher;
@@ -30,6 +31,7 @@ fn record(tag: Uuid, session_id: Option<&str>, last: i64) -> SessionRecord {
         resumed_from: None,
         prompted: true,
         name: None,
+        agent: Agent::Claude,
     }
 }
 
@@ -1242,6 +1244,42 @@ fn resume_history_runs_claude_resume_in_that_folder() {
 }
 
 #[test]
+fn resume_history_keeps_the_name_of_the_ended_session() {
+    let f = fixture();
+    let projects = f.root.join("claude-projects");
+    transcript(&projects, SID, &f.repo, "a");
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let r = r.with_transcripts(projects);
+    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
+    let (old, _) = owned(&f, SID);
+    f.board.rename(SID, Some("내 세션")).unwrap();
+    f.board.process_exited(old, true, Utc::now());
+
+    let s = r.resume_history(&launcher, SID, &f.repo).unwrap();
+    assert_eq!(s.name.as_deref(), Some("내 세션"));
+}
+
+#[test]
+fn failed_resume_keeps_the_ended_session_on_the_board() {
+    let f = fixture();
+    let projects = f.root.join("claude-projects");
+    transcript(&projects, SID, &f.repo, "a");
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let r = r.with_transcripts(projects);
+    let launcher = Launcher::with_program(f.board.clone(), "pitwall-no-such-claude");
+    let (old, _) = owned(&f, SID);
+    f.board.process_exited(old, true, Utc::now());
+
+    assert!(matches!(
+        r.resume_history(&launcher, SID, &f.repo),
+        Err(ResumeError::Launch(_))
+    ));
+    let left = f.board.sessions(None);
+    assert_eq!(left.len(), 1, "마지막 화면과 탭이 남아야 다시 누를 수 있다");
+    assert_eq!(left[0].origin.tag(), Some(old));
+}
+
+#[test]
 fn resume_history_opens_a_subfolder_conversation_in_that_subfolder() {
     let f = fixture();
     let sub = f.repo.join("app");
@@ -1360,7 +1398,9 @@ fn resumable_after_shutdown(graceful: bool) -> Vec<String> {
     let launcher =
         Launcher::with_program(f.board.clone(), lasting_claude(&f.root).to_string_lossy());
 
-    let plain = launcher.launch_in(f.repo.clone(), Vec::new()).unwrap();
+    let plain = launcher
+        .launch_in(f.repo.clone(), Agent::Claude, Vec::new())
+        .unwrap();
     let plain_tag = plain.origin.tag().unwrap();
     hook(
         &f.board,
@@ -1514,4 +1554,128 @@ fn locked_file_at_start_is_kept_and_read_after_unlock() {
         "{text}"
     );
     assert_eq!(ids(&r.list(&f.board)), vec!["keep"]);
+}
+
+#[test]
+fn old_record_without_agent_reads_as_claude() {
+    let mut v = serde_json::to_value(record(Uuid::new_v4(), Some("s"), 1)).unwrap();
+    v.as_object_mut().unwrap().remove("agent");
+    let r: SessionRecord = serde_json::from_value(v).unwrap();
+    assert_eq!(r.agent, Agent::Claude);
+}
+
+#[test]
+fn record_keeps_session_agent() {
+    let mut s = Session::new("sid".into(), PathBuf::from("/w"), at(0));
+    s.agent = Agent::Codex;
+    let r = record_of(&s, Uuid::new_v4(), LocationKind::MainFolder, None, true);
+    assert_eq!(r.agent, Agent::Codex);
+    let text = serde_json::to_string(&r).unwrap();
+    assert!(text.contains("\"agent\":\"codex\""), "{text}");
+}
+
+// ---- Codex 세션 (DESIGN.md 4.8) ----
+
+/// Codex 기록은 Claude 대화 기록 파일을 보지 않는다: 파일이 없어도 목록에 남고, `codex resume <id>`로 띄운다.
+#[test]
+fn codex_record_skips_conversation_check() {
+    let f = fixture();
+    let mut codex = rec_for(&f, Some(SID), 2);
+    codex.agent = Agent::Codex;
+    seed(&f, &[codex, rec_for(&f, Some("claude-no-file"), 1)]);
+    let projects = f.root.join("claude-projects");
+    std::fs::create_dir_all(projects.join("x")).unwrap();
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let r = r.with_transcripts(projects);
+    let list = r.list(&f.board);
+    assert_eq!(ids(&list), vec![SID]);
+    assert_eq!(list[0].agent, Agent::Codex);
+    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
+    let s = r.resume(&launcher, SID).unwrap();
+    assert_eq!(s.agent, Agent::Codex);
+    wait_output(&launcher, &s.id, &format!("ARGS=resume {SID}"));
+}
+
+/// 끝난 owned Codex 세션의 [이어서]: Claude 대화 기록 없이 같은 폴더에서 `codex resume <id>`로 띄운다.
+#[test]
+fn resume_history_of_ended_codex_session_runs_codex_resume() {
+    let f = fixture();
+    let tag = Uuid::new_v4();
+    f.board.register_owned_as(
+        tag,
+        f.repo.clone(),
+        Some("main".into()),
+        Agent::Codex,
+        Utc::now(),
+    );
+    hook(
+        &f.board,
+        HookKind::SessionStart,
+        serde_json::json!({"session_id": SID, "cwd": f.repo}),
+        Some(tag),
+    );
+    f.board.process_exited(tag, true, Utc::now());
+    let projects = f.root.join("claude-projects");
+    std::fs::create_dir_all(&projects).unwrap();
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let r = r.with_transcripts(projects);
+    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
+
+    let s = r.resume_history(&launcher, SID, &f.repo).unwrap();
+    assert_eq!(s.agent, Agent::Codex);
+    wait_output(&launcher, &s.id, &format!("ARGS=resume {SID}"));
+}
+
+/// Codex 기록 파일 하나 (`sessions/YYYY/MM/DD/rollout-*-<id>.jsonl`).
+fn codex_rollout(sessions: &Path, id: &str, cwd: &Path, prompt: &str) {
+    let d = sessions.join("2026").join("12").join("12");
+    std::fs::create_dir_all(&d).unwrap();
+    let lines = [
+        serde_json::json!({"type":"session_meta","payload":{"id":id,"cwd":cwd,"git":{"branch":"main"}}}),
+        serde_json::json!({"type":"event_msg","payload":{"type":"user_message","message":prompt}}),
+    ];
+    let body: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    std::fs::write(
+        d.join(format!("rollout-2026-12-12T10-00-00-{id}.jsonl")),
+        body,
+    )
+    .unwrap();
+}
+
+const CODEX_ID: &str = "01a268ce-d0ec-7112-8ce0-6e120d8a89b0";
+
+/// 기록 목록에 Codex 대화도 에이전트를 달고 나온다.
+#[test]
+fn history_includes_codex_sessions_with_their_agent() {
+    let f = fixture();
+    let projects = f.root.join("claude-projects");
+    transcript(&projects, "claude-one", &f.repo, "클로드");
+    let sessions = f.root.join("codex-sessions");
+    codex_rollout(&sessions, CODEX_ID, &f.repo, "코덱스");
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let r = r.with_transcripts(projects).with_codex_sessions(sessions);
+
+    let all = r.history(&f.board, None, None).unwrap();
+    let get = |id: &str| all.iter().find(|e| e.session_id == id).unwrap();
+    assert_eq!(get("claude-one").agent, Agent::Claude);
+    assert_eq!(get(CODEX_ID).agent, Agent::Codex);
+    assert_eq!(get(CODEX_ID).first_prompt, "코덱스");
+    assert!(get(CODEX_ID).resumable);
+}
+
+/// 기록의 Codex 대화 [이어서]: 같은 폴더에서 `codex resume <id>`.
+#[test]
+fn resume_history_of_codex_record_runs_codex_resume() {
+    let f = fixture();
+    let sessions = f.root.join("codex-sessions");
+    codex_rollout(&sessions, CODEX_ID, &f.repo, "코덱스");
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let r = r
+        .with_transcripts(f.root.join("claude-projects"))
+        .with_codex_sessions(sessions);
+    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
+
+    let s = r.resume_history(&launcher, CODEX_ID, &f.repo).unwrap();
+    assert_eq!(s.agent, Agent::Codex);
+    wait_output(&launcher, &s.id, &format!("ARGS=resume {CODEX_ID}"));
 }

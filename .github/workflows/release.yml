@@ -2,7 +2,7 @@ name: Release
 
 # v* 태그를 push하면 Windows 앱(Flutter) + 서버(pitwall.exe) + hook 전용 작은 exe(pitwall-hook.exe, DESIGN.md 4.1)를
 # zip으로 묶어 GitHub Release에 올린다.
-# 설치: install.ps1 (README "Install")
+# 설치: install.ps1, macOS는 install.sh (README "Install")
 # 수동 실행은 artifact로만 올린다. mode=profile이면 앱을 profile로 빌드한다(측정용, DESIGN.md M6.7).
 # 코드 서명(DESIGN.md "코드 서명"): 저장소 변수 SIGNPATH_ORGANIZATION_ID가 있고 태그 릴리스일 때만
 # pitwall.exe·pitwall_app.exe를 SignPath로 서명한다. 서명 요청은 SignPath에서 사람이 승인해야 끝난다.
@@ -12,7 +12,7 @@ name: Release
 #
 # macOS(Apple Silicon): windows가 릴리스를 만든 뒤 macos가 pitwall.app(앱 + 서버 + hook)을 ad-hoc 서명해
 # pitwall-macos-arm64.zip과 .sha256을 같은 릴리스에 더한다. Apple 공증은 없고 앱 안 업데이트도 없다(다시 설치).
-# 수동 실행은 artifact로만. 지금은 macOS를 내지 않는다(2026-12-09 사용자 결정): 태그 릴리스에서는 돌지 않는다.
+# 수동 실행은 artifact로만. macOS가 실패해도 이미 올린 Windows 릴리스는 그대로다.
 #
 # 빌드 시간: 서버(server)와 앱(app)을 따로 동시에 빌드하고 windows가 모아 묶는다.
 # 태그 실행은 다른 태그가 만든 캐시를 못 읽고 기본 브랜치(main) 캐시만 읽는다. 그래서 main push에서
@@ -262,8 +262,7 @@ jobs:
   macos:
     # server의 "tag is on main" 확인을 거친 태그만 올린다. windows가 릴리스를 만든 뒤에 더한다.
     needs: [server, windows]
-    # 지금은 macOS를 내지 않는다: 수동 실행(artifact)만.
-    if: github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v')
+    if: github.ref != 'refs/heads/main'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5

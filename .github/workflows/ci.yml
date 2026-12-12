@@ -60,3 +60,32 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: cargo test
         run: cargo test --workspace
+
+  # 앱(Flutter). 화면 코드에 OS별 갈래가 있어 앱을 내는 두 OS에서 돌린다.
+  app:
+    name: app (${{ matrix.os }}, ${{ matrix.shard }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+        # macOS 러너가 느려 파일 단위로 셋으로 나눈다. `--total-shards`는 조각마다 모든 파일을 컴파일해 거의 안 빨라진다.
+        shard: [0, 1, 2]
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+      - run: flutter analyze
+        if: matrix.shard == 0
+      # -j 기본값은 코어 수 - 2라 macOS 러너(3코어)에서는 하나씩 돈다.
+      - name: flutter test
+        shell: bash
+        run: |
+          files=$(find test -name '*_test.dart' | LC_ALL=C sort | awk 'NR % 3 == ${{ matrix.shard }}')
+          flutter test -j 3 $files

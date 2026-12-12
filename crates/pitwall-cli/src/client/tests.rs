@@ -619,7 +619,7 @@ fn plain_text(raw: &str) -> String {
     out
 }
 
-/// 팀 메시지가 받는 셸에 그대로 한 번 들어간다: 한글·여러 줄·`$HOME`·4096바이트 (DESIGN.md 4.8).
+/// 팀 메시지가 받는 셸에 그대로 한 번 들어간다: 한글·여러 줄·`$HOME`·4096바이트 (DESIGN.md 4.9).
 /// 셸 출력에서 제어열·줄바꿈을 빼고 본문(줄바꿈 뺀 것)과 각 줄이 한 번씩 보이는지 본다. 셸마다 bracketed paste
 /// 처리가 달라(sh는 표시를 글로 받을 수 있다) 표시 자체는 보지 않는다. 실제 Claude Code의 붙여넣기 처리는 수동 확인 몫이다.
 #[test]
@@ -634,7 +634,7 @@ fn team_message_reaches_shell_intact() {
     let (a, b) = (spawn(), spawn());
     let st = &server.st;
     let project = st.board.projects()[0].project.id.clone();
-    // 셸은 hook을 보내지 않는다: 첫 hook이 온 것처럼 묶어야 넣는다(4.8).
+    // 셸은 hook을 보내지 않는다: 첫 hook이 온 것처럼 묶어야 넣는다(4.9).
     server.hook(HookKind::SessionStart, "sa", Some(&a));
     server.hook(HookKind::SessionStart, "sb", Some(&b));
     let _rt = server._rt.enter();

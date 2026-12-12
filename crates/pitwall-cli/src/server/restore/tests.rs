@@ -104,7 +104,7 @@ fn fixture(seed: &[&str]) -> Fixture {
 
     let launcher = Launcher::with_program(board.clone(), fake_claude(&root).to_string_lossy());
     let mut st = AppState::new(board, launcher, TOKEN.into(), 7311);
-    st.restore = Some(Arc::new(open(file, None)));
+    st.restore = Some(Arc::new(open(file, None, None)));
     Fixture {
         _dir: dir,
         root,
@@ -378,6 +378,7 @@ fn with_history(f: &mut Fixture) -> PathBuf {
     f.st.restore = Some(Arc::new(open(
         f.root.join(FILE_NAME),
         Some(projects.clone()),
+        None,
     )));
     projects
 }

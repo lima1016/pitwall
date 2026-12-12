@@ -68,7 +68,7 @@ void main() {
   test('이름·메시지 인자 문구', () {
     expect(en.stopConfirm('app'), startsWith('Stop "app"?'));
     expect(en.resume('app · 1234'), 'Back to app · 1234');
-    expect(en.quickStartFailed('app', 'boom'), 'Could not start Claude in app: boom');
+    expect(en.quickStartFailed('app', 'boom'), 'Could not start a session in app: boom');
     // 정리 결과: 전체 대비 지운 수, 사용 중이라 못 지운 수 (없으면 그 문장은 뺀다).
     expect(ko.diskFreed('3.7 MB'), '3.7 MB 비움');
     expect(ko.diskFreedDetail(5, 2), '파일 5개 · 사용 중 2개 건너뜀');

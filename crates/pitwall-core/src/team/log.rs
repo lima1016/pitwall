@@ -1,4 +1,4 @@
-//! 팀별 메시지 기록: 팀당 최근 300개, 메모리만 (DESIGN.md 4.8).
+//! 팀별 메시지 기록: 팀당 최근 300개, 메모리만 (DESIGN.md 4.9).
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -20,7 +20,7 @@ pub enum DeliveryState {
     Dropped,
 }
 
-/// 채널 메시지 종류. `reply`는 세션이 시킨 일을 마치고 올린 답이다 (DESIGN.md 4.8).
+/// 채널 메시지 종류. `reply`는 세션이 시킨 일을 마치고 올린 답이다 (DESIGN.md 4.9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MessageKind {

@@ -1,4 +1,4 @@
-//! 세션끼리 주고받는 메시지의 반복 방지 (DESIGN.md 4.8).
+//! 세션끼리 주고받는 메시지의 반복 방지 (DESIGN.md 4.9).
 
 use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};

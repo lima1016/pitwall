@@ -1,4 +1,4 @@
-// 가운데 팀 채널 (DESIGN.md 4.8): 사이드바에서 팀을 고르면 가운데 전체가 이 화면이다(board_view.dart).
+// 가운데 팀 채널 (DESIGN.md 4.9): 사이드바에서 팀을 고르면 가운데 전체가 이 화면이다(board_view.dart).
 // 머리줄(창 맨 위 줄을 겸한다, 팀원 점), 메시지 줄([TeamMessageRow]),
 // 멈춤 점선 줄 + [이어가기], 입력칸(받는 사람은 본문의 @멘션). 팀원 터미널은 띄우지 않는다(잠깐 열기는 [BoardController.peekMember]).
 // 이 화면만 TeamState 전체 알림을 듣는다.

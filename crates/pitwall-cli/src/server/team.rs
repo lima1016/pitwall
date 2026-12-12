@@ -1,4 +1,4 @@
-//! 팀 REST (DESIGN.md 4.8, 6.1 "팀"). 허브([`TeamHub`])를 HTTP로 감싼다.
+//! 팀 REST (DESIGN.md 4.9, 6.1 "팀"). 허브([`TeamHub`])를 HTTP로 감싼다.
 //!
 //! 오류 본문은 `{ "error": "<code>" }`. 메시지 본문·첫 지시·안내는 로그에 남기지 않는다(허브가 팀 id·글자 수·받는
 //! 수만 남긴다).
@@ -22,6 +22,7 @@ fn team_error(e: TeamError) -> Response {
         TeamError::InvalidName => (StatusCode::BAD_REQUEST, "invalid_name"),
         TeamError::InvalidText => (StatusCode::BAD_REQUEST, "invalid_text"),
         TeamError::NotOwned => (StatusCode::BAD_REQUEST, "not_owned"),
+        TeamError::NotClaude => (StatusCode::BAD_REQUEST, "not_claude"),
         TeamError::Ended => (StatusCode::BAD_REQUEST, "ended"),
         TeamError::NotInTeam => (StatusCode::BAD_REQUEST, "not_in_team"),
         TeamError::DuplicateName => (StatusCode::CONFLICT, "duplicate_name"),
@@ -195,7 +196,7 @@ pub(super) fn team_for_launch(
     let Some(id) = req.team.as_deref() else {
         return Ok(None);
     };
-    if req.resume {
+    if req.resume || req.agent != pitwall_core::agent::Agent::Claude {
         return Err(UnknownTeam);
     }
     st.teams
@@ -267,6 +268,7 @@ mod tests {
                 prompt: None,
                 resume: false,
                 team: None,
+                agent: Default::default(),
             })
         })
         .await
@@ -274,7 +276,7 @@ mod tests {
         .unwrap()
     }
 
-    /// 첫 hook(SessionStart)이 온 것처럼 묶는다. 묶이기 전 `starting` 세션에는 팀 메시지를 넣지 않는다(4.8).
+    /// 첫 hook(SessionStart)이 온 것처럼 묶는다. 묶이기 전 `starting` 세션에는 팀 메시지를 넣지 않는다(4.9).
     fn bind(st: &AppState, s: &Session, sid: &str) -> Session {
         use pitwall_core::hooks::{HookKind, HookPayload};
         let p = HookPayload {

@@ -8,7 +8,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../api/runtime.dart' show runtimeFile;
+import '../api/runtime.dart' show RuntimeOk, readRuntimeFile, runtimeFile;
 import '../diag/diag_recorder.dart';
 import '../i18n/strings.dart';
 import '../notify/desktop_shell.dart' show ChannelDesktopShell;
@@ -45,6 +45,11 @@ final diagUnlock = DiagUnlock();
 
 /// 기록을 시작한다. 요약 첫 줄의 환경도 여기서 잰다.
 void startDiag(BuildContext context) {
+  // 서버 pid는 시작할 때 한 번 읽는다(5초마다 UI 스레드에서 파일을 읽지 않게). 없으면 0: 시스템·앱 값만.
+  final rt = readRuntimeFile(runtimeFile(Platform.environment));
+  final pid = rt is RuntimeOk ? rt.info.pid ?? 0 : 0;
+  diag.procSample = () => _procSample(pid);
+  diag.procWindow = _procWindow;
   diag.start(
     DiagEnv(
       appVersion: appVersion,
@@ -54,15 +59,32 @@ void startDiag(BuildContext context) {
     ),
   );
   unawaited(_runnerDiag('diagMessagesStart'));
+  unawaited(_runnerDiag('diagRingStart', {'pid': pid}));
 }
 
-/// 런너의 느린 Windows 메시지 재기(msg_watch.h). 런너가 없거나(테스트·macOS) 실패하면 null.
-Future<Object?> _runnerDiag(String method) async {
+/// 멈춘 구간의 CPU·폴트를 런너 링에서 꺼낸다(proc_sample.h `Window`).
+Future<List<int>?> _procWindow(int fromMs, int toMs) async {
+  final v = await _runnerDiag('diagWindow', [fromMs, toMs]);
+  if (v is! List || !v.every((e) => e is int)) return null;
+  return v.cast<int>();
+}
+
+/// 진단 CPU·메모리 표본을 런너에 묻는다(proc_sample.h). [serverPid]가 0이면 서버·세션 값은 0.
+/// 런너 호출은 UI 스레드에서 돌므로 걸린 시간을 native로 센다.
+Future<List<int>?> _procSample(int serverPid) async {
+  final pid = serverPid;
+  final v = await diag.measureAsync(DiagWork.native, () => _runnerDiag('diagSample', {'pid': pid}));
+  if (v is! List || !v.every((e) => e is int)) return null;
+  return v.cast<int>();
+}
+
+/// 런너의 진단 호출(msg_watch.h, proc_sample.h). 런너가 없거나(테스트·macOS) 실패하면 null.
+Future<Object?> _runnerDiag(String method, [Object? args]) async {
   try {
     // 답이 없어도 요약은 띄운다.
     return await const MethodChannel(
       ChannelDesktopShell.channelName,
-    ).invokeMethod<Object?>(method).timeout(const Duration(seconds: 2), onTimeout: () => null);
+    ).invokeMethod<Object?>(method, args).timeout(const Duration(seconds: 2), onTimeout: () => null);
   } on MissingPluginException {
     return null;
   } on PlatformException {
@@ -70,7 +92,8 @@ Future<Object?> _runnerDiag(String method) async {
   }
 }
 
-/// 기록 중 위 줄 알약: ● 경과 시간 · [끝내기].
+/// 기록 중 위 줄 알약: ● 경과 분 · [끝내기]. 분이 바뀔 때만 다시 그린다
+/// (초마다 그리면 창 전체를 다시 그려 기록이 재는 값을 바꾼다).
 class DiagPill extends StatefulWidget {
   const DiagPill({super.key, this.stopKey = const ValueKey('diag-stop')});
 
@@ -87,7 +110,18 @@ class _DiagPillState extends State<DiagPill> {
   @override
   void initState() {
     super.initState();
-    _tick = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
+    _next();
+  }
+
+  /// 다음 분이 바뀔 때 한 번 다시 그린다.
+  void _next() {
+    final us = diag.elapsed.inMicroseconds % Duration.microsecondsPerMinute;
+    _tick = Timer(Duration(microseconds: Duration.microsecondsPerMinute - us + 50000), () {
+      if (!mounted) return;
+      diag.cause(DiagCause.clock);
+      setState(() {});
+      _next();
+    });
   }
 
   @override
@@ -101,6 +135,7 @@ class _DiagPillState extends State<DiagPill> {
     final host = Navigator.of(context, rootNavigator: true).context;
     final s = diag.stop();
     if (s == null) return;
+    unawaited(_runnerDiag('diagRingStop'));
     DiagRecorder.attachWinMessages(s, await _runnerDiag('diagMessagesStop'));
     await saveTerminalTrace(s);
     if (host.mounted) unawaited(showDiagSummary(host, s));
@@ -110,13 +145,12 @@ class _DiagPillState extends State<DiagPill> {
   Widget build(BuildContext context) {
     final p = context.pal;
     final e = diag.elapsed;
-    String two(int n) => n.toString().padLeft(2, '0');
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(width: 7, height: 7, decoration: BoxDecoration(color: p.bad, shape: BoxShape.circle)),
         const SizedBox(width: 6),
-        Text('${two(e.inMinutes)}:${two(e.inSeconds % 60)}', style: F.code(size: 12, color: p.muted)),
+        Text('${e.inMinutes}m', style: F.code(size: 12, color: p.muted)),
         const SizedBox(width: 8),
         PwButton(key: widget.stopKey, label: L.diagStop, kind: ButtonKind.secondary, onPressed: _stop),
       ],

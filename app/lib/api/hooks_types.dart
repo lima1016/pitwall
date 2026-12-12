@@ -4,39 +4,50 @@
 enum HookState {
   installed,
   missing,
-  outdated;
+  outdated,
+
+  /// Codex만: 이 PC에 Codex가 없다(`CODEX_HOME`·`~/.codex` 없음, DESIGN.md 4.8).
+  unavailable;
 
   /// 서버 값. 모르는 값이면 null(화면은 "확인할 수 없음").
   static HookState? parse(Object? v) => switch (v) {
     'installed' => HookState.installed,
     'missing' => HookState.missing,
     'outdated' => HookState.outdated,
+    'unavailable' => HookState.unavailable,
     _ => null,
   };
 
   /// 보드 위 연결 카드를 보여야 하는 상태.
-  bool get needsConnect => this != HookState.installed;
+  bool get needsConnect => this == HookState.missing || this == HookState.outdated;
 }
 
-/// `GET /api/hooks/status`.
+/// `GET /api/hooks/status` (`?agent=codex`).
 class HookStatus {
-  const HookStatus({required this.state, required this.settingsPath});
+  const HookStatus({required this.state, required this.settingsPath, this.needsTrust = false});
   final HookState state;
+
+  /// [HookState.unavailable]이면 빈 문자열.
   final String settingsPath;
+
+  /// Codex만: pitwall hook이 있는데 Codex에서 아직 승인하지 않았다(`/hooks`).
+  final bool needsTrust;
 
   static HookStatus? parse(Object? json) {
     if (json is! Map) return null;
     final state = HookState.parse(json['state']);
+    if (state == HookState.unavailable) return const HookStatus(state: HookState.unavailable, settingsPath: '');
     final path = json['settings_path'];
     if (state == null || path is! String) return null;
-    return HookStatus(state: state, settingsPath: path);
+    return HookStatus(state: state, settingsPath: path, needsTrust: json['needs_trust'] == true);
   }
 
   @override
-  bool operator ==(Object other) => other is HookStatus && other.state == state && other.settingsPath == settingsPath;
+  bool operator ==(Object other) =>
+      other is HookStatus && other.state == state && other.settingsPath == settingsPath && other.needsTrust == needsTrust;
 
   @override
-  int get hashCode => Object.hash(state, settingsPath);
+  int get hashCode => Object.hash(state, settingsPath, needsTrust);
 }
 
 /// 미리 보기 한 줄: 이 이벤트에 이 명령을 추가하거나(경로가 바뀌었으면) 고친다.

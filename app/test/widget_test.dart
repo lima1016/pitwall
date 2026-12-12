@@ -23,6 +23,7 @@ import 'package:pitwall_app/state/board_state.dart';
 import 'package:pitwall_app/state/sidebar_tree.dart';
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/board_view.dart' show ServerDownView;
+import 'package:pitwall_app/ui/common.dart' show PwButton;
 import 'package:pitwall_app/ui/project_panels.dart';
 import 'package:pitwall_app/ui/sidebar.dart';
 import 'package:xterm2/xterm.dart' show TerminalView;
@@ -73,6 +74,12 @@ class FakeController extends BoardController {
 
   @override
   Future<void> adoptSession(Session s) async => adopts.add(s.id);
+
+  /// 끝난 owned 세션 [이어서]를 누른 세션 id.
+  final resumes = <String>[];
+
+  @override
+  Future<void> resumeEnded(Session s) async => resumes.add(s.id);
 
   /// 있으면 git 요약을 서버 대신 준다. 없으면 빈 요약(보드의 worktree 패널이 화면을 띄우자마자 읽는다).
   Future<GitSummary> Function(String projectId)? onGit;
@@ -213,18 +220,19 @@ class FakeController extends BoardController {
   final hookWrites = <String>[];
 
   @override
-  Future<HookPreview> previewHooks() async => hookPreview ?? (throw const NotConnectedException());
+  Future<HookPreview> previewHooks({Agent agent = Agent.claude}) async =>
+      hookPreview ?? (throw const NotConnectedException());
 
   @override
-  Future<HookApplied> installHooks() => _fakeHooks('install', HookState.installed);
+  Future<HookApplied> installHooks({Agent agent = Agent.claude}) => _fakeHooks('install', HookState.installed, agent);
 
   @override
-  Future<HookApplied> uninstallHooks() => _fakeHooks('uninstall', HookState.missing);
+  Future<HookApplied> uninstallHooks({Agent agent = Agent.claude}) => _fakeHooks('uninstall', HookState.missing, agent);
 
-  Future<HookApplied> _fakeHooks(String what, HookState next) async {
-    hookWrites.add(what);
-    final status = HookStatus(state: next, settingsPath: hooks?.settingsPath ?? 'settings.json');
-    debugSetHooks(status);
+  Future<HookApplied> _fakeHooks(String what, HookState next, Agent agent) async {
+    hookWrites.add(agent == Agent.claude ? what : '$what-${agent.wire}');
+    final status = HookStatus(state: next, settingsPath: hooksFor(agent)?.settingsPath ?? 'settings.json');
+    debugSetHooks(status, agent: agent);
     return HookApplied(status: status, changed: true, backupPath: 'settings.json.pitwall-backup-1');
   }
 }
@@ -520,6 +528,25 @@ void main() {
       expect(find.text(ko.sessionStop), findsNothing);
       expect(find.byTooltip(ko.sessionStop), findsNothing);
       expect(find.byTooltip(ko.tabCloseDismiss), findsOneWidget);
+    });
+
+    testWidgets('끝난 owned 세션 안내에 [이어서], 끊겨 있으면 비활성. 대화가 없던 세션에는 없다', (tester) async {
+      final c = await pumpApp(tester, sessions: [
+        session('claude-1', tag: 'tag-1', status: Status.ended),
+        session('tag-2', tag: 'tag-2', status: Status.failed),
+      ]);
+      final button = find.byKey(const ValueKey('focus-resume-tag-1'));
+      c.openSession(c.board.sessions.firstWhere((s) => s.key == 'tag-1'));
+      await tester.pump();
+      expect(tester.widget<PwButton>(button).onPressed, isNotNull);
+      expect(tester.takeException(), isNull);
+      c.debugSet(status: ConnectionStatus.reconnecting);
+      await tester.pump();
+      expect(tester.widget<PwButton>(button).onPressed, isNull);
+      c.openSession(c.board.sessions.firstWhere((s) => s.key == 'tag-2'));
+      await tester.pump();
+      expect(find.text(ko.focusFinished), findsOneWidget);
+      expect(find.byKey(const ValueKey('focus-resume-tag-2')), findsNothing);
     });
 
     testWidgets('observed 세션: IDE 안내, 현재 활동, 마지막 지시, 입력 대기 메시지. 터미널 없음', (tester) async {

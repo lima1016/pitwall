@@ -1,4 +1,4 @@
-//! 팀 허브: 팀 목록·메시지 기록·반복 방지와 받는 세션별 전달 큐 (DESIGN.md 4.8).
+//! 팀 허브: 팀 목록·메시지 기록·반복 방지와 받는 세션별 전달 큐 (DESIGN.md 4.9).
 //!
 //! 잠금 순서: 허브 잠금(`state`)을 잡은 채로 [`Board`]나 [`Input`]을 부르지 않는다. Board 상태는 잠금 밖에서
 //! 읽고, 허브 잠금 아래에서는 메모리만 바꾸고 이벤트를 보낸다(broadcast 보내기는 막히지 않는다). Board는
@@ -69,7 +69,7 @@ struct Slot {
     queue: VecDeque<Item>,
     typing: bool,
     busy: Option<Busy>,
-    /// 채널에서 시킨 차례의 답을 기다린다(DESIGN.md 4.8 "답 올리기"). 팀에서 빠지면 슬롯과 함께 사라진다.
+    /// 채널에서 시킨 차례의 답을 기다린다(DESIGN.md 4.9 "답 올리기"). 팀에서 빠지면 슬롯과 함께 사라진다.
     reply: ReplyWait,
 }
 
@@ -369,6 +369,10 @@ impl TeamHub {
     ) -> Result<Session, TeamError> {
         let session = session.ok_or(TeamError::NotFound)?;
         let tag = session.origin.tag().ok_or(TeamError::NotOwned)?;
+        // 팀 안내·허용 규칙과 답 올리기가 Claude Code 것이다.
+        if session.agent != crate::agent::Agent::Claude {
+            return Err(TeamError::NotClaude);
+        }
         if session.status.is_terminal() {
             return Err(TeamError::Ended);
         }
@@ -881,7 +885,7 @@ impl TeamHub {
 }
 
 /// [`decide`]와 같되, 첫 hook 전(`id`가 아직 tag)의 `starting`은 큐에 둔다. 그때 화면은 폴더 신뢰 같은 시작
-/// 대화상자일 수 있고, hook이 없는 세션은 권한 질문을 보드가 모른다(DESIGN.md 4.8, 7장 11).
+/// 대화상자일 수 있고, hook이 없는 세션은 권한 질문을 보드가 모른다(DESIGN.md 4.9, 7장 11).
 fn action_for(tag: Uuid, s: &Session, typing: bool) -> Action {
     if s.status == Status::Starting && s.id == tag.to_string() {
         return Action::Queue;
@@ -1525,6 +1529,18 @@ mod tests {
         e.board
             .handle_hook(HookKind::SessionStart, &observed, Utc::now());
         assert_eq!(e.hub.add_member(&e.team, "obs"), Err(TeamError::NotOwned));
+        let codex = Uuid::new_v4();
+        e.board.register_owned_as(
+            codex,
+            e.proj.clone(),
+            None,
+            crate::agent::Agent::Codex,
+            Utc::now(),
+        );
+        assert_eq!(
+            e.hub.add_member(&e.team, &codex.to_string()),
+            Err(TeamError::NotClaude)
+        );
         let t = e.session("sd", None);
         e.hook(HookKind::SessionEnd, "sd", t, |_| {});
         assert_eq!(e.hub.add_member(&e.team, "sd"), Err(TeamError::Ended));
@@ -1701,7 +1717,8 @@ mod tests {
         tokio::task::yield_now().await;
         assert!(e.hub.team_of(a).is_some());
         // 보드에서 빠진 세션은 팀에서도 빠진다.
-        e.board.discard_owned(b);
+        e.hook(HookKind::SessionEnd, "sb", b, |_| {});
+        e.board.dismiss("sb").unwrap();
         tokio::task::yield_now().await;
         assert!(e.hub.team_of(b).is_none());
         assert_eq!(e.hub.snapshot()[0].members, vec![a]);

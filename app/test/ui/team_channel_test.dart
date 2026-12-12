@@ -1,4 +1,4 @@
-// 가운데 팀 채널 (DESIGN.md 4.8): 사이드바 팀 줄로 열기, 팀원 터미널 잠깐 열기와 [← 채널], 받는 사람(@멘션),
+// 가운데 팀 채널 (DESIGN.md 4.9): 사이드바 팀 줄로 열기, 팀원 터미널 잠깐 열기와 [← 채널], 받는 사람(@멘션),
 // 멈춤·이어가기, 전달 요약, `team.paused` 알림.
 
 import 'dart:async';
@@ -22,7 +22,7 @@ import '../widget_test.dart' show FakeController;
 
 class ChatController extends FakeController {
   final sends = <(String, List<String>?, String)>[];
-  final resumes = <String>[];
+  final teamResumes = <String>[];
   Object? sendError;
   int _next = 100;
 
@@ -49,7 +49,7 @@ class ChatController extends FakeController {
   }
 
   @override
-  Future<void> resumeTeam(String teamId) async => resumes.add(teamId);
+  Future<void> resumeTeam(String teamId) async => teamResumes.add(teamId);
 }
 
 Session member(String id, {String? team = 't1'}) => Session(
@@ -182,7 +182,7 @@ void main() {
     expect(find.descendant(of: chat, matching: find.text(ko.teamPaused)), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('team-chat-resume')));
     await tester.pumpAndSettle();
-    expect(c.resumes, ['t1']);
+    expect(c.teamResumes, ['t1']);
     // 멈춰 있어도 보내기는 된다 (서버가 받아 이어가기 뒤에 넣는다).
     await tester.enterText(input, '이어서');
     await pressEnter(tester);

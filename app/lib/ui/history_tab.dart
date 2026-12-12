@@ -20,6 +20,7 @@ import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../state/memory_editor.dart' show describeApiError;
 import '../theme/tokens.dart';
+import 'agent_logo.dart';
 import 'common.dart';
 
 /// 기록을 볼 범위.
@@ -39,6 +40,7 @@ class _Row {
   String get label => entry?.label ?? cut!.label;
   String? get branch => cut?.branch ?? entry?.branch;
   DateTime? get lastAt => cut?.lastAt ?? entry?.lastAt;
+  Agent get agent => entry?.agent ?? cut!.agent;
 }
 
 class HistoryTab extends StatefulWidget {
@@ -359,7 +361,7 @@ class _HistoryTabState extends State<HistoryTab> {
     final failed = _failed[id];
     // 끊긴 세션은 늘 같은 위치로 이어서 열 수 있다(서버가 폴더를 다시 본다). 기록은 폴더가 있어야.
     final canResume = cut != null || e!.resumable;
-    final command = e?.resumeCommand ?? 'claude --resume $id';
+    final command = resumeCommandFor(r.agent, id);
     return Container(
       key: ValueKey('history-$id'),
       decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.lineSoft))),
@@ -374,11 +376,19 @@ class _HistoryTabState extends State<HistoryTab> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    r.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: F.text(size: 12.5, weight: 510, color: p.fg),
+                  Row(
+                    children: [
+                      AgentLogo(r.agent, key: ValueKey('history-agent-$id-${r.agent.wire}'), size: 12),
+                      const SizedBox(width: S.s1 + 2),
+                      Expanded(
+                        child: Text(
+                          r.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: F.text(size: 12.5, weight: 510, color: p.fg),
+                        ),
+                      ),
+                    ],
                   ),
                   if (meta.isNotEmpty || cut != null) ...[
                     const SizedBox(height: 2),

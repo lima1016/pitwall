@@ -197,6 +197,9 @@ pub enum PtyError {
 /// 프로세스가 끝나면 한 번 불린다. 인자는 exit code 0 여부.
 pub type ExitCallback = Box<dyn FnOnce(bool) + Send>;
 
+/// 터미널 제목으로 컨텍스트 사용률(%)이 오고 직전과 다르면 불린다. 출력 펌프 스레드에서, 잠금 없이.
+pub type ContextCallback = Box<dyn Fn(u8) + Send>;
+
 /// attach 결과: 지금까지 그려 둔 화면과, 그 뒤 출력을 받을 구독. 둘 사이에 빠지거나 겹치는 출력이 없다.
 pub struct Attachment {
     /// 새 터미널에 그리면 지금 화면이 되는 바이트 ([`TermScreen::snapshot`]).
@@ -311,6 +314,17 @@ impl PtyManager {
     /// 프로세스를 띄운다. `SESSION_TAG_ENV=<tag>`를 넣고 부모 Claude 세션 표시([`PARENT_SESSION_ENV`])는 뺀다.
     /// 그 밖의 환경은 서버 것을 물려준다.
     pub fn spawn(&self, tag: Uuid, spec: SpawnSpec, on_exit: ExitCallback) -> Result<(), PtyError> {
+        self.spawn_with_context(tag, spec, on_exit, None)
+    }
+
+    /// [`spawn`](Self::spawn)과 같고, `on_context`가 있으면 제목의 컨텍스트 사용률을 알린다 (DESIGN.md 4.8).
+    pub fn spawn_with_context(
+        &self,
+        tag: Uuid,
+        spec: SpawnSpec,
+        on_exit: ExitCallback,
+        on_context: Option<ContextCallback>,
+    ) -> Result<(), PtyError> {
         let spawn_err = |e: &dyn std::fmt::Display| PtyError::Spawn(e.to_string());
         let (cols, rows) = capped(spec.cols, spec.rows);
         let pair = native_pty_system()
@@ -359,7 +373,7 @@ impl PtyManager {
 
         let out = pty.clone();
         let shared = self.shared.clone();
-        std::thread::spawn(move || pump_output(reader, &out));
+        std::thread::spawn(move || pump_output(reader, &out, on_context));
         std::thread::spawn(move || {
             let success = child.wait().map(|s| s.success()).unwrap_or(false);
             pty.close();
@@ -518,7 +532,8 @@ impl PtyManager {
 }
 
 /// 직접 자식을 끝내고, Windows는 Job 안의 창 없는 프로세스도 끝낸다. `windowed`: 보이는 창을 가진 pid인지.
-fn kill_pty(pty: &Pty, #[cfg(windows)] desk: &crate::job_tree::Desktop) {
+/// unix는 SIGHUP을 보내고(portable-pty), [`KILL_GRACE`] 뒤에도 살아 있으면 SIGKILL로 끝낸다.
+fn kill_pty(pty: &Arc<Pty>, #[cfg(windows)] desk: &crate::job_tree::Desktop) {
     // Job을 먼저 꺼낸다: 직접 자식이 먼저 끝나면 종료 처리(`close`)가 Job을 닫아 버린다.
     #[cfg(windows)]
     let tree = lock(&pty.tree).take();
@@ -528,6 +543,38 @@ fn kill_pty(pty: &Pty, #[cfg(windows)] desk: &crate::job_tree::Desktop) {
     if let Some(job) = tree {
         crate::job_tree::end_windowless(&job, pty.pid, desk);
     }
+    #[cfg(not(windows))]
+    kill_after_grace(pty.clone());
+}
+
+/// unix: SIGHUP 뒤 이만큼 기다려도 끝나지 않으면 SIGKILL.
+#[cfg(not(windows))]
+const KILL_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// SIGHUP은 무시하거나 처리기에서 멈출 수 있다(셸, Node 프로그램). Windows처럼 끝내기는 끝까지 끝낸다.
+/// 기다리는 동안 자식은 아직 거둬지지 않았으므로(`exited`가 거짓) pid가 다른 프로세스로 재사용되지 않는다.
+#[cfg(not(windows))]
+fn kill_after_grace(pty: Arc<Pty>) {
+    let Some(pid) = pty.pid else { return };
+    std::thread::spawn(move || {
+        let step = std::time::Duration::from_millis(50);
+        let mut waited = std::time::Duration::ZERO;
+        while waited < KILL_GRACE {
+            if pty.exited() {
+                return;
+            }
+            std::thread::sleep(step);
+            waited += step;
+        }
+        if !pty.exited() {
+            let _ = std::process::Command::new("kill")
+                .args(["-KILL", &pid.to_string()])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
+    });
 }
 
 /// Windows ConPTY는 시작할 때 커서 위치를 묻고(DSR) 답이 올 때까지 프로세스를 멈춘다.
@@ -539,7 +586,8 @@ fn strip_startup_dsr(chunk: &[u8]) -> Option<&[u8]> {
     chunk.strip_prefix(CONPTY_DSR)
 }
 
-fn pump_output(mut reader: Box<dyn Read + Send>, pty: &Pty) {
+fn pump_output(mut reader: Box<dyn Read + Send>, pty: &Pty, on_context: Option<ContextCallback>) {
+    let mut last_context = None;
     let mut buf = vec![0u8; READ_CHUNK];
     let mut first = cfg!(windows);
     loop {
@@ -567,13 +615,24 @@ fn pump_output(mut reader: Box<dyn Read + Send>, pty: &Pty) {
         if chunk.is_empty() {
             continue;
         }
+        let mut context = None;
         let mut out = lock(&pty.output);
         if let Screen::Live(screen) = &mut out.screen {
             screen.feed(chunk);
+            if on_context.is_some() {
+                context = screen.take_context();
+            }
         }
         // 구독자가 없어도 오류가 아니다.
         if let Some(tx) = &out.tx {
             let _ = tx.send(Arc::from(chunk));
+        }
+        drop(out);
+        if let (Some(percent), Some(notify)) = (context, &on_context)
+            && last_context != context
+        {
+            last_context = context;
+            notify(percent);
         }
     }
 }
@@ -657,6 +716,33 @@ pub fn unwrap_npm_shim(program: PathBuf) -> PathBuf {
         return program;
     }
     npm_shim_exe(&program).unwrap_or(program)
+}
+
+/// npm 전역 설치 `codex.cmd` 옆에서 실제로 도는 스크립트 (DESIGN.md 4.8).
+pub const CODEX_NPM_SCRIPT: &str = "node_modules/@openai/codex/bin/codex.js";
+
+/// node 스크립트를 띄우는 npm 심(`codex.cmd`)이면 `(node, [스크립트])`. 심 옆 `script_rel`이 파일이어야 한다.
+/// node는 심 옆 `node.exe`, 없으면 `PATH`의 `node`. `.cmd`를 거치지 않으니 인자가 cmd에 다시 읽히지 않는다.
+pub fn unwrap_node_shim(program: &Path, script_rel: &str) -> Option<(PathBuf, Vec<String>)> {
+    let is_cmd = program
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("cmd"));
+    if !cfg!(windows) || !is_cmd {
+        return None;
+    }
+    let dir = program.parent()?;
+    let script = dir.join(script_rel);
+    if !script.is_file() {
+        return None;
+    }
+    let local = dir.join("node.exe");
+    let node = if local.is_file() {
+        local
+    } else {
+        find_program("node")?
+    };
+    Some((node, vec![script.to_string_lossy().into_owned()]))
 }
 
 /// npm 심은 수백 바이트다. 이보다 크면 심이 아니다.
@@ -841,6 +927,48 @@ mod tests {
                 Err(_) => std::thread::sleep(Duration::from_millis(20)),
             }
         }
+    }
+
+    /// 같은 값이 다시 와도 한 번만 알린다.
+    #[test]
+    fn context_titles_reach_the_callback_once_per_value() {
+        struct Chunks(VecDeque<&'static [u8]>);
+        impl Read for Chunks {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let Some(c) = self.0.pop_front() else {
+                    return Ok(0);
+                };
+                buf[..c.len()].copy_from_slice(c);
+                Ok(c.len())
+            }
+        }
+        let chunks = Chunks(VecDeque::from([
+            &b"\x1b]0;Context 0% used\x07"[..],
+            b"text",
+            b"\x1b]0;Context 0% used\x07",
+            b"\x1b]0;Context 8% u",
+            b"sed\x07",
+        ]));
+        let dir = tempfile::tempdir().unwrap();
+        let m = PtyManager::default();
+        let (program, args) = shell("echo hi");
+        let (tag, exited) = spawn(&m, spec(program, args, dir.path()));
+        let pty = m.get(tag).unwrap();
+        assert!(exited.recv_timeout(WAIT).unwrap());
+        // 실제 프로세스의 출력이 끝난 뒤, 살아 있는 화면으로 바꿔 정해진 조각만 넣는다.
+        let start = Instant::now();
+        while lock(&pty.output).tx.is_some() {
+            assert!(start.elapsed() < WAIT);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        lock(&pty.output).screen = Screen::Live(Box::new(TermScreen::new(80, 24)));
+        let (tx, rx) = mpsc::channel();
+        pump_output(
+            Box::new(chunks),
+            &pty,
+            Some(Box::new(move |p| tx.send(p).unwrap())),
+        );
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), vec![0, 8]);
     }
 
     /// Claude Code는 기본 렌더러로 띄운다 (2026-12-02 결정 기록). pitwall은 fullscreen 변수를 넣지 않는다.
@@ -1561,6 +1689,41 @@ mod tests {
         assert!(matches!(late.live.try_recv(), Err(TryRecvError::Closed)));
     }
 
+    /// 테스트용: 그 pid가 살아 있는지(진단 메시지용).
+    fn alive_pid(pid: u32) -> bool {
+        if cfg!(windows) {
+            let out = crate::process::command("tasklist")
+                .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+                .output();
+            out.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains(&format!("\"{pid}\"")))
+        } else {
+            std::process::Command::new("kill")
+                .args(["-0", &pid.to_string()])
+                .status()
+                .is_ok_and(|s| s.success())
+        }
+    }
+
+    /// SIGHUP을 무시하는 프로세스도 끝내기로 끝난다(유예 뒤 SIGKILL).
+    #[cfg(not(windows))]
+    #[test]
+    fn kill_ends_a_process_that_ignores_sighup() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = PtyManager::default();
+        let (program, args) =
+            shell("trap '' HUP; echo hup-ignored-5512; while :; do sleep 1; done");
+        let (tag, exit) = spawn(&m, spec(program, args, dir.path()));
+        let mut att = m.attach(tag).unwrap();
+        wait_for_output(&mut att, "hup-ignored-5512");
+        let started = Instant::now();
+        m.kill(tag).unwrap();
+        assert!(!exit.recv_timeout(WAIT).unwrap());
+        assert!(
+            started.elapsed() >= KILL_GRACE,
+            "SIGHUP만으로는 끝나지 않는다"
+        );
+    }
+
     #[test]
     fn remove_drops_only_exited_ptys() {
         let dir = tempfile::tempdir().unwrap();
@@ -1577,8 +1740,17 @@ mod tests {
         assert!(!m.remove(done), "두 번째는 없다");
         assert!(matches!(m.attach(done), Err(PtyError::NotFound)));
 
+        let live_pid = m.pid(live);
         m.kill(live).unwrap();
-        assert!(!live_exit.recv_timeout(WAIT).unwrap());
+        // macOS CI에서 가끔 끝나지 않았다(Timeout): 다시 나면 프로세스가 살아 있었는지(SIGHUP을 견뎠는지,
+        // 끝났는데 알림이 안 왔는지) 같이 남긴다.
+        let exit = live_exit.recv_timeout(WAIT);
+        assert!(
+            matches!(exit, Ok(false)),
+            "{exit:?}, pid {live_pid:?} alive {:?}, {:?}",
+            live_pid.map(alive_pid),
+            m.stats()
+        );
         assert!(m.remove(live), "끝난 뒤에는 지울 수 있다");
         assert_eq!(m.terminal_count(), 0);
     }
@@ -1713,5 +1885,34 @@ mod tests {
         let padded = format!("{NPM_SHIM}{}", "\r\n".repeat(SHIM_MAX_BYTES as usize));
         std::fs::write(&big, padded).unwrap();
         assert_eq!(unwrap_npm_shim(big.clone()), big);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unwrap_node_shim_finds_codex_js() {
+        let dir = tempfile::tempdir().unwrap();
+        let shim = dir.path().join("codex.cmd");
+        std::fs::write(
+            &shim,
+            "@ECHO off
+",
+        )
+        .unwrap();
+        // codex.js가 없으면 풀지 않는다.
+        assert_eq!(unwrap_node_shim(&shim, CODEX_NPM_SCRIPT), None);
+        let script = dir.path().join(CODEX_NPM_SCRIPT);
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::write(&script, "").unwrap();
+        let node = dir.path().join("node.exe");
+        std::fs::write(&node, "").unwrap();
+        assert_eq!(
+            unwrap_node_shim(&shim, CODEX_NPM_SCRIPT),
+            Some((node, vec![script.to_string_lossy().into_owned()]))
+        );
+        // .cmd가 아니면 손대지 않는다.
+        assert_eq!(
+            unwrap_node_shim(&dir.path().join("codex.exe"), CODEX_NPM_SCRIPT),
+            None
+        );
     }
 }

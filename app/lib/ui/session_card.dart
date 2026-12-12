@@ -9,6 +9,7 @@ import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../state/status_groups.dart';
 import '../theme/tokens.dart';
+import 'agent_logo.dart';
 import 'common.dart';
 import 'context_chip.dart';
 import 'live_session.dart';
@@ -82,15 +83,23 @@ class SessionCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 // 마지막 지시는 카드에 늘 보이지 않고 툴팁에만 둔다 (DESIGN.md 2026-12-01 사용자 요청).
-                _withPromptTip(
-                  s,
-                  Text(
-                    s.name,
-                    key: ValueKey('card-name-${s.key}'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: F.title(size: 13.5, weight: 590, color: p.fg),
-                  ),
+                Row(
+                  children: [
+                    AgentLogo(s.agent, key: ValueKey('agent-logo-${s.key}')),
+                    const SizedBox(width: S.s1 + 2),
+                    Flexible(
+                      child: _withPromptTip(
+                        s,
+                        Text(
+                          s.name,
+                          key: ValueKey('card-name-${s.key}'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: F.title(size: 13.5, weight: 590, color: p.fg),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -383,6 +392,8 @@ class SessionRow extends StatefulWidget {
     this.unseen = false,
     this.onAdopt,
     this.adopting = false,
+    this.onResume,
+    this.resuming = false,
   });
   final Session session;
   final String? projectName;
@@ -394,6 +405,10 @@ class SessionRow extends StatefulWidget {
   /// 있으면 끝난 observed 세션 줄에 [pitwall로 가져오기] (DESIGN.md 6.1 adopt).
   final VoidCallback? onAdopt;
   final bool adopting;
+
+  /// 있으면 끝난 owned 세션 줄에 [이어서].
+  final VoidCallback? onResume;
+  final bool resuming;
 
   /// 끝났는데 아직 열어 보지 않았다: 이름 뒤에 점.
   final bool unseen;
@@ -503,6 +518,15 @@ class _SessionRowState extends State<SessionRow> {
                         icon: Icons.login_rounded,
                         tooltip: L.adopt,
                         onPressed: widget.adopting ? null : adopt,
+                      ),
+                    ],
+                    if (widget.onResume case final resume?) ...[
+                      const SizedBox(width: 6),
+                      PwIconButton(
+                        key: ValueKey('resume-${s.key}'),
+                        icon: Icons.play_arrow,
+                        tooltip: L.resumeAction,
+                        onPressed: widget.resuming ? null : resume,
                       ),
                     ],
                     if (s.canDismiss) ...[

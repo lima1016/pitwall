@@ -308,7 +308,7 @@ void main() {
     });
   });
 
-  group('팀 (DESIGN.md 4.8)', () {
+  group('팀 (DESIGN.md 4.9)', () {
     Map<String, Object?> teamUp(String id) => {
       'type': 'team.upserted',
       'team': {'id': id, 'project_id': 'p1', 'name': id, 'members': [], 'paused': false},

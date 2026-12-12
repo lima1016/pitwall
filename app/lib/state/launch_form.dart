@@ -2,6 +2,7 @@
 
 import 'dart:convert';
 
+import '../api/agent.dart';
 import '../api/launch_types.dart';
 import '../i18n/strings.dart';
 
@@ -13,6 +14,7 @@ class LaunchForm {
     this.base = '',
     this.worktree = '',
     this.prompt = '',
+    this.agent = Agent.claude,
   });
 
   final String projectId;
@@ -21,6 +23,7 @@ class LaunchForm {
   final String base;
   final String worktree;
   final String prompt;
+  final Agent agent;
 }
 
 /// 서버 `git::default_worktree_dir`와 같은 규칙: 프로젝트 옆 `<프로젝트>-<브랜치 마지막 조각>`.
@@ -46,7 +49,7 @@ String? validateLaunch(LaunchForm f) {
   return null;
 }
 
-/// [team]: 팀 [+ 팀원]에서 띄우면 그 팀 id (DESIGN.md 4.8).
+/// [team]: 팀 [+ 팀원]에서 띄우면 그 팀 id (DESIGN.md 4.9).
 CreateSessionRequest toRequest(LaunchForm f, {String? team}) {
   final prompt = f.prompt.trim();
   final newTree = f.location == LaunchLocation.newWorktree;
@@ -59,6 +62,7 @@ CreateSessionRequest toRequest(LaunchForm f, {String? team}) {
     worktree: f.location == LaunchLocation.existingWorktree ? f.worktree.trim() : null,
     prompt: prompt.isEmpty ? null : prompt,
     team: team,
+    agent: f.agent,
   );
 }
 
@@ -80,6 +84,12 @@ String commandPreview(String projectPath, LaunchForm f) {
   }
   lines.add('cd ${_quote(cwd)}');
   final prompt = f.prompt.trim();
-  lines.add(prompt.isEmpty ? 'claude' : 'claude ${_quote(prompt)}');
+  // 서버와 같은 인자: Codex는 첫 지시 앞에 `--`를 넣는다 (DESIGN.md 4.8).
+  lines.add(switch ((f.agent, prompt.isEmpty)) {
+    (Agent.claude, true) => 'claude',
+    (Agent.claude, false) => 'claude ${_quote(prompt)}',
+    (Agent.codex, true) => 'codex',
+    (Agent.codex, false) => 'codex -- ${_quote(prompt)}',
+  });
   return lines.join('\n');
 }

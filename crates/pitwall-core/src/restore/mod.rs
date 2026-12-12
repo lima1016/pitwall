@@ -12,6 +12,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::agent::Agent;
 use crate::git;
 use crate::launch::{LaunchError, Launcher, is_cmd_special};
 use crate::paths;
@@ -19,6 +20,7 @@ use crate::project::ProjectId;
 use crate::session::registry::Board;
 use crate::session::{Session, Status};
 
+mod codex_history;
 mod history;
 mod transcript;
 
@@ -103,6 +105,9 @@ pub struct SessionRecord {
     /// 사용자가 붙인 세션 이름(탭 이름 바꾸기). [이어서 하기]로 띄운 세션이 이어 받는다.
     #[serde(default)]
     pub name: Option<String>,
+    /// 세션을 돌린 에이전트. Claude Code면 쓰지 않는다(옛 파일과 같은 모양).
+    #[serde(default, skip_serializing_if = "Agent::is_claude")]
+    pub agent: Agent,
     // 세션 그룹은 두지 않는다. 예전 파일의
     // `group` 키는 serde가 무시하고, 다음에 쓸 때 사라진다.
 }
@@ -385,6 +390,7 @@ pub struct Resumable {
     pub last_status: String,
     /// 사용자가 붙인 이름. 없으면 화면이 자동 이름을 쓴다.
     pub name: Option<String>,
+    pub agent: Agent,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -426,6 +432,9 @@ pub struct Restore {
     transcripts: Option<PathBuf>,
     /// 세션 기록(M6.3-2)을 읽은 결과. 바뀐 파일만 다시 읽는다.
     history: history::Cache,
+    /// Codex `sessions` 폴더(`$CODEX_HOME/sessions`). 있으면 기록에 Codex 대화도 넣는다 (예외 4).
+    codex_sessions: Option<PathBuf>,
+    codex_history: history::Cache,
 }
 
 impl Restore {
@@ -446,6 +455,8 @@ impl Restore {
             }),
             transcripts: None,
             history: history::Cache::default(),
+            codex_sessions: None,
+            codex_history: history::Cache::default(),
         };
         (restore, outcome)
     }
@@ -453,6 +464,12 @@ impl Restore {
     /// Claude Code `projects` 폴더를 알려 준다. 대화 기록 파일이 없는 세션은 목록·[이어서]에서 뺀다.
     pub fn with_transcripts(mut self, projects: PathBuf) -> Self {
         self.transcripts = Some(projects);
+        self
+    }
+
+    /// Codex `sessions` 폴더를 알려 준다. 세션 기록에 Codex 대화도 나온다.
+    pub fn with_codex_sessions(mut self, sessions: PathBuf) -> Self {
+        self.codex_sessions = Some(sessions);
         self
     }
 
@@ -586,7 +603,7 @@ impl Restore {
         };
         candidates
             .into_iter()
-            .filter(|r| folders.has(&r.session_id))
+            .filter(|r| r.agent == Agent::Codex || folders.has(&r.session_id))
             .collect()
     }
 
@@ -677,7 +694,9 @@ impl Restore {
         if live_ids(board).contains(session_id) {
             return Err(ResumeError::Running);
         }
-        if resumable(record, board).is_none() || !self.has_conversation(session_id) {
+        // Codex 기록은 Claude 대화 기록 파일을 보지 않는다 (DESIGN.md 4.8).
+        let known = record.agent == Agent::Codex || self.has_conversation(session_id);
+        if resumable(record, board).is_none() || !known {
             return Err(ResumeError::NotFound);
         }
         launch_resume(
@@ -686,6 +705,7 @@ impl Restore {
             record.project_id.as_deref(),
             &record.workspace,
             session_id,
+            record.agent,
         )
     }
 
@@ -704,7 +724,7 @@ impl Restore {
         if !source.status.is_terminal() {
             return Err(ResumeError::Running);
         }
-        if !self.has_conversation(session_id) {
+        if source.agent == Agent::Claude && !self.has_conversation(session_id) {
             return Err(ResumeError::NotFound);
         }
         {
@@ -720,6 +740,7 @@ impl Restore {
             source.project_id.as_deref(),
             &source.workspace,
             session_id,
+            source.agent,
         );
         drop(guard);
         let session = carry_name(&board, result?, source.name.as_deref());
@@ -755,10 +776,15 @@ impl Restore {
             Some(id) => vec![board.project(id).ok_or(HistoryError::ProjectNotFound)?],
             None => board.projects().into_iter().map(|p| p.project).collect(),
         };
-        let Some(dir) = self.transcripts.as_deref() else {
-            return Ok(Vec::new());
-        };
-        let found = history::scan(dir, &self.history);
+        let mut found: Vec<history::Scanned> = self
+            .transcripts
+            .as_deref()
+            .map(|dir| history::scan(dir, &self.history))
+            .unwrap_or_default();
+        if let Some(dir) = self.codex_sessions.as_deref() {
+            found.extend(codex_history::scan(dir, &self.codex_history));
+            found.sort_by_key(|s| std::cmp::Reverse(s.last_at));
+        }
         // 보드가 들고 있는 worktree 목록을 쓴다. 안 맞는 cwd만 hook과 같은 규칙으로 필요한 만큼 다시 읽는다
         // (프로젝트마다 `git worktree list`를 차례로 부르지 않는다).
         let mut cwds: Vec<&Path> = found.iter().map(|s| s.cwd.as_path()).collect();
@@ -805,6 +831,7 @@ impl Restore {
                     title: s.title,
                     first_prompt: s.first_prompt,
                     last_at: s.last_at,
+                    agent: s.agent,
                 })
             })
             .collect())
@@ -822,15 +849,39 @@ impl Restore {
             return Err(ResumeError::InvalidId);
         }
         let board = launcher.board().clone();
-        let scanned = self
-            .transcripts
-            .as_deref()
-            .and_then(|dir| history::find(dir, session_id))
-            .ok_or(ResumeError::NotFound)?;
         let key = paths::compare_key(cwd);
-        if paths::compare_key(&scanned.cwd) != key {
-            return Err(ResumeError::UnknownWorktree(cwd.to_path_buf()));
-        }
+        // 보드에 남은 끝난 Codex 세션은 Claude 대화 기록을 보지 않고 `codex resume <id>`로 띄운다 (DESIGN.md 4.8).
+        let codex = board.sessions(None).into_iter().any(|s| {
+            s.id == session_id
+                && s.agent == Agent::Codex
+                && s.status.is_terminal()
+                && paths::compare_key(&s.workspace) == key
+        });
+        // 보드에 없으면 기록에서 찾는다: Claude 대화 기록, 없으면 Codex 기록.
+        let codex = codex
+            || match self
+                .transcripts
+                .as_deref()
+                .and_then(|dir| history::find(dir, session_id))
+            {
+                Some(scanned) => {
+                    if paths::compare_key(&scanned.cwd) != key {
+                        return Err(ResumeError::UnknownWorktree(cwd.to_path_buf()));
+                    }
+                    false
+                }
+                None => {
+                    let scanned = self
+                        .codex_sessions
+                        .as_deref()
+                        .and_then(|dir| codex_history::find(dir, session_id))
+                        .ok_or(ResumeError::NotFound)?;
+                    if paths::compare_key(&scanned.cwd) != key {
+                        return Err(ResumeError::UnknownWorktree(cwd.to_path_buf()));
+                    }
+                    true
+                }
+            };
         if live_ids(&board).contains(session_id) {
             return Err(ResumeError::Running);
         }
@@ -855,9 +906,22 @@ impl Restore {
             return Err(ResumeError::Running);
         }
         let guard = InFlight(self, session_id);
-        let result = launch_resume(launcher, &board, Some(&project_id), cwd, session_id);
+        // 보드에 남은 끝난 세션의 이름. 새 세션이 그 id로 묶이면 옛 세션은 보드에서 빠진다.
+        let name = board
+            .sessions(None)
+            .into_iter()
+            .find(|s| s.id == session_id)
+            .and_then(|s| s.name);
+        let result = launch_resume(
+            launcher,
+            &board,
+            Some(&project_id),
+            cwd,
+            session_id,
+            if codex { Agent::Codex } else { Agent::Claude },
+        );
         drop(guard);
-        let session = result?;
+        let session = carry_name(&board, result?, name.as_deref());
         if let Some(tag) = session.origin.tag() {
             let location = location_of(session.project_id.as_deref(), &session.workspace, &board);
             let record = record_of(&session, tag, location, Some(session_id.to_owned()), true);
@@ -877,6 +941,7 @@ fn launch_resume(
     project_id: Option<&str>,
     workspace: &Path,
     session_id: &str,
+    agent: Agent,
 ) -> Result<Session, ResumeError> {
     let project = project_id
         .and_then(|id| board.project(id))
@@ -891,12 +956,17 @@ fn launch_resume(
         return Err(ResumeError::UnknownWorktree(workspace.to_path_buf()));
     }
     let workspace = paths::normalize(workspace);
-    let args = vec!["--resume".to_owned(), session_id.to_owned()];
+    let args = match agent {
+        Agent::Claude => vec!["--resume".to_owned(), session_id.to_owned()],
+        Agent::Codex => vec!["resume".to_owned(), session_id.to_owned()],
+    };
     // Windows `.cmd` 규칙(4.5): 형식 검사로 이미 막히지만 실행 인자 전체를 한 번 더 본다.
     if args.iter().any(|a| a.chars().any(is_cmd_special)) {
         return Err(ResumeError::InvalidId);
     }
-    // 같은 id의 끝난 세션이 보드에 있으면 먼저 지워야 새 tag의 첫 hook이 그 id로 묶인다.
+    let session = launcher.launch_in(workspace, agent, args)?;
+    // 같은 id의 끝난 세션은 띄운 뒤에 지운다. 먼저 지우면 띄우기가 실패하거나 느릴 때 마지막 화면과 탭이 사라진다.
+    // 첫 hook이 이보다 먼저 와도 된다: `resume` SessionStart가 끝난 세션을 빼고 묶이며, 그때 아래는 할 일이 없다.
     if board
         .sessions(None)
         .iter()
@@ -904,7 +974,7 @@ fn launch_resume(
     {
         let _ = board.dismiss(session_id);
     }
-    Ok(launcher.launch_in(workspace, args)?)
+    Ok(session)
 }
 
 /// 프로젝트 루트와 그 worktree들.
@@ -973,6 +1043,7 @@ fn record_of(
         resumed_from,
         prompted,
         name: session.name.clone(),
+        agent: session.agent,
     }
 }
 
@@ -1005,6 +1076,7 @@ fn resumable(r: &SessionRecord, board: &Board) -> Option<Resumable> {
         last_at: r.last_at,
         last_status: r.last_status.clone(),
         name: r.name.clone(),
+        agent: r.agent,
     })
 }
 

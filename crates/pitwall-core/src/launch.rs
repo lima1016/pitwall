@@ -5,12 +5,13 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use serde::Deserialize;
 use uuid::Uuid;
 
+use crate::agent::Agent;
 use crate::git::{self, BranchError, GitError};
 use crate::names;
 use crate::paths;
@@ -61,9 +62,12 @@ pub struct LaunchRequest {
     /// 이전 대화 열기: id 없이 `claude --resume`(대화 고르기). DESIGN.md 6.1 "`resume: true`".
     #[serde(default)]
     pub resume: bool,
-    /// 합류할 팀 id (DESIGN.md 4.8). core는 검사하지 않는다. 서버가 허브에서 확인해 [`TeamLaunch`]로 넘긴다.
+    /// 합류할 팀 id (DESIGN.md 4.9). core는 검사하지 않는다. 서버가 허브에서 확인해 [`TeamLaunch`]로 넘긴다.
     #[serde(default)]
     pub team: Option<String>,
+    /// 띄울 에이전트 CLI. 없으면 Claude Code (DESIGN.md 4.8).
+    #[serde(default)]
+    pub agent: crate::agent::Agent,
 }
 
 /// 서버가 확인한 팀. 새 세션을 팀원으로 띄울 때 [`Launcher::launch_with_team`]에 넘긴다.
@@ -122,6 +126,10 @@ pub struct Launcher {
     ptys: PtyManager,
     /// 실행할 프로그램 이름이나 경로. 기본 `claude`. 테스트에서 셸로 바꾼다.
     program: String,
+    /// Codex 세션에 띄울 프로그램. 기본 `codex` (DESIGN.md 4.8).
+    codex_program: String,
+    /// codex가 [`CODEX_CONTEXT_TITLE`]을 받는지. 첫 Codex 세션에서 한 번 물어보고 기억한다.
+    codex_context: Arc<Mutex<Option<bool>>>,
     /// 세션 hook 설정 파일 (DESIGN.md 4.5 "세션 hook"). 있으면 `claude --settings <이 파일>`로 띄운다.
     session_settings: Option<PathBuf>,
     /// 고른 뒤 아직 보드에 등록하지 않은 서킷 이름(소문자). 이름 고르기만 이 잠금 안에서 하고
@@ -138,14 +146,26 @@ pub struct Launcher {
 
 impl Launcher {
     pub fn new(board: Arc<Board>) -> Self {
-        Launcher::with_program(board, "claude")
+        Launcher::with_programs(board, "claude", "codex")
     }
 
+    /// 두 에이전트 모두 `program`으로 띄운다(테스트).
     pub fn with_program(board: Arc<Board>, program: impl Into<String>) -> Self {
+        let program = program.into();
+        Launcher::with_programs(board, program.clone(), program)
+    }
+
+    pub fn with_programs(
+        board: Arc<Board>,
+        claude: impl Into<String>,
+        codex: impl Into<String>,
+    ) -> Self {
         Launcher {
             board,
             ptys: PtyManager::default(),
-            program: program.into(),
+            program: claude.into(),
+            codex_program: codex.into(),
+            codex_context: Arc::default(),
             session_settings: None,
             reserved: Mutex::new(HashSet::new()),
             worktree_add: Mutex::new(()),
@@ -182,11 +202,39 @@ impl Launcher {
         self.session_settings.is_some()
     }
 
-    /// 띄울 claude. npm 심(`claude.cmd`)이면 안의 exe를 바로 띄운다 (DESIGN.md 4.5).
-    fn find_program(&self) -> Result<PathBuf, LaunchError> {
-        pty::find_program(&self.program)
-            .map(pty::unwrap_npm_shim)
-            .ok_or_else(|| LaunchError::ProgramNotFound(self.program.clone()))
+    /// 띄울 프로그램과 앞붙이 인자. claude는 npm 심(`claude.cmd`)이면 안의 exe를 바로 띄운다 (DESIGN.md 4.5).
+    /// codex는 npm 심(`codex.cmd`)이면 node로 `codex.js`를 띄운다 (4.8). 못 풀면 심 그대로.
+    fn find_program(&self, agent: Agent) -> Result<(PathBuf, Vec<String>), LaunchError> {
+        let name = match agent {
+            Agent::Claude => &self.program,
+            Agent::Codex => &self.codex_program,
+        };
+        let found =
+            pty::find_program(name).ok_or_else(|| LaunchError::ProgramNotFound(name.clone()))?;
+        Ok(match agent {
+            Agent::Claude => (pty::unwrap_npm_shim(found), Vec::new()),
+            Agent::Codex => {
+                pty::unwrap_node_shim(&found, pty::CODEX_NPM_SCRIPT).unwrap_or((found, Vec::new()))
+            }
+        })
+    }
+
+    /// codex가 컨텍스트 제목 옵션을 받는지 (DESIGN.md 4.8). 모르는 옵션이면 codex가 바로 끝나므로 먼저 본다.
+    fn codex_takes_context_title(&self, program: &Path, pre: &[String]) -> bool {
+        // 배치 파일은 cmd가 인자의 따옴표를 다시 읽는다.
+        if is_batch(program) {
+            return false;
+        }
+        let mut known = self.codex_context.lock().unwrap_or_else(|e| e.into_inner());
+        *known.get_or_insert_with(|| {
+            let mut cmd = crate::process::command(program);
+            cmd.args(pre)
+                .args(CODEX_CONTEXT_TITLE)
+                .arg("--version")
+                .stdin(std::process::Stdio::null());
+            crate::process::output_with_timeout(&mut cmd, CODEX_CHECK_TIMEOUT)
+                .is_ok_and(|o| o.status.success() && o.stdout.starts_with(b"codex"))
+        })
     }
 
     /// 세션을 만든다. 실패하면 세션을 남기지 않는다. 블로킹(git, 프로세스 실행).
@@ -196,7 +244,7 @@ impl Launcher {
     }
 
     /// [`Self::launch`]에 팀 합류를 더한다. `team`이 있고 이전 대화 열기(`resume`)가 아니면 팀원으로 띄운다
-    /// (DESIGN.md 4.5, 4.8): 팀 인자와 `PITWALL_EXE`·`PITWALL_TEAM` 환경. 팀 확인은 부르는 쪽 몫이다.
+    /// (DESIGN.md 4.5, 4.9): 팀 인자와 `PITWALL_EXE`·`PITWALL_TEAM` 환경. 팀 확인은 부르는 쪽 몫이다.
     pub fn launch_with_team(
         &self,
         req: &LaunchRequest,
@@ -247,7 +295,7 @@ impl Launcher {
             .project(&req.project_id)
             .ok_or(LaunchError::ProjectNotFound)?;
         // worktree를 만들기 전에 실패할 수 있는 것을 먼저 검사한다.
-        let program = self.find_program()?;
+        let (program, pre) = self.find_program(req.agent)?;
         t.path_ms = ms(started);
         let git_started = Instant::now();
         let prompt = req
@@ -291,7 +339,7 @@ impl Launcher {
         t.git_ms = ms(git_started);
         let spawn_started = Instant::now();
         // 이전 대화 열기는 팀원이 아니다(서버가 team+resume을 거절한다). 여기서는 팀 인자를 붙이지 않는다.
-        let member = team.filter(|_| !req.resume);
+        let member = team.filter(|_| !req.resume && req.agent == Agent::Claude);
         let exe = self.pitwall_exe();
         let (mut args, mut env, mut brief_in_args) = (Vec::new(), Vec::new(), false);
         if let Some(team) = member {
@@ -300,10 +348,14 @@ impl Launcher {
             brief_in_args = in_args;
             env = team_env(&exe, &team.id);
         }
-        args.extend(claude_args(prompt, req.resume));
+        args.extend(match req.agent {
+            Agent::Claude => claude_args(prompt, req.resume),
+            Agent::Codex => codex_args(prompt, req.resume),
+        });
         let session = self.spawn_owned(
             Some(&project.id),
-            program,
+            req.agent,
+            (program, pre),
             workspace,
             branch,
             name,
@@ -319,20 +371,37 @@ impl Launcher {
 
     /// 이미 정해진 작업 폴더에서 주어진 인자로 claude를 owned로 띄운다 (M6.3 세션 복원).
     /// 폴더 검사와 인자 검사는 호출한 쪽이 한다. 브랜치는 그 폴더의 지금 브랜치. 블로킹.
-    pub fn launch_in(&self, workspace: PathBuf, args: Vec<String>) -> Result<Session, LaunchError> {
-        let program = self.find_program()?;
+    pub fn launch_in(
+        &self,
+        workspace: PathBuf,
+        agent: Agent,
+        args: Vec<String>,
+    ) -> Result<Session, LaunchError> {
+        let program = self.find_program(agent)?;
         let branch = git::current_branch(&workspace);
-        self.spawn_owned(None, program, workspace, branch, None, args, Vec::new())
+        self.spawn_owned(
+            None,
+            agent,
+            program,
+            workspace,
+            branch,
+            None,
+            args,
+            Vec::new(),
+        )
     }
 
-    /// 보드에 등록하고 PTY로 띄운다. 실패하면 세션을 남기지 않는다.
+    /// PTY로 띄우고 보드에 등록한다. 띄우기가 실패하면 등록하지 않는다.
+    /// 등록은 띄운 뒤에 한다: 보드에 보이면 앱이 바로 칸을 열어 attach·resize를 보내는데, 그때 PTY가 없으면
+    /// 서버가 버려 화면이 빈 채로 남았다(띄우기가 느린 PC에서 프로젝트의 첫 세션). claude의 첫 hook은 그보다 한참 늦다.
     /// `project_id`를 알면 새 worktree를 찾을 때 그 프로젝트의 worktree 목록만 다시 읽는다.
     /// `name`이 있으면 등록하면서 세션 이름으로 붙인다(탭 이름 바꾸기와 같은 값). `project_id`가 있을 때만 쓴다.
     #[allow(clippy::too_many_arguments)]
     fn spawn_owned(
         &self,
         project_id: Option<&str>,
-        program: PathBuf,
+        agent: Agent,
+        (program, pre): (PathBuf, Vec<String>),
         workspace: PathBuf,
         branch: Option<String>,
         name: Option<String>,
@@ -340,42 +409,111 @@ impl Launcher {
         env: Vec<(String, String)>,
     ) -> Result<Session, LaunchError> {
         let tag = Uuid::new_v4();
-        let now = Utc::now();
-        let session = match project_id {
-            Some(id) => self
-                .board
-                .register_owned_in(id, tag, workspace.clone(), branch, name, now),
-            None => self
-                .board
-                .register_owned(tag, workspace.clone(), branch, now),
-        };
+        let gate = Arc::new(ExitGate::default());
         let board = self.board.clone();
         let shutting_down = self.shutting_down.clone();
-        let spec = owned_spec(
+        let mut pre = pre;
+        let mut on_context: Option<pty::ContextCallback> = None;
+        let mut codex_context = None;
+        if agent == Agent::Codex && self.codex_takes_context_title(&program, &pre) {
+            pre.extend(CODEX_CONTEXT_TITLE.map(str::to_owned));
+            let board = self.board.clone();
+            let id = tag.to_string();
+            on_context = Some(Box::new(move |percent| {
+                board.set_context(&id, Some(tag), Some(f64::from(percent)));
+            }));
+            codex_context = Some(self.codex_context.clone());
+        }
+        let started = Instant::now();
+        let spec = agent_spec(
+            agent,
             program,
-            workspace,
+            pre,
+            workspace.clone(),
             self.session_settings.as_deref(),
             args,
             env,
         );
-        let spawned = self.ptys.spawn(
-            tag,
-            spec,
-            Box::new(move |success| {
-                // 서버가 끝내서 끝난 세션은 서버가 그냥 죽었을 때처럼 상태를 두어 다음 실행의
-                // [이어서 하기]에 끊긴 세션으로 나오게 한다(`failed`면 기록이 지워질 수 있다).
-                if !shutting_down.load(Ordering::SeqCst) {
-                    board.process_exited(tag, success, Utc::now());
-                }
-            }),
-        );
-        if let Err(e) = spawned {
-            self.board.discard_owned(tag);
-            return Err(LaunchError::Spawn(e));
+        let exit_gate = gate.clone();
+        self.ptys
+            .spawn_with_context(
+                tag,
+                spec,
+                Box::new(move |success| {
+                    // 바로 실패했으면 그사이 codex가 바뀌었을 수 있다. 다음 세션에서 다시 물어본다.
+                    if let Some(known) = codex_context
+                        && !success
+                        && started.elapsed() < CODEX_CHECK_TIMEOUT
+                    {
+                        *known.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    }
+                    if exit_gate.exited(success) {
+                        report_exit(&board, &shutting_down, tag, success);
+                    }
+                }),
+                on_context,
+            )
+            .map_err(LaunchError::Spawn)?;
+        let now = Utc::now();
+        let session = match project_id {
+            Some(id) => self
+                .board
+                .register_owned_in(id, tag, workspace, branch, name, agent, now),
+            None => self
+                .board
+                .register_owned_as(tag, workspace, branch, agent, now),
+        };
+        if let Some(success) = gate.registered() {
+            report_exit(&self.board, &self.shutting_down, tag, success);
         }
         Ok(session)
     }
+}
 
+/// owned 프로세스가 끝났음을 보드에 알린다. 서버가 끝내서 끝난 세션은 서버가 그냥 죽었을 때처럼 상태를 두어
+/// 다음 실행의 [이어서 하기]에 끊긴 세션으로 나오게 한다(`failed`면 기록이 지워질 수 있다).
+fn report_exit(board: &Board, shutting_down: &AtomicBool, tag: Uuid, success: bool) {
+    if !shutting_down.load(Ordering::SeqCst) {
+        board.process_exited(tag, success, Utc::now());
+    }
+}
+
+/// 띄운 프로세스가 보드 등록보다 먼저 끝났을 때를 위한 자리. 종료는 등록한 뒤 꼭 한 번 알린다.
+#[derive(Default)]
+struct ExitGate(Mutex<GateState>);
+
+#[derive(Default)]
+enum GateState {
+    #[default]
+    Waiting,
+    Registered,
+    Exited(bool),
+}
+
+impl ExitGate {
+    /// 프로세스가 끝났다. 이미 등록했으면 true(지금 알린다), 아니면 등록 때까지 미룬다.
+    fn exited(&self, success: bool) -> bool {
+        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match *g {
+            GateState::Registered => true,
+            _ => {
+                *g = GateState::Exited(success);
+                false
+            }
+        }
+    }
+
+    /// 보드에 등록했다. 그 전에 끝났으면 그 결과(지금 알린다).
+    fn registered(&self) -> Option<bool> {
+        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match std::mem::replace(&mut *g, GateState::Registered) {
+            GateState::Exited(success) => Some(success),
+            _ => None,
+        }
+    }
+}
+
+impl Launcher {
     /// 중지: 상태를 `stopped`로 바꾸고 프로세스를 죽인다.
     pub fn stop(&self, id: &str) -> Result<(), StopError> {
         let tag = self.board.stop(id, Utc::now())?;
@@ -482,6 +620,42 @@ fn team_env(exe: &Path, team_id: &str) -> Vec<(String, String)> {
         ("PITWALL_EXE".to_owned(), exe.to_string_lossy().into_owned()),
         ("PITWALL_TEAM".to_owned(), team_id.to_owned()),
     ]
+}
+
+/// Codex가 터미널 제목에 컨텍스트 사용률(`Context N% used`)만 쓰게 하는 인자 (DESIGN.md 4.8).
+/// 이 세션에만 적용되고 사용자의 `config.toml`은 바뀌지 않는다. 다른 인자(`resume`, `--`)보다 앞에 둔다.
+const CODEX_CONTEXT_TITLE: [&str; 2] = ["-c", r#"tui.terminal_title=["context-used"]"#];
+/// 옵션을 받는지 묻는 실행의 제한 시간(보통 0.1초).
+const CODEX_CHECK_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// 새 세션의 codex 인자. 첫 지시는 `--` 뒤 한 인자, 이전 대화 열기는 `resume`(고르기 화면) (DESIGN.md 4.8).
+fn codex_args(prompt: Option<&str>, resume: bool) -> Vec<String> {
+    if resume {
+        return vec!["resume".to_owned()];
+    }
+    match prompt {
+        Some(p) => vec!["--".to_owned(), p.to_owned()],
+        None => Vec::new(),
+    }
+}
+
+/// 에이전트별 실행 명령. Codex는 세션 hook이 없어 `settings`를 쓰지 않는다(전역 hook + tag로 묶는다).
+/// `pre`(npm 심을 푼 스크립트)는 맨 앞에 둔다.
+fn agent_spec(
+    agent: Agent,
+    program: PathBuf,
+    pre: Vec<String>,
+    cwd: PathBuf,
+    settings: Option<&Path>,
+    args: Vec<String>,
+    env: Vec<(String, String)>,
+) -> SpawnSpec {
+    let settings = settings.filter(|_| agent == Agent::Claude);
+    let mut spec = owned_spec(program, cwd, settings, args, env);
+    if !pre.is_empty() {
+        spec.args.splice(0..0, pre);
+    }
+    spec
 }
 
 /// 세션 hook: `--settings <파일>`을 다른 인자(첫 지시, `--resume <id>`)보다 앞에 둔다 (DESIGN.md 4.5 "세션 hook").
@@ -708,7 +882,7 @@ fn resolve_workspace(
     }
 }
 
-/// 팀 메시지 넣기 (DESIGN.md 4.8): 사용자 입력과 같은 PTY 입력 큐. 오류는 종류만 돌려준다(허브가 로그에
+/// 팀 메시지 넣기 (DESIGN.md 4.9): 사용자 입력과 같은 PTY 입력 큐. 오류는 종류만 돌려준다(허브가 로그에
 /// 남기므로 경로·입력 내용을 담지 않는다).
 impl crate::team::Input for Launcher {
     fn input(&self, session_id: &str, data: &[u8]) -> Result<(), String> {
@@ -767,6 +941,7 @@ mod tests {
             prompt: None,
             resume: false,
             team: None,
+            agent: crate::agent::Agent::Claude,
         }
     }
 
@@ -786,6 +961,128 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(15), "{:?}", s.status);
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn codex_args_cover_prompt_resume_and_empty() {
+        assert_eq!(codex_args(Some("-x"), false), vec!["--", "-x"]);
+        assert_eq!(codex_args(None, true), vec!["resume"]);
+        assert!(codex_args(None, false).is_empty());
+    }
+
+    /// Codex에는 세션 hook이 없다: `--settings`도 `PITWALL_SESSION_HOOKS`도 넣지 않는다. 앞붙이(codex.js)는 맨 앞.
+    #[test]
+    fn codex_launch_has_no_session_settings() {
+        let settings = Path::new("/s/session-hooks.json");
+        let spec = agent_spec(
+            crate::agent::Agent::Codex,
+            "node".into(),
+            vec!["codex.js".into()],
+            "/w".into(),
+            Some(settings),
+            codex_args(Some("go"), false),
+            Vec::new(),
+        );
+        assert_eq!(spec.args, vec!["codex.js", "--", "go"]);
+        assert!(spec.env.is_empty(), "{:?}", spec.env);
+        let claude = agent_spec(
+            crate::agent::Agent::Claude,
+            "claude".into(),
+            Vec::new(),
+            "/w".into(),
+            Some(settings),
+            claude_args(Some("go"), false),
+            Vec::new(),
+        );
+        assert_eq!(claude.args[0], "--settings");
+        assert!(!claude.env.is_empty());
+    }
+
+    #[test]
+    fn codex_session_is_registered_as_codex() {
+        let f = fixture(shell());
+        let mut r = req(&f, Location::MainFolder);
+        r.agent = crate::agent::Agent::Codex;
+        let s = f.launcher.launch(&r).unwrap();
+        assert_eq!(s.agent, crate::agent::Agent::Codex);
+        let tag = s.origin.tag().unwrap();
+        let on_board = f
+            .launcher
+            .board()
+            .sessions(None)
+            .into_iter()
+            .find(|x| x.origin.tag() == Some(tag))
+            .unwrap();
+        assert_eq!(on_board.agent, crate::agent::Agent::Codex);
+        f.launcher.end_all();
+    }
+
+    fn fake_codex() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir
+            .path()
+            .join(format!("codex{}", std::env::consts::EXE_SUFFIX));
+        std::fs::copy(example_exe("fake_codex"), &exe).unwrap();
+        (dir, exe)
+    }
+
+    /// Codex가 제목으로 보낸 컨텍스트 사용률이 보드까지 간다. 옵션 확인은 세션이 여럿이어도 한 번.
+    #[test]
+    fn codex_context_reaches_the_board() {
+        let (bin, exe) = fake_codex();
+        let f = fixture(&exe.to_string_lossy());
+        let mut r = req(&f, Location::MainFolder);
+        r.agent = crate::agent::Agent::Codex;
+        f.launcher.launch(&r).unwrap();
+        f.launcher.launch(&r).unwrap();
+        let start = Instant::now();
+        while !f
+            .launcher
+            .board()
+            .sessions(None)
+            .iter()
+            .all(|s| s.context_percent == Some(37))
+        {
+            assert!(start.elapsed() < Duration::from_secs(20), "no context");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(std::fs::read(bin.path().join("checks")).unwrap(), b"x");
+        f.launcher.end_all();
+    }
+
+    /// 옵션을 모르는 codex는 옵션 없이 띄운다: 세션은 그대로 뜨고 사용률만 없다.
+    #[test]
+    fn codex_without_the_title_option_still_starts() {
+        let (bin, exe) = fake_codex();
+        std::fs::write(bin.path().join("FAKE_CODEX_OLD"), "").unwrap();
+        let f = fixture(&exe.to_string_lossy());
+        let mut r = req(&f, Location::MainFolder);
+        r.agent = crate::agent::Agent::Codex;
+        let s = f.launcher.launch(&r).unwrap();
+        let start = Instant::now();
+        loop {
+            let (_, att) = f.launcher.attach(&s.id).unwrap();
+            if String::from_utf8_lossy(&att.backlog).contains("no-title") {
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "not started");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let on_board = f.launcher.board().sessions(None);
+        assert_eq!(on_board[0].context_percent, None);
+        assert_eq!(on_board[0].status, Status::Starting);
+        f.launcher.end_all();
+    }
+
+    #[test]
+    fn launch_request_agent_defaults_to_claude() {
+        let r: LaunchRequest =
+            serde_json::from_str(r#"{"project_id":"p","location":"main_folder"}"#).unwrap();
+        assert_eq!(r.agent, crate::agent::Agent::Claude);
+        let r: LaunchRequest =
+            serde_json::from_str(r#"{"project_id":"p","location":"main_folder","agent":"codex"}"#)
+                .unwrap();
+        assert_eq!(r.agent, crate::agent::Agent::Codex);
     }
 
     #[test]
@@ -1039,6 +1336,7 @@ mod tests {
             prompt: None,
             resume: false,
             team: None,
+            agent: crate::agent::Agent::Claude,
         };
         let s = launcher.launch(&r).unwrap();
         assert_eq!(
@@ -1071,6 +1369,7 @@ mod tests {
             prompt: None,
             resume: false,
             team: None,
+            agent: crate::agent::Agent::Claude,
         };
         let s = launcher.launch(&r).unwrap();
         assert_eq!(
@@ -1250,10 +1549,45 @@ mod tests {
         ));
         assert!(f.launcher.board().sessions(None).is_empty());
         assert_eq!(f.launcher.board().flush(), 0);
-        assert!(matches!(
-            rx.try_recv(),
-            Ok(crate::events::BoardEvent::SessionRemoved { .. })
-        ));
+        // 띄우기 전에는 보드에 올리지 않으므로 알릴 것도 없다.
+        assert!(rx.try_recv().is_err());
+    }
+
+    /// 보드에 보이는 owned 세션은 언제나 attach할 수 있다. 등록을 띄우기보다 먼저 하면
+    /// 그 사이에 앱이 칸을 열어 보낸 attach·resize를 서버가 버려 화면이 빈 채로 남는다.
+    #[test]
+    fn session_on_board_is_always_attachable() {
+        let f = fixture(shell());
+        let done = AtomicBool::new(false);
+        let mut launched = Vec::new();
+        std::thread::scope(|sc| {
+            sc.spawn(|| {
+                for _ in 0..5 {
+                    launched.push(f.launcher.launch(&req(&f, Location::MainFolder)).unwrap());
+                }
+                done.store(true, Ordering::SeqCst);
+            });
+            while !done.load(Ordering::SeqCst) {
+                for s in f.launcher.board().sessions(None) {
+                    assert!(f.launcher.attach(&s.id).is_ok(), "보드에 있는데 PTY가 없다");
+                }
+            }
+        });
+        for s in &launched {
+            f.launcher.stop(&s.id).unwrap();
+        }
+    }
+
+    /// 등록 전에 끝난 프로세스도 등록한 뒤 끝난 것으로 한 번만 알린다.
+    #[test]
+    fn exit_before_registration_is_reported_once_after() {
+        let gate = ExitGate::default();
+        assert!(!gate.exited(true), "등록 전에는 미뤄 둔다");
+        assert_eq!(gate.registered(), Some(true));
+
+        let gate = ExitGate::default();
+        assert_eq!(gate.registered(), None);
+        assert!(gate.exited(false), "등록 뒤에는 바로 알린다");
     }
 
     #[test]
@@ -1452,10 +1786,14 @@ mod tests {
     /// cargo에 빌드를 맡기고 경로를 받는다(이미 빌드돼 있으면 바로 끝난다).
     #[cfg(windows)]
     fn argv_echo_exe() -> PathBuf {
+        example_exe("argv_echo")
+    }
+
+    fn example_exe(name: &str) -> PathBuf {
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
         let out = crate::process::command(cargo)
             .current_dir(env!("CARGO_MANIFEST_DIR"))
-            .args(["build", "-q", "--example", "argv_echo"])
+            .args(["build", "-q", "--example", name])
             .arg("--message-format=json")
             .output()
             .unwrap();
@@ -1467,9 +1805,9 @@ mod tests {
         String::from_utf8_lossy(&out.stdout)
             .lines()
             .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-            .filter(|m| m["target"]["name"] == "argv_echo")
+            .filter(|m| m["target"]["name"] == name)
             .find_map(|m| m["executable"].as_str().map(PathBuf::from))
-            .expect("argv_echo exe")
+            .expect("example exe")
     }
 
     /// 화면 출력에서 argv_echo가 찍은 인자들을 되살린다. `ARGS-END`가 나올 때까지 기다린다.

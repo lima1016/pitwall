@@ -6,8 +6,11 @@
 
 import 'dart:convert';
 
+import 'agent.dart';
 import 'jira_types.dart';
 import 'team_types.dart';
+
+export 'agent.dart';
 
 T? _as<T>(Object? v) => v is T ? v : null;
 
@@ -120,9 +123,13 @@ class Session {
     this.customName,
     this.group,
     this.team,
+    this.agent = Agent.claude,
   });
 
   final String id;
+
+  /// 이 세션을 돌리는 에이전트 (서버 `agent`). 옛 서버면 Claude Code.
+  final Agent agent;
 
   /// null이면 미분류
   final String? projectId;
@@ -146,7 +153,7 @@ class Session {
   /// 세션 그룹 id (서버 `group`). 없으면 "그룹 없음".
   final String? group;
 
-  /// 속한 팀 id (서버 `team`, DESIGN.md 4.8). 없으면 null.
+  /// 속한 팀 id (서버 `team`, DESIGN.md 4.9). 없으면 null.
   final String? team;
 
   /// id가 없으면 null (이 항목만 건너뛴다).
@@ -172,6 +179,7 @@ class Session {
       customName: custom == null || custom.isEmpty ? null : custom,
       group: _nonEmpty(_as<String>(m['group'])),
       team: _nonEmpty(_as<String>(m['team'])),
+      agent: Agent.parse(m['agent']),
     );
   }
 

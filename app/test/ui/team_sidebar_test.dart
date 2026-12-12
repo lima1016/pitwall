@@ -1,4 +1,4 @@
-// 사이드바 팀 (DESIGN.md 4.8): 프로젝트 안 ◆ 팀 줄, 그 아래 팀원, [+ 팀원] → 새 세션 창(팀 채움),
+// 사이드바 팀 (DESIGN.md 4.9): 프로젝트 안 ◆ 팀 줄, 그 아래 팀원, [+ 팀원] → 새 세션 창(팀 채움),
 // 새 팀 창, 끌어 넣기(observed·끝난 세션은 거부), 팀원 메뉴 "팀에서 빼기", 팀 넣기 실패 알림.
 
 import 'package:flutter/gestures.dart' show kSecondaryMouseButton, PointerDeviceKind;

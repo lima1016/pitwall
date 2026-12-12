@@ -78,6 +78,7 @@ void main() {
 
   test('실패: 그 세션의 오류 한 줄을 남기고 열지 않는다. 보내는 중 두 번째 호출은 무시한다', () async {
     final c = await connected();
+    c.openSession(byId(c, 'done1'));
     final gate = server.holdWrites = Completer<void>();
     server.onWrite = (m, p, b) => (status: 409, body: {'error': 'a session with this id is already running'});
     final first = c.adoptSession(byId(c, 'done1'));
@@ -88,6 +89,16 @@ void main() {
     await first;
     expect(server.writes.length, 1);
     expect(c.adoptError('done1'), contains('already running'));
+    expect(c.focused?.key, 'done1');
+    expect(c.actionError, isNull);
+  });
+
+  test('크게 보고 있지 않은 세션(보드 목록)에서 실패하면 화면 위 배너로 알린다', () async {
+    final c = await connected();
+    server.onWrite = (m, p, b) => (status: 409, body: {'error': 'a session with this id is already running'});
+    await c.adoptSession(byId(c, 'done1'));
+    expect(c.actionError, contains('already running'));
+    expect(c.adoptError('done1'), isNull);
     expect(c.focused, isNull);
   });
 }

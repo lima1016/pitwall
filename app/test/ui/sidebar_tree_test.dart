@@ -28,7 +28,7 @@ class FakeController extends BoardController {
   Object? createError;
 
   @override
-  Future<void> quickStart(ProjectSummary p) async => quick.add(p.id);
+  Future<void> quickStart(ProjectSummary p, {Agent agent = Agent.claude}) async => quick.add(p.id);
 
   @override
   Future<Session> createSession(CreateSessionRequest req, {int? intoPane}) async {
@@ -286,6 +286,8 @@ void main() {
       expect(c.creates, isEmpty, reason: '누르기 전에는 아무 요청도 없다');
       await tester.tap(find.byKey(const ValueKey('home-quick-start')));
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('new-agent-menu-claude')));
+      await tester.pumpAndSettle();
       expect(c.creates, [
         const CreateSessionRequest(projectId: 'p3', location: LaunchLocation.mainFolder),
       ]);
@@ -311,6 +313,8 @@ void main() {
       expect(find.byKey(const ValueKey('project-home')), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('home-tab-new')));
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('new-agent-menu-claude')));
+      await tester.pumpAndSettle();
       expect(c.quick, ['p2']);
     });
 
@@ -320,6 +324,8 @@ void main() {
       await tapProject(tester, 'p2');
       expect(find.text(ko.projectHomeEmpty), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('home-quick-start')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('new-agent-menu-claude')));
       await tester.pumpAndSettle();
       expect(find.text(ko.newFailed(ko.notConnected)), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('home-new-worktree')));

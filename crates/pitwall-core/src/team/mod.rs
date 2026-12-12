@@ -1,4 +1,4 @@
-//! 팀: 한 프로젝트 안에서 세션을 묶는 메모리 모델 (DESIGN.md 4.8).
+//! 팀: 한 프로젝트 안에서 세션을 묶는 메모리 모델 (DESIGN.md 4.9).
 
 mod book;
 mod delivery;

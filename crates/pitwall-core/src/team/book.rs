@@ -36,6 +36,8 @@ pub enum TeamError {
     TooMany,
     #[error("session is not owned by pitwall")]
     NotOwned,
+    #[error("only Claude Code sessions can join a team")]
+    NotClaude,
     #[error("session has ended")]
     Ended,
     #[error("session is already in another team")]

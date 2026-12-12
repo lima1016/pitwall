@@ -436,7 +436,7 @@ class KoStrings extends Strings {
   @override
   String hooksFailed(String m) => 'Claude Code 설정을 바꾸지 못했습니다: $m';
   @override
-  final settingsClaude = 'Claude Code';
+  final settingsClaude = '에이전트';
   @override
   final hooksSettingsHint = '세션 상태와 권한 요청을 받는 hook';
   @override
@@ -455,6 +455,26 @@ class KoStrings extends Strings {
   final hooksDisconnectConfirm = 'Claude Code 설정에서 pitwall hook만 지웁니다. 다른 hook과 설정은 그대로입니다. 지울까요?';
   @override
   final hooksDisconnected = '연결을 해제했습니다. 이미 열려 있는 claude 세션은 다시 시작해야 반영됩니다.';
+  @override
+  final hooksStateUnavailable = '설치되지 않음';
+  @override
+  final codexTrustLine = 'Codex에서 /hooks로 승인하세요';
+  @override
+  final codexPreviewTitle = 'Codex에 hook 추가';
+  @override
+  final codexBackupNote = '기존 파일은 hooks.json.pitwall-backup-<시각>으로 백업합니다.';
+  @override
+  final codexDone = '추가했습니다. Codex에서 /hooks로 승인하세요.';
+  @override
+  String codexFailed(String m) => 'Codex 설정을 바꾸지 못했습니다: $m';
+  @override
+  final codexDisconnectConfirm = 'Codex hooks.json에서 pitwall hook만 지웁니다. 다른 hook은 그대로입니다. 지울까요?';
+  @override
+  final codexDisconnected = '연결을 해제했습니다.';
+  @override
+  final newAgent = '에이전트';
+  @override
+  final newCodexMissing = 'Codex가 설치되어 있지 않습니다';
   @override
   String dismissFailed(String m) => '세션을 지우지 못했습니다: $m';
   @override
@@ -569,11 +589,13 @@ class KoStrings extends Strings {
   @override
   final projectsOpenPanelMenu = '메모리/Git 보기';
   @override
-  String quickStartFailed(String name, String m) => '$name에서 Claude를 시작하지 못했습니다: $m';
+  String quickStartFailed(String name, String m) => '$name에서 세션을 시작하지 못했습니다: $m';
 
   // 세션 복원 (M6.3)
   @override
   String resumeFailed(String error) => '이어서 열지 못했습니다: $error';
+  @override
+  final resumeNoConversation = '이어갈 대화가 없습니다';
   @override
   final adopt = 'pitwall로 가져오기';
   @override
@@ -730,6 +752,7 @@ class KoStrings extends Strings {
     DiskItemId.claudeCache => 'Claude Code 캐시',
     DiskItemId.claudeCheckpoints => '되돌리기용 파일 백업',
     DiskItemId.claudeTranscripts => '지난 대화 기록',
+    DiskItemId.codexTranscripts => 'Codex 지난 대화 기록',
     DiskItemId.temp => 'Windows 임시 폴더',
     DiskItemId.pitwallBackups => 'Claude Code 설정 백업',
   };
@@ -738,6 +761,7 @@ class KoStrings extends Strings {
     DiskItemId.claudeCache => '붙여넣기·셸 스냅샷·디버그 로그 등 Claude Code가 잠깐 쓰는 파일',
     DiskItemId.claudeCheckpoints => 'Claude가 파일을 고치기 전 원본. 지우면 그 세션은 되돌리기(/rewind)를 못 함',
     DiskItemId.claudeTranscripts => '지우면 그 대화를 이어서 하기(resume)를 못 함',
+    DiskItemId.codexTranscripts => '지우면 그 Codex 대화를 이어서 하기(codex resume)를 못 함',
     DiskItemId.temp => '%TEMP%. Claude Code만이 아니라 모든 프로그램이 같이 씀',
     DiskItemId.pitwallBackups => 'pitwall이 hook을 연결할 때 만든 settings.json 백업. 최근 3개는 남김',
   };
@@ -1515,9 +1539,7 @@ class KoStrings extends Strings {
   @override
   final settingsUpdateDesc = 'pitwall 버전과 새 버전 확인';
   @override
-  final settingsClaudeDesc = 'Claude Code가 세션 상태를 pitwall에 알려 주는 hook 연결';
-  @override
-  final settingsGroupHooks = 'hook 연결';
+  final settingsClaudeDesc = 'Claude Code·Codex가 세션 상태를 pitwall에 알려 주는 hook 연결';
   @override
   String settingsVersionFooter(String version) => 'pitwall v$version';
   @override
@@ -1588,6 +1610,8 @@ class KoStrings extends Strings {
   final updateInstall = '업데이트';
   @override
   final updateNotInstallable = '설치 스크립트로 설치한 경우에만 앱에서 업데이트할 수 있습니다';
+  @override
+  final updateMacHint = 'pitwall을 종료하고 터미널에서 실행하세요';
   @override
   String updatePill(String tag) => '$tag 업데이트';
   @override
@@ -1721,6 +1745,8 @@ class KoStrings extends Strings {
   final projectsPastConversationMenu = '이전 대화 열기';
   @override
   final unseenDone = '새로 끝남 (아직 열어 보지 않음)';
+  @override
+  final unseenChip = '새 답변';
   @override
   final clearFinished = '끝난 세션 지우기';
   @override

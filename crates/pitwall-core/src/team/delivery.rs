@@ -1,4 +1,4 @@
-//! 받는 세션 상태와 입력 중 여부로 전달 방식을 정한다 (DESIGN.md 4.8).
+//! 받는 세션 상태와 입력 중 여부로 전달 방식을 정한다 (DESIGN.md 4.9).
 
 use crate::session::state::Status;
 

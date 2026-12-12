@@ -154,7 +154,7 @@ void main() {
       ]);
     });
 
-    testWidgets('칸 [+]: 지금 프로젝트의 메인 폴더에서 바로 시작(첫 지시 없음)', (tester) async {
+    testWidgets('칸 [+]: 에이전트를 고르면 지금 프로젝트의 메인 폴더에서 바로 시작(첫 지시 없음)', (tester) async {
       final c = await pumpApp(tester, sessions: [session('obsa1111')]);
       c.onCreate = (req) => session('newx0000');
       await open(tester, 'obsa1111');
@@ -162,6 +162,9 @@ void main() {
       final plus = find.byKey(ValueKey('pane-new-$pane'));
       expect(tester.getTopLeft(plus).dx, greaterThan(tester.getTopLeft(tabOf('obsa1111')).dx));
       await tester.tap(plus);
+      await tester.pumpAndSettle();
+      expect(c.creates, isEmpty, reason: '[+]는 목록만 연다');
+      await tester.tap(find.byKey(const ValueKey('new-agent-menu-claude')));
       await tester.pump();
       await tester.pump();
       expect(c.creates, [
@@ -372,6 +375,9 @@ void main() {
       c.onCreate = (req) => owned('tagn9999');
       await open(tester, 'taga1111');
       await tester.tap(find.byKey(ValueKey('pane-new-${paneWidgets(tester)[0].paneId}')));
+      await tester.pump();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('new-agent-menu-claude')));
       await tester.pump();
       await tester.pump();
       expect(tabsIn(tester, 0), ['taga1111', 'tagn9999']);
@@ -685,6 +691,9 @@ void main() {
       await moveToSplit(tester, 'tagb2222', ko.splitRight);
       final left = paneWidgets(tester)[0].paneId;
       await tester.tap(find.byKey(ValueKey('pane-new-$left')));
+      await tester.pump();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('new-agent-menu-claude')));
       await tester.pump();
       await tester.pump();
       final (req, pane) = c.creates.single;

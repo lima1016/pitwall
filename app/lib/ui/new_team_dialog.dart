@@ -1,4 +1,4 @@
-// 새 팀·팀 이름 바꾸기 창 (DESIGN.md 4.8). 이름 1~40자, 서버 오류는 창 안 한 줄.
+// 새 팀·팀 이름 바꾸기 창 (DESIGN.md 4.9). 이름 1~40자, 서버 오류는 창 안 한 줄.
 
 import 'package:material_ui/material_ui.dart';
 

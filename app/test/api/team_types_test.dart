@@ -1,4 +1,4 @@
-// 팀 API 타입·이벤트·REST (DESIGN.md 4.8, 6.1 "팀", 6.2 team.*).
+// 팀 API 타입·이벤트·REST (DESIGN.md 4.9, 6.1 "팀", 6.2 team.*).
 // 파싱은 관대하게(모르는 필드·상태값 허용), REST는 가짜 HttpServer로 경로·본문·오류 코드를 확인한다.
 
 import 'dart:convert';

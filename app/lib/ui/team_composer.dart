@@ -1,4 +1,4 @@
-// 팀 채널 입력칸 (DESIGN.md 4.8): Enter 보내기, Shift+Enter 줄바꿈, 한글 조합 중 Enter는 입력칸에 맡긴다.
+// 팀 채널 입력칸 (DESIGN.md 4.9): Enter 보내기, Shift+Enter 줄바꿈, 한글 조합 중 Enter는 입력칸에 맡긴다.
 // `@`를 치면 입력칸 위에 팀원 목록이 덮어 뜬다(레이아웃을 밀지 않는다). 포커스는 스스로 가져가지 않는다.
 
 import 'dart:convert' show utf8;
