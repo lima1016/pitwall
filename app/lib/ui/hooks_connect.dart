@@ -3,6 +3,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../api/agent.dart';
 import '../api/hooks_types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
@@ -142,19 +143,28 @@ class HooksConnectCard extends StatelessWidget {
 }
 
 /// 미리 보기 대화상자. 여는 것만으로는 쓰지 않는다. [추가]를 눌러야 설치 요청 1건.
-Future<void> showHooksConnectDialog(BuildContext context, BoardController controller) =>
-    showDialog<void>(context: context, builder: (_) => HooksPreviewDialog(controller: controller));
+/// [agent]가 Codex면 Codex `hooks.json` (DESIGN.md 4.8).
+Future<void> showHooksConnectDialog(BuildContext context, BoardController controller, {Agent agent = Agent.claude}) =>
+    showDialog<void>(context: context, builder: (_) => HooksPreviewDialog(controller: controller, agent: agent));
 
 class HooksPreviewDialog extends StatefulWidget {
-  const HooksPreviewDialog({super.key, required this.controller});
+  const HooksPreviewDialog({super.key, required this.controller, this.agent = Agent.claude});
   final BoardController controller;
+  final Agent agent;
 
   @override
   State<HooksPreviewDialog> createState() => _HooksPreviewDialogState();
 }
 
 class _HooksPreviewDialogState extends State<HooksPreviewDialog> {
-  late final Future<HookPreview> _preview = widget.controller.previewHooks();
+  late final Future<HookPreview> _preview = widget.controller.previewHooks(agent: widget.agent);
+
+  bool get _codex => widget.agent == Agent.codex;
+
+  String _failed(Object e) {
+    final m = widget.controller.errorText(e);
+    return _codex ? L.codexFailed(m) : L.hooksFailed(m);
+  }
   bool _busy = false;
   String? _error;
   HookApplied? _done;
@@ -166,10 +176,10 @@ class _HooksPreviewDialogState extends State<HooksPreviewDialog> {
       _error = null;
     });
     try {
-      final done = await widget.controller.installHooks();
+      final done = await widget.controller.installHooks(agent: widget.agent);
       if (mounted) setState(() => _done = done);
     } on Object catch (e) {
-      if (mounted) setState(() => _error = L.hooksFailed(widget.controller.errorText(e)));
+      if (mounted) setState(() => _error = _failed(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -184,14 +194,14 @@ class _HooksPreviewDialogState extends State<HooksPreviewDialog> {
       surfaceTintColor: const Color(0x00000000),
       insetPadding: const EdgeInsets.all(16),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(R.lg), side: BorderSide(color: p.line)),
-      title: Text(L.hooksPreviewTitle, style: F.title(size: 15, weight: 590, color: p.fg)),
+      title: Text(_codex ? L.codexPreviewTitle : L.hooksPreviewTitle, style: F.title(size: 15, weight: 590, color: p.fg)),
       content: SizedBox(
         width: (screen.width - 120).clamp(240.0, 520.0),
         child: FutureBuilder<HookPreview>(
           future: _preview,
           builder: (context, snap) {
             if (snap.hasError) {
-              return InlineError(L.hooksFailed(widget.controller.errorText(snap.error!)));
+              return InlineError(_failed(snap.error!));
             }
             final pv = snap.data;
             if (pv == null) {
@@ -240,7 +250,7 @@ class _HooksPreviewDialogState extends State<HooksPreviewDialog> {
         mono(pv.settingsPath),
         const SizedBox(height: S.s3),
         if (done != null) ...[
-          Text(L.hooksDone, key: const ValueKey('hooks-done'), style: F.text(size: 13, color: p.fg, height: 1.5)),
+          Text(_codex ? L.codexDone : L.hooksDone, key: const ValueKey('hooks-done'), style: F.text(size: 13, color: p.fg, height: 1.5)),
           if (done.backupPath case final b?) ...[const SizedBox(height: S.s2), mono(L.hooksBackupAt(b), color: p.muted)],
         ] else if (pv.changes.isEmpty)
           Text(L.hooksNoChanges, style: F.text(size: 13, color: p.fg2))
@@ -284,7 +294,7 @@ class _HooksPreviewDialogState extends State<HooksPreviewDialog> {
             ),
           ),
           const SizedBox(height: S.s3),
-          Text(pv.backup ? L.hooksBackupNote : L.hooksNewFile, style: F.text(size: 12, color: p.muted, height: 1.45)),
+          Text(pv.backup ? (_codex ? L.codexBackupNote : L.hooksBackupNote) : L.hooksNewFile, style: F.text(size: 12, color: p.muted, height: 1.45)),
         ],
         if (_error case final err?) ...[const SizedBox(height: S.s2), InlineError(err)],
       ],
@@ -292,10 +302,12 @@ class _HooksPreviewDialogState extends State<HooksPreviewDialog> {
   }
 }
 
-/// 설정 창 일반 칸 아래 "Claude Code" 묶음: 상태 + [다시 연결] [연결 해제].
+/// 설정 창 "에이전트" 칸의 에이전트 한 묶음: 상태 + [다시 연결] [연결 해제].
+/// Codex면 승인 전 한 줄(`/hooks`)을 더 보이고, Codex가 없으면 버튼을 끈다 (DESIGN.md 4.8).
 class HooksSettingsSection extends StatefulWidget {
-  const HooksSettingsSection({super.key, required this.controller});
+  const HooksSettingsSection({super.key, required this.controller, this.agent = Agent.claude});
   final BoardController controller;
+  final Agent agent;
 
   @override
   State<HooksSettingsSection> createState() => _HooksSettingsSectionState();
@@ -307,6 +319,10 @@ class _HooksSettingsSectionState extends State<HooksSettingsSection> {
   String? _error;
 
   BoardController get c => widget.controller;
+  bool get _codex => widget.agent == Agent.codex;
+
+  /// Claude Code는 예전 키 그대로, Codex는 `codex-` 접두.
+  ValueKey<String> _key(String k) => ValueKey(_codex ? 'codex-$k' : k);
 
   Future<void> _disconnect() async {
     final p = context.pal;
@@ -319,12 +335,12 @@ class _HooksSettingsSectionState extends State<HooksSettingsSection> {
         title: Text(L.hooksDisconnect, style: F.title(size: 15, weight: 590, color: p.fg)),
         content: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
-          child: Text(L.hooksDisconnectConfirm, style: F.text(size: 13, color: p.fg2, height: 1.5)),
+          child: Text(_codex ? L.codexDisconnectConfirm : L.hooksDisconnectConfirm, style: F.text(size: 13, color: p.fg2, height: 1.5)),
         ),
         actions: [
           PwButton(label: L.permCancel, kind: ButtonKind.secondary, onPressed: () => Navigator.of(ctx).pop(false)),
           PwButton(
-            key: const ValueKey('hooks-disconnect-confirm'),
+            key: _key('hooks-disconnect-confirm'),
             label: L.hooksDisconnect,
             kind: ButtonKind.danger,
             onPressed: () => Navigator.of(ctx).pop(true),
@@ -339,10 +355,11 @@ class _HooksSettingsSectionState extends State<HooksSettingsSection> {
       _message = null;
     });
     try {
-      await c.uninstallHooks();
-      if (mounted) setState(() => _message = L.hooksDisconnected);
+      await c.uninstallHooks(agent: widget.agent);
+      if (mounted) setState(() => _message = _codex ? L.codexDisconnected : L.hooksDisconnected);
     } on Object catch (e) {
-      if (mounted) setState(() => _error = L.hooksFailed(c.errorText(e)));
+      final m = c.errorText(e);
+      if (mounted) setState(() => _error = _codex ? L.codexFailed(m) : L.hooksFailed(m));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -354,16 +371,17 @@ class _HooksSettingsSectionState extends State<HooksSettingsSection> {
       listenable: c,
       builder: (context, _) {
         final p = context.pal;
-        final h = c.hooks;
-        final connected = c.status == ConnectionStatus.open;
+        final h = c.hooksFor(widget.agent);
+        final connected = c.status == ConnectionStatus.open && h?.state != HookState.unavailable;
         final (label, color) = switch (h?.state) {
           HookState.installed => (L.hooksStateInstalled, p.ok),
           HookState.missing => (L.hooksStateMissing, p.muted),
           HookState.outdated => (L.hooksStateOutdated, p.hot),
+          HookState.unavailable => (L.hooksStateUnavailable, p.muted),
           null => (L.hooksStateUnknown, p.muted),
         };
         return Container(
-          key: const ValueKey('settings-claude'),
+          key: ValueKey(_codex ? 'settings-codex' : 'settings-claude'),
           // 설정 창의 "Claude Code" 묶음 카드 안에 들어간다. 제목은 카드가 단다.
           padding: const EdgeInsets.all(14),
           child: Column(
@@ -375,8 +393,8 @@ class _HooksSettingsSectionState extends State<HooksSettingsSection> {
                 children: [
                   Container(width: 6, height: 6, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
                   const SizedBox(width: 6),
-                  Text(label, key: const ValueKey('hooks-state'), style: F.text(size: 12.5, weight: 510, color: color)),
-                  if (h != null) ...[
+                  Text(label, key: _key('hooks-state'), style: F.text(size: 12.5, weight: 510, color: color)),
+                  if (h != null && h.settingsPath.isNotEmpty) ...[
                     const SizedBox(width: S.s2),
                     Expanded(
                       child: Tooltip(
@@ -392,20 +410,24 @@ class _HooksSettingsSectionState extends State<HooksSettingsSection> {
                   ],
                 ],
               ),
+              if (h != null && h.needsTrust) ...[
+                const SizedBox(height: S.s1),
+                Text(L.codexTrustLine, key: _key('hooks-trust'), style: F.text(size: 12, color: p.hot)),
+              ],
               const SizedBox(height: S.s2),
               Wrap(
                 spacing: S.s2,
                 runSpacing: S.s2,
                 children: [
                   PwButton(
-                    key: const ValueKey('hooks-reconnect'),
+                    key: _key('hooks-reconnect'),
                     label: L.hooksReconnect,
                     icon: Icons.power_outlined,
                     kind: ButtonKind.secondary,
-                    onPressed: connected && !_busy ? () => showHooksConnectDialog(context, c) : null,
+                    onPressed: connected && !_busy ? () => showHooksConnectDialog(context, c, agent: widget.agent) : null,
                   ),
                   PwButton(
-                    key: const ValueKey('hooks-disconnect'),
+                    key: _key('hooks-disconnect'),
                     label: L.hooksDisconnect,
                     kind: ButtonKind.secondary,
                     onPressed: connected && !_busy && h != null && h.state != HookState.missing ? _disconnect : null,

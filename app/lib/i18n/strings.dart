@@ -260,6 +260,17 @@ abstract class Strings {
   String get hooksDisconnect;
   String get hooksDisconnectConfirm;
   String get hooksDisconnected;
+  String get hooksStateUnavailable;
+  String get codexTrustLine;
+  String get codexPreviewTitle;
+  String get codexBackupNote;
+  String get codexDone;
+  String codexFailed(String m);
+  String get codexDisconnectConfirm;
+  String get codexDisconnected;
+  String get newAgent;
+  String get newCodexMissing;
+  String get defaultAgentLabel;
   String get notConnected;
   String get errorClose;
 
@@ -811,7 +822,6 @@ abstract class Strings {
   String get settingsUpdate;
   String get settingsUpdateDesc;
   String get settingsClaudeDesc;
-  String get settingsGroupHooks;
   String settingsVersionFooter(String version);
   String get settingsDeveloper;
   String get settingsDeveloperDesc;

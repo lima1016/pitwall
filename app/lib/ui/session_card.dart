@@ -82,15 +82,22 @@ class SessionCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 // 마지막 지시는 카드에 늘 보이지 않고 툴팁에만 둔다 (DESIGN.md 2026-12-01 사용자 요청).
-                _withPromptTip(
-                  s,
-                  Text(
-                    s.name,
-                    key: ValueKey('card-name-${s.key}'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: F.title(size: 13.5, weight: 590, color: p.fg),
-                  ),
+                Row(
+                  children: [
+                    Flexible(
+                      child: _withPromptTip(
+                        s,
+                        Text(
+                          s.name,
+                          key: ValueKey('card-name-${s.key}'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: F.title(size: 13.5, weight: 590, color: p.fg),
+                        ),
+                      ),
+                    ),
+                    if (s.agent == Agent.codex) ...[const SizedBox(width: S.s1 + 2), AgentBadge(s)],
+                  ],
                 ),
               ],
             ),
@@ -140,6 +147,26 @@ class SessionCard extends StatelessWidget {
 }
 
 /// 카드 아래쪽 시간 줄. 위에 카드 줄 간격(10)을 둔다.
+/// Codex 세션만 이름 옆에 붙는 작은 글자 (DESIGN.md 4.8). Claude Code 세션에는 없다.
+class AgentBadge extends StatelessWidget {
+  const AgentBadge(this.session, {super.key});
+  final Session session;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Container(
+      key: ValueKey('agent-badge-${session.key}'),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(R.sm),
+        border: Border.all(color: p.line),
+      ),
+      child: Text(session.agent.wire, style: F.code(size: 10, color: p.muted)),
+    );
+  }
+}
+
 class _CardTail extends StatelessWidget {
   const _CardTail({required this.session, required this.now});
   final Session session;

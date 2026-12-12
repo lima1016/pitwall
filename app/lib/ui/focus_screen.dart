@@ -28,7 +28,7 @@ import 'dashboard.dart' show ResumeChip;
 import 'focus_footer.dart';
 import 'new_session_dialog.dart' show pwMenuItemStyle, pwMenuStyle, showNewSessionDialog;
 import 'right_panel.dart';
-import 'session_card.dart' show promptSnippet;
+import 'session_card.dart' show AgentBadge, promptSnippet;
 import 'session_rename_dialog.dart';
 import 'slop_draggable.dart';
 import 'terminal_pane.dart' show tabShortcutDigit;
@@ -1014,6 +1014,7 @@ class _TabState extends State<_Tab> {
                     ),
                   ),
                 ),
+                if (s.agent == Agent.codex) ...[const SizedBox(width: S.s1 + 1), AgentBadge(s)],
                 if (widget.unseen) ...[
                   const SizedBox(width: S.s1 + 1),
                   UnseenDot(key: ValueKey('unseen-tab-${s.key}')),

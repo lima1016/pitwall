@@ -23,8 +23,10 @@ import 'dart:ui' show Locale, PlatformDispatcher;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart' show ThemeMode;
 
+import '../api/agent.dart';
 import '../diag/diag_recorder.dart';
 import '../i18n/strings.dart';
+import '../state/default_agent.dart';
 import '../state/jira_query.dart';
 import '../state/jira_team.dart';
 import '../state/jira_workspace.dart';
@@ -97,7 +99,7 @@ File? settingsFile(Map<String, String> env, {bool? macos}) {
   return File('$dir${appDataSep(macos: macos)}app_settings.json');
 }
 
-class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore, WhatsNewStore {
+class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore, WhatsNewStore, DefaultAgentStore {
   SettingsStore(this.file);
 
   /// 이 프로세스 환경의 기본 위치.
@@ -183,6 +185,18 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
       for (final e in (old ?? const <String, Object?>{}).entries)
         if (e.key != 'terminal_font_size') e.key: e.value,
       if (size != terminalFontDefault) 'terminal_font_size': size,
+    },
+  );
+
+  @override
+  Agent loadDefaultAgent() => Agent.parse(_read()?['default_agent']);
+
+  @override
+  Future<void> saveDefaultAgent(Agent agent) => _updateAll(
+    (old) => {
+      for (final e in (old ?? const <String, Object?>{}).entries)
+        if (e.key != 'default_agent') e.key: e.value,
+      if (agent != Agent.claude) 'default_agent': agent.wire,
     },
   );
 

@@ -368,7 +368,7 @@ class EnStrings extends Strings {
   @override
   String hooksFailed(String m) => 'Could not change the Claude Code settings: $m';
   @override
-  final settingsClaude = 'Claude Code';
+  final settingsClaude = 'Agents';
   @override
   final hooksSettingsHint = 'Hooks that report session status and permission requests';
   @override
@@ -388,6 +388,28 @@ class EnStrings extends Strings {
       'This removes only the pitwall hooks from your Claude Code settings. Other hooks and settings stay as they are. Remove them?';
   @override
   final hooksDisconnected = 'Disconnected. Restart any claude sessions that are already open to pick this up.';
+  @override
+  final hooksStateUnavailable = 'Not installed';
+  @override
+  final codexTrustLine = 'Approve in Codex with /hooks';
+  @override
+  final codexPreviewTitle = 'Add hooks to Codex';
+  @override
+  final codexBackupNote = 'The current file is backed up as hooks.json.pitwall-backup-<time>.';
+  @override
+  final codexDone = 'Added. Approve them in Codex with /hooks.';
+  @override
+  String codexFailed(String m) => "Couldn't change the Codex settings: $m";
+  @override
+  final codexDisconnectConfirm = 'This removes only the pitwall hooks from Codex hooks.json. Other hooks stay. Remove them?';
+  @override
+  final codexDisconnected = 'Disconnected.';
+  @override
+  final newAgent = 'Agent';
+  @override
+  final newCodexMissing = 'Codex is not installed';
+  @override
+  final defaultAgentLabel = 'Default agent';
   @override
   String dismissFailed(String m) => 'Could not remove the session: $m';
   @override
@@ -1470,9 +1492,7 @@ class EnStrings extends Strings {
   @override
   final settingsUpdateDesc = 'Your pitwall version and new releases';
   @override
-  final settingsClaudeDesc = 'The hooks Claude Code uses to report session status to pitwall';
-  @override
-  final settingsGroupHooks = 'Hook connection';
+  final settingsClaudeDesc = 'The hooks Claude Code and Codex use to report session status to pitwall';
   @override
   String settingsVersionFooter(String version) => 'pitwall v$version';
   @override
