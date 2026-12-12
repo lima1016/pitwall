@@ -772,6 +772,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     final committed = isComposing ? text.replaceRange(composing.start, composing.end, '') : text;
     if (diag.active) {
       final sel = value.selection;
+      diag.cause(DiagCause.ime);
       diag.imeValue(
         composingMid: isComposing && composing.end != text.length,
         composingMulti: isComposing && composing.end - composing.start > 1,

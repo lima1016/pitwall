@@ -18,6 +18,8 @@ struct Open {
   UINT msg;
   HWND hwnd;
   bool sent;
+  // 시작할 때의 창 끌기 차례([g_move_epoch]). 끝날 때 다르면 그 사이에 창 끌기가 있었다.
+  uint64_t move_epoch;
 };
 
 struct Slow {
@@ -36,6 +38,12 @@ std::vector<Open> g_open;
 std::vector<Slow> g_slow;
 int64_t g_slow_count = 0;
 
+// 창 끌기·크기 조절(WM_ENTERSIZEMOVE~WM_EXITSIZEMOVE) 중에는 Windows가 메시지 루프를 잡는다.
+// 그동안 느렸던 것과 그 루프를 품은 메시지(WM_NCLBUTTONDOWN·WM_SYSCOMMAND)는 멈춤이 아니라 끌기라 따로 센다.
+bool g_moving = false;
+uint64_t g_move_epoch = 0;
+int64_t g_drag_count = 0;
+
 // 보이는 창(앱 창과 그 안의 Flutter 뷰)이면 true, 엔진 작업 창(메시지 전용)이면 false.
 bool IsWindowTree(HWND hwnd) {
   if (hwnd == nullptr) return false;
@@ -44,7 +52,13 @@ bool IsWindowTree(HWND hwnd) {
 }
 
 void Begin(UINT msg, HWND hwnd, bool sent) {
-  g_open.push_back({::GetTickCount64(), msg, hwnd, sent});
+  if (msg == WM_ENTERSIZEMOVE) {
+    g_moving = true;
+    g_move_epoch++;
+  } else if (msg == WM_EXITSIZEMOVE) {
+    g_moving = false;
+  }
+  g_open.push_back({::GetTickCount64(), msg, hwnd, sent, g_move_epoch});
 }
 
 void End() {
@@ -53,6 +67,10 @@ void End() {
   g_open.pop_back();
   const ULONGLONG ms = ::GetTickCount64() - o.at;
   if (ms < kSlowMs) return;
+  if (g_moving || o.move_epoch != g_move_epoch) {
+    g_drag_count++;
+    return;
+  }
   g_slow_count++;
   g_slow.push_back({static_cast<int64_t>(o.at - g_start),
                     static_cast<int64_t>(ms), o.msg, IsWindowTree(o.hwnd),
@@ -82,6 +100,8 @@ void Start() {
   g_open.clear();
   g_slow.clear();
   g_slow_count = 0;
+  g_drag_count = 0;
+  g_moving = false;
   g_start = ::GetTickCount64();
   const DWORD thread = ::GetCurrentThreadId();
   g_call = ::SetWindowsHookExW(WH_CALLWNDPROC, CallProc, nullptr, thread);
@@ -104,8 +124,9 @@ EncodableValue Stop() {
         EncodableValue(static_cast<int64_t>(s.window ? 1 : 0)),
         EncodableValue(static_cast<int64_t>(s.sent ? 1 : 0))}));
   }
-  return EncodableValue(
-      EncodableList{EncodableValue(g_slow_count), EncodableValue(list)});
+  return EncodableValue(EncodableList{EncodableValue(g_slow_count),
+                                      EncodableValue(list),
+                                      EncodableValue(g_drag_count)});
 }
 
 void DispatchBegin(const MSG& msg) {
