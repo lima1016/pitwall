@@ -40,6 +40,37 @@ void main() {
     });
   });
 
+  // DataGrip 표처럼 탭·줄바꿈이 든 글자를 묶음 표시 없이 보내면 claude가 Tab·Enter로 받아
+  // 탭이 사라지고 줄마다 제출된다(사용자 보고 2026-12-12).
+  group('붙여넣기는 늘 묶음(bracketed paste)으로 보낸다', () {
+    const table = 'value1\t123\t321\r\nvalue2\t567\t576';
+    late FaintTerminal t;
+    late List<String> sent;
+    setUp(() {
+      sent = [];
+      t = FaintTerminal(maxLines: 10)..resize(40, 3);
+      t.onOutput = sent.add;
+    });
+
+    test('claude가 켰다는 신호를 놓쳤어도 묶는다', () {
+      t.paste(table);
+      expect(sent, ['\x1b[200~$table\x1b[201~']);
+      expect(t.bracketedPasteMode, isFalse, reason: '기억한 모드는 그대로 둔다');
+    });
+
+    test('신호를 받았으면 한 번만 묶는다', () {
+      t.write('\x1b[?2004h');
+      t.paste(table);
+      expect(sent, ['\x1b[200~$table\x1b[201~']);
+      expect(t.bracketedPasteMode, isTrue);
+    });
+
+    test('글자 안의 묶음 끝 표시로 빠져나가지 못한다', () {
+      t.paste('a\x1b[201~\rb');
+      expect('\x1b[201~'.allMatches(sent.single).length, 1);
+    });
+  });
+
   // 회사 PC(Windows 10 19045) 기록의 실제 바이트. ConPTY는 SI(0x0F)를 한 칸 차지한 글자로 보고 Backspace로 돌아온다.
   group('Windows ConPTY의 SI', () {
     String row(Terminal t) => t.buffer.lines[0].toString().trimRight();
