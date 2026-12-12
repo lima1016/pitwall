@@ -91,6 +91,28 @@ pub struct DiskRoots {
     pub temp: PathBuf,
     /// `$CODEX_HOME`(`paths::codex_home()`). 없으면 Codex 항목은 루트 없음.
     pub codex_home: Option<PathBuf>,
+    /// Codex 대화를 지울 `codex` (서버가 PATH에서 찾는다). 없으면 파일만 지운다.
+    pub codex_cli: Option<CodexCli>,
+}
+
+/// `codex delete`를 부를 프로그램과 앞붙이 인자(npm 심이면 node와 `codex.js`).
+#[derive(Debug, Clone)]
+pub struct CodexCli {
+    pub program: PathBuf,
+    pub pre: Vec<String>,
+}
+
+/// `codex delete` 한 번의 시간 제한.
+const CODEX_DELETE_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// `codex delete --force <id>`: 대화 파일과 Codex 목록 DB를 Codex가 지운다. 성공(종료 코드 0)이면 true.
+fn run_codex_delete(cli: &CodexCli, home: &Path, sid: &str) -> bool {
+    let mut cmd = crate::process::command(&cli.program);
+    cmd.args(&cli.pre)
+        .args(["delete", "--force", sid])
+        .env("CODEX_HOME", home);
+    crate::process::output_with_timeout(&mut cmd, CODEX_DELETE_TIMEOUT)
+        .is_ok_and(|o| o.status.success())
 }
 
 /// 항목 하나를 잰 결과 (`GET /api/maintenance/disk`의 `items` 한 줄).
@@ -253,10 +275,28 @@ pub fn clean(
     protected: &HashSet<String>,
     now: SystemTime,
 ) -> CleanReport {
+    let real = |sid: &str| match (&roots.codex_cli, roots.codex_home.as_deref()) {
+        (Some(cli), Some(home)) => run_codex_delete(cli, home, sid),
+        _ => false,
+    };
+    clean_with(roots, ids, days, history_days, protected, now, Some(&real))
+}
+
+/// [`clean`]과 같되 Codex 대화를 지우는 쪽을 받는다(`false`면 파일을 직접 지운다).
+fn clean_with(
+    roots: &DiskRoots,
+    ids: &[DiskItemId],
+    days: u32,
+    history_days: u32,
+    protected: &HashSet<String>,
+    now: SystemTime,
+    codex_delete: Option<&dyn Fn(&str) -> bool>,
+) -> CleanReport {
     let mut cleaner = Cleaner {
         cutoff: Cutoff::new(now, days),
         history: Cutoff::new(now, history_days),
         report: CleanReport::default(),
+        codex_delete,
     };
     let sessions = ids.iter().any(|id| id.is_history());
     let ctx = Ctx::new(roots, protected, sessions);
@@ -268,21 +308,40 @@ pub fn clean(
     cleaner.report
 }
 
-struct Cleaner {
+struct Cleaner<'a> {
     cutoff: Cutoff,
     /// 세션 묶음(체크포인트·대화 기록) 기준.
     history: Cutoff,
     report: CleanReport,
+    codex_delete: Option<&'a dyn Fn(&str) -> bool>,
 }
 
-impl Sink for Cleaner {
+impl Cleaner<'_> {
+    /// Codex 대화: `codex delete`가 성공하고 파일이 없어졌으면 지운 것으로 센다. 아니면 직접 지운다.
+    fn remove_codex(&mut self, f: &Found, sid: &str, root: &Path) {
+        if let Some(delete) = self.codex_delete
+            && delete(sid)
+            && !f.path.exists()
+        {
+            self.report.removed_files += 1;
+            self.report.removed_bytes += f.bytes;
+            return;
+        }
+        remove_counted(&f.path, root, &mut self.report);
+    }
+}
+
+impl Sink for Cleaner<'_> {
     fn file(&mut self, f: Found, root: &Path, rule: Rule) {
         let cutoff = match rule {
             Rule::Session { .. } => self.history,
             _ => self.cutoff,
         };
         match rule.class(f.stamp, cutoff) {
-            Class::Removable => remove_counted(&f.path, root, &mut self.report),
+            Class::Removable => match f.codex_id.clone() {
+                Some(sid) => self.remove_codex(&f, &sid, root),
+                None => remove_counted(&f.path, root, &mut self.report),
+            },
             Class::Protected => self.report.skipped_protected += 1,
             Class::Kept => {}
         }
@@ -362,6 +421,8 @@ struct Found {
     /// 압축에서 풀린 파일은 수정 시각이 옛날이어도 만든 시각이 지금이다. `temp`에서는 감싼 폴더의
     /// 시각(`walk_at`)도 접는다. 모르면 None(기간이 지나지 않은 것으로 본다).
     stamp: Option<SystemTime>,
+    /// Codex 대화 파일이면 그 세션 id (`codex delete`로 지운다).
+    codex_id: Option<String>,
 }
 
 impl Found {
@@ -371,6 +432,7 @@ impl Found {
             bytes: md.len(),
             modified: md.modified().ok(),
             stamp: stamp(md),
+            codex_id: None,
         }
     }
 }
@@ -595,7 +657,11 @@ fn codex_transcripts(home: Option<&Path>, ctx: &Ctx, sink: &mut dyn Sink) -> Opt
                         kept: ctx.protected.contains(sid),
                         newest: md.modified().ok(),
                     };
-                    sink.file(Found::new(entry.path(), &md), &root, rule);
+                    let found = Found {
+                        codex_id: Some(sid.to_owned()),
+                        ..Found::new(entry.path(), &md)
+                    };
+                    sink.file(found, &root, rule);
                 }
             }
         }
@@ -937,6 +1003,7 @@ mod tests {
                 claude_home: Some(self.home.clone()),
                 temp: self.temp.clone(),
                 codex_home: Some(self.codex.clone()),
+                codex_cli: None,
             }
         }
     }
@@ -1040,6 +1107,53 @@ mod tests {
         assert!(!old_file.exists());
         assert!(kept_file.exists() && new_file.exists() && other.exists() && db.exists());
         assert!(day.is_dir(), "폴더는 지우지 않는다");
+    }
+
+    /// Codex 대화는 `codex delete`로 지운다(Codex 목록까지). 실패하면 파일을 직접 지운다. 보호·최근 것은 부르지 않는다.
+    #[test]
+    fn codex_transcripts_use_codex_delete_then_fall_back() {
+        let fx = Fixture::new();
+        let day = fx.codex.join("sessions").join("2026").join("11").join("01");
+        let ok_id = "01a268ce-d0ec-7112-8ce0-6e120d8a89b0";
+        let fail_id = "01a268dd-1213-7010-9dc2-7b1710f7eeee";
+        let kept_id = "01a268de-d25a-7591-95cc-478a58715440";
+        let new_id = "01a268df-0000-7000-8000-000000000001";
+        let file = |id: &str| day.join(format!("rollout-2026-11-01T10-00-00-{id}.jsonl"));
+        put(&file(ok_id), old());
+        put(&file(fail_id), old());
+        put(&file(kept_id), old());
+        put(&file(new_id), SystemTime::now());
+        let keep: HashSet<String> = [kept_id.to_owned()].into();
+        let asked = std::cell::RefCell::new(Vec::new());
+        let ok_path = file(ok_id);
+        let delete = |sid: &str| {
+            asked.borrow_mut().push(sid.to_owned());
+            if sid == ok_id {
+                fs::remove_file(&ok_path).unwrap();
+                true
+            } else {
+                false
+            }
+        };
+        let report = clean_with(
+            &fx.roots(),
+            &[DiskItemId::CodexTranscripts],
+            7,
+            7,
+            &keep,
+            SystemTime::now(),
+            Some(&delete),
+        );
+        let mut asked = asked.into_inner();
+        asked.sort();
+        assert_eq!(asked, [ok_id, fail_id], "보호·최근 것은 부르지 않는다");
+        assert_eq!(report.removed_files, 2);
+        assert_eq!(report.removed_bytes, 20);
+        assert!(
+            !file(ok_id).exists() && !file(fail_id).exists(),
+            "실패한 것은 파일을 직접 지운다"
+        );
+        assert!(file(kept_id).exists() && file(new_id).exists());
     }
 
     #[test]
@@ -1306,6 +1420,7 @@ mod tests {
             claude_home: None,
             temp: docs.clone(),
             codex_home: None,
+            codex_cli: None,
         };
         let items = scan(&roots, 7, 7, &none(), SystemTime::now());
         let t = row(&items, DiskItemId::Temp);
@@ -1330,6 +1445,7 @@ mod tests {
             claude_home: None,
             temp: base.path().join("missing"),
             codex_home: None,
+            codex_cli: None,
         };
         let items = scan(&roots, 7, 7, &none(), SystemTime::now());
         let ids: Vec<DiskItemId> = items.iter().map(|i| i.id).collect();
