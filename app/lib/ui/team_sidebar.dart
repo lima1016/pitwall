@@ -1,4 +1,4 @@
-// 사이드바 팀 (DESIGN.md 4.9): 프로젝트 안, 그룹과 같은 높이의 ◆ 팀 줄(누르면 가운데에 채널) + 그 아래 팀원 줄 + [+ 팀원].
+// 사이드바 팀 (DESIGN.md 4.9): 프로젝트 안, 그룹과 같은 높이의 팀 줄(누르면 가운데에 채널) + 그 아래 팀원 줄 + [+ 팀원].
 // 줄 모양은 그룹 줄(`SidebarGroupHeader`)·세션 줄(`SidebarSessionRow`)을 그대로 쓴다. 동작은 사이드바가 잇는다.
 // 사이드바 세션을 팀 위에 놓으면 넣는다. observed·끝난 세션은 거부 표시만 하고 놓이지 않는다.
 
@@ -12,6 +12,7 @@ import 'dialog_kit.dart' show PwPressable;
 import 'jira_view.dart' show UnreadBadge;
 import 'new_session_dialog.dart' show pwMenuItemStyle;
 import 'sidebar_tree.dart';
+import 'team_mark.dart';
 
 /// 팀에 넣을 수 있는 세션: 같은 프로젝트, 어느 팀에도 없고, pitwall이 띄웠고 살아 있는 Claude Code.
 bool canJoinTeam(Team team, Session s) =>
@@ -71,14 +72,7 @@ class SidebarTeam extends StatelessWidget {
       onToggle: onToggle,
       onOpen: onOpen,
       selected: selected,
-      icon: SizedBox(
-        width: 14,
-        child: Text(
-          '◆',
-          textAlign: TextAlign.center,
-          style: F.text(size: 11, color: p.muted).copyWith(height: 1),
-        ),
-      ),
+      icon: const TeamMark(),
       trailing: unread > 0
           ? KeyedSubtree(
               key: ValueKey('team-unread-${team.id}'),

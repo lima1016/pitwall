@@ -55,7 +55,7 @@ class NewSessionDialog extends StatefulWidget {
   });
   final BoardController controller;
 
-  /// 팀 [+ 팀원]: 띄운 세션을 이 팀에 넣는다(DESIGN.md 4.9). 제목에 `· ◆ 팀 이름`, 프로젝트는 팀 것으로 고정.
+  /// 팀 [+ 팀원]: 띄운 세션을 이 팀에 넣는다(DESIGN.md 4.9). 제목에 `· 팀 이름`, 프로젝트는 팀 것으로 고정.
   final String? team;
   final String? projectId;
   final int? intoPane;
@@ -426,7 +426,7 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
 
     final teamName = widget.team == null ? null : widget.controller.teams.team(widget.team!)?.name;
     return PwDialog(
-      title: teamName == null ? L.newTitle : '${L.teamMemberTitle} · ◆ $teamName',
+      title: teamName == null ? L.newTitle : '${L.teamMemberTitle} · $teamName',
       width: 560,
       onClose: () => Navigator.of(context).pop(),
       closeTooltip: L.newCancel,

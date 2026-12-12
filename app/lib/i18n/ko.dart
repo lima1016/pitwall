@@ -277,7 +277,7 @@ class KoStrings extends Strings {
   @override
   final teamResume = '이어가기';
   @override
-  String teamPausedNotice(String name) => '◆ $name 팀 멈춤';
+  String teamPausedNotice(String name) => '$name 팀 멈춤';
   @override
   final teamAsking = '묻는 중';
   @override
