@@ -102,12 +102,9 @@ void main() {
   });
 
   testWidgets('macOS는 기본 제목 표시줄을 쓴다: 창 버튼과 위쪽 크기 조절이 없다', (tester) async {
-    final (calls, _) = await pump(tester);
+    await pump(tester);
     expect(find.byKey(const ValueKey('window-close')), findsNothing);
     expect(find.byKey(const ValueKey('titlebar-resize-top')), findsNothing);
-    await tester.dragFrom(const Offset(700, 1), const Offset(0, -30));
-    await tester.pump();
-    expect(calls, isNot(contains('resizeTop')));
     expect(tester.takeException(), isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 

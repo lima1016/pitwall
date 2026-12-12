@@ -68,7 +68,7 @@ void main() {
         body: jsonEncode({
           'tag_name': tag,
           'assets': [
-            for (final a in [releaseAsset, releaseSumAsset, releaseSigAsset])
+            for (final a in [releaseAsset, releaseSumAsset, releaseSigAsset, releaseMacAsset])
               {'name': a, 'browser_download_url': 'https://github.com/lima1016/pitwall/releases/download/$tag/$a'},
           ],
         }),

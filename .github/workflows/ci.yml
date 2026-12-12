@@ -63,12 +63,14 @@ jobs:
 
   # 앱(Flutter). 화면 코드에 OS별 갈래가 있어 앱을 내는 두 OS에서 돌린다.
   app:
-    name: app (${{ matrix.os }})
+    name: app (${{ matrix.os }}, ${{ matrix.shard }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest]
+        # 한 번에 돌리면 macOS에서 10분쯤 걸려 셋으로 나눈다.
+        shard: [0, 1, 2]
     defaults:
       run:
         working-directory: app
@@ -80,4 +82,5 @@ jobs:
           flutter-version: 3.50.1
           cache: true
       - run: flutter analyze
-      - run: flutter test
+        if: matrix.shard == 0
+      - run: flutter test --total-shards 3 --shard-index ${{ matrix.shard }}
