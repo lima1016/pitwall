@@ -1511,7 +1511,7 @@ class BoardController extends ChangeNotifier {
     _notify();
     String? error;
     try {
-      final s = await _requireApi().resumeSession(r.sessionId);
+      final s = await _launched(() => _requireApi().resumeSession(r.sessionId));
       _resumable = [
         for (final x in _resumable)
           if (x.sessionId != r.sessionId) x,
@@ -1545,7 +1545,7 @@ class BoardController extends ChangeNotifier {
     actionError = null;
     _notify();
     try {
-      final created = await _requireApi().resumeHistory(id, s.workspace);
+      final created = await _launched(() => _requireApi().resumeHistory(id, s.workspace));
       _sessionCreated(created, split?.paneOf(s.key));
     } on ApiException catch (e) {
       final text = e.statusCode == HttpStatus.notFound ? L.resumeNoConversation : L.resumeFailed(_failure(e));
@@ -1592,7 +1592,7 @@ class BoardController extends ChangeNotifier {
   /// 실패하면 한 줄 오류 문구. 던지지 않는다.
   Future<String?> resumeFromHistory(HistoryEntry e) async {
     try {
-      final s = await _requireApi().resumeHistory(e.sessionId, e.cwd);
+      final s = await _launched(() => _requireApi().resumeHistory(e.sessionId, e.cwd));
       _sessionCreated(s, null);
       return null;
     } on Object catch (err) {
@@ -1609,7 +1609,7 @@ class BoardController extends ChangeNotifier {
     actionError = null;
     _notify();
     try {
-      final created = await _requireApi().adoptSession(id);
+      final created = await _launched(() => _requireApi().adoptSession(id));
       _sessionCreated(created, null);
     } on Object catch (e) {
       _reportFor(s, _adoptErrors, L.adoptFailed(_failure(e)));
@@ -1644,17 +1644,24 @@ class BoardController extends ChangeNotifier {
   /// 새 세션. 성공하면 보드에 넣고 크게 보기를 연다. 실패하면 던진다 (새 세션 창이 오류를 보여 준다).
   /// [intoPane]: 분할 새 칸에서 시작했으면 그 칸 id. 만든 세션이 그 칸에 열린다 ([openInPane]).
   Future<Session> createSession(CreateSessionRequest req, {int? intoPane}) async {
+    final s = await _launched(() => _requireApi().createSession(req));
+    _sessionCreated(s, intoPane);
+    return s;
+  }
+
+  /// 세션을 띄우는 요청(새 세션, 이어서, 가져오기). 진단 기록 중이면 응답·첫 출력·첫 hook까지 잰다
+  /// ([DiagRecorder.launchBegin]).
+  Future<Session> _launched(Future<Session> Function() call) async {
     final launch = diag.launchBegin();
     final Session s;
     try {
-      s = await _requireApi().createSession(req);
+      s = await call();
     } on Object {
       diag.launchEnd(launch, null);
       rethrow;
     }
     final origin = s.origin;
     diag.launchEnd(launch, origin is OwnedOrigin ? origin.tag : null);
-    _sessionCreated(s, intoPane);
     return s;
   }
 
