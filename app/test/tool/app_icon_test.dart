@@ -92,17 +92,25 @@ void main() {
     expect(crc32('IEND'.codeUnits), 0xAE426082);
   });
 
-  test('모양: 모서리 투명, 바탕 밝은 색, 막대 짙은 색, 마지막 막대 주황 (BrandMark와 같은 좌표)', () {
+  test('모양: 모서리 투명, 어두운 바탕, 밝은 > 와 체커기, 주황 커서 (BrandMark와 같은 64단위 좌표)', () {
     for (final (size, _, img) in entries(ico).where((e) => e.$1 < 256)) {
-      int at(double x20, double y20) => bmpPixel(img, size, (x20 * size / 20).floor(), (y20 * size / 20).floor());
+      int at(double x64, double y64) => bmpPixel(img, size, (x64 * size / 64).floor(), (y64 * size / 64).floor());
       expect(bmpPixel(img, size, 0, 0) & 0xFF, 0, reason: '$size 모서리');
-      expect(at(10, 17.5), rgba(bgColor), reason: '$size 바탕');
-      expect(at(17.5, 10), rgba(bgColor), reason: '$size 바탕 오른쪽');
-      expect(at(8, 6.1), rgba(barColor), reason: '$size 첫 막대');
-      expect(at(8, 10), rgba(barColor), reason: '$size 둘째 막대');
-      expect(at(6.5, 13.9), rgba(hotColor), reason: '$size 주황 막대');
-      // 첫 막대만 이 자리까지 온다
-      expect(at(14, 10), rgba(bgColor), reason: '$size 둘째 막대 끝 뒤');
+      expect(at(32, 54), rgba(bgColor), reason: '$size 바탕');
+      // 16px에서는 획이 1.5px라 가장자리가 섞인다
+      if (size >= 24) {
+        expect(at(20, 27), rgba(fgColor), reason: '$size > 위쪽 획');
+        expect(at(20, 37), rgba(fgColor), reason: '$size > 아래쪽 획');
+      }
+      expect(at(37.5, 41.75), rgba(hotColor), reason: '$size 커서');
+      expect(at(41.5, 13.5), rgba(fgColor), reason: '$size 체커 칸');
+      if (size >= 32) expect(at(46.5, 13.5), rgba(bgColor), reason: '$size 체커 빈 칸');
+    }
+  });
+
+  test('macOS 아이콘 PNG가 스크립트 결과와 같다', () {
+    for (final size in macIconSizes) {
+      expect(File(macIconPath(size)).readAsBytesSync(), encodePng(size, renderIcon(size)), reason: '$size');
     }
   });
 
@@ -115,7 +123,7 @@ void main() {
     expect(masked(16, 16), isFalse);
   });
 
-  test('커밋된 app_icon.ico가 스크립트 결과와 같다 (cd app && flutter pub run tool/app_icon.dart)', () {
+  test('커밋된 app_icon.ico가 스크립트 결과와 같다 (cd app && dart run tool/app_icon.dart)', () {
     expect(File(iconPath).readAsBytesSync(), ico);
   });
 }

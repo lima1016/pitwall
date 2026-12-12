@@ -1,62 +1,93 @@
 // 앱 아이콘 만들기. 패키지 없이 dart:io만 쓴다.
 //
-//   cd app && flutter pub run tool/app_icon.dart     (또는 dart run tool/app_icon.dart)
+//   cd app && dart run tool/app_icon.dart
 //
-// windows/runner/resources/app_icon.ico를 다시 쓴다. 창·작업 표시줄·트레이 아이콘이 모두 이 리소스(IDI_APP_ICON)다.
-// 모양은 상단 바 로고(`BrandMark`, title_bar.dart)와 같은 20단위 좌표: 둥근 사각형(반경 5) 안에 막대 3줄,
-// 마지막 막대만 주황. 어두운 작업 표시줄에서도 보이게 바탕은 밝은 색, 막대는 짙은 색이다.
-// 크기 16/24/32/48/64는 32비트 BMP(DIB + AND 마스크), 256은 PNG로 담는다. 48 미만은 막대를 픽셀 격자에 맞춰 흐려지지 않게 한다.
-// test/tool/app_icon_test.dart가 커밋된 .ico가 이 스크립트 결과와 같은지 확인한다.
+// windows/runner/resources/app_icon.ico와 macOS AppIcon.appiconset의 PNG를 다시 쓴다.
+// Windows는 창·작업 표시줄·트레이 아이콘이 모두 이 리소스(IDI_APP_ICON)다.
+// 모양은 상단 바 로고(`BrandMark`, title_bar.dart)와 같은 64단위 좌표: 어두운 둥근 사각형(반경 14) 안에
+// 터미널 프롬프트 `>`와 주황 커서, 오른쪽 위 체커기.
+// ICO는 16/24/32/48/64를 32비트 BMP(DIB + AND 마스크), 256을 PNG로 담는다. 48 미만은 사각형을 픽셀 격자에 맞춘다.
+// test/tool/app_icon_test.dart가 커밋된 파일들이 이 스크립트 결과와 같은지 확인한다.
 
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 const iconSizes = [16, 24, 32, 48, 64, 256];
 
-/// 바탕 #F0F1F2, 막대 #0B0C0D, 마지막 막대 #FB923C (목업 `--hot`).
-const bgColor = 0xF0F1F2;
-const barColor = 0x0B0C0D;
+/// macOS AppIcon.appiconset에 있는 크기 (Contents.json).
+const macIconSizes = [16, 32, 64, 128, 256, 512, 1024];
+
+/// 바탕 #16181B, `>`·체커기 #F0F1F2, 커서 #FB923C (목업 `--hot`).
+const bgColor = 0x16181B;
+const fgColor = 0xF0F1F2;
 const hotColor = 0xFB923C;
 
 const iconPath = 'windows/runner/resources/app_icon.ico';
+
+String macIconPath(int size) => 'macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_$size.png';
 
 void main() {
   final bytes = buildAppIcon();
   File(iconPath).writeAsBytesSync(bytes);
   stdout.writeln('$iconPath: ${bytes.length} bytes, sizes $iconSizes');
-}
-
-/// 둥근 사각형 하나 (20단위 좌표).
-class _Shape {
-  const _Shape(this.x, this.y, this.w, this.h, this.r, this.rgb);
-  final double x, y, w, h, r;
-  final int rgb;
-}
-
-/// `BrandMark`와 같은 도형. [snap]이면 픽셀 격자에 맞춘다(작은 크기).
-List<_Shape> _shapes(int size, {required bool snap}) {
-  final k = size / 20;
-  double s(double v) => snap ? (v * k).roundToDouble() : v * k;
-  _Shape bar(double x, double y, double w, int rgb) {
-    final h = snap ? (2.2 * k).round().clamp(1, size).toDouble() : 2.2 * k;
-    return _Shape(s(x), s(y), s(w), h, h / 2, rgb);
+  for (final size in macIconSizes) {
+    File(macIconPath(size)).writeAsBytesSync(encodePng(size, renderIcon(size)));
   }
+  stdout.writeln('macOS: sizes $macIconSizes');
+}
+
+/// 도형 하나: 둥근 사각형, 또는 두께 [w]의 끝이 둥근 선분.
+abstract class _Shape {
+  const _Shape(this.rgb);
+  final int rgb;
+  bool inside(double px, double py);
+}
+
+class _RRect extends _Shape {
+  const _RRect(this.x, this.y, this.w, this.h, this.r, int rgb) : super(rgb);
+  final double x, y, w, h, r;
+
+  @override
+  bool inside(double px, double py) {
+    if (px < x || py < y || px > x + w || py > y + h) return false;
+    final rr = r.clamp(0.0, w < h ? w / 2 : h / 2);
+    final cx = px < x + rr ? x + rr : (px > x + w - rr ? x + w - rr : px);
+    final cy = py < y + rr ? y + rr : (py > y + h - rr ? y + h - rr : py);
+    final dx = px - cx, dy = py - cy;
+    return dx * dx + dy * dy <= rr * rr;
+  }
+}
+
+class _Stroke extends _Shape {
+  const _Stroke(this.ax, this.ay, this.bx, this.by, this.w, int rgb) : super(rgb);
+  final double ax, ay, bx, by, w;
+
+  @override
+  bool inside(double px, double py) {
+    final vx = bx - ax, vy = by - ay;
+    final t = (((px - ax) * vx + (py - ay) * vy) / (vx * vx + vy * vy)).clamp(0.0, 1.0);
+    final dx = px - (ax + t * vx), dy = py - (ay + t * vy);
+    return math.sqrt(dx * dx + dy * dy) <= w / 2;
+  }
+}
+
+/// `BrandMark`와 같은 도형. [snap]이면 사각형을 픽셀 격자에 맞춘다(작은 크기).
+List<_Shape> _shapes(int size, {required bool snap}) {
+  final k = size / 64;
+  double s(double v) => snap ? (v * k).roundToDouble() : v * k;
+  _RRect rect(double x, double y, double w, double h, double r, int rgb) =>
+      _RRect(s(x), s(y), s(x + w) - s(x), s(y + h) - s(y), r * k, rgb);
+  _Stroke stroke(double ax, double ay, double bx, double by) => _Stroke(ax * k, ay * k, bx * k, by * k, 6 * k, fgColor);
 
   return [
-    _Shape(0, 0, size.toDouble(), size.toDouble(), 5 * k, bgColor),
-    bar(4.5, 5, 11, barColor),
-    bar(4.5, 8.9, 7.5, barColor),
-    bar(4.5, 12.8, 4.5, hotColor),
+    _RRect(0, 0, size.toDouble(), size.toDouble(), 14 * k, bgColor),
+    stroke(14, 22, 26, 32),
+    stroke(26, 32, 14, 42),
+    rect(30, 39, 15, 5.5, 2, hotColor),
+    for (final (x, y) in const [(39.0, 11.0), (49.0, 11.0), (44.0, 16.0), (39.0, 21.0), (49.0, 21.0)])
+      rect(x, y, 5, 5, 0, fgColor),
   ];
-}
-
-bool _inside(_Shape s, double px, double py) {
-  if (px < s.x || py < s.y || px > s.x + s.w || py > s.y + s.h) return false;
-  final r = s.r.clamp(0.0, s.w < s.h ? s.w / 2 : s.h / 2);
-  final cx = px < s.x + r ? s.x + r : (px > s.x + s.w - r ? s.x + s.w - r : px);
-  final cy = py < s.y + r ? s.y + r : (py > s.y + s.h - r ? s.y + s.h - r : py);
-  final dx = px - cx, dy = py - cy;
-  return dx * dx + dy * dy <= r * r;
 }
 
 /// RGBA(위에서 아래, 곧은 알파) 픽셀. 픽셀마다 8×8 표본으로 덮인 비율을 구해 도형을 차례로 얹는다.
@@ -71,7 +102,7 @@ Uint8List renderIcon(int size) {
         var hit = 0;
         for (var j = 0; j < ss; j++) {
           for (var i = 0; i < ss; i++) {
-            if (_inside(s, x + (i + 0.5) / ss, y + (j + 0.5) / ss)) hit++;
+            if (s.inside(x + (i + 0.5) / ss, y + (j + 0.5) / ss)) hit++;
           }
         }
         if (hit == 0) continue;
