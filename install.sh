@@ -3,7 +3,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/lima1016/pitwall/main/install.sh | sh
 #
-# Downloads the latest GitHub Release zip, checks its sha256, installs pitwall.app to /Applications
+# Downloads the latest GitHub Release zip, checks its sha256 and signature, installs pitwall.app to /Applications
 # (or ~/Applications if that is not writable) and runs `pitwall init` (shows a diff and asks before
 # touching ~/.claude/settings.json). Run it again to update.
 #
@@ -20,6 +20,8 @@ set -eu
 
 repo='lima1016/pitwall'
 asset='pitwall-macos-arm64.zip'
+# Release signing key, the same one as .github/update-signing-key.pub.pem.
+signer='AAAAC3NzaC1lZDI1NTE5AAAAIAhbC3o4KidzvKx7X9ENqggH6tcynCxyiQy4Md3AkOTC'
 tmp=''
 staged=''
 
@@ -75,7 +77,13 @@ main() {
     want=$(cut -d' ' -f1 "$zip.sha256")
     got=$(shasum -a 256 "$zip" | cut -d' ' -f1)
     [ "$want" = "$got" ] || fail "checksum mismatch (expected $want, got $got)."
-    echo 'pitwall: checksum OK'
+    # The checksum comes from the same place as the zip, so it only catches a broken download.
+    # The signature shows that the zip was built by the pitwall release workflow.
+    curl -fsSL -o "$zip.sshsig" "$url.sshsig" || fail "could not download $url.sshsig; refusing to install."
+    echo "pitwall namespaces=\"pitwall-release\" ssh-ed25519 $signer" > "$tmp/signers"
+    /usr/bin/ssh-keygen -Y verify -f "$tmp/signers" -I pitwall -n pitwall-release -s "$zip.sshsig" < "$zip" >/dev/null 2>&1 ||
+      fail 'the signature does not match; this is not a pitwall release. Nothing was changed.'
+    echo 'pitwall: checksum and signature OK'
   fi
 
   # Unpack next to the old app (same volume), then swap with renames. Unpacking over the old bundle
