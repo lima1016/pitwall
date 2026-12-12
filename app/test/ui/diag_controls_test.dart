@@ -45,7 +45,9 @@ void main() {
   testWidgets('버전 10번 → 업데이트 아래 [개발자] 탭 → 진단 기록 시작·끝내기 → 요약과 [복사]', (tester) async {
     addTearDown(() {
       diagUnlock.unlocked = false;
-      diag.procSample = null; // 시작이 런너 표본을 연결한다: 다음 테스트로 새지 않게.
+      diag
+        ..procSample = null // 시작이 런너 표본을 연결한다: 다음 테스트로 새지 않게.
+        ..procWindow = null;
     });
     String? copied;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
@@ -115,7 +117,7 @@ void main() {
     expect(find.text(const KoStrings().diagSummaryTitle), findsOneWidget);
     expect(find.textContaining('ime commits 0'), findsOneWidget);
     // 시작하면 바로 CPU·메모리 첫 표본을 잰다.
-    expect(runner, containsAllInOrder(['diagSample', 'diagMessagesStart', 'diagMessagesStop']));
+    expect(runner, containsAllInOrder(['diagSample', 'diagMessagesStart', 'diagRingStart', 'diagRingStop', 'diagMessagesStop']));
     expect(find.textContaining('win32 slow 1 · 2380ms WM_NCLBUTTONDOWN win @00:05'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('diag-copy')));
     await tester.pump();

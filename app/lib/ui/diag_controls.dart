@@ -49,6 +49,7 @@ void startDiag(BuildContext context) {
   final rt = readRuntimeFile(runtimeFile(Platform.environment));
   final pid = rt is RuntimeOk ? rt.info.pid ?? 0 : 0;
   diag.procSample = () => _procSample(pid);
+  diag.procWindow = _procWindow;
   diag.start(
     DiagEnv(
       appVersion: appVersion,
@@ -58,6 +59,14 @@ void startDiag(BuildContext context) {
     ),
   );
   unawaited(_runnerDiag('diagMessagesStart'));
+  unawaited(_runnerDiag('diagRingStart', {'pid': pid}));
+}
+
+/// 멈춘 구간의 CPU·폴트를 런너 링에서 꺼낸다(proc_sample.h `Window`).
+Future<List<int>?> _procWindow(int fromMs, int toMs) async {
+  final v = await _runnerDiag('diagWindow', [fromMs, toMs]);
+  if (v is! List || !v.every((e) => e is int)) return null;
+  return v.cast<int>();
 }
 
 /// 진단 CPU·메모리 표본을 런너에 묻는다(proc_sample.h). [serverPid]가 0이면 서버·세션 값은 0.
@@ -126,6 +135,7 @@ class _DiagPillState extends State<DiagPill> {
     final host = Navigator.of(context, rootNavigator: true).context;
     final s = diag.stop();
     if (s == null) return;
+    unawaited(_runnerDiag('diagRingStop'));
     DiagRecorder.attachWinMessages(s, await _runnerDiag('diagMessagesStop'));
     await saveTerminalTrace(s);
     if (host.mounted) unawaited(showDiagSummary(host, s));

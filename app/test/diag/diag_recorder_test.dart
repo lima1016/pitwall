@@ -123,6 +123,64 @@ void main() {
     expect(s.sizeMismatch, 1);
   });
 
+  test('줄 튐은 조합 하나에 한 번만 세고, 몇 줄 튀었는지와 그 사이 PTY 출력이 왔는지 남긴다', () {
+    r.start(_env);
+    // 튄 뒤 다른 행에 머문 프레임들은 더 세지 않는다.
+    r.composingFrame(cursorVisible: true, cursorRow: 5);
+    r.composingFrame(cursorVisible: true, cursorRow: 6);
+    r.composingFrame(cursorVisible: true, cursorRow: 6);
+    r.composingFrame(cursorVisible: true, cursorRow: 6);
+    r.composingEnd();
+    // 조합 중 출력이 온 뒤 3줄 튐.
+    r.composingFrame(cursorVisible: true, cursorRow: 2);
+    r.output(Uint8List.fromList([0x61]), composing: true);
+    r.composingFrame(cursorVisible: true, cursorRow: 5);
+    r.composingEnd();
+    // 조합 밖 출력은 다음 조합에 이어지지 않는다.
+    r.output(Uint8List.fromList([0x61]), composing: false);
+    r.composingFrame(cursorVisible: true, cursorRow: 1);
+    r.composingFrame(cursorVisible: true, cursorRow: 0);
+    final s = r.stop()!;
+    expect(s.rowJump, 3);
+    expect(s.toText().split('\n')[6], 'composing row-jump 3 (after output 1, rows max 3) · cursor-hidden 0 · at-edge 0');
+  });
+
+  test('세션 시작마다 요청부터 응답·첫 출력·첫 hook까지 ms와 동시에 뜨던 수를 남긴다', () {
+    expect(r.launchBegin(), -1, reason: '기록 중이 아니면 재지 않는다');
+    expect(r.launching, isFalse);
+    r.start(_env);
+    later(1000);
+    final a = r.launchBegin();
+    later(100);
+    final b = r.launchBegin();
+    expect(r.launching, isTrue);
+    later(50);
+    r.launchOutput('t-b'); // 응답보다 먼저 온 출력
+    later(70);
+    r.launchEnd(a, 't-a');
+    r.launchEnd(b, 't-b');
+    later(800);
+    r.launchOutput('t-a');
+    later(10);
+    r.launchOutput('t-a'); // 두 번째부터는 세지 않는다
+    later(12990);
+    r.launchHook('t-a');
+    r.launchHook('t-a');
+    final c = r.launchBegin();
+    later(300);
+    r.launchEnd(c, null);
+    final lines = r.stop()!.toText().split('\n');
+    expect(
+      lines,
+      containsAllInOrder([
+        'launch @00:01 · resp 220ms · out 1020ms · hook 14020ms · at once 1',
+        'launch @00:01 · resp 120ms · out 50ms · hook - · at once 2',
+        'launch @00:15 · failed 300ms · at once 1',
+      ]),
+    );
+    expect(r.launching, isFalse);
+  });
+
   test('16ms를 넘은 프레임만 느린 프레임이다', () {
     r.start(_env);
     r.frame(const Duration(milliseconds: 16));
@@ -752,7 +810,7 @@ void main() {
       }
     }
 
-    test('5초마다와 멈춤 직후에 재서 평균·최대와 멈춤마다의 값을 남긴다', () async {
+    test('5초마다 재서 평균·최대를 남긴다', () async {
       final queue = [
         raw(idle: 0, kernel: 0, user: 0, app: 0, priv: 400, ws: 400, faults: 0, server: 0, tree: 0, claude: 2),
         // 5초: 전체 1000 중 idle 500 → 50%, 앱 10%, 서버 2%, 세션 30%
@@ -794,13 +852,11 @@ void main() {
       r.debugSample();
       await pumpEventQueue();
       ticks(2);
-      later(650); // 400ms 늦게 깼다
+      later(650); // 400ms 늦게 깼다: 5초 표본은 따로 묻지 않는다(멈춤 구간은 procWindow)
       r.debugTick();
       await pumpEventQueue();
-      later(300);
-      r.debugTick();
-      later(650); // 1초 안의 두 번째 멈춤: 다시 재지 않는다
-      r.debugTick();
+      expect(asked, 2);
+      r.debugSample();
       await pumpEventQueue();
       expect(asked, 3);
       final lines = r.stop()!.toText().split('\n');
@@ -810,11 +866,34 @@ void main() {
           'cpu cores 8 · sys avg 58% · max 95%@00:06 · busy(>80%) 1/2 · app avg 9% · max 10%@00:05'
               ' · server avg 2% · max 2%@00:05 · sessions avg 33% · max 50%@00:06 (claude max 3)',
           'mem private 400→420@00:05→420MB · ws 400→150@00:06→150MB · faults avg 4.6k/s · max 20k/s@00:06',
-          'stall 400ms @00:05 · other 400ms · cpu sys 95% app 2% srv 0% ses 50% · faults 20k/s',
         ]),
       );
-      // 두 번째 멈춤은 그 뒤 표본이 없어 값이 붙지 않는다.
-      expect(lines, contains('stall 400ms @00:06 · other 400ms'));
+    });
+
+    test('멈춤마다 그 구간만의 CPU·폴트를 런너에 묻는다(5초 평균에 묻히지 않게)', () async {
+      final asked = <(int, int)>[];
+      var answer = <int>[];
+      r.procWindow = (from, to) async {
+        asked.add((from, to));
+        return answer;
+      };
+      r.start(_env);
+      later(250);
+      r.debugTick();
+      final from = now.millisecondsSinceEpoch;
+      later(650); // 400ms 늦게 깼다
+      r.debugTick();
+      // 8코어 650ms = 5200ms 중 95% 바쁨, 앱 280ms, 서버 10ms, 폴트 12000.
+      answer = [650, 52000000, 49400000, 2800000, 100000, 12000];
+      await pumpEventQueue();
+      expect(asked, [(from, now.millisecondsSinceEpoch)]);
+      later(650);
+      r.debugTick();
+      answer = [];
+      await pumpEventQueue(); // 모양이 틀린 답은 붙이지 않는다
+      final lines = r.stop()!.toText().split('\n');
+      expect(lines, contains('stall 400ms @00:00 · other 400ms · cpu sys 95% app 280ms srv 10ms · faults 12000'));
+      expect(lines, contains('stall 400ms @00:00 · other 400ms'));
     });
 
     test('런너가 없으면(답이 null) CPU·메모리 줄을 쓰지 않는다', () async {

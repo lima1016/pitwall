@@ -163,8 +163,8 @@ class DiagStall {
   /// 이 멈춤과 겹친 보조 isolate 박자의 가장 긴 지연(ms). 기록을 끝낼 때 채운다.
   int isoMs = 0;
 
-  /// 이 멈춤 바로 뒤에 잰 CPU·메모리 표본. 런너가 없거나 아직 못 쟀으면 null.
-  DiagProc? proc;
+  /// 이 멈춤 구간의 CPU·폴트(런너가 100ms마다 쌓은 값). 런너가 없거나 아직 못 쟀으면 null.
+  DiagStallCpu? cpu;
 
   int get otherMs {
     final measured = us.fold<int>(0, (a, b) => a + b) ~/ 1000;
@@ -189,11 +189,11 @@ class DiagStall {
     parts.add('other ${otherMs}ms');
     final mem = memDeltaMb;
     if (mem != null && mem != 0) parts.add('mem ${mem > 0 ? '+' : ''}${mem}MB');
-    final p = proc;
-    if (p != null) {
+    final c = cpu;
+    if (c != null) {
       parts
-        ..add('cpu sys ${p.sys}% app ${p.app}% srv ${p.server}% ses ${p.sessions}%')
-        ..add('faults ${_perSec(p.faultsPerSec)}');
+        ..add('cpu sys ${c.sys}% app ${c.appMs}ms srv ${c.serverMs}ms')
+        ..add('faults ${c.faults}');
     }
     return parts.join(' · ');
   }
@@ -203,6 +203,41 @@ class DiagStall {
     if (b < 1024 * 1024) return '${b ~/ 1024}KB';
     return '${(b / (1024 * 1024)).toStringAsFixed(1)}MB';
   }
+}
+
+/// 세션 시작 하나. 시간은 요청을 보낸 때부터 ms, 모르면 null.
+/// 응답이 늦으면 서버(worktree·spawn), 첫 출력이 늦으면 claude 프로세스가 뜨는 것, 첫 hook이 늦으면 claude가
+/// 설정·MCP·플러그인을 읽는 것이다.
+class DiagLaunch {
+  DiagLaunch._(this.atMs, this.atOnce);
+  final int atMs;
+
+  /// 이 세션을 포함해 동시에 시작 요청 중이던 수.
+  final int atOnce;
+  int? respMs, outMs, hookMs;
+  bool failed = false;
+
+  String toText(String Function(int ms) at) {
+    String ms(int? v) => v == null ? '-' : '${v}ms';
+    if (failed) return 'launch @${at(atMs)} · failed ${ms(respMs)} · at once $atOnce';
+    return 'launch @${at(atMs)} · resp ${ms(respMs)} · out ${ms(outMs)} · hook ${ms(hookMs)} · at once $atOnce';
+  }
+}
+
+/// 멈춤 한 구간을 덮는 두 링 표본 사이 값([DiagRecorder.procWindow]). 5초 평균은 짧은 멈춤을 묻어 버린다:
+/// 8코어에서 앱이 300ms 동안 코어 하나를 다 써도 5초 평균으로는 1%가 안 된다.
+/// 앱 CPU가 멈춘 시간만큼 높으면 앱이 일했다(GC 등), 낮고 폴트가 많으면 메모리를 다시 읽었다, 둘 다 낮고
+/// 시스템이 바쁘면 다른 프로그램 탓이다.
+class DiagStallCpu {
+  DiagStallCpu(List<int> v) : ms = v[0], total = v[1], busy = v[2], app = v[3], server = v[4], faults = v[5];
+  static const length = 6;
+
+  /// 구간 길이(ms). CPU는 100ns.
+  final int ms, total, busy, app, server, faults;
+
+  int get sys => DiagProc._pct(busy, total);
+  int get appMs => app ~/ 10000;
+  int get serverMs => server ~/ 10000;
 }
 
 /// 런너가 잰 누적값 한 번 ([DiagRecorder.procSample]).
@@ -311,6 +346,14 @@ class DiagSummary {
   int bsPty = 0;
   int bsIme = 0;
   int rowJump = 0;
+
+  /// 기록 중 시작한 세션. 오래 켜 두어도 [keepLaunches]개까지만.
+  final launches = <DiagLaunch>[];
+  static const keepLaunches = 20;
+
+  /// 줄 튐 가운데 조합 중 PTY 출력이 온 뒤 튄 것, 가장 많이 튄 줄 수.
+  int rowJumpAfterOut = 0;
+  int rowJumpRowsMax = 0;
   int cursorHidden = 0;
   int sizeMismatch = 0;
   final keyboards = <String>[];
@@ -464,7 +507,8 @@ class DiagSummary {
       'ime shrink $shrinks ($shrinkChars chars) · attach $attach · detach $detach · dropped $dropped',
       'ime updates $updates · composing-mid $composingMid · composing-multi $composingMulti · caret-not-end $caretNotEnd',
       'backspace pty $bsPty · ime $bsIme',
-      'composing row-jump $rowJump · cursor-hidden $cursorHidden · at-edge $atEdge',
+      'composing row-jump $rowJump${rowJump > 0 ? ' (after output $rowJumpAfterOut, rows max $rowJumpRowsMax)' : ''}'
+          ' · cursor-hidden $cursorHidden · at-edge $atEdge',
       'echo ${_echo()} (n ${echoMs.length})',
       'output clear $clears (composing $clearsComposing) · sync $syncs (composing $syncsComposing) · terminal-reset $terminalResets (reconnect $reconnects)',
       'size-mismatch $sizeMismatch',
@@ -481,6 +525,7 @@ class DiagSummary {
       if (winSlow case final n?)
         'win32 slow $n${winDrag > 0 ? ' (drag $winDrag)' : ''}${[for (final m in winMessages) ' · ${m.toText(at)}'].join()}',
       ..._procLines(at),
+      for (final l in launches) l.toText(at),
       ?traceNote,
     ].join('\n');
   }
@@ -606,13 +651,13 @@ class DiagRecorder extends ChangeNotifier {
   Future<List<int>?> Function()? procSample;
   _ProcRaw? _procPrev;
   bool _procAsking = false;
-  int? _procAskedMs;
 
-  /// 아직 표본이 붙지 않은 멈춤. 다음 표본을 붙인다.
-  final _procWaiting = <DiagStall>[];
+  /// 런너에 [from, to](epoch ms) 구간의 CPU·폴트를 묻는다([DiagStallCpu] 순서). 앱이 연결한다.
+  Future<List<int>?> Function(int fromMs, int toMs)? procWindow;
+  int _windowAsking = 0;
 
-  /// 멈춤 직후 표본은 이보다 자주 묻지 않는다(멈춤이 몰릴 때 런너 호출이 멈춤을 늘리지 않게).
-  static const _procStallGapMs = 1000;
+  /// 멈춤이 몰려도 런너 호출은 이만큼까지만 겹친다.
+  static const _windowMaxAsking = 4;
   final VoidCallback Function(void Function(int us) onFrame) _hookFrames;
   final VoidCallback Function(void Function(DiagEvent) on) _watchWindow;
   final VoidCallback Function(void Function(int us) onInput) _hookInput;
@@ -638,6 +683,15 @@ class DiagRecorder extends ChangeNotifier {
   String? _lastKey;
   DateTime? _lastKeyAt;
   int? _composingRow;
+
+  /// 세션 시작: 응답을 기다리는 것(토큰 → 기록), 응답 받은 tag → 기록(첫 hook까지), 응답 전에 온 첫 출력.
+  final _launchOpen = <int, DiagLaunch>{};
+  final _launchByTag = <String, DiagLaunch>{};
+  final _launchEarlyOut = <String, int>{};
+  int _launchNext = 0;
+  static const _launchKeepTags = 32;
+  bool _composingJumped = false;
+  bool _composingOut = false;
 
   static const _doubleSendWindow = Duration(milliseconds: 300);
   static const _slowFrame = Duration(milliseconds: 16);
@@ -679,12 +733,15 @@ class DiagRecorder extends ChangeNotifier {
     _lastKey = null;
     _lastKeyAt = null;
     _composingRow = null;
+    _launchOpen.clear();
+    _launchByTag.clear();
+    _launchEarlyOut.clear();
+    _composingJumped = false;
+    _composingOut = false;
     _sentAt = null;
     _dpr = null;
     _procPrev = null;
     _procAsking = false;
-    _procAskedMs = null;
-    _procWaiting.clear();
     _s!.displays = _displays();
     _s!.cores = _cores();
     _addTimings(_onTimings);
@@ -890,15 +947,11 @@ class DiagRecorder extends ChangeNotifier {
     _dpr = dpr;
   }
 
-  /// 런너에 CPU·메모리 누적값을 묻는다. 묻는 중이면 또 묻지 않고, 멈춤 직후는 [_procStallGapMs]에 한 번만.
-  void _askProc({bool afterStall = false}) {
+  /// 런너에 CPU·메모리 누적값을 묻는다. 묻는 중이면 또 묻지 않는다.
+  void _askProc() {
     final ask = procSample;
     if (ask == null || _procAsking) return;
-    final now = elapsed.inMilliseconds;
-    final asked = _procAskedMs;
-    if (afterStall && asked != null && now - asked < _procStallGapMs) return;
     _procAsking = true;
-    _procAskedMs = now;
     final s = _s;
     ask().then(
       (v) {
@@ -934,10 +987,22 @@ class DiagRecorder extends ChangeNotifier {
       faults: (r.faults - prev.faults).clamp(0, 1 << 40),
     );
     if (s.proc.length < DiagSummary.keepProc) s.proc.add(p);
-    for (final st in _procWaiting) {
-      st.proc = p;
-    }
-    _procWaiting.clear();
+  }
+
+  /// 멈춘 구간 [from, to]의 CPU·폴트를 런너에 물어 [stall]에 붙인다.
+  void _askWindow(DiagSummary s, DiagStall stall, DateTime from, DateTime to) {
+    final ask = procWindow;
+    if (ask == null || _windowAsking >= _windowMaxAsking) return;
+    _windowAsking++;
+    ask(from.millisecondsSinceEpoch, to.millisecondsSinceEpoch).then(
+      (v) {
+        _windowAsking--;
+        if (identical(s, _s) && v != null && v.length >= DiagStallCpu.length) stall.cpu = DiagStallCpu(v);
+      },
+      onError: (Object _) {
+        _windowAsking--;
+      },
+    );
   }
 
   /// 250ms 타이머가 얼마나 늦게 깼는지: 앱이 멈칫한 시간.
@@ -962,8 +1027,7 @@ class DiagRecorder extends ChangeNotifier {
         before == null || rss == null ? null : rss - before,
       );
       s.addStall(stall);
-      if (procSample != null && _procWaiting.length < DiagSummary.keepStalls * 10) _procWaiting.add(stall);
-      _askProc(afterStall: true);
+      _askWindow(s, stall, last, now);
     }
     if (lag > (s.maxStallMs ?? -1)) s.maxStallMs = lag < 0 ? 0 : lag;
     _win.clear(rss);
@@ -1007,7 +1071,9 @@ class DiagRecorder extends ChangeNotifier {
       }
     }
     _sample(proc: false);
-    _procWaiting.clear();
+    _launchOpen.clear();
+    _launchByTag.clear();
+    _launchEarlyOut.clear();
     s.elapsed = elapsed;
     s.trace = _trace;
     _trace = null;
@@ -1047,7 +1113,7 @@ class DiagRecorder extends ChangeNotifier {
     toPty ? s.bsPty++ : s.bsIme++;
   }
 
-  /// 조합 글자를 그린 프레임. 조합 하나 안에서 행이 바뀌면 줄 튐.
+  /// 조합 글자를 그린 프레임. 조합 하나 안에서 행이 바뀌면 줄 튐(조합 하나에 한 번).
   /// [cursorCol]이 줄 끝 두 칸 안이면 넓은 글자가 다음 줄로 넘어갈 자리다.
   void composingFrame({required bool cursorVisible, required int cursorRow, int cursorCol = 0, int cols = 0}) {
     final s = _s;
@@ -1056,13 +1122,69 @@ class DiagRecorder extends ChangeNotifier {
     final first = _composingRow;
     if (first == null) {
       _composingRow = cursorRow;
-    } else if (first != cursorRow) {
+    } else if (first != cursorRow && !_composingJumped) {
+      _composingJumped = true;
       s.rowJump++;
+      if (_composingOut) s.rowJumpAfterOut++;
+      final rows = (cursorRow - first).abs();
+      if (rows > s.rowJumpRowsMax) s.rowJumpRowsMax = rows;
     }
     if (!cursorVisible) s.cursorHidden++;
   }
 
-  void composingEnd() => _composingRow = null;
+  /// 세션 시작 요청을 보낸다. 기록 중이 아니면 -1. 끝나면 [launchEnd]에 돌려준다.
+  int launchBegin() {
+    final s = _s;
+    if (s == null || s.launches.length >= DiagSummary.keepLaunches) return -1;
+    final l = DiagLaunch._(elapsed.inMilliseconds, _launchOpen.length + 1);
+    s.launches.add(l);
+    _launchOpen[_launchNext] = l;
+    return _launchNext++;
+  }
+
+  /// 시작 요청의 답. [tag]가 null이면 실패.
+  void launchEnd(int token, String? tag) {
+    final l = _launchOpen.remove(token);
+    if (l == null) return;
+    final now = elapsed.inMilliseconds;
+    l.respMs = now - l.atMs;
+    if (tag == null) {
+      l.failed = true;
+    } else {
+      final early = _launchEarlyOut.remove(tag);
+      if (early != null) l.outMs = (early - l.atMs).clamp(0, 1 << 31);
+      if (_launchByTag.length >= _launchKeepTags) _launchByTag.remove(_launchByTag.keys.first);
+      _launchByTag[tag] = l;
+    }
+    if (_launchOpen.isEmpty) _launchEarlyOut.clear();
+  }
+
+  /// 시작 중인 세션이 있는지. PTY 출력마다 부르므로 이것만 먼저 본다.
+  bool get launching => _s != null && (_launchOpen.isNotEmpty || _launchByTag.isNotEmpty);
+
+  /// [tag] 터미널에 출력이 왔다. 시작 중인 세션의 첫 출력만 남긴다.
+  void launchOutput(String tag) {
+    final l = _launchByTag[tag];
+    final now = elapsed.inMilliseconds;
+    if (l != null) {
+      l.outMs ??= now - l.atMs;
+    } else if (_launchOpen.isNotEmpty && _launchEarlyOut.length < _launchKeepTags) {
+      _launchEarlyOut.putIfAbsent(tag, () => now);
+    }
+  }
+
+  /// [tag] 세션의 첫 hook(세션 id가 claude id로 바뀜). 그 뒤로는 그 세션을 보지 않는다.
+  void launchHook(String tag) {
+    final l = _launchByTag.remove(tag);
+    if (l == null) return;
+    l.hookMs = elapsed.inMilliseconds - l.atMs;
+  }
+
+  void composingEnd() {
+    _composingRow = null;
+    _composingJumped = false;
+    _composingOut = false;
+  }
 
   /// 화면 크기와 서버에 알린 크기가 한동안 어긋났다.
   void sizeMismatch() => _s?.sizeMismatch++;
@@ -1107,6 +1229,7 @@ class DiagRecorder extends ChangeNotifier {
       final d = _clock().difference(at);
       if (d <= _echoMax && s.echoMs.length < _echoKeep) s.echoMs.add(d.inMilliseconds);
     }
+    if (composing && _composingRow != null) _composingOut = true;
     final clears = _count(data, _clear);
     final syncs = _count(data, _syncOn);
     s.clears += clears;

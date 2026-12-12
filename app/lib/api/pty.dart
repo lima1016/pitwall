@@ -388,6 +388,8 @@ class PtyHub {
   void noteSession(Session s) {
     final origin = s.origin;
     if (origin is! OwnedOrigin) return;
+    // id가 tag에서 claude id로 바뀌었다 = 첫 hook (진단: 세션 시작 시간).
+    if (diag.launching && s.id != origin.tag) diag.launchHook(origin.tag);
     _idToTag[s.id] = origin.tag;
     final held = _takePending(s.id);
     if (held == null) return;
@@ -425,6 +427,7 @@ class PtyHub {
 
   /// [handleOutput]과 같고, base64를 이미 푼 바이트를 받는다(큰 메시지는 다른 isolate에서 푼다, `ws_decode.dart`).
   void handleOutputBytes(String sessionId, Uint8List bytes, {bool reset = false, List<SizeMark> sizes = const []}) {
+    if (diag.launching) diag.launchOutput(_idToTag[sessionId] ?? sessionId);
     final marks = [
       for (final m in sizes)
         if (m.offset <= bytes.length) m,

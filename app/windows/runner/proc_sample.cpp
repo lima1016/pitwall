@@ -4,7 +4,11 @@
 #include <psapi.h>
 #include <tlhelp32.h>
 
+#include <chrono>
+#include <condition_variable>
 #include <deque>
+#include <mutex>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -43,7 +47,137 @@ bool ProcessTimes(DWORD pid, Times* out) {
 int64_t g_server = -1;
 std::unordered_map<DWORD, Times> g_last;
 
+// 링 표본 하나: epoch ms와 누적값.
+struct Tick {
+  int64_t at_ms = 0;
+  uint64_t idle = 0, kernel = 0, user = 0, app = 0, server = 0, faults = 0;
+};
+
+// 2분치. 멈춤은 끝난 직후 묻는다.
+constexpr size_t kRing = 1200;
+constexpr auto kRingEvery = std::chrono::milliseconds(100);
+
+int64_t NowMs() {
+  FILETIME ft;
+  ::GetSystemTimePreciseAsFileTime(&ft);
+  return static_cast<int64_t>((Ticks(ft) - 116444736000000000ULL) / 10000);
+}
+
+Tick Take(HANDLE server) {
+  Tick t;
+  t.at_ms = NowMs();
+  FILETIME fi, fk, fu;
+  if (::GetSystemTimes(&fi, &fk, &fu)) {
+    t.idle = Ticks(fi);
+    t.kernel = Ticks(fk);
+    t.user = Ticks(fu);
+  }
+  FILETIME c, e, k, u;
+  if (::GetProcessTimes(::GetCurrentProcess(), &c, &e, &k, &u)) t.app = Ticks(k) + Ticks(u);
+  if (server != nullptr && ::GetProcessTimes(server, &c, &e, &k, &u)) t.server = Ticks(k) + Ticks(u);
+  PROCESS_MEMORY_COUNTERS m{};
+  m.cb = sizeof(m);
+  if (::GetProcessMemoryInfo(::GetCurrentProcess(), &m, sizeof(m))) t.faults = m.PageFaultCount;
+  return t;
+}
+
+// 앱이 끝날 때(정적 소멸) 돌던 스레드를 멈추고 기다린다.
+class Ring {
+ public:
+  ~Ring() { Stop(); }
+
+  void Start(int64_t server_pid) {
+    Stop();
+    HANDLE h = nullptr;
+    if (server_pid > 0 && server_pid <= MAXDWORD) {
+      h = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(server_pid));
+    }
+    {
+      std::lock_guard<std::mutex> l(mu_);
+      server_ = h;
+      ticks_.clear();
+      ticks_.push_back(Take(h));
+      run_ = true;
+    }
+    thread_ = std::thread([this] { Loop(); });
+  }
+
+  void Stop() {
+    {
+      std::lock_guard<std::mutex> l(mu_);
+      run_ = false;
+    }
+    cv_.notify_all();
+    if (thread_.joinable()) thread_.join();
+    std::lock_guard<std::mutex> l(mu_);
+    if (server_ != nullptr) ::CloseHandle(server_);
+    server_ = nullptr;
+    ticks_.clear();
+  }
+
+  EncodableValue Window(int64_t from_ms, int64_t to_ms) {
+    std::lock_guard<std::mutex> l(mu_);
+    if (!run_ || ticks_.empty()) return EncodableValue();
+    Push(Take(server_));
+    // from 이전(또는 같은) 마지막 표본부터 to 이후(또는 같은) 첫 표본까지. 링 밖이면 끝 표본.
+    const Tick* a = &ticks_.front();
+    for (const auto& t : ticks_) {
+      if (t.at_ms > from_ms) break;
+      a = &t;
+    }
+    const Tick* b = &ticks_.back();
+    for (const auto& t : ticks_) {
+      if (t.at_ms >= to_ms) {
+        b = &t;
+        break;
+      }
+    }
+    if (b->at_ms <= a->at_ms) return EncodableValue();
+    const auto d = [](uint64_t x, uint64_t y) { return static_cast<int64_t>(x > y ? x - y : 0); };
+    const int64_t total = d(b->kernel, a->kernel) + d(b->user, a->user);
+    const int64_t idle = d(b->idle, a->idle);
+    return EncodableValue(EncodableList{
+        EncodableValue(b->at_ms - a->at_ms), EncodableValue(total),
+        EncodableValue(total > idle ? total - idle : int64_t{0}),
+        EncodableValue(d(b->app, a->app)), EncodableValue(d(b->server, a->server)),
+        EncodableValue(d(b->faults, a->faults))});
+  }
+
+ private:
+  void Loop() {
+    std::unique_lock<std::mutex> l(mu_);
+    while (run_) {
+      if (cv_.wait_for(l, kRingEvery, [this] { return !run_; })) break;
+      HANDLE h = server_;
+      l.unlock();
+      const Tick t = Take(h);  // Stop은 스레드를 기다린 뒤에 핸들을 닫는다.
+      l.lock();
+      if (run_) Push(t);
+    }
+  }
+
+  void Push(const Tick& t) {
+    ticks_.push_back(t);
+    if (ticks_.size() > kRing) ticks_.pop_front();
+  }
+
+  std::mutex mu_;
+  std::condition_variable cv_;
+  std::deque<Tick> ticks_;
+  std::thread thread_;
+  HANDLE server_ = nullptr;
+  bool run_ = false;
+};
+
+Ring g_ring;
+
 }  // namespace
+
+void StartRing(int64_t server_pid) { g_ring.Start(server_pid); }
+
+void StopRing() { g_ring.Stop(); }
+
+EncodableValue Window(int64_t from_ms, int64_t to_ms) { return g_ring.Window(from_ms, to_ms); }
 
 EncodableValue Sample(int64_t server_pid) {
   int64_t idle = 0, kernel = 0, user = 0;

@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/pty.dart';
 import 'package:pitwall_app/api/types.dart';
+import 'package:pitwall_app/diag/diag_recorder.dart';
 
 class FakeView implements PtyView {
   final writes = <String>[];
@@ -310,6 +311,22 @@ void main() {
     expect(v.text, 'early ');
     hub.handleOutput('claude-1', b64('late'));
     expect(v.text, 'early late');
+  });
+
+  testWidgets('진단 기록 중이면 시작한 세션의 첫 출력과 첫 hook(id가 claude id로 바뀜)을 알린다', (tester) async {
+    addTearDown(diag.stop);
+    final hub = PtyHub();
+    hub.connected(Wire().send);
+    diag.start(const DiagEnv(appVersion: 't', os: 't', locale: 't', dpr: 1));
+    diag.launchEnd(diag.launchBegin(), 'tag-1');
+    hub.handleOutput('tag-1', b64('hi'));
+    hub.noteSession(owned('tag-1', 'tag-1')); // 아직 hook 전
+    expect(diag.launching, isTrue);
+    hub.noteSession(owned('claude-1', 'tag-1'));
+    expect(diag.launching, isFalse);
+    final l = diag.stop()!.launches.single;
+    expect(l.outMs, isNotNull);
+    expect(l.hookMs, isNotNull);
   });
 
   test('reset 출력은 화면과 보관 출력을 지우고 새 data부터 그린다', () {

@@ -1602,7 +1602,16 @@ class BoardController extends ChangeNotifier {
   /// 새 세션. 성공하면 보드에 넣고 크게 보기를 연다. 실패하면 던진다 (새 세션 창이 오류를 보여 준다).
   /// [intoPane]: 분할 새 칸에서 시작했으면 그 칸 id. 만든 세션이 그 칸에 열린다 ([openInPane]).
   Future<Session> createSession(CreateSessionRequest req, {int? intoPane}) async {
-    final s = await _requireApi().createSession(req);
+    final launch = diag.launchBegin();
+    final Session s;
+    try {
+      s = await _requireApi().createSession(req);
+    } on Object {
+      diag.launchEnd(launch, null);
+      rethrow;
+    }
+    final origin = s.origin;
+    diag.launchEnd(launch, origin is OwnedOrigin ? origin.tag : null);
     _sessionCreated(s, intoPane);
     return s;
   }

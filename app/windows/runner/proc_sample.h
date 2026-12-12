@@ -15,6 +15,15 @@ namespace proc_sample {
 // 첫 호출(또는 서버가 바뀐 뒤)의 증가분은 0이다: 그때부터 센다.
 flutter::EncodableValue Sample(int64_t server_pid);
 
+// 멈춤 구간을 정확히 재려고, 100ms마다 가벼운 누적값(시스템·앱·서버 CPU, 앱 페이지 폴트)을 링에 쌓는
+// 스레드를 켠다/끈다. UI 스레드는 건드리지 않는다. 기록 중에만 켠다.
+void StartRing(int64_t server_pid);
+void StopRing();
+
+// [from_ms, to_ms](epoch ms) 구간을 덮는 두 표본 사이 값:
+// [구간 ms, 시스템 CPU 전체, 바쁨, 앱 CPU, 서버 CPU(모두 100ns), 앱 페이지 폴트 수]. 링이 꺼져 있으면 null.
+flutter::EncodableValue Window(int64_t from_ms, int64_t to_ms);
+
 }  // namespace proc_sample
 
 #endif  // RUNNER_PROC_SAMPLE_H_
