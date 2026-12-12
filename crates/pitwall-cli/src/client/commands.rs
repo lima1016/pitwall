@@ -467,7 +467,7 @@ pub fn team_send(ctx: &Ctx, to: &str, text: &str) -> CliResult {
     })
 }
 
-/// 한 줄에 `이름<TAB>상태<TAB>브랜치<TAB>하는 일`, 나는 `*` 접두. 토큰·세션 id는 찍지 않는다.
+/// 한 줄에 `이름<TAB>상태<TAB>브랜치<TAB>하는 일<TAB>맡은 일`, 나는 `*` 접두. 토큰·세션 id는 찍지 않는다.
 /// 팀은 내 tag의 세션에서 찾는다(끌어다 넣은 세션에는 팀 환경 변수가 없고, 팀을 옮길 수도 있다).
 pub fn team_members(ctx: &Ctx, out: &mut dyn Write) -> CliResult {
     let tag = session_tag(ctx)?;
@@ -478,6 +478,16 @@ pub fn team_members(ctx: &Ctx, out: &mut dyn Write) -> CliResult {
         .find(|s| tag_of(s) == Some(tag))
         .and_then(|s| str_field(s, "team"))
         .ok_or_else(|| CliError::new(Exit::Auth, "this session is not in a team"))?;
+    let project = sessions
+        .iter()
+        .find(|s| tag_of(s) == Some(tag))
+        .and_then(|s| str_field(s, "project_id"))
+        .unwrap_or_default();
+    let teams = as_list(conn.get(&format!("/api/projects/{project}/teams"))?)?;
+    let profiles = teams
+        .iter()
+        .find(|t| str_field(t, "id") == Some(team))
+        .map(|t| &t["profiles"]);
     let mut text = String::new();
     for s in &sessions {
         if str_field(s, "team") != Some(team) {
@@ -486,11 +496,17 @@ pub fn team_members(ctx: &Ctx, out: &mut dyn Write) -> CliResult {
         let field = |k| one_line(str_field(s, k).unwrap_or_default());
         let me = if tag_of(s) == Some(tag) { "*" } else { "" };
         text.push_str(&format!(
-            "{me}{}\t{}\t{}\t{}\n",
+            "{me}{}\t{}\t{}\t{}\t{}\n",
             field("name"),
             field("status"),
             field("branch"),
-            field("current_activity")
+            field("current_activity"),
+            one_line(
+                profiles
+                    .zip(tag_of(s))
+                    .and_then(|(p, t)| p[t]["duty"].as_str())
+                    .unwrap_or_default()
+            )
         ));
     }
     write_out(out, text.as_bytes())

@@ -21,6 +21,8 @@ fn team_error(e: TeamError) -> Response {
         TeamError::NotFound => (StatusCode::NOT_FOUND, "not_found"),
         TeamError::InvalidName => (StatusCode::BAD_REQUEST, "invalid_name"),
         TeamError::InvalidText => (StatusCode::BAD_REQUEST, "invalid_text"),
+        TeamError::InvalidDuty => (StatusCode::BAD_REQUEST, "invalid_duty"),
+        TeamError::InvalidFace => (StatusCode::BAD_REQUEST, "invalid_face"),
         TeamError::NotOwned => (StatusCode::BAD_REQUEST, "not_owned"),
         TeamError::NotClaude => (StatusCode::BAD_REQUEST, "not_claude"),
         TeamError::Ended => (StatusCode::BAD_REQUEST, "ended"),
@@ -38,12 +40,19 @@ fn not_member() -> Response {
     error(StatusCode::FORBIDDEN, "not_in_team")
 }
 
-/// `POST /api/sessions`의 `team`이 그 프로젝트 팀이 아니다: 400 `unknown_team`.
-pub(super) struct UnknownTeam;
+/// `POST /api/sessions`의 `team`·`member`가 틀렸다.
+pub(super) enum BadTeamLaunch {
+    /// 그 프로젝트 팀이 아니다: 400 `unknown_team`.
+    UnknownTeam,
+    Member(TeamError),
+}
 
-impl IntoResponse for UnknownTeam {
+impl IntoResponse for BadTeamLaunch {
     fn into_response(self) -> Response {
-        error(StatusCode::BAD_REQUEST, "unknown_team")
+        match self {
+            BadTeamLaunch::UnknownTeam => error(StatusCode::BAD_REQUEST, "unknown_team"),
+            BadTeamLaunch::Member(e) => team_error(e),
+        }
     }
 }
 
@@ -138,6 +147,23 @@ pub async fn remove_member(
     }
 }
 
+#[derive(Deserialize)]
+pub struct MemberPatch {
+    face: u8,
+}
+
+/// 팀원 얼굴 바꾸기.
+pub async fn patch_member(
+    State(st): State<AppState>,
+    Path((team_id, session)): Path<(String, String)>,
+    Json(body): Json<MemberPatch>,
+) -> Response {
+    match st.teams.set_face(&team_id, &session, body.face) {
+        Ok(team) => Json(team).into_response(),
+        Err(e) => team_error(e),
+    }
+}
+
 pub async fn messages(State(st): State<AppState>, Path(team_id): Path<String>) -> Response {
     match st.teams.messages(&team_id) {
         Ok(m) => Json(m).into_response(),
@@ -192,24 +218,37 @@ pub async fn resume(State(st): State<AppState>, Path(team_id): Path<String>) -> 
 pub(super) fn team_for_launch(
     st: &AppState,
     req: &LaunchRequest,
-) -> Result<Option<TeamLaunch>, UnknownTeam> {
+) -> Result<Option<TeamLaunch>, BadTeamLaunch> {
     let Some(id) = req.team.as_deref() else {
         return Ok(None);
     };
     if req.resume || req.agent != pitwall_core::agent::Agent::Claude {
-        return Err(UnknownTeam);
+        return Err(BadTeamLaunch::UnknownTeam);
     }
-    st.teams
+    let team = st
+        .teams
         .snapshot()
         .into_iter()
         .find(|t| t.id == id && t.project_id == req.project_id)
-        .map(|t| {
-            Some(TeamLaunch {
-                id: t.id,
-                name: t.name,
-            })
-        })
-        .ok_or(UnknownTeam)
+        .ok_or(BadTeamLaunch::UnknownTeam)?;
+    let member = req
+        .member
+        .clone()
+        .unwrap_or_default()
+        .checked()
+        .map_err(BadTeamLaunch::Member)?;
+    if member
+        .name
+        .as_deref()
+        .is_some_and(|n| !st.teams.name_free(&team.id, n))
+    {
+        return Err(BadTeamLaunch::Member(TeamError::DuplicateName));
+    }
+    Ok(Some(TeamLaunch {
+        id: team.id,
+        name: team.name,
+        member,
+    }))
 }
 
 /// 팀과 함께 띄운 세션을 팀에 넣는다. 안내를 실행 인자로 못 넘겼으면 소개 메시지를 넣는다.
@@ -221,7 +260,7 @@ pub(super) fn join_launched(st: &AppState, team: &TeamLaunch, launched: Launched
     };
     match st
         .teams
-        .join_spawned(&team.id, tag, !launched.brief_in_args)
+        .join_spawned(&team.id, tag, !launched.brief_in_args, &team.member)
     {
         Ok(s) => s,
         Err(e) => {
@@ -268,6 +307,7 @@ mod tests {
                 prompt: None,
                 resume: false,
                 team: None,
+                member: None,
                 agent: Default::default(),
             })
         })
@@ -847,7 +887,7 @@ mod tests {
         // 소개 메시지 없이 넣는다(소개를 넣은 뒤의 기다림과 섞이지 않게).
         for s in [&b, &c] {
             st.teams
-                .join_spawned(&team, s.origin.tag().unwrap(), false)
+                .join_spawned(&team, s.origin.tag().unwrap(), false, &Default::default())
                 .unwrap();
         }
         let mut ws = connect_ws(port).await;
@@ -927,6 +967,71 @@ mod tests {
         assert_eq!(session["team"], team.as_str());
         let tag = session["origin"]["tag"].as_str().unwrap().parse().unwrap();
         assert_eq!(st.teams.team_of(tag).unwrap().id, team);
+        stop_all(&st);
+    }
+
+    #[tokio::test]
+    async fn member_gets_name_duty_and_face() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (_, project) = repo_project(&st, dir.path());
+        let team = new_team(&st, &project, "리뷰").await;
+        let body = |member: serde_json::Value| {
+            create(
+                json!({"project_id": project, "location": "main_folder", "team": team, "member": member}),
+            )
+        };
+        let (s, _, out) = send(
+            &st,
+            body(json!({"name": "프론트", "duty": "화면만 고친다.", "face": 2})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{out}");
+        let session = parse(&out);
+        assert_eq!(session["name"], "프론트");
+        let tag = session["origin"]["tag"].as_str().unwrap().to_owned();
+        let (_, _, out) = send(
+            &st,
+            authed("GET", &format!("/api/projects/{project}/teams"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(
+            parse(&out)[0]["profiles"][&tag],
+            json!({"face": 2, "duty": "화면만 고친다."})
+        );
+
+        for (member, status, code) in [
+            (
+                json!({"name": "프론트"}),
+                StatusCode::CONFLICT,
+                "duplicate_name",
+            ),
+            (
+                json!({"name": "all"}),
+                StatusCode::BAD_REQUEST,
+                "invalid_name",
+            ),
+            (json!({"face": 99}), StatusCode::BAD_REQUEST, "invalid_face"),
+        ] {
+            let (s, _, out) = send(&st, body(member)).await;
+            assert_eq!(s, status);
+            assert_eq!(parse(&out), json!({"error": code}));
+        }
+        assert_eq!(st.board.sessions(None).len(), 1);
+
+        let patch = |face: u8| {
+            json_req(
+                "PATCH",
+                &format!("/api/teams/{team}/members/{tag}"),
+                json!({"face": face}),
+            )
+        };
+        let (s, _, out) = send(&st, patch(5)).await;
+        assert_eq!(s, StatusCode::OK, "{out}");
+        assert_eq!(parse(&out)["profiles"][&tag]["face"], 5);
+        assert_eq!(send(&st, patch(99)).await.0, StatusCode::BAD_REQUEST);
         stop_all(&st);
     }
 

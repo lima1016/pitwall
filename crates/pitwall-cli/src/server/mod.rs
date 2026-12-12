@@ -279,7 +279,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/teams/{id}", patch(team::rename).delete(team::delete))
         .route(
             "/api/teams/{id}/members/{session}",
-            put(team::add_member).delete(team::remove_member),
+            put(team::add_member)
+                .delete(team::remove_member)
+                .patch(team::patch_member),
         )
         .route(
             "/api/teams/{id}/messages",
@@ -1703,6 +1705,7 @@ mod tests {
                 prompt: None,
                 resume: false,
                 team: None,
+                member: None,
                 agent: Default::default(),
             })
         })
@@ -1791,6 +1794,7 @@ mod tests {
                 prompt: None,
                 resume: false,
                 team: None,
+                member: None,
                 agent: Default::default(),
             })
         })

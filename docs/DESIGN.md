@@ -125,7 +125,7 @@ M6.3·M6.9가 쓰는 위치:
 - 종료 코드: 0 성공, 1 기타, 2 인자, 3 서버 없음, 4 인증(401/403), 5 없음, 6 거절(400/409/422), 7 시간 초과.
 
 ### 4.9 팀 메시지
-- `Team { id(16진 8자), project_id, name, members: [tag], paused, created_at }`, 메모리만(재시작 = 팀 없음). 이름 1~40자·제어 문자·프로젝트 안 중복 금지, 프로젝트당 20개. 팀원 = owned 세션의 tag(id가 바뀌어도 유지), 세션은 팀 하나에만(Claude Code만, Codex는 400 `not_claude`), 끝난·지워진 세션은 빠진다. 프로젝트 해제는 팀을 지운다. `POST /api/sessions`의 `team`은 서버가 먼저 검사(그 프로젝트 팀이 아니거나 Codex면 400 `unknown_team`)하고 띄운 세션을 넣는다.
+- `Team { id(16진 8자), project_id, name, members: [tag], profiles: { tag: { face: 0~7, duty\|null } }, paused, created_at }`, 메모리만(재시작 = 팀 없음). 이름 1~40자·제어 문자·프로젝트 안 중복 금지, 프로젝트당 20개. 팀원 = owned 세션의 tag(id가 바뀌어도 유지), 세션은 팀 하나에만(Claude Code만, Codex는 400 `not_claude`), 끝난·지워진 세션은 빠진다. 프로젝트 해제는 팀을 지운다. `POST /api/sessions`의 `team`은 서버가 먼저 검사(그 프로젝트 팀이 아니거나 Codex면 400 `unknown_team`)하고 띄운 세션을 넣는다. 같이 온 `member: { name?, duty?, face? }`는 세션 이름(1~40자, `all`·쉼표 금지, 팀 안 중복 409 `duplicate_name`)·맡은 일(500자, 팀원 안내에 넣고 `team members`에 보임, 400 `invalid_duty`)·얼굴(400 `invalid_face`, 없으면 안 쓰는 것)이 된다.
 - `TeamMessage { id, team_id, at, kind: message|reply, from: 세션 id|null(사용자, `from_name`이 있으면 pitwall 안내), from_name, to: [세션 id], text, deliveries: { 세션 id: delivered|queued|held|dropped } }`, 세션 id는 보낼 때의 id. 본문 1~8 KiB, 제어 문자는 `\n`·`\t`만. 팀마다 최근 300개, 메모리만, 로그는 팀 id·글자 수·받는 수만. `to` = `all`(보낸 세션 뺀 팀원, 사용자는 전체) 또는 이름·tag·세션 id 목록(보낸 세션 자신은 뺀다), 팀 밖이나 겹치는 이름이 하나라도 있으면 전부 거절. 앱은 멘션이 없으면(또는 `@all`) `all`, 팀원을 멘션하면 그 팀원만 보낸다. 사용자의 `[]`는 채널에만 남고(전달 없음, 반복 방지 수 유지, 멈춘 팀도 받음) 세션의 `[]`는 거절. `reply`: `from` = 답한 세션 id, `to` = [], `deliveries` = {}, 본문 = `Stop`의 `last_assistant_message`(8 KiB 넘으면 잘라 끝에 `…`, `\n`·`\t` 밖 제어 문자 제거), 아무도 깨우지 않고 반복 방지에 안 센다.
 - 보낸 세션은 `X-Pitwall-Session-Tag`(`PITWALL_SESSION_TAG`)로 tag → owned 세션 → 팀을 확인한다. tag 흉내는 막지 않는다(토큰이 이미 모든 PTY 입력 권한).
 - 전달(받는 세션마다, 상태가 바뀔 때만 큐를 본다, 타이머 없음, 보안은 7장 11항):
@@ -196,7 +196,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | PATCH | `/api/projects/:id/groups/:group_id` | `{ name?, position? }`(둘 다 없으면 400) → 200 `{ id, name }`, 404 |
 | DELETE | `/api/projects/:id/groups/:group_id` | 그룹 풀기(세션 `group: null`). 204 / 404 |
 | GET | `/api/sessions` | `?project=` |
-| POST | `/api/sessions` | `{ project_id, location, branch?, base?, worktree?, prompt?, resume?, team? }`(4.6, `team`은 4.9). `location` = `new_worktree`\|`existing_worktree`\|`main_folder` |
+| POST | `/api/sessions` | `{ project_id, location, branch?, base?, worktree?, prompt?, resume?, team?, member? }`(4.6, `team`은 4.9). `location` = `new_worktree`\|`existing_worktree`\|`main_folder` |
 | POST | `/api/sessions/:id/stop` | owned만, observed 400 |
 | DELETE | `/api/sessions/:id` | 끝난 세션·`stale` observed만(그 밖 400), 404, 204 + `session.removed` |
 | PATCH | `/api/sessions/:id` | `{ name?: string\|null, group?: string\|null }`. 키 없음 = 그대로, `null` = 지움. 이름 40자·제어 문자 400, 그 프로젝트 그룹만. 전부 아니면 무. 200 + `Session`, `updated_at` 그대로. id 또는 tag |
@@ -217,6 +217,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | PATCH | `/api/teams/:id` | `{ name }` → 200 Team. `invalid_name`·`duplicate_name` |
 | DELETE | `/api/teams/:id` | 204, 세션은 그대로 |
 | PUT | `/api/teams/:id/members/:session` | 기존 owned 세션(id 또는 tag) 넣기 → 200 `Session`. 409 `in_other_team`, 400 `not_owned`(observed)·`ended`·`not_in_team`(다른 프로젝트) |
+| PATCH | `/api/teams/:id/members/:session` | `{ face }` → 200 Team |
 | DELETE | `/api/teams/:id/members/:session` | 빼기 → 204 |
 | GET | `/api/teams/:id/messages` | 200 `[TeamMessage]`(최근 300개) |
 | POST | `/api/teams/:id/messages` | 앱(사용자): `{ to: "all"\|[id]\|[], text }`(`[]` = 채널에만, 사용자만) → 201 `TeamMessage`. 400 `invalid_text`·`not_in_team`(대상이 팀 밖), 409 `team_paused` |

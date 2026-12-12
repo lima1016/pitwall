@@ -19,9 +19,9 @@ use uuid::Uuid;
 
 use super::reply::ReplyWait;
 use super::{
-    Action, DeliveryState, ENTER_DELAY, Limiter, MessageKind, MessageLog, Sender, Team, TeamBook,
-    TeamError, TeamId, TeamMessage, decide, render_input, reply_text, team_brief, typing_after,
-    validate_text,
+    Action, DeliveryState, ENTER_DELAY, Limiter, MemberSpec, MessageKind, MessageLog, Sender, Team,
+    TeamBook, TeamError, TeamId, TeamMessage, decide, render_input, reply_text, team_brief,
+    typing_after, validate_text,
 };
 use crate::events::{BoardEvent, EventBus};
 use crate::hooks::{HookKind, HookPayload};
@@ -346,7 +346,7 @@ impl TeamHub {
         let session = self.board.sessions(None).into_iter().find(|s| {
             s.id == id_or_tag || s.origin.tag().is_some_and(|t| t.to_string() == id_or_tag)
         });
-        self.join(team_id, session, true)
+        self.join(team_id, session, true, &MemberSpec::default())
     }
 
     /// 팀과 함께 띄운 세션을 넣는다. 안내를 실행 인자로 이미 넘겼으면 소개 메시지는 없다. 못 넘겼으면
@@ -356,9 +356,10 @@ impl TeamHub {
         team_id: &str,
         tag: Uuid,
         intro: bool,
+        spec: &MemberSpec,
     ) -> Result<Session, TeamError> {
         let session = self.session_of(tag);
-        self.join(team_id, session, intro)
+        self.join(team_id, session, intro, spec)
     }
 
     fn join(
@@ -366,6 +367,7 @@ impl TeamHub {
         team_id: &str,
         session: Option<Session>,
         intro: bool,
+        spec: &MemberSpec,
     ) -> Result<Session, TeamError> {
         let session = session.ok_or(TeamError::NotFound)?;
         let tag = session.origin.tag().ok_or(TeamError::NotOwned)?;
@@ -384,7 +386,7 @@ impl TeamHub {
                 return Err(TeamError::NotInTeam);
             }
             let already = st.book.team_of(tag).is_some_and(|t| t.id == team_id);
-            st.book.add_member(team_id, tag)?;
+            st.book.add_member(team_id, tag, spec)?;
             st.slots.entry(tag).or_default().sid = session.id.clone();
             let team = st.book.get(team_id).cloned().ok_or(TeamError::NotFound)?;
             if !already {
@@ -403,7 +405,12 @@ impl TeamHub {
             return Err(TeamError::Ended);
         }
         if intro && added {
-            let text = team_brief(&self.exe, &team.name);
+            let text = team_brief(
+                &self.exe,
+                &team.name,
+                session.name.as_deref(),
+                spec.duty.as_deref(),
+            );
             self.lock().enqueue(
                 &self.bus,
                 &team.id,
@@ -427,6 +434,20 @@ impl TeamHub {
         }
         self.leave(tag);
         Ok(())
+    }
+
+    /// 새 팀원 이름이 팀 안에서 겹치지 않는지 본다.
+    pub fn name_free(&self, team_id: &str, name: &str) -> bool {
+        !self.member_names(team_id).iter().any(|n| n == name)
+    }
+
+    /// 팀원 얼굴을 바꾼다.
+    pub fn set_face(&self, team_id: &str, id_or_tag: &str, face: u8) -> Result<Team, TeamError> {
+        let tag = self.board.owned_tag(id_or_tag).ok_or(TeamError::NotFound)?;
+        let mut st = self.lock();
+        let team = st.book.set_face(team_id, tag, face)?;
+        self.publish_team(&team);
+        Ok(team)
     }
 
     /// tag를 팀에서 빼고 큐를 `dropped`로 버린다. 팀에 있었으면 세션의 `team`도 비운다.
@@ -1029,7 +1050,9 @@ mod tests {
         /// 소개 메시지 없이 팀에 넣는다(팀과 함께 띄운 세션처럼).
         fn member(&self, sid: &str, name: &str) -> Uuid {
             let tag = self.session(sid, Some(name));
-            self.hub.join_spawned(&self.team, tag, false).unwrap();
+            self.hub
+                .join_spawned(&self.team, tag, false, &MemberSpec::default())
+                .unwrap();
             tag
         }
 
@@ -1558,7 +1581,12 @@ mod tests {
         let b = e.session("sb", Some("spa"));
         let mut rx = e.board.subscribe();
         e.hub.add_member(&e.team, "sb").unwrap();
-        let brief = team_brief(&std::env::current_exe().unwrap(), "리뷰");
+        let brief = team_brief(
+            &std::env::current_exe().unwrap(),
+            "리뷰",
+            e.get("sb").name.as_deref(),
+            None,
+        );
         assert_eq!(
             e.writes(),
             vec![("sb".into(), pasted(Some("pitwall"), &brief))]
@@ -1610,7 +1638,9 @@ mod tests {
         e.hub.on_session(&s);
         e.hub.on_session(&s);
         e.hub.on_user_input("sb", b"\r");
-        e.hub.join_spawned(&e.team, b, false).unwrap();
+        e.hub
+            .join_spawned(&e.team, b, false, &MemberSpec::default())
+            .unwrap();
         e.board.set_team(b, Some(&e.team));
         e.hub.rename(&e.team, "리뷰").unwrap();
         e.hub.resume(&e.team).unwrap();
@@ -1669,12 +1699,21 @@ mod tests {
     async fn spawned_member_gets_intro_only_when_asked() {
         let e = Env::new();
         let a = e.session("sa", Some("monza"));
-        e.hub.join_spawned(&e.team, a, false).unwrap();
+        e.hub
+            .join_spawned(&e.team, a, false, &MemberSpec::default())
+            .unwrap();
         assert!(e.writes().is_empty());
         // claude가 .cmd/.bat이라 안내를 실행 인자로 못 넘겼다: 소개 한 통을 넣는다.
         let b = e.session("sb", Some("spa"));
-        e.hub.join_spawned(&e.team, b, true).unwrap();
-        let brief = team_brief(&std::env::current_exe().unwrap(), "리뷰");
+        e.hub
+            .join_spawned(&e.team, b, true, &MemberSpec::default())
+            .unwrap();
+        let brief = team_brief(
+            &std::env::current_exe().unwrap(),
+            "리뷰",
+            e.get("sb").name.as_deref(),
+            None,
+        );
         assert_eq!(
             e.writes(),
             vec![("sb".into(), pasted(Some("pitwall"), &brief))]
@@ -1687,7 +1726,9 @@ mod tests {
         // 띄웠지만 첫 hook 전: id가 아직 tag이고 화면이 시작 대화상자일 수 있다.
         let b = Uuid::new_v4();
         e.board.register_owned(b, e.proj.clone(), None, Utc::now());
-        e.hub.join_spawned(&e.team, b, true).unwrap();
+        e.hub
+            .join_spawned(&e.team, b, true, &MemberSpec::default())
+            .unwrap();
         let m = e.user(&[&b.to_string()], "hi").unwrap();
         assert_eq!(m.deliveries[&b.to_string()], DeliveryState::Queued);
         e.hub.on_session(&e.get(&b.to_string()));
@@ -1698,7 +1739,12 @@ mod tests {
         let s = e.get("sb");
         assert_eq!(s.status, Status::Starting);
         e.hub.on_session(&s);
-        let brief = team_brief(&std::env::current_exe().unwrap(), "리뷰");
+        let brief = team_brief(
+            &std::env::current_exe().unwrap(),
+            "리뷰",
+            e.get("sb").name.as_deref(),
+            None,
+        );
         assert_eq!(
             e.writes(),
             vec![("sb".into(), pasted(Some("pitwall"), &brief))]
@@ -2006,7 +2052,9 @@ mod tests {
         let b = e.member("sb", "spa");
         e.channel_task(b).await;
         e.hub.remove_member(&e.team, "sb").unwrap();
-        e.hub.join_spawned(&e.team, b, false).unwrap();
+        e.hub
+            .join_spawned(&e.team, b, false, &MemberSpec::default())
+            .unwrap();
         e.stop("sb", b, Some("x"), 0);
         assert!(e.replies().is_empty());
     }

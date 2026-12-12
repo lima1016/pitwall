@@ -642,7 +642,7 @@ fn team_message_reaches_shell_intact() {
     let team = st.teams.create(&project, "리뷰").unwrap().id;
     for tag in [&a, &b] {
         st.teams
-            .join_spawned(&team, tag.parse().unwrap(), false)
+            .join_spawned(&team, tag.parse().unwrap(), false, &Default::default())
             .unwrap();
     }
 
@@ -842,7 +842,7 @@ fn team_members_marks_self() {
     assert!(me.starts_with(&format!("*{}\t", m[0].1)), "{me}");
     let other = lines.iter().find(|l| !l.starts_with('*')).unwrap();
     assert!(other.starts_with(&format!("{}\t", m[1].1)), "{other}");
-    assert_eq!(other.split('\t').count(), 4, "{other}");
+    assert_eq!(other.split('\t').count(), 5, "{other}");
     for secret in [server.st.token.as_str(), m[0].0.as_str(), m[1].0.as_str()] {
         assert!(!out.contains(secret));
     }

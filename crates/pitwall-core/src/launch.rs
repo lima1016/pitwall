@@ -65,6 +65,9 @@ pub struct LaunchRequest {
     /// 합류할 팀 id (DESIGN.md 4.9). core는 검사하지 않는다. 서버가 허브에서 확인해 [`TeamLaunch`]로 넘긴다.
     #[serde(default)]
     pub team: Option<String>,
+    /// 팀원 이름·맡은 일·얼굴. `team`이 있을 때만 쓴다 (DESIGN.md 4.9).
+    #[serde(default)]
+    pub member: Option<crate::team::MemberSpec>,
     /// 띄울 에이전트 CLI. 없으면 Claude Code (DESIGN.md 4.8).
     #[serde(default)]
     pub agent: crate::agent::Agent,
@@ -75,6 +78,7 @@ pub struct LaunchRequest {
 pub struct TeamLaunch {
     pub id: String,
     pub name: String,
+    pub member: crate::team::MemberSpec,
 }
 
 /// [`Launcher::launch_with_team`] 결과.
@@ -335,7 +339,10 @@ impl Launcher {
             &mut t,
         )?;
         // 메인 폴더 세션은 브랜치가 모두 같으니 서킷 이름을 세션 이름으로 붙인다 (DESIGN.md 4.6).
-        let name = auto_name.filter(|_| location == Location::MainFolder);
+        // 사용자가 정한 팀원 이름이 있으면 그것을 쓴다.
+        let name = team
+            .and_then(|t| t.member.name.clone())
+            .or_else(|| auto_name.filter(|_| location == Location::MainFolder));
         t.git_ms = ms(git_started);
         let spawn_started = Instant::now();
         // 이전 대화 열기는 팀원이 아니다(서버가 team+resume을 거절한다). 여기서는 팀 인자를 붙이지 않는다.
@@ -343,7 +350,7 @@ impl Launcher {
         let exe = self.pitwall_exe();
         let (mut args, mut env, mut brief_in_args) = (Vec::new(), Vec::new(), false);
         if let Some(team) = member {
-            let (a, in_args) = team_launch_args(&program, &exe, &team.name);
+            let (a, in_args) = team_launch_args(&program, &exe, team, name.as_deref());
             args = a;
             brief_in_args = in_args;
             env = team_env(&exe, &team.id);
@@ -586,10 +593,15 @@ fn claude_args(prompt: Option<&str>, resume: bool) -> Vec<String> {
 /// 팀원 실행 인자와, 팀 안내(`--append-system-prompt`)까지 인자로 넘겼는지 (DESIGN.md 4.5).
 /// claude가 `.cmd`/`.bat`이면 cmd가 `" ( )`를 다시 해석하므로 안전한 `--disallowedTools`만 주고
 /// 허용 규칙과 안내는 뺀다(`false`). 그때 안내는 부르는 쪽이 첫 입력으로 보낸다.
-fn team_launch_args(program: &Path, exe: &Path, team_name: &str) -> (Vec<String>, bool) {
+fn team_launch_args(
+    program: &Path,
+    exe: &Path,
+    team: &TeamLaunch,
+    name: Option<&str>,
+) -> (Vec<String>, bool) {
     let allow_rules = !is_batch(program);
     let brief = if allow_rules {
-        team_brief(exe, team_name)
+        team_brief(exe, &team.name, name, team.member.duty.as_deref())
     } else {
         String::new()
     };
@@ -941,6 +953,7 @@ mod tests {
             prompt: None,
             resume: false,
             team: None,
+            member: None,
             agent: crate::agent::Agent::Claude,
         }
     }
@@ -960,6 +973,14 @@ mod tests {
             }
             assert!(start.elapsed() < Duration::from_secs(15), "{:?}", s.status);
             std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn team_named(name: &str) -> TeamLaunch {
+        TeamLaunch {
+            id: "t".into(),
+            name: name.into(),
+            member: Default::default(),
         }
     }
 
@@ -1336,6 +1357,7 @@ mod tests {
             prompt: None,
             resume: false,
             team: None,
+            member: None,
             agent: crate::agent::Agent::Claude,
         };
         let s = launcher.launch(&r).unwrap();
@@ -1369,6 +1391,7 @@ mod tests {
             prompt: None,
             resume: false,
             team: None,
+            member: None,
             agent: crate::agent::Agent::Claude,
         };
         let s = launcher.launch(&r).unwrap();
@@ -1638,7 +1661,12 @@ mod tests {
     }
 
     fn team_spec(exe: &Path, settings: Option<&Path>, prompt: Option<&str>) -> SpawnSpec {
-        let (mut args, _) = team_launch_args(Path::new("claude.exe"), exe, "결제(개편)&");
+        let (mut args, _) = team_launch_args(
+            Path::new("claude.exe"),
+            exe,
+            &team_named("결제(개편)&"),
+            None,
+        );
         args.extend(claude_args(prompt, false));
         owned_spec(
             "claude.exe".into(),
@@ -1699,10 +1727,12 @@ mod tests {
     #[test]
     fn batch_program_gets_only_disallowed_tools_and_reports_brief_not_passed() {
         let exe = Path::new(r"C:\Program Files (x86)\pitwall.exe");
-        let (args, in_args) = team_launch_args(Path::new(r"C:\n\claude.cmd"), exe, "팀");
+        let (args, in_args) =
+            team_launch_args(Path::new(r"C:\n\claude.cmd"), exe, &team_named("팀"), None);
         assert!(!in_args);
         assert_eq!(args, ["--disallowedTools", "SendMessage", "ListAgents"]);
-        let (args, in_args) = team_launch_args(Path::new(r"C:\n\claude.exe"), exe, "팀");
+        let (args, in_args) =
+            team_launch_args(Path::new(r"C:\n\claude.exe"), exe, &team_named("팀"), None);
         assert!(in_args);
         assert!(args.iter().any(|a| a == "--allowedTools"));
     }
@@ -1733,6 +1763,7 @@ mod tests {
         let team = TeamLaunch {
             id: "t1".into(),
             name: "팀".into(),
+            member: Default::default(),
         };
         let l = f.launcher.launch_with_team(&r, Some(&team)).unwrap();
         assert!(!l.brief_in_args);

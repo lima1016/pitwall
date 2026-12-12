@@ -112,6 +112,7 @@ mod tests {
             project_id: "p1".into(),
             name: "리뷰".into(),
             members: vec![Uuid::nil()],
+            profiles: Default::default(),
             paused: false,
             created_at: chrono::DateTime::UNIX_EPOCH,
         };
