@@ -63,7 +63,7 @@ class WindowDragArea extends StatelessWidget {
 }
 
 /// 로고. 모양은 테마 묶음([Look.mark])이 정한다.
-/// 기본: 둥근 `fg` 사각 안 막대 3줄, 마지막 줄 `hot` (목업 `.brand .mark`). 무궁화: 태극. 숲: 둥근 `accent` 안 전나무.
+/// 기본: 둥근 `fg` 사각 안 프롬프트 `>`·체커기(`panel`)와 `hot` 커서 (앱 아이콘과 같은 모양). 무궁화: 태극. 숲: 둥근 `accent` 안 전나무.
 class BrandMark extends StatelessWidget {
   const BrandMark({super.key, this.size = 20});
   final double size;
@@ -89,8 +89,8 @@ class _MarkPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     switch (p.look.mark) {
-      case BrandMarkStyle.bars:
-        _bars(canvas, size);
+      case BrandMarkStyle.terminal:
+        _terminal(canvas, size);
       case BrandMarkStyle.taegeuk:
         _taegeuk(canvas, size);
       case BrandMarkStyle.tree:
@@ -98,19 +98,33 @@ class _MarkPainter extends CustomPainter {
     }
   }
 
-  void _bars(Canvas canvas, Size size) {
-    final k = size.width / 20;
+  /// 앱 아이콘(tool/app_icon.dart)과 같은 64단위 좌표: 둥근 사각형 안에 프롬프트 `>`, 주황 커서, 체커기.
+  void _terminal(Canvas canvas, Size size) {
+    final k = size.width / 64;
     canvas.drawRRect(
-      RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(5 * k)),
+      RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(14 * k)),
       Paint()..color = p.fg,
     );
-    void bar(double x, double y, double w, Color c) => canvas.drawRRect(
-      RRect.fromRectAndRadius(Rect.fromLTWH(x * k, y * k, w * k, 2.2 * k), Radius.circular(1.1 * k)),
-      Paint()..color = c,
+    canvas.drawPath(
+      Path()
+        ..moveTo(14 * k, 22 * k)
+        ..lineTo(26 * k, 32 * k)
+        ..lineTo(14 * k, 42 * k),
+      Paint()
+        ..color = p.panel
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 6 * k
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
     );
-    bar(4.5, 5, 11, p.panel);
-    bar(4.5, 8.9, 7.5, p.panel);
-    bar(4.5, 12.8, 4.5, p.hot);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(Rect.fromLTWH(30 * k, 39 * k, 15 * k, 5.5 * k), Radius.circular(2 * k)),
+      Paint()..color = p.hot,
+    );
+    final cell = Paint()..color = p.panel;
+    for (final (x, y) in const [(39.0, 11.0), (49.0, 11.0), (44.0, 16.0), (39.0, 21.0), (49.0, 21.0)]) {
+      canvas.drawRect(Rect.fromLTWH(x * k, y * k, 5 * k, 5 * k), cell);
+    }
   }
 
   /// 태극: 위 빨강·아래 파랑이 S자로 맞물린 원. 태극기처럼 기울인다(가로세로 3:2 대각선).
