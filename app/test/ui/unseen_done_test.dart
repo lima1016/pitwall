@@ -54,6 +54,31 @@ void main() {
       expect(c.isUnseenDone(c.board.byKey('a')!), isFalse);
     });
 
+    test('pitwall 창이 앞에 없으면 보던 세션이 끝나도 표시하고, 그 칸을 누르면 지운다', () {
+      final c = controller([s('a')]);
+      var focused = false;
+      c.debugWindowFocused = () => focused;
+      c.openSession(c.board.byKey('a')!);
+      c.debugApplyLive(SessionUpserted(s('a', status: Status.idle)));
+      expect(c.isUnseenDone(c.board.byKey('a')!), isTrue);
+      focused = true;
+      c.activatePane(c.split?.activeId ?? 0);
+      expect(c.isUnseenDone(c.board.byKey('a')!), isFalse, reason: '돌아와서 칸(터미널)을 누름');
+    });
+
+    test('분할: 창이 앞에 없으면 지금 칸도 표시하고, 이미 지금 칸이어도 누르면 지운다', () {
+      final c = controller([s('a'), s('b')]);
+      c.debugWindowFocused = () => false;
+      c.openSession(c.board.byKey('a')!);
+      c.openSession(c.board.byKey('b')!);
+      c.dropTab(c.split!.paneOf('a')!, c.board.byKey('b')!, DropEdge.right);
+      expect(c.focusKey, 'b');
+      c.debugApplyLive(SessionUpserted(s('b', status: Status.idle)));
+      expect(c.isUnseenDone(c.board.byKey('b')!), isTrue);
+      c.activatePane(c.split!.paneOf('b')!);
+      expect(c.isUnseenDone(c.board.byKey('b')!), isFalse);
+    });
+
     test('대시보드에 있으면 크게 보던 세션도 보이지 않는 것으로 본다', () {
       final c = controller([s('a')]);
       c.openSession(c.board.byKey('a')!);
