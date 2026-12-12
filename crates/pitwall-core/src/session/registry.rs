@@ -706,6 +706,7 @@ impl Board {
     /// [`Board::register_owned`]와 같되, `workspace`가 아는 경로가 아니면(새 worktree)
     /// `project_id` 프로젝트의 worktree 목록만 다시 읽는다. 세션을 띄울 때마다 모든 프로젝트에
     /// `git worktree list`를 부르지 않게 한다. `name`은 처음부터 붙일 세션 이름(메인 폴더 세션의 서킷 이름).
+    #[allow(clippy::too_many_arguments)]
     pub fn register_owned_in(
         &self,
         project_id: &str,
