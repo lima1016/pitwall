@@ -1606,11 +1606,14 @@ class EnStrings extends Strings {
   @override
   final updateFailLaunch = 'could not start the update helper';
   @override
+  final updateFailSwap = "couldn't swap in the new version";
+  @override
   final updateFailZipHint = 'If your network blocks it, use "Install from zip" below';
   @override
   final updateZipTitle = 'Install from zip';
   @override
-  final updateZipHint = 'Download pitwall-windows-x64.zip from github.com/lima1016/pitwall/releases and pick it';
+  String get updateZipHint =>
+      'Download ${isMac ? 'pitwall-macos-arm64.zip' : 'pitwall-windows-x64.zip'} from github.com/lima1016/pitwall/releases and pick it';
   @override
   final updateZipPick = 'Choose zip…';
   @override

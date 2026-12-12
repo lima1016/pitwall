@@ -62,7 +62,7 @@ curl -fsSL https://raw.githubusercontent.com/lima1016/pitwall/main/install.sh | 
 
 It checks the download's sha256, puts **pitwall** in Applications, and asks before adding the Claude Code hooks, like on Windows. The app is not notarized, so use this command rather than a browser download, which macOS would block.
 
-**Update:** the in-app **Update** button is Windows only. Quit pitwall and run the install command again.
+**Update:** use the in-app **Update** button, or quit pitwall and run the install command again.
 
 **Uninstall:** run `/Applications/pitwall.app/Contents/MacOS/pitwall init --uninstall` to remove the hooks, then delete pitwall from Applications.
 
@@ -70,7 +70,7 @@ It checks the download's sha256, puts **pitwall** in Applications, and asks befo
 
 - Runs only on your machine (`127.0.0.1`), protected by a random token. No telemetry.
 - The only outside connections are for updates and for accounts you connect:
-  - Updates: at startup and then every 6 hours, the app asks GitHub for the latest release (no token or personal data), and when you click **Update** (Windows) it downloads that release's zip and `.sha256`. Turn the check off in Settings → General.
+  - Updates: at startup and then every 6 hours, the app asks GitHub for the latest release (no token or personal data), and when you click **Update** it downloads that release's zip and `.sha256`. Turn the check off in Settings → General.
   - Connected accounts (GitHub, Jira): only after you register one in Settings. The server then talks only to the addresses you registered, and tokens stay in Windows Credential Manager (the Keychain on macOS).
 - Permission requests are answered only when you click.
 

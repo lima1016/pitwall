@@ -43,6 +43,9 @@ enum UpdateFailReason {
 
   /// 교체 도우미를 띄우지 못했다.
   launch,
+
+  /// macOS에서 새 앱과 맞바꾸지 못했다. 설치된 앱은 그대로다.
+  swap,
 }
 
 class UpdateFailure implements Exception {
