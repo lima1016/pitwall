@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.9.0",
+    "date": "2026-12-12",
+    "features": [
+      { "head": true, "ko": "Codex CLI 세션도 같은 보드에서 띄우고 봄", "en": "Run and watch Codex CLI sessions on the same board" },
+      { "head": true, "ko": "안 본 답변은 '새 답변' 칩과 분할 칸 테두리로 알림", "en": "Unseen replies show a 'New reply' chip and a split-pane border" },
+      { "ko": "[기록] 탭에 Codex 대화, 줄마다 에이전트 로고", "en": "Codex conversations in History, with an agent logo on each row" },
+      { "ko": "디스크 정리에 Codex 지난 대화 기록", "en": "Disk cleanup covers old Codex conversations" },
+      { "ko": "끝난 세션 안내에 [이어서] 버튼", "en": "A Continue button on ended sessions" },
+      { "ko": "macOS 설치와 앱 안 업데이트", "en": "macOS install and in-app update" }
+    ],
+    "fixes": [
+      { "ko": "표를 붙여넣으면 탭이 사라지고 줄마다 전송되던 것", "en": "Pasting a table no longer drops tabs or sends each line" },
+      { "ko": "Windows 10에서 커서가 숨겨지지 않던 것", "en": "Cursor hiding on Windows 10" },
+      { "ko": "프로젝트 빈 화면 위 빈 줄", "en": "Empty row above the project home" },
+      { "ko": "이어서 열기가 실패하면 끝난 세션이 사라지던 것", "en": "Ended sessions no longer vanish when continuing fails" }
+    ]
+  },
+  {
     "version": "0.8.1",
     "date": "2026-12-09",
     "features": [
@@ -66,19 +84,6 @@
     "fixes": [
       { "ko": "맨 위 줄을 끌어 창 옮기기·두 번 눌러 최대화", "en": "Dragging and double-clicking the top row moves and maximizes the window again" },
       { "ko": "대시보드 [새로고침]을 오른쪽 끝으로", "en": "Dashboard refresh button sits at the right end" }
-    ]
-  },
-  {
-    "version": "0.6.1",
-    "date": "2026-12-05",
-    "features": [
-      { "head": true, "ko": "화면 맨 위 줄 하나로: 제목·필터·탭이 창 줄을 겸함", "en": "One top row: titles, filters and tabs share the window row" },
-      { "ko": "오른쪽 패널 탭을 밑줄 탭으로", "en": "Underline tabs in the right panel" }
-    ],
-    "fixes": [
-      { "ko": "Jira 계정을 지우면 사이트 목록에서 바로 빠짐", "en": "Removed Jira accounts leave the site list right away" },
-      { "ko": "Jira 상세 칸 폭 끌기", "en": "Jira detail pane resizing" },
-      { "ko": "대시보드 제목이 두 번 나오던 것", "en": "Duplicate dashboard title" }
     ]
   }
 ]
