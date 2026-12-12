@@ -315,9 +315,33 @@ impl Board {
         agent: Agent,
         now: DateTime<Utc>,
     ) -> Option<SessionId> {
+        let tag = tag.or_else(|| self.guess_codex_tag(payload, agent));
         let id = self.handle_hook_tagged(kind, payload, tag, now)?;
         self.set_observed_agent(&id, agent);
         Some(id)
+    }
+
+    /// Codex는 hook에 tag 환경 변수를 넘기지 않는다(DESIGN.md 4.8). 보드에 없는 Codex `session_id`면
+    /// 같은 폴더의 아직 안 묶인 owned Codex 세션이 하나뿐일 때 그 tag로 본다. 둘 이상이면 None.
+    fn guess_codex_tag(&self, payload: &HookPayload, agent: Agent) -> Option<Uuid> {
+        if agent != Agent::Codex {
+            return None;
+        }
+        let id = payload.session_id.as_str();
+        let key = crate::paths::compare_key(payload.cwd.as_deref()?);
+        let inner = self.lock();
+        if inner.sessions.contains_key(id) {
+            return None;
+        }
+        let mut found = inner.sessions.values().filter_map(|s| {
+            let tag = s.origin.tag()?;
+            (s.agent == Agent::Codex
+                && s.id == tag.to_string()
+                && crate::paths::compare_key(&s.workspace) == key)
+                .then_some(tag)
+        });
+        let first = found.next()?;
+        found.next().is_none().then_some(first)
     }
 
     /// observed 세션이면 에이전트를 붙인다. Claude(기본)면 아무것도 안 한다.
@@ -2009,6 +2033,77 @@ mod tests {
             Utc::now(),
         );
         assert_eq!(b.sessions(None)[0].agent, Agent::Codex);
+    }
+
+    /// Codex는 hook에 tag 환경 변수를 넘기지 않는다. tag 없는 Codex hook은 같은 폴더의
+    /// 아직 안 묶인 owned Codex 세션이 하나뿐이면 그 세션에 붙는다.
+    #[test]
+    fn untagged_codex_hook_binds_single_unbound_owned_codex() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        b.register_owned_as(tag, dir.path().to_owned(), None, Agent::Codex, Utc::now());
+        let id = b.handle_hook_agent(
+            HookKind::SessionStart,
+            &payload("cx", dir.path()),
+            None,
+            Agent::Codex,
+            Utc::now(),
+        );
+        assert_eq!(id.as_deref(), Some("cx"));
+        let all = b.sessions(None);
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].origin.tag(), Some(tag));
+        // 묶인 뒤 같은 폴더에서 따로 켠 Codex는 observed로 남는다.
+        b.handle_hook_agent(
+            HookKind::SessionStart,
+            &payload("other", dir.path()),
+            None,
+            Agent::Codex,
+            Utc::now(),
+        );
+        assert_eq!(b.sessions(None).len(), 2);
+    }
+
+    /// 후보가 둘이면 어느 쪽인지 모르니 붙이지 않는다. Claude hook도 붙이지 않는다.
+    #[test]
+    fn untagged_hook_does_not_guess_when_ambiguous_or_claude() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let t1 = Uuid::new_v4();
+        b.register_owned_as(t1, dir.path().to_owned(), None, Agent::Codex, Utc::now());
+        b.register_owned(Uuid::new_v4(), dir.path().to_owned(), None, Utc::now());
+        b.handle_hook_agent(
+            HookKind::SessionStart,
+            &payload("cl", dir.path()),
+            None,
+            Agent::Claude,
+            Utc::now(),
+        );
+        assert!(
+            b.sessions(None)
+                .iter()
+                .any(|s| s.id == "cl" && s.origin.tag().is_none())
+        );
+        b.register_owned_as(
+            Uuid::new_v4(),
+            dir.path().to_owned(),
+            None,
+            Agent::Codex,
+            Utc::now(),
+        );
+        b.handle_hook_agent(
+            HookKind::SessionStart,
+            &payload("cx", dir.path()),
+            None,
+            Agent::Codex,
+            Utc::now(),
+        );
+        assert!(
+            b.sessions(None)
+                .iter()
+                .any(|s| s.id == "cx" && s.origin.tag().is_none())
+        );
     }
 
     /// 본문 없이 tag만 온 hook(한글 프롬프트에서 Codex가 빈 본문을 보냈다)은 그 owned 세션에 이벤트만 반영한다.
