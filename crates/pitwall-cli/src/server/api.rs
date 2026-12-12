@@ -256,6 +256,7 @@ pub async fn discover_projects(State(st): State<AppState>) -> Response {
 }
 
 pub async fn remove_project(State(st): State<AppState>, Path(id): Path<String>) -> Response {
+    let project_id = id.clone();
     let s = st.clone();
     let result = blocking(move || {
         let r = s.board.remove_project(&id);
@@ -266,7 +267,11 @@ pub async fn remove_project(State(st): State<AppState>, Path(id): Path<String>) 
     })
     .await;
     match result {
-        Some(Ok(true)) => StatusCode::NO_CONTENT.into_response(),
+        Some(Ok(true)) => {
+            // 프로젝트 해제는 그 팀을 지운다 (DESIGN.md 4.9).
+            st.teams.remove_project(&project_id);
+            StatusCode::NO_CONTENT.into_response()
+        }
         Some(Ok(false)) => error(StatusCode::NOT_FOUND, "project not found"),
         Some(Err(e)) => board_error(e),
         None => internal(),
@@ -625,9 +630,21 @@ pub async fn create_session(
     State(st): State<AppState>,
     Json(body): Json<LaunchRequest>,
 ) -> Response {
+    // 팀은 띄우기 전에 확인한다: 틀리면 worktree를 만들지 않는다 (DESIGN.md 4.9).
+    let team = match super::team::team_for_launch(&st, &body) {
+        Ok(team) => team,
+        Err(e) => return e.into_response(),
+    };
     let launcher = st.launcher.clone();
-    let result = blocking(move || launcher.launch(&body)).await;
+    let t = team.clone();
+    let result = blocking(move || launcher.launch_with_team(&body, t.as_ref())).await;
     st.git_cache.clear(); // 새 worktree를 만들었을 수 있다 (#199).
+    let result = result.map(|r| {
+        r.map(|launched| match &team {
+            Some(team) => super::team::join_launched(&st, team, launched),
+            None => launched.session,
+        })
+    });
     match result {
         Some(Ok(session)) => {
             tracing::info!(session = %session.id, "owned session started");
@@ -687,8 +704,26 @@ pub async fn update_session(
         name: body.name,
         group: body.group,
     };
+    // 팀원 이름은 `team send`가 부르는 이름이다 (DESIGN.md 4.9).
+    let member = patch
+        .name
+        .is_some()
+        .then(|| st.board.owned_tag(&id))
+        .flatten();
+    let mut old = None;
+    if let (Some(tag), Some(name)) = (member, &patch.name) {
+        match st.teams.check_rename(tag, name.as_deref()) {
+            Ok(now) => old = now,
+            Err(e) => return super::team::team_error(e),
+        }
+    }
     match st.board.update_session(&id, patch) {
-        Ok(session) => Json(session).into_response(),
+        Ok(session) => {
+            if let (Some(tag), Some(old), Some(new)) = (member, &old, &session.name) {
+                st.teams.renamed(tag, old, new);
+            }
+            Json(session).into_response()
+        }
         Err(e @ RenameError::NotFound) => error(StatusCode::NOT_FOUND, e),
         Err(e @ (RenameError::TooLong | RenameError::Invalid | RenameError::UnknownGroup)) => {
             error(StatusCode::BAD_REQUEST, e)
@@ -839,6 +874,7 @@ pub async fn receive_hook(
     // 본문이 비었거나 깨졌는데 tag가 있다(한글 프롬프트에서 Codex가 빈 본문을 보낸 적이 있다, DESIGN.md 4.8):
     // 그 owned 세션에 이벤트만 반영한다. 권한 요청은 위에서 400(무엇을 허용하는지 모르면 받지 않는다).
     let board = st.board.clone();
+    let teams = st.teams.clone();
     match blocking(move || {
         let payload = match parse() {
             Ok(p) => p,
@@ -852,6 +888,10 @@ pub async fn receive_hook(
         let id = board.handle_hook_agent(kind, &payload, tag, agent_of(&payload), now);
         if kind == HookKind::SessionStart && tag.is_some() && pitwall_core::launch::timing_log() {
             log_claude_start(&board, id.as_deref(), now);
+        }
+        // 보드가 반영한 hook만 팀 허브에 넘긴다(답 기다림 갱신, 답 올리기).
+        if let (Some(tag), Some(_)) = (tag, id.as_ref()) {
+            teams.on_hook(tag, kind, &payload);
         }
         Ok::<(), serde_json::Error>(())
     })

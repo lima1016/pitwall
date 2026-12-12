@@ -1,0 +1,810 @@
+// 가운데 팀 채널 (DESIGN.md 4.9): 사이드바 팀 줄로 열기, 팀원 터미널 잠깐 열기와 [← 채널], 받는 사람(@멘션),
+// 멈춤·이어가기, 전달 요약, `team.paused` 알림.
+
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/api/client.dart' show ApiException;
+import 'package:pitwall_app/api/team_types.dart';
+import 'package:pitwall_app/api/types.dart';
+import 'package:pitwall_app/i18n/ko.dart';
+import 'package:pitwall_app/main.dart';
+import 'package:pitwall_app/settings/app_settings.dart';
+import 'package:pitwall_app/state/board_controller.dart';
+import 'package:pitwall_app/state/notices.dart';
+import 'package:pitwall_app/theme/tokens.dart';
+import 'package:pitwall_app/ui/common.dart' show PwIconButton;
+import 'package:pitwall_app/ui/focus_screen.dart' show FocusScreen;
+import 'package:pitwall_app/ui/team_channel.dart';
+import 'package:pitwall_app/ui/team_face.dart';
+
+import '../widget_test.dart' show FakeController;
+
+class ChatController extends FakeController {
+  final sends = <(String, List<String>?, String)>[];
+  final teamResumes = <String>[];
+  Object? sendError;
+  int _next = 100;
+
+  /// 있으면 보내기 응답을 이것이 끝날 때까지 미룬다.
+  Future<void>? gate;
+
+  @override
+  Future<TeamMessage> sendTeamMessage(String teamId, List<String>? to, String text) async {
+    if (sendError case final e?) throw e;
+    if (gate case final g?) await g;
+    sends.add((teamId, to, text));
+    final m = TeamMessage(
+      id: _next++,
+      teamId: teamId,
+      at: null,
+      from: null,
+      fromName: null,
+      to: to ?? const [],
+      text: text,
+      deliveries: const {},
+    );
+    teams.apply(TeamMessageEvent(m));
+    return m;
+  }
+
+  @override
+  Future<void> resumeTeam(String teamId) async => teamResumes.add(teamId);
+
+  final faces = <(String, String, int)>[];
+
+  @override
+  Future<void> setMemberFace(String teamId, Session s, int face) async => faces.add((teamId, s.key, face));
+}
+
+Session member(String id, {String? team = 't1'}) => Session(
+  id: id,
+  projectId: 'p1',
+  workspace: 'C:\\git\\app-$id',
+  branch: 'b-$id',
+  origin: OwnedOrigin(id),
+  status: Status.idle,
+  currentActivity: null,
+  lastPrompt: null,
+  pending: null,
+  stale: false,
+  startedAt: null,
+  updatedAt: null,
+  team: team,
+);
+
+const projects = [ProjectSummary(id: 'p1', name: 'app', path: r'C:\git\app', sessionCount: 0, waitingCount: 0)];
+
+final sessions = [member('s1'), member('s2'), member('s3'), member('x1', team: null), member('y1', team: 't2')];
+
+TeamMessage msg(
+  int id, {
+  String? from = 's2',
+  List<String> to = const ['s1'],
+  String text = '환불은 7일 안',
+  TeamMessageKind kind = TeamMessageKind.message,
+  Map<String, DeliveryState> deliveries = const {},
+}) => TeamMessage(
+  id: id,
+  teamId: 't1',
+  at: null,
+  from: from,
+  fromName: from == null ? null : 'b-$from',
+  to: to,
+  text: text,
+  deliveries: deliveries,
+  kind: kind,
+);
+
+Future<ChatController> pumpChat(
+  WidgetTester tester, {
+  Size size = const Size(1400, 900),
+  bool paused = false,
+  String? focus,
+}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final c = ChatController();
+  addTearDown(c.dispose);
+  c.board.replace(projects, sessions);
+  c.teams.apply(TeamUpserted(Team(id: 't1', projectId: 'p1', name: '결제 개편', paused: paused)));
+  c.teams.apply(const TeamUpserted(Team(id: 't2', projectId: 'p1', name: '온보딩')));
+  c.debugSet(status: ConnectionStatus.open);
+  final themes = ThemeController(SettingsStore(null));
+  await themes.setChoice(ThemeChoice.dark);
+  await tester.pumpWidget(PitwallApp(controller: c, theme: themes));
+  c.openTeamChannel('t1');
+  if (focus != null) c.openSession(c.board.byKey(focus)!);
+  await tester.pumpAndSettle();
+  return c;
+}
+
+Session waiting(String id, Status status, PendingRequest? pending, {String? activity}) => Session(
+  id: id,
+  projectId: 'p1',
+  workspace: 'C:\\git\\app-$id',
+  branch: 'b-$id',
+  origin: OwnedOrigin(id),
+  status: status,
+  currentActivity: activity,
+  lastPrompt: null,
+  pending: pending,
+  stale: false,
+  startedAt: null,
+  updatedAt: null,
+  team: 't1',
+);
+
+final teamTab = find.byKey(const ValueKey('right-panel-tab-team'));
+final backChip = find.byKey(const ValueKey('channel-back-chip'));
+final chat = find.byKey(const ValueKey('team-chat'));
+final input = find.byKey(const ValueKey('team-chat-input'));
+final sendButton = find.byKey(const ValueKey('team-chat-send'));
+
+Future<void> focusSession(WidgetTester tester, ChatController c, String id) async {
+  c.openSession(c.board.byKey(id)!);
+  await tester.pumpAndSettle();
+}
+
+Future<void> pressEnter(WidgetTester tester, {bool shift = false}) async {
+  if (shift) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+  await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+  if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets('paused_event_notifies_once_without_text', (tester) async {
+    final c = await pumpChat(tester, focus: 'x1');
+    c.teams.apply(TeamMessageEvent(msg(1, text: '비밀 본문')));
+    c.teams.apply(const TeamPausedEvent('t1'));
+    c.teams.apply(const TeamPausedEvent('t1'));
+    await tester.pump();
+    final notices = NoticeScope.read(tester.element(find.byType(Scaffold).first))!;
+    expect(notices.pending, 1);
+    expect(notices.current!.title, ko.teamPausedNotice('결제 개편'));
+    expect(notices.current!.title.contains('비밀'), isFalse);
+    expect(notices.current!.subtitle, isNull);
+    // 일반 메시지는 알림 없음.
+    notices.close(notices.current!.id);
+    c.teams.apply(TeamMessageEvent(msg(2)));
+    await tester.pump();
+    expect(notices.pending, 0);
+  });
+
+  testWidgets('send_uses_mentions', (tester) async {
+    final c = await pumpChat(tester);
+    expect(chat, findsOneWidget);
+    await tester.enterText(input, '@b-s2 hi');
+    await pressEnter(tester);
+    expect(c.sends.last.$2, ['s2']);
+    expect((c.sends.last.$1, c.sends.last.$3), ('t1', '@b-s2 hi'));
+    expect(tester.widget<TextField>(input).controller!.text, '');
+    await tester.enterText(input, '멘션 없는 지시');
+    await pressEnter(tester);
+    expect(c.sends.last.$2, isNull, reason: '멘션이 없으면 모두에게');
+    expect(c.sends.last.$3, '멘션 없는 지시');
+    await tester.enterText(input, '@all 다들 결제 쪽부터');
+    await pressEnter(tester);
+    expect(c.sends.last.$2, isNull);
+    expect(c.sends.last.$3, '@all 다들 결제 쪽부터');
+  });
+
+  testWidgets('shift_enter_does_not_send', (tester) async {
+    final c = await pumpChat(tester);
+    await tester.enterText(input, '첫 줄');
+    await pressEnter(tester, shift: true);
+    expect(c.sends, isEmpty);
+  });
+
+  testWidgets('paused_row_resume_calls_api', (tester) async {
+    final c = await pumpChat(tester, paused: true);
+    expect(find.descendant(of: chat, matching: find.text(ko.teamPaused)), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('team-chat-resume')));
+    await tester.pumpAndSettle();
+    expect(c.teamResumes, ['t1']);
+    // 멈춰 있어도 보내기는 된다 (서버가 받아 이어가기 뒤에 넣는다).
+    await tester.enterText(input, '이어서');
+    await pressEnter(tester);
+    expect(c.sends, hasLength(1));
+  });
+
+  testWidgets('reply_collapses_past_six_lines', (tester) async {
+    final c = await pumpChat(tester);
+    c.teams.apply(
+      TeamMessageEvent(
+        msg(1, to: const [], kind: TeamMessageKind.reply, text: List.generate(8, (i) => 'line$i').join('\n')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    SelectableText body() => tester.widget<SelectableText>(find.descendant(of: find.byKey(const ValueKey('team-msg-1')), matching: find.byType(SelectableText)));
+    expect(body().maxLines, 6);
+    await tester.tap(find.byKey(const ValueKey('team-expand-1')));
+    await tester.pumpAndSettle();
+    expect(body().maxLines, isNull);
+    expect(find.text(ko.teamCollapse), findsOneWidget);
+  });
+
+  testWidgets('expanded_reply_stays_open_when_new_message_arrives', (tester) async {
+    final c = await pumpChat(tester);
+    c.teams.apply(
+      TeamMessageEvent(
+        msg(1, to: const [], kind: TeamMessageKind.reply, text: List.generate(8, (i) => 'line$i').join('\n')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('team-expand-1')));
+    await tester.pumpAndSettle();
+    c.teams.apply(TeamMessageEvent(msg(2, from: null, to: const [], text: '고마워')));
+    await tester.pumpAndSettle();
+    expect(find.text(ko.teamCollapse), findsOneWidget);
+  });
+
+  testWidgets('consecutive_messages_share_one_name', (tester) async {
+    final c = await pumpChat(tester);
+    c.teams.apply(TeamMessageEvent(msg(1, from: null, to: const [], text: '하나')));
+    c.teams.apply(TeamMessageEvent(msg(2, from: null, to: const [], text: '둘')));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: chat, matching: find.text(ko.teamMe)), findsOneWidget);
+    c.teams.apply(TeamMessageEvent(msg(3, to: const [], kind: TeamMessageKind.reply, text: '네')));
+    c.teams.apply(TeamMessageEvent(msg(4, from: null, to: const [], text: '셋')));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: chat, matching: find.text(ko.teamMe)), findsNWidgets(2));
+  });
+
+  testWidgets('join_is_one_centered_line_and_next_reply_keeps_its_name', (tester) async {
+    final c = await pumpChat(tester, focus: 'x1');
+    c.teams.apply(TeamMessageEvent(msg(1, to: const [], kind: TeamMessageKind.join, text: '')));
+    expect(c.teams.unread('t1'), 0, reason: '내가 넣은 팀원이다');
+    c.openTeamChannel('t1');
+    c.teams.apply(TeamMessageEvent(msg(2, to: const [], kind: TeamMessageKind.reply, text: '네')));
+    await tester.pumpAndSettle();
+    expect(find.text(ko.teamJoined('b-s2')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('team-msg-2')), matching: find.text('b-s2')), findsOneWidget);
+  });
+
+  testWidgets('tapping_a_face_changes_it', (tester) async {
+    final c = await pumpChat(tester);
+    c.teams.apply(
+      const TeamUpserted(
+        Team(id: 't1', projectId: 'p1', name: '결제 개편', profiles: {'s2': TeamProfile(face: 4)}),
+      ),
+    );
+    c.teams.apply(TeamMessageEvent(msg(1, to: const [], kind: TeamMessageKind.reply, text: '네')));
+    await tester.pumpAndSettle();
+    final row = find.byKey(const ValueKey('team-msg-1'));
+    expect(tester.widget<TeamFace>(find.descendant(of: row, matching: find.byType(TeamFace))).face, 4);
+    await tester.tap(find.descendant(of: row, matching: find.byKey(const ValueKey('team-avatar'))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('team-face-6')));
+    await tester.pumpAndSettle();
+    expect(c.faces, [('t1', 's2', 6)]);
+  });
+
+  testWidgets('narrow_channel_does_not_overflow', (tester) async {
+    final c = await pumpChat(tester, size: const Size(760, 600));
+    c.debugApplyLive(SessionUpserted(waiting('s2', Status.needsPermission, const PermissionPending(requestId: 'r1', toolName: 'Bash', summary: 'cargo test'))));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  test('activity_text_is_plain', () {
+    expect(teamActivityText('Read: /a/b.rs'), ko.teamReading('b.rs'));
+    expect(teamActivityText('Bash: rm -rf a/b'), ko.teamRunning);
+    expect(teamActivityText('Edit'), ko.teamWorkingNow);
+    expect(teamActivityText(null), ko.teamWorkingNow);
+  });
+
+  testWidgets('short_reply_has_no_expand', (tester) async {
+    final c = await pumpChat(tester);
+    c.teams.apply(TeamMessageEvent(msg(1, to: const [], kind: TeamMessageKind.reply, text: 'a\nb')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('team-expand-1')), findsNothing);
+  });
+
+  testWidgets('member_to_member_shows_recipients', (tester) async {
+    final c = await pumpChat(tester);
+    c.teams.apply(TeamMessageEvent(msg(1, from: 's1', to: const ['s2'], text: '봐줘')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('@b-s2', findRichText: true), findsOneWidget);
+  });
+
+  testWidgets('receipts_group_members_by_state', (tester) async {
+    final c = await pumpChat(tester);
+    c.teams.apply(
+      TeamMessageEvent(
+        msg(
+          1,
+          from: null,
+          to: const ['s2', 's3'],
+          deliveries: {'s2': DeliveryState.delivered, 's3': DeliveryState.queued},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final got = find.byKey(const ValueKey('team-receipt-1-delivered'));
+    expect(find.descendant(of: got, matching: find.text('받음')), findsOneWidget);
+    expect(find.descendant(of: got, matching: find.byType(TeamFace)), findsOneWidget);
+    expect(find.byTooltip('b-s2'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('team-receipt-1-queued')), matching: find.text('대기')), findsOneWidget);
+  });
+
+  testWidgets('empty_to_user_message_has_no_receipts', (tester) async {
+    final c = await pumpChat(tester);
+    c.teams.apply(TeamMessageEvent(msg(1, from: null, to: const [], text: '메모')));
+    await tester.pumpAndSettle();
+    expect(find.text('받음'), findsNothing);
+  });
+
+  testWidgets('mention_text_is_highlighted', (tester) async {
+    final c = await pumpChat(tester);
+    c.teams.apply(TeamMessageEvent(msg(1, from: null, to: const ['s2'], text: '@b-s2 봐줘')));
+    await tester.pumpAndSettle();
+    final accent = tester.element(chat).pal.accent;
+    final st = tester.widget<SelectableText>(
+      find.descendant(of: find.byKey(const ValueKey('team-msg-1')), matching: find.byType(SelectableText)),
+    );
+    final colors = [
+      for (final s in st.textSpan!.children!.whereType<TextSpan>())
+        if (s.text == '@b-s2') s.style?.color,
+    ];
+    expect(colors, [accent]);
+  });
+
+  testWidgets('head_dot_peeks_member', (tester) async {
+    final c = await pumpChat(tester);
+    expect(find.byKey(const ValueKey('team-channel-head')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('team-dot-s1')));
+    await tester.pumpAndSettle();
+    expect(c.focused?.key, 's1');
+    expect(backChip, findsOneWidget);
+  });
+
+  testWidgets('message_text_keeps_newlines_without_markdown', (tester) async {
+    final c = await pumpChat(tester);
+    c.teams.apply(TeamMessageEvent(msg(1, from: null, to: const [], text: '**굵게**\n둘째 줄')));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: chat, matching: find.text('**굵게**\n둘째 줄')), findsOneWidget);
+    expect(find.descendant(of: chat, matching: find.text(ko.teamMe)), findsOneWidget);
+  });
+
+  testWidgets('visible_channel_marks_read_and_counts_nothing_while_open', (tester) async {
+    final c = await pumpChat(tester, focus: 'x1');
+    c.teams.apply(TeamMessageEvent(msg(1)));
+    expect(c.teams.unread('t1'), 1);
+    c.openTeamChannel('t1');
+    await tester.pumpAndSettle();
+    expect(c.teams.unread('t1'), 0);
+    c.teams.apply(TeamMessageEvent(msg(2)));
+    expect(c.teams.unread('t1'), 0);
+    c.openSession(c.board.byKey('x1')!);
+    await tester.pumpAndSettle();
+    c.teams.apply(TeamMessageEvent(msg(3)));
+    expect(c.teams.unread('t1'), 1);
+  });
+
+  testWidgets('team_head_opens_channel_in_center', (tester) async {
+    final c = await pumpChat(tester, focus: 'x1');
+    expect(chat, findsNothing);
+    final head = find.byKey(const ValueKey('team-head-t1'));
+    if (head.evaluate().isEmpty) {
+      await tester.tap(find.byKey(const ValueKey('tree-chevron-p1')));
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(head);
+    await tester.pumpAndSettle();
+    expect(chat, findsOneWidget);
+    expect(c.focused, isNull);
+    expect(c.teamChannel, 't1');
+    // 터미널 탭 줄도 오른쪽 패널도 없다.
+    expect(find.byKey(const ValueKey('right-panel')), findsNothing);
+    expect(find.byKey(const ValueKey('right-panel-rail')), findsNothing);
+    // 화살표는 팀원 줄만 접는다(채널은 그대로).
+    c.openSession(c.board.byKey('x1')!);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('tree-session-s1')), findsOneWidget);
+    await tester.tap(find.descendant(of: head, matching: find.byIcon(Icons.chevron_right_rounded)));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('tree-session-s1')), findsNothing);
+    expect(c.teamChannel, isNull);
+    expect(c.focused?.key, 'x1');
+  });
+
+  testWidgets('member_row_peeks_terminal_with_back_chip', (tester) async {
+    final c = await pumpChat(tester);
+    c.peekMember(c.board.byKey('s1')!);
+    await tester.pumpAndSettle();
+    expect(find.byType(FocusScreen), findsOneWidget);
+    expect(chat, findsNothing);
+    expect(c.channelBack, 't1');
+    expect(backChip, findsOneWidget);
+    expect(find.descendant(of: backChip, matching: find.text(ko.teamBackToChannel)), findsOneWidget);
+    await tester.tap(backChip);
+    await tester.pumpAndSettle();
+    expect(c.teamChannel, 't1');
+    expect(c.focused, isNull);
+    expect(chat, findsOneWidget);
+    // 잠깐 연 탭은 배치에서 빠진다.
+    expect(c.split?.paneOf('s1'), isNull);
+    expect(c.tagHasTab('s1'), isFalse);
+    expect(c.channelBack, isNull);
+  });
+
+  testWidgets('peeking_several_members_leaves_no_tabs', (tester) async {
+    final c = await pumpChat(tester);
+    // 프로젝트를 처음 열면 모든 세션에 탭이 생긴다. 새 팀원처럼 탭이 없는 상태에서 시작한다.
+    c.openSession(c.board.byKey('x1')!);
+    c.leaveTab('s1');
+    c.leaveTab('s2');
+    c.openTeamChannel('t1');
+    expect((c.tagHasTab('s1'), c.tagHasTab('s2')), (false, false));
+    for (final id in ['s1', 's2', 's1']) {
+      c.peekMember(c.board.byKey(id)!);
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(backChip);
+    await tester.pumpAndSettle();
+    expect((c.tagHasTab('s1'), c.tagHasTab('s2')), (false, false));
+  });
+
+  testWidgets('draft_survives_peeking_a_member', (tester) async {
+    final c = await pumpChat(tester);
+    await tester.enterText(input, '쓰다 만 글');
+    c.peekMember(c.board.byKey('s1')!);
+    await tester.pumpAndSettle();
+    await tester.tap(backChip);
+    await tester.pumpAndSettle();
+    expect(find.text('쓰다 만 글'), findsOneWidget);
+    // 보낸 글은 남지 않는다.
+    await tester.tap(sendButton);
+    await tester.pumpAndSettle();
+    expect(c.teams.draft('t1'), '');
+  });
+
+  testWidgets('member_can_be_added_from_the_channel_head', (tester) async {
+    await pumpChat(tester);
+    expect(find.byKey(const ValueKey('team-chat-add')), findsNothing, reason: '팀원이 있다');
+    await tester.tap(find.byKey(const ValueKey('team-head-add')));
+    await tester.pumpAndSettle();
+    expect(find.text('${ko.teamMemberTitle} · 결제 개편'), findsOneWidget);
+  });
+
+  testWidgets('member_row_tap_peeks', (tester) async {
+    final c = await pumpChat(tester);
+    final row = find.byKey(const ValueKey('tree-session-s1'));
+    if (row.evaluate().isEmpty) {
+      await tester.tap(find.byKey(const ValueKey('tree-chevron-p1')));
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(c.focused?.key, 's1');
+    expect(backChip, findsOneWidget);
+  });
+
+  testWidgets('opening_non_member_hides_back_chip', (tester) async {
+    final c = await pumpChat(tester);
+    c.peekMember(c.board.byKey('s1')!);
+    await tester.pumpAndSettle();
+    expect(backChip, findsOneWidget);
+    c.openSession(c.board.byKey('x1')!);
+    await tester.pumpAndSettle();
+    expect(backChip, findsNothing);
+    expect(c.channelBack, isNull);
+  });
+
+  testWidgets('left_member_hides_channel_back_chip', (tester) async {
+    final c = await pumpChat(tester);
+    c.peekMember(c.board.byKey('s1')!);
+    await tester.pumpAndSettle();
+    expect(backChip, findsOneWidget);
+    c.debugApplyLive(SessionUpserted(member('s1', team: null)));
+    await tester.pumpAndSettle();
+    expect(backChip, findsNothing);
+    expect(c.channelBack, isNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('removed_team_falls_back_to_board', (tester) async {
+    final c = await pumpChat(tester);
+    expect(chat, findsOneWidget);
+    c.teams.apply(const TeamRemoved('t1'));
+    await tester.pumpAndSettle();
+    expect(chat, findsNothing);
+    expect(c.teamChannel, isNull);
+    expect(find.byKey(const ValueKey('board-head')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('removed_team_hides_back_chip', (tester) async {
+    final c = await pumpChat(tester);
+    c.peekMember(c.board.byKey('s1')!);
+    await tester.pumpAndSettle();
+    c.teams.apply(const TeamRemoved('t1'));
+    await tester.pumpAndSettle();
+    expect(backChip, findsNothing);
+    expect(c.focused?.key, 's1');
+  });
+
+  testWidgets('focus_member_keeps_right_panel_tab', (tester) async {
+    final c = await pumpChat(tester, focus: 'x1');
+    c.setRightPanelTab(RightPanelTab.history);
+    await focusSession(tester, c, 's1');
+    expect(c.rightPanelTab, RightPanelTab.history);
+    expect(teamTab, findsNothing);
+    expect(chat, findsNothing);
+  });
+
+  testWidgets('ime_composing_enter_is_not_sent', (tester) async {
+    final c = await pumpChat(tester);
+    await tester.enterText(input, '안녕');
+    final ctl = tester.widget<TextField>(input).controller!;
+    ctl.value = const TextEditingValue(
+      text: '안녕',
+      selection: TextSelection.collapsed(offset: 2),
+      composing: TextRange(start: 1, end: 2),
+    );
+    await pressEnter(tester);
+    expect(c.sends, isEmpty);
+  });
+
+  testWidgets('over_limit_disables_send', (tester) async {
+    final c = await pumpChat(tester);
+    // '가'는 UTF-8 3바이트: 2731자 = 8193바이트.
+    await tester.enterText(input, '가' * 2731);
+    await tester.pump();
+    expect(find.text(ko.teamTooLong(8193)), findsOneWidget);
+    expect(tester.widget<PwIconButton>(sendButton).onPressed, isNull);
+    await pressEnter(tester);
+    expect(c.sends, isEmpty);
+    // 한도 안이면 한도 글자가 없다.
+    await tester.enterText(input, '가' * 2730);
+    await tester.pump();
+    expect(find.textContaining('8192'), findsNothing);
+  });
+
+  testWidgets('send_failure_shows_one_line', (tester) async {
+    final c = await pumpChat(tester);
+    c.sendError = const ApiException(400, 'invalid_text');
+    await tester.enterText(input, '보내기');
+    await pressEnter(tester);
+    expect(find.text(ko.teamSendInvalid), findsOneWidget);
+    // 실패하면 글은 남는다.
+    expect(tester.widget<TextField>(input).controller!.text, '보내기');
+  });
+
+  testWidgets('draft_does_not_carry_to_another_team', (tester) async {
+    final c = await pumpChat(tester);
+    await tester.enterText(input, '결제 팀에게만');
+    c.openTeamChannel('t2');
+    await tester.pumpAndSettle();
+    expect(chat, findsOneWidget);
+    expect(tester.widget<TextField>(input).controller!.text, '');
+  });
+
+  const permPending = PermissionPending(requestId: 'r1', toolName: 'Bash', summary: 'cargo test');
+
+  testWidgets('permission_card_answers_only_on_click', (tester) async {
+    final c = await pumpChat(tester);
+    c.debugApplyLive(SessionUpserted(waiting('s2', Status.needsPermission, permPending)));
+    await tester.pumpAndSettle();
+    final card = find.byKey(const ValueKey('team-perm-s2'));
+    expect(card, findsOneWidget);
+    expect(find.descendant(of: card, matching: find.textContaining('Bash')), findsOneWidget);
+    expect(c.answers, isEmpty);
+    await tester.tap(find.descendant(of: card, matching: find.text(ko.permAllow)));
+    await tester.pumpAndSettle();
+    expect(c.answers, [('s2', Decision.allow, null)]);
+  });
+
+  testWidgets('long_permission_summary_can_be_expanded_and_actions_keyed_by_request', (tester) async {
+    final c = await pumpChat(tester);
+    final long = List.generate(10, (i) => 'line$i').join('\n');
+    c.debugApplyLive(
+      SessionUpserted(
+        waiting('s2', Status.needsPermission, PermissionPending(requestId: 'r9', toolName: 'Bash', summary: long)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final card = find.byKey(const ValueKey('team-perm-s2'));
+    expect(find.descendant(of: card, matching: find.byKey(const ValueKey('code-toggle'))), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.byKey(const ValueKey('r9'))), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('code-toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('code-full')), findsOneWidget);
+    expect(c.answers, isEmpty);
+  });
+
+  testWidgets('permission_without_request_offers_terminal', (tester) async {
+    final c = await pumpChat(tester);
+    c.debugApplyLive(
+      SessionUpserted(
+        waiting('s2', Status.needsPermission, const PermissionPending(requestId: null, toolName: 'Bash', summary: 'ls')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final card = find.byKey(const ValueKey('team-perm-s2'));
+    expect(find.descendant(of: card, matching: find.text(ko.permAllow)), findsNothing);
+    await tester.tap(find.descendant(of: card, matching: find.text(ko.teamAnswerInTerminal)));
+    await tester.pumpAndSettle();
+    expect(c.focused?.key, 's2');
+    expect(backChip, findsOneWidget);
+    expect(c.answers, isEmpty);
+  });
+
+  testWidgets('question_row_opens_terminal', (tester) async {
+    final c = await pumpChat(tester);
+    c.debugApplyLive(SessionUpserted(waiting('s2', Status.needsInput, const InputPending('어느 쪽?'))));
+    await tester.pumpAndSettle();
+    final row = find.byKey(const ValueKey('team-ask-s2'));
+    expect(row, findsOneWidget);
+    expect(find.descendant(of: row, matching: find.textContaining(ko.teamAsking)), findsOneWidget);
+    await tester.tap(find.descendant(of: row, matching: find.text(ko.teamAnswerInTerminal)));
+    await tester.pumpAndSettle();
+    expect(c.focused?.key, 's2');
+  });
+
+  testWidgets('working_member_shows_what_it_is_doing', (tester) async {
+    final c = await pumpChat(tester);
+    c.debugApplyLive(SessionUpserted(waiting('s1', Status.working, null, activity: r'Edit: C:\git\app\pay_button.dart')));
+    c.teams.apply(
+      TeamMessageEvent(msg(1, from: null, to: const ['s1'], deliveries: {'s1': DeliveryState.delivered})),
+    );
+    await tester.pumpAndSettle();
+    final row = find.byKey(const ValueKey('team-working-s1'));
+    expect(row, findsOneWidget);
+    expect(tester.widget<Text>(row).data, ko.teamEditing('pay_button.dart'));
+    // 하는 일만 바뀐 소식에도 따라간다.
+    c.debugApplyLive(SessionUpserted(waiting('s1', Status.working, null, activity: r'Read: C:\git\app\cart.dart')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(row).data, ko.teamReading('cart.dart'));
+    c.teams.apply(TeamMessageEvent(msg(2, from: 's1', to: const [], kind: TeamMessageKind.reply)));
+    await tester.pumpAndSettle();
+    expect(row, findsNothing);
+  });
+
+  testWidgets('no_live_rows_when_all_idle', (tester) async {
+    await pumpChat(tester);
+    expect(find.byKey(const ValueKey('team-perm-s2')), findsNothing);
+    expect(find.byKey(const ValueKey('team-ask-s2')), findsNothing);
+    expect(find.byKey(const ValueKey('team-live-s1')), findsNothing);
+  });
+
+  testWidgets('text_edited_while_sending_is_kept', (tester) async {
+    final c = await pumpChat(tester);
+    final gate = Completer<void>();
+    c.gate = gate.future;
+    await tester.enterText(input, '첫 메시지');
+    await pressEnter(tester);
+    await tester.enterText(input, '다음 글');
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(c.sends.single.$3, '첫 메시지');
+    expect(tester.widget<TextField>(input).controller!.text, '다음 글');
+  });
+
+  final mentionList = find.byKey(const ValueKey('team-mention-list'));
+  Finder mentionItem(String id) => find.byKey(ValueKey('team-mention-$id'));
+  String inputText(WidgetTester tester) => tester.widget<TextField>(input).controller!.text;
+
+  testWidgets('at_opens_list_and_tab_inserts_name', (tester) async {
+    final c = await pumpChat(tester);
+    await tester.enterText(input, '좋아 @');
+    await tester.pump();
+    expect(mentionList, findsOneWidget);
+    for (final id in ['s1', 's2', 's3']) {
+      expect(mentionItem(id), findsOneWidget);
+    }
+    expect(mentionItem('all'), findsNothing, reason: '모두에게는 멘션 없이 보낸다');
+    await tester.enterText(input, '좋아 @b-s2');
+    await tester.pump();
+    expect(mentionItem('s2'), findsOneWidget);
+    expect(mentionItem('s1'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(inputText(tester), '좋아 @b-s2 ');
+    expect(mentionList, findsNothing);
+    expect(c.sends, isEmpty);
+  });
+
+  testWidgets('arrow_down_then_enter_picks_second', (tester) async {
+    final c = await pumpChat(tester);
+    await tester.enterText(input, '@');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(inputText(tester), '@b-s2 ');
+    expect(c.sends, isEmpty);
+  });
+
+  testWidgets('list_sits_right_above_input', (tester) async {
+    for (final size in const [Size(1400, 900), Size(820, 500)]) {
+      await pumpChat(tester, size: size);
+      await tester.enterText(input, '@');
+      await tester.pumpAndSettle();
+      final list = tester.getRect(mentionList), field = tester.getRect(input);
+      expect(field.top - list.bottom, inInclusiveRange(0, 8), reason: '$size');
+      expect(list.left, moreOrLessEquals(field.left, epsilon: 1));
+      expect(list.width, moreOrLessEquals(field.width, epsilon: 1));
+      expect(list.top, greaterThanOrEqualTo(0));
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('escape_closes_list_keeps_text', (tester) async {
+    await pumpChat(tester);
+    await tester.enterText(input, '@b');
+    await tester.pump();
+    expect(mentionList, findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(mentionList, findsNothing);
+    expect(inputText(tester), '@b');
+    await tester.enterText(input, '@b-');
+    await tester.pump();
+    expect(mentionList, findsNothing, reason: '같은 단어를 이어 쳐도 다시 열지 않는다');
+    await tester.enterText(input, '@b- @');
+    await tester.pump();
+    expect(mentionList, findsOneWidget);
+  });
+
+  testWidgets('list_closes_when_input_loses_focus', (tester) async {
+    await pumpChat(tester);
+    await tester.enterText(input, '@');
+    await tester.pump();
+    expect(mentionList, findsOneWidget);
+    FocusManager.instance.primaryFocus!.unfocus();
+    await tester.pumpAndSettle();
+    expect(mentionList, findsNothing);
+  });
+
+  testWidgets('click_item_inserts_name', (tester) async {
+    await pumpChat(tester);
+    await tester.enterText(input, '@');
+    await tester.pump();
+    await tester.tap(mentionItem('s3'));
+    await tester.pumpAndSettle();
+    expect(inputText(tester), '@b-s3 ');
+    expect(mentionList, findsNothing);
+  });
+
+  testWidgets('enter_sends_when_list_closed', (tester) async {
+    final c = await pumpChat(tester);
+    await tester.enterText(input, '@b-s2 봐줘');
+    await tester.pump();
+    expect(mentionList, findsNothing);
+    await pressEnter(tester);
+    expect(c.sends.last.$2, ['s2']);
+    expect(c.sends.last.$3, '@b-s2 봐줘');
+  });
+
+  testWidgets('ime_composing_enter_with_list_open_is_ignored', (tester) async {
+    final c = await pumpChat(tester);
+    await tester.enterText(input, '@b');
+    final ctl = tester.widget<TextField>(input).controller!;
+    ctl.value = const TextEditingValue(
+      text: '@b',
+      selection: TextSelection.collapsed(offset: 2),
+      composing: TextRange(start: 1, end: 2),
+    );
+    await tester.pump();
+    expect(mentionList, findsOneWidget);
+    await pressEnter(tester);
+    expect(inputText(tester), '@b');
+    expect(c.sends, isEmpty);
+  });
+
+  testWidgets('list_does_not_resize_terminal_or_feed', (tester) async {
+    await pumpChat(tester);
+    final feed = find.byKey(const ValueKey('team-chat-list'));
+    final before = tester.getSize(feed);
+    await tester.enterText(input, '@');
+    await tester.pump();
+    expect(mentionList, findsOneWidget);
+    expect(tester.getSize(feed), before);
+  });
+}

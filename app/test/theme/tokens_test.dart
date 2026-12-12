@@ -181,8 +181,8 @@ void main() {
       }
     });
 
-    test('로고: 기본 막대, 무궁화 태극, 숲 나무', () {
-      expect(Look.basic.mark, BrandMarkStyle.bars);
+    test('로고: 기본 터미널, 무궁화 태극, 숲 나무', () {
+      expect(Look.basic.mark, BrandMarkStyle.terminal);
       expect(Look.mugunghwa.mark, BrandMarkStyle.taegeuk);
       expect(Look.forest.mark, BrandMarkStyle.tree);
     });

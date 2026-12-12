@@ -2,6 +2,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/api/team_types.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
@@ -38,6 +39,31 @@ void main() {
       expect(c.isUnseenDone(c.board.byKey('n')!), isFalse);
       c.debugApplyLive(SessionUpserted(s('b', status: Status.stopped)));
       expect(c.isUnseenDone(c.board.byKey('b')!), isFalse);
+    });
+
+    test('팀원의 완료는 채널을 열면 지워지고, 채널을 보는 중에는 표시하지 않는다', () {
+      Session m(String id, String team, {Status status = Status.working}) =>
+          s(id, team: team, status: status);
+      final c = controller([m('a', 't1'), m('b', 't1'), m('x', 't2')]);
+      for (final t in ['t1', 't2']) {
+        c.teams.apply(TeamUpserted(Team(id: t, projectId: 'p1', name: t)));
+      }
+      bool unseen(String id) => c.isUnseenDone(c.board.byKey(id)!);
+      c.debugApplyLive(SessionUpserted(m('a', 't1', status: Status.idle)));
+      c.debugApplyLive(SessionUpserted(m('x', 't2', status: Status.idle)));
+      expect((unseen('a'), unseen('x')), (true, true));
+      c.openTeamChannel('t1');
+      expect((unseen('a'), unseen('x')), (false, true), reason: '연 팀만');
+      c.debugApplyLive(SessionUpserted(m('b', 't1', status: Status.idle)));
+      expect(unseen('b'), isFalse, reason: '채널에 답이 보인다');
+      c.openSession(c.board.byKey('x')!);
+      c.debugApplyLive(SessionUpserted(m('b', 't1')));
+      c.debugApplyLive(SessionUpserted(m('b', 't1', status: Status.idle)));
+      expect(unseen('b'), isTrue, reason: '채널을 떠난 뒤');
+      c.openTeamChannel('t1');
+      c.debugApplyLive(SessionUpserted(m('a', 't1')));
+      c.debugApplyLive(SessionUpserted(m('a', 't1', status: Status.failed)));
+      expect(unseen('a'), isTrue, reason: '죽은 팀원은 채널에 안 보인다');
     });
 
     test('분할: 보이지만 지금 칸이 아닌 세션이 끝나면 표시하고, 그 칸을 누르면 지운다', () {

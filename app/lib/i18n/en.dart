@@ -4,6 +4,7 @@
 import '../api/accounts_types.dart';
 import '../api/maintenance.dart';
 import '../api/project_types.dart' show CleanBlock;
+import '../api/team_types.dart' show DeliveryState;
 import '../api/types.dart';
 import '../platform.dart';
 import 'ko.dart';
@@ -179,6 +180,122 @@ class EnStrings extends Strings {
   final groupUngroup = 'Ungroup';
   @override
   String groupFailed(String m) => 'Could not change the group: $m';
+  @override
+  final teamNew = 'New team';
+  @override
+  final teamName = 'Team name';
+  @override
+  final teamCreate = 'Create';
+  @override
+  final teamAddMember = 'Member';
+  @override
+  final teamDelete = 'Delete team';
+  @override
+  String teamDeleteConfirm(String name, List<String> ended) => ended.isEmpty
+      ? 'Delete team "$name".'
+      : 'Delete team "$name" and end Claude Code for ${ended.join(', ')}.';
+  @override
+  final teamLeave = 'Remove from team';
+  @override
+  final teamNameInvalid = '1–40 characters';
+  @override
+  final teamNameDuplicate = 'A team with this name exists';
+  @override
+  final teamTooMany = 'Up to 20 teams per project';
+  @override
+  final teamInOther = 'Already in another team';
+  @override
+  final teamNotOwned = 'Only sessions started by pitwall';
+  @override
+  final teamEnded = 'Session has ended';
+  @override
+  final teamNotIn = 'Not in this team';
+  @override
+  final teamJoinFailed = 'Session started but could not join the team';
+  @override
+  String teamFailed(String m) => 'Could not change the team: $m';
+  @override
+  final teamBackToChannel = 'Channel';
+  @override
+  final teamMe = 'You';
+  @override
+  final teamSendHint = 'Message everyone (one member: @name)';
+  @override
+  final teamSend = 'Send';
+  @override
+  String teamDelivery(DeliveryState s) => switch (s) {
+    DeliveryState.delivered => 'received',
+    DeliveryState.queued => 'queued',
+    DeliveryState.held => 'held',
+    DeliveryState.dropped => 'not delivered',
+    DeliveryState.unknown => '',
+  };
+  @override
+  String teamClock(DateTime t) =>
+      '${(t.hour + 11) % 12 + 1}:${t.minute.toString().padLeft(2, '0')} ${t.hour < 12 ? 'AM' : 'PM'}';
+  @override
+  String teamJoined(String name) => '$name joined';
+  @override
+  final teamIdle = 'idle';
+  @override
+  String teamEditing(String file) => 'editing $file…';
+  @override
+  String teamReading(String file) => 'reading $file…';
+  @override
+  final teamRunning = 'running a command…';
+  @override
+  final teamSearching = 'searching…';
+  @override
+  final teamWorkingNow = 'working…';
+  @override
+  final teamMemberTitle = 'Add member';
+  @override
+  final teamMemberRole = 'Role';
+  @override
+  final teamMemberName = 'Name';
+  @override
+  final teamMemberDuty = 'Job';
+  @override
+  final teamMemberFace = 'Helmet';
+  @override
+  final teamMemberAdd = 'Add';
+  @override
+  final teamRoleCustom = 'Custom';
+  @override
+  final teamRoles = const [
+    ('frontend', 'Change only screens and buttons. Do not touch server code.'),
+    ('backend', 'Change only the server and API. Do not touch UI code.'),
+    ('reviewer', 'Read code without changing it. Report bugs and missing tests.'),
+    ('tester', 'Write and run tests. Tell the member in charge why a test fails.'),
+  ];
+  @override
+  final teamMemberNameInvalid = '1 to 40 characters, no comma, not "all"';
+  @override
+  final teamMemberNameDuplicate = 'A member already has this name';
+  @override
+  final teamMemberDutyTooLong = 'Job is limited to 500 characters';
+  @override
+  final teamExpand = 'Show more';
+  @override
+  final teamCollapse = 'Collapse';
+  @override
+  final teamPaused = 'Paused';
+  @override
+  final teamResume = 'Resume';
+  @override
+  String teamPausedNotice(String name) => '$name paused';
+  @override
+  final teamAsking = 'asking';
+  @override
+  final teamAnswerInTerminal = 'Answer in terminal';
+  @override
+  final teamSendInvalid = 'Cannot send';
+  @override
+  String teamSendFailed(String m) => 'Not sent: $m';
+  @override
+  String teamResumeFailed(String m) => 'Could not resume: $m';
+  @override
+  String teamTooLong(int bytes) => '$bytes / 8192 bytes';
   @override
   final rpNewWorktree = 'New session';
   @override

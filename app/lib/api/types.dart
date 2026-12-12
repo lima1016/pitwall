@@ -8,6 +8,7 @@ import 'dart:convert';
 
 import 'agent.dart';
 import 'jira_types.dart';
+import 'team_types.dart';
 
 export 'agent.dart';
 
@@ -121,6 +122,7 @@ class Session {
     this.contextPercent,
     this.customName,
     this.group,
+    this.team,
     this.agent = Agent.claude,
   });
 
@@ -151,6 +153,9 @@ class Session {
   /// 세션 그룹 id (서버 `group`). 없으면 "그룹 없음".
   final String? group;
 
+  /// 속한 팀 id (서버 `team`, DESIGN.md 4.9). 없으면 null.
+  final String? team;
+
   /// id가 없으면 null (이 항목만 건너뛴다).
   static Session? fromJson(Object? json) {
     final m = _as<Map>(json);
@@ -173,6 +178,7 @@ class Session {
       contextPercent: _as<int>(m['context_percent']),
       customName: custom == null || custom.isEmpty ? null : custom,
       group: _nonEmpty(_as<String>(m['group'])),
+      team: _nonEmpty(_as<String>(m['team'])),
       agent: Agent.parse(m['agent']),
     );
   }
@@ -325,10 +331,45 @@ sealed class BoardEvent {
         return c == null
             ? null
             : JiraUnreadEvent(c, seq: _as<int>(m['seq']) ?? 0, sites: JiraSiteStatus.parseList(m['sites']));
+      case 'team.upserted':
+        final t = Team.fromJson(m['team']);
+        return t == null ? null : TeamUpserted(t);
+      case 'team.removed':
+        final id = _as<String>(m['team_id']);
+        return id == null ? null : TeamRemoved(id);
+      case 'team.message':
+        final msg = TeamMessage.fromJson(m['message']);
+        return msg == null ? null : TeamMessageEvent(msg);
+      case 'team.paused':
+        final id = _as<String>(m['team_id']);
+        return id == null ? null : TeamPausedEvent(id);
     }
     // request.*, 모르는 type: 카드는 session.upserted로 갱신되므로 쓰지 않는다.
     return IgnoredEvent(type);
   }
+}
+
+/// 팀 전체 (만들기·이름·팀원·멈춤이 바뀔 때, 스냅샷 안에서도 온다).
+class TeamUpserted extends BoardEvent {
+  const TeamUpserted(this.team);
+  final Team team;
+}
+
+class TeamRemoved extends BoardEvent {
+  const TeamRemoved(this.teamId);
+  final String teamId;
+}
+
+/// 새 메시지 또는 전달 상태가 바뀐 메시지 전체 (같은 id는 바꾼다).
+class TeamMessageEvent extends BoardEvent {
+  const TeamMessageEvent(this.message);
+  final TeamMessage message;
+}
+
+/// 반복 방지로 팀이 멈췄다.
+class TeamPausedEvent extends BoardEvent {
+  const TeamPausedEvent(this.teamId);
+  final String teamId;
 }
 
 /// Jira 알림 하나 (DESIGN.md M6.5-J1).

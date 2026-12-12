@@ -188,6 +188,7 @@ class _RightPanelState extends State<RightPanel> {
   bool _filesOpened = false;
 
   bool get _onHistory => c.rightPanelTab == RightPanelTab.history;
+
   bool get _onWorktrees => !_onHistory && (widget.session == null || c.rightPanelTab == RightPanelTab.worktrees);
 
   /// [기록] 탭을 한 번이라도 그렸다.

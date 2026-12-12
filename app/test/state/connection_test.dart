@@ -308,6 +308,34 @@ void main() {
     });
   });
 
+  group('팀 (DESIGN.md 4.9)', () {
+    Map<String, Object?> teamUp(String id) => {
+      'type': 'team.upserted',
+      'team': {'id': id, 'project_id': 'p1', 'name': id, 'members': [], 'paused': false},
+    };
+    Map<String, Object?> teamMsg(int id, {String? from = 's1'}) => {
+      'type': 'team.message',
+      'message': {'id': id, 'team_id': 't1', 'from': from, 'to': ['s2'], 'text': 'x', 'deliveries': {}},
+    };
+
+    test('스냅샷의 팀·실시간 팀 이벤트가 teams에 들어간다', () async {
+      server.greeting = [
+        {'type': 'board.snapshot_begin'},
+        teamUp('t1'),
+        {'type': 'board.snapshot_end'},
+      ];
+      writeRuntime(server.port);
+      final c = make()..start();
+      await until(() => c.teams.teams('p1').isNotEmpty, what: 'team snapshot');
+      server.push(teamMsg(1));
+      await until(() => c.teams.unread('t1') == 1, what: 'unread');
+      server.push({'type': 'team.paused', 'team_id': 't1'});
+      await until(() => c.teams.paused('t1'), what: 'paused');
+      server.push({'type': 'team.removed', 'team_id': 't1'});
+      await until(() => c.teams.teams('p1').isEmpty, what: 'removed');
+    });
+  });
+
   test('활동만 바뀐 upsert는 activity만 울리고 전체 알림·shell(사이드바)은 울리지 않는다 (DESIGN.md M6.7)', () async {
     writeRuntime(server.port);
     final c = make()..start();

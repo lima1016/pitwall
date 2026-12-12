@@ -1,0 +1,2424 @@
+//! 팀 허브: 팀 목록·메시지 기록·반복 방지와 받는 세션별 전달 큐 (DESIGN.md 4.9).
+//!
+//! 잠금 순서: 허브 잠금(`state`)을 잡은 채로 [`Board`]나 [`Input`]을 부르지 않는다. Board 상태는 잠금 밖에서
+//! 읽고, 허브 잠금 아래에서는 메모리만 바꾸고 이벤트를 보낸다(broadcast 보내기는 막히지 않는다). Board는
+//! 허브를 부르지 않는다: 허브는 [`TeamHub::follow`](또는 서버가 직접 [`TeamHub::on_session`])로 Board
+//! 이벤트를 받는다. 그래서 두 잠금이 겹치지 않는다.
+//!
+//! 세션 상태는 읽기만 한다(상태 전환은 `session::state`에서만). 받는 세션마다 한 번에 하나만 넣고, 넣은 뒤에는
+//! 그 세션이 일을 시작했거나(`working`) 넣은 뒤에 다시 `idle`이 됐다고 보일 때까지 다음 것을 넣지 않는다.
+//! 메시지 본문은 로그에 남기지 않는다(팀 id·글자 수·받는 수만).
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, Utc};
+use uuid::Uuid;
+
+use super::book::check_member_name;
+use super::delivery::is_dialog_key;
+use super::reply::ReplyWait;
+use super::{
+    Action, DeliveryState, ENTER_DELAY, Limiter, Mate, MemberSpec, MessageKind, MessageLog, Sender,
+    Team, TeamBook, TeamError, TeamId, TeamMessage, decide, mates_text, render_input, reply_text,
+    team_brief, typing_after, validate_text,
+};
+use crate::events::{BoardEvent, EventBus};
+use crate::hooks::{HookKind, HookPayload};
+use crate::session::registry::Board;
+use crate::session::{Session, SessionId, Status};
+
+/// 받는 세션 하나의 큐 길이. 넘으면 오래된 것부터 `dropped`.
+pub const MAX_QUEUE: usize = 50;
+/// Esc 두 번으로 보는 간격.
+const DOUBLE_ESC: Duration = Duration::from_millis(800);
+/// `SessionEnd`를 본 뒤 팀에서 빼기 전에 기다리는 시간. `/clear`는 `SessionEnd` 바로 뒤에 같은 tag로 다시 시작한다.
+const END_GRACE: Duration = Duration::from_secs(5);
+/// 기존 세션을 팀에 넣을 때 보내는 소개 메시지의 보낸 이름.
+const INTRO_FROM: &str = "pitwall";
+
+/// 세션 PTY 입력. 서버는 기존 PTY 입력 큐(DESIGN.md 4.5)로 구현한다.
+pub trait Input: Send + Sync {
+    fn input(&self, session_id: &str, data: &[u8]) -> Result<(), String>;
+}
+
+/// 받는 쪽. `Some`의 항목은 이름·tag·현재 세션 id 중 하나.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum To {
+    All,
+    Some(Vec<String>),
+}
+
+/// 큐에 든 전달 하나. `sid`는 보낼 때의 세션 id(기록의 `deliveries` 키).
+struct Item {
+    team: TeamId,
+    msg: u64,
+    sid: SessionId,
+    from_name: Option<String>,
+    text: String,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Busy {
+    /// 붙여넣기를 썼고 Enter를 기다린다.
+    Writing,
+    /// 이 시각에 Enter를 썼다(또는 사용자가 Enter를 쳤다). 그 차례가 시작되거나 끝난 것을 볼 때까지 다음 것을 넣지 않는다.
+    Awaiting(DateTime<Utc>),
+}
+
+#[derive(Default)]
+struct Slot {
+    /// 마지막으로 본 세션 id. 입력 소식(`on_user_input`)을 Board를 거치지 않고 찾는다.
+    sid: SessionId,
+    queue: VecDeque<Item>,
+    typing: bool,
+    busy: Option<Busy>,
+    /// 채널에서 시킨 차례의 답을 기다린다(DESIGN.md 4.9 "답 올리기"). 팀에서 빠지면 슬롯과 함께 사라진다.
+    reply: ReplyWait,
+    /// 아직 알리지 않은 새 팀원. 따로 보내면 모두가 한 차례씩 일하게 되니 다음 메시지 끝에 붙인다.
+    news: Vec<Mate>,
+    /// 아직 알리지 않은 이름 바꾸기 (누구, 옛 이름, 새 이름). [`Slot::news`]처럼 다음 메시지 끝에 붙인다.
+    renames: Vec<(Uuid, String, String)>,
+    /// 세션이 권한·질문을 띄우고 있다(마지막으로 본 상태).
+    asking: bool,
+    /// 바로 앞 입력이 Esc 하나였던 때. 곧이어 한 번 더 오면 입력 줄이 비워진다.
+    esc_at: Option<Instant>,
+}
+
+impl Slot {
+    /// 다음 메시지 끝에 붙일 알림들. 없으면 빈 글.
+    fn notes(&self) -> String {
+        let mut out = String::new();
+        if !self.news.is_empty() {
+            out += &format!("\n\n(pitwall 알림: 새 팀원 {})", mates_text(&self.news));
+        }
+        for (_, old, new) in &self.renames {
+            out += &format!("\n\n(pitwall 알림: 팀원 이름이 {old}에서 {new}(으)로 바뀌었다)");
+        }
+        out
+    }
+}
+
+#[derive(Default)]
+struct State {
+    book: TeamBook,
+    log: MessageLog,
+    limiter: Limiter,
+    /// 팀원 tag마다 하나.
+    slots: HashMap<Uuid, Slot>,
+}
+
+impl State {
+    /// 전달 상태를 바꾸고, 실제로 바뀌었을 때만 알린다.
+    fn set_delivery(&mut self, bus: &EventBus, team: &str, msg: u64, sid: &str, to: DeliveryState) {
+        let now = self
+            .log
+            .get(team, msg)
+            .and_then(|m| m.deliveries.get(sid).copied());
+        if now.is_none() || now == Some(to) {
+            return;
+        }
+        if let Some(m) = self.log.update(team, msg, sid, to) {
+            bus.publish(BoardEvent::TeamMessage {
+                message: Box::new(m.clone()),
+            });
+        }
+    }
+
+    /// 메시지를 기록하고 받는 세션 큐에 넣는다. 넣기는 부른 쪽이 [`TeamHub::pump`]로 한다.
+    fn enqueue(
+        &mut self,
+        bus: &EventBus,
+        team: &str,
+        from: (Option<SessionId>, Option<String>),
+        targets: &[(Uuid, Session)],
+        text: &str,
+    ) -> TeamMessage {
+        let id = self.log.next_id();
+        let mut deliveries = BTreeMap::new();
+        let mut items = Vec::new();
+        for (tag, s) in targets {
+            let typing = self.slots.get(tag).is_some_and(|slot| slot.typing);
+            let state = match action_for(*tag, s, typing) {
+                Action::Drop => DeliveryState::Dropped,
+                Action::Hold => DeliveryState::Held,
+                // 바로 넣을 수 있어도 먼저 큐에 넣고 pump가 넣으면서 `delivered`로 바꾼다.
+                Action::Queue | Action::Deliver => DeliveryState::Queued,
+            };
+            deliveries.insert(s.id.clone(), state);
+            if state != DeliveryState::Dropped {
+                items.push((
+                    *tag,
+                    Item {
+                        team: team.to_owned(),
+                        msg: id,
+                        sid: s.id.clone(),
+                        from_name: from.1.clone(),
+                        text: text.to_owned(),
+                    },
+                ));
+            }
+        }
+        let message = TeamMessage {
+            id,
+            team_id: team.to_owned(),
+            at: Utc::now(),
+            kind: MessageKind::Message,
+            from: from.0,
+            from_name: from.1,
+            to: targets.iter().map(|(_, s)| s.id.clone()).collect(),
+            text: text.to_owned(),
+            deliveries,
+        };
+        self.log.push(message.clone());
+        bus.publish(BoardEvent::TeamMessage {
+            message: Box::new(message.clone()),
+        });
+        let mut overflow = Vec::new();
+        for (tag, item) in items {
+            let slot = self.slots.entry(tag).or_default();
+            slot.queue.push_back(item);
+            while slot.queue.len() > MAX_QUEUE {
+                overflow.extend(slot.queue.pop_front());
+            }
+        }
+        for old in overflow {
+            self.set_delivery(bus, &old.team, old.msg, &old.sid, DeliveryState::Dropped);
+        }
+        message
+    }
+
+    /// 세션의 답이나 들어옴을 채널에 남긴다. 받는 이·전달이 없고 반복 방지 수에도 들지 않는다(멈춘 팀에서도 올린다).
+    fn push_note(
+        &mut self,
+        bus: &EventBus,
+        team: &str,
+        kind: MessageKind,
+        sid: SessionId,
+        name: String,
+        text: String,
+    ) -> TeamMessage {
+        let message = TeamMessage {
+            id: self.log.next_id(),
+            team_id: team.to_owned(),
+            at: Utc::now(),
+            kind,
+            from: Some(sid),
+            from_name: Some(name),
+            to: Vec::new(),
+            text,
+            deliveries: BTreeMap::new(),
+        };
+        self.log.push(message.clone());
+        bus.publish(BoardEvent::TeamMessage {
+            message: Box::new(message.clone()),
+        });
+        message
+    }
+}
+
+pub struct TeamHub {
+    board: Arc<Board>,
+    input: Arc<dyn Input>,
+    bus: EventBus,
+    /// 소개 메시지에 넣는 pitwall 실행 파일 경로.
+    exe: PathBuf,
+    state: Mutex<State>,
+}
+
+impl TeamHub {
+    pub fn new(board: Arc<Board>, input: Arc<dyn Input>) -> Arc<Self> {
+        let bus = board.events();
+        let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("pitwall"));
+        Arc::new(TeamHub {
+            board,
+            input,
+            bus,
+            exe,
+            state: Mutex::new(State::default()),
+        })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn publish_team(&self, team: &Team) {
+        self.bus.publish(BoardEvent::TeamUpserted {
+            team: Box::new(team.clone()),
+        });
+    }
+
+    /// Board 이벤트를 받아 [`TeamHub::on_session`]으로 넘긴다. 서버가 한 번 spawn한다.
+    pub async fn follow(self: Arc<Self>) {
+        use tokio::sync::broadcast::error::RecvError;
+        let mut rx = self.board.subscribe();
+        loop {
+            match rx.recv().await {
+                Ok(BoardEvent::SessionUpserted { session }) => self.on_session(&session),
+                Ok(BoardEvent::SessionRemoved { session_id }) => self.on_removed(&session_id),
+                Ok(_) => {}
+                Err(RecvError::Lagged(_)) => {
+                    for s in self.board.sessions(None) {
+                        self.on_session(&s);
+                    }
+                    self.prune();
+                }
+                Err(RecvError::Closed) => return,
+            }
+        }
+    }
+
+    // ---- 팀 ----
+
+    pub fn create(&self, project_id: &str, name: &str) -> Result<Team, TeamError> {
+        self.board.project(project_id).ok_or(TeamError::NotFound)?;
+        let team = self.lock().book.create(project_id, name, Utc::now())?;
+        self.publish_team(&team);
+        Ok(team)
+    }
+
+    pub fn rename(&self, team_id: &str, name: &str) -> Result<Team, TeamError> {
+        let mut st = self.lock();
+        let old = st
+            .book
+            .get(team_id)
+            .ok_or(TeamError::NotFound)?
+            .name
+            .clone();
+        let team = st.book.rename(team_id, name)?;
+        if team.name != old {
+            self.publish_team(&team);
+        }
+        Ok(team)
+    }
+
+    /// 팀을 지우고 세션에서 팀을 뺀다. 팀에서 띄운 세션의 tag를 돌려준다(끝내는 것은 부르는 쪽).
+    pub fn delete(&self, team_id: &str) -> Result<Vec<Uuid>, TeamError> {
+        let (members, spawned) = {
+            let mut st = self.lock();
+            let team = st.book.delete(team_id)?;
+            for m in &team.members {
+                st.slots.remove(m);
+            }
+            st.log.drop_team(team_id);
+            st.limiter.reset(team_id);
+            self.bus.publish(BoardEvent::TeamRemoved {
+                team_id: team_id.to_owned(),
+            });
+            let spawned = team
+                .profiles
+                .iter()
+                .filter(|(_, p)| p.spawned)
+                .map(|(tag, _)| *tag)
+                .collect();
+            (team.members, spawned)
+        };
+        for tag in members {
+            self.board.set_team(tag, None);
+        }
+        Ok(spawned)
+    }
+
+    /// 프로젝트 등록 해제: 그 프로젝트의 팀을 모두 지운다.
+    pub fn remove_project(&self, project_id: &str) {
+        let ids: Vec<TeamId> = self
+            .lock()
+            .book
+            .teams(Some(project_id))
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        for id in ids {
+            let _ = self.delete(&id);
+        }
+    }
+
+    pub fn resume(self: &Arc<Self>, team_id: &str) -> Result<Team, TeamError> {
+        let team = {
+            let mut st = self.lock();
+            let st = &mut *st;
+            let team = st.book.get_mut(team_id).ok_or(TeamError::NotFound)?;
+            st.limiter.reset(team_id);
+            let was = team.paused;
+            team.paused = false;
+            let team = team.clone();
+            if was {
+                self.publish_team(&team);
+            }
+            team
+        };
+        for tag in &team.members {
+            self.pump(*tag);
+        }
+        Ok(team)
+    }
+
+    pub fn messages(&self, team_id: &str) -> Result<Vec<TeamMessage>, TeamError> {
+        let st = self.lock();
+        st.book.get(team_id).ok_or(TeamError::NotFound)?;
+        Ok(st.log.recent(team_id))
+    }
+
+    pub fn team_of(&self, tag: Uuid) -> Option<Team> {
+        self.lock().book.team_of(tag).cloned()
+    }
+
+    pub fn snapshot(&self) -> Vec<Team> {
+        self.lock().book.teams(None)
+    }
+
+    // ---- 팀원 ----
+
+    /// 기존 owned 세션(현재 id 또는 tag)을 넣는다. 새로 들어가면 소개 메시지 한 통을 보낸다.
+    pub fn add_member(
+        self: &Arc<Self>,
+        team_id: &str,
+        id_or_tag: &str,
+    ) -> Result<Session, TeamError> {
+        let session = self.board.sessions(None).into_iter().find(|s| {
+            s.id == id_or_tag || s.origin.tag().is_some_and(|t| t.to_string() == id_or_tag)
+        });
+        // 이름으로 못 부르는 팀원을 들이지 않는다. 이미 팀원이면 그대로 둔다.
+        if let Some(s) = &session
+            && let Some(name) = s.name.as_deref()
+            && s.origin.tag().and_then(|t| self.team_of(t)).is_none()
+        {
+            check_member_name(name)?;
+            if !self.name_free(team_id, name) {
+                return Err(TeamError::DuplicateName);
+            }
+        }
+        self.join(team_id, session, true, &MemberSpec::default(), &[])
+    }
+
+    /// 팀과 함께 띄운 세션을 넣는다. 안내를 실행 인자로 이미 넘겼으면 소개 메시지는 없다. 못 넘겼으면
+    /// (claude가 `.cmd`/`.bat`, `Launched::brief_in_args`가 false) `intro`로 소개 한 통을 넣는다.
+    /// `known`은 실행 인자 안내에 넣은 팀원. 띄우는 사이 들어온 팀원은 다음 메시지에 붙여 알린다.
+    pub fn join_spawned(
+        self: &Arc<Self>,
+        team_id: &str,
+        tag: Uuid,
+        intro: bool,
+        spec: &MemberSpec,
+        known: &[Mate],
+    ) -> Result<Session, TeamError> {
+        let session = self.session_of(tag);
+        let spec = MemberSpec {
+            spawned: true,
+            ..spec.clone()
+        };
+        self.join(team_id, session, intro, &spec, known)
+    }
+
+    fn join(
+        self: &Arc<Self>,
+        team_id: &str,
+        session: Option<Session>,
+        intro: bool,
+        spec: &MemberSpec,
+        known: &[Mate],
+    ) -> Result<Session, TeamError> {
+        let session = session.ok_or(TeamError::NotFound)?;
+        let tag = session.origin.tag().ok_or(TeamError::NotOwned)?;
+        // 팀 안내·허용 규칙과 답 올리기가 Claude Code 것이다.
+        if session.agent != crate::agent::Agent::Claude {
+            return Err(TeamError::NotClaude);
+        }
+        if session.status.is_terminal() {
+            return Err(TeamError::Ended);
+        }
+        let (team, added) = {
+            let mut st = self.lock();
+            let project = &st.book.get(team_id).ok_or(TeamError::NotFound)?.project_id;
+            if session.project_id.as_ref() != Some(project) {
+                // 팀은 한 프로젝트의 세션만 묶는다.
+                return Err(TeamError::NotInTeam);
+            }
+            let already = st.book.team_of(tag).is_some_and(|t| t.id == team_id);
+            st.book.add_member(team_id, tag, spec)?;
+            st.slots.entry(tag).or_default().sid = session.id.clone();
+            let team = st.book.get(team_id).cloned().ok_or(TeamError::NotFound)?;
+            if !already {
+                self.publish_team(&team);
+            }
+            (team, !already)
+        };
+        let Some(session) = self.board.set_team(tag, Some(team_id)) else {
+            // 그 사이 세션이 보드에서 빠졌다.
+            self.leave(tag);
+            return Err(TeamError::NotFound);
+        };
+        if session.status.is_terminal() {
+            // 그 사이 끝났다.
+            self.leave(tag);
+            return Err(TeamError::Ended);
+        }
+        if !added {
+            return Ok(session);
+        }
+        let (me, others): (Vec<Mate>, Vec<Mate>) =
+            self.mates(team_id).into_iter().partition(|m| m.tag == tag);
+        {
+            let mut st = self.lock();
+            let name = session.name.clone().unwrap_or_else(|| session.id.clone());
+            st.push_note(
+                &self.bus,
+                team_id,
+                MessageKind::Join,
+                session.id.clone(),
+                name,
+                String::new(),
+            );
+            for m in &others {
+                if let Some(slot) = st.slots.get_mut(&m.tag) {
+                    slot.news.extend(me.iter().cloned());
+                }
+            }
+            if !intro && let Some(slot) = st.slots.get_mut(&tag) {
+                for m in &others {
+                    let told = |x: &Mate| x.tag == m.tag;
+                    if !known.iter().any(told) && !slot.news.iter().any(told) {
+                        slot.news.push(m.clone());
+                    }
+                }
+            }
+        }
+        if intro {
+            let text = team_brief(
+                &self.exe,
+                &team.name,
+                session.name.as_deref(),
+                spec.duty.as_deref(),
+                &others,
+            );
+            self.lock().enqueue(
+                &self.bus,
+                &team.id,
+                (None, Some(INTRO_FROM.to_owned())),
+                &[(tag, session.clone())],
+                &text,
+            );
+            self.pump(tag);
+        }
+        Ok(session)
+    }
+
+    pub fn remove_member(&self, team_id: &str, id_or_tag: &str) -> Result<(), TeamError> {
+        let tag = self.board.owned_tag(id_or_tag).ok_or(TeamError::NotFound)?;
+        {
+            let st = self.lock();
+            st.book.get(team_id).ok_or(TeamError::NotFound)?;
+            if st.book.team_of(tag).is_none_or(|t| t.id != team_id) {
+                return Err(TeamError::NotInTeam);
+            }
+        }
+        self.leave(tag);
+        Ok(())
+    }
+
+    /// 팀원 소개 목록 (들어온 순서).
+    pub fn mates(&self, team_id: &str) -> Vec<Mate> {
+        let Some(team) = self.lock().book.get(team_id).cloned() else {
+            return Vec::new();
+        };
+        self.member_sessions(&team.members)
+            .into_iter()
+            .map(|(tag, s)| Mate {
+                tag,
+                name: s.name.unwrap_or(s.id),
+                duty: team.profiles.get(&tag).and_then(|p| p.duty.clone()),
+            })
+            .collect()
+    }
+
+    /// 새 팀원 이름이 팀 안에서 겹치지 않는지 본다.
+    pub fn name_free(&self, team_id: &str, name: &str) -> bool {
+        !self.member_names(team_id).iter().any(|n| n == name)
+    }
+
+    /// 세션 이름을 바꿔도 되는지 본다. 팀원이 아니면 늘 된다(`None`). 팀원은 새 팀원과 같은 규칙이고 비울 수 없다.
+    /// 팀원이면 지금 이름(없으면 id)을 돌려준다.
+    pub fn check_rename(&self, tag: Uuid, name: Option<&str>) -> Result<Option<String>, TeamError> {
+        let Some(team) = self.team_of(tag) else {
+            return Ok(None);
+        };
+        let name = name.map(str::trim).unwrap_or_default();
+        if name.is_empty() {
+            return Err(TeamError::InvalidName);
+        }
+        check_member_name(name)?;
+        let members = self.member_sessions(&team.members);
+        if members
+            .iter()
+            .any(|(t, s)| *t != tag && s.name.as_deref() == Some(name))
+        {
+            return Err(TeamError::DuplicateName);
+        }
+        Ok(members
+            .into_iter()
+            .find(|(t, _)| *t == tag)
+            .map(|(_, s)| s.name.unwrap_or(s.id)))
+    }
+
+    /// 팀원 이름이 바뀌었다: 모두(본인 포함)에게 다음 메시지로 알린다.
+    pub fn renamed(&self, tag: Uuid, old: &str, new: &str) {
+        let Some(team) = self.team_of(tag) else {
+            return;
+        };
+        if old == new {
+            return;
+        }
+        let mut st = self.lock();
+        for member in &team.members {
+            let Some(slot) = st.slots.get_mut(member) else {
+                continue;
+            };
+            if let Some(mate) = slot.news.iter_mut().find(|m| m.tag == tag) {
+                // 아직 소개하지 않았다: 새 이름으로 소개한다.
+                mate.name = new.to_owned();
+            } else if let Some(r) = slot.renames.iter_mut().find(|r| r.0 == tag) {
+                r.2 = new.to_owned();
+            } else {
+                slot.renames.push((tag, old.to_owned(), new.to_owned()));
+            }
+            slot.renames.retain(|r| r.1 != r.2);
+        }
+    }
+
+    /// 팀원 얼굴을 바꾼다.
+    pub fn set_face(&self, team_id: &str, id_or_tag: &str, face: u8) -> Result<Team, TeamError> {
+        let tag = self.board.owned_tag(id_or_tag).ok_or(TeamError::NotFound)?;
+        let mut st = self.lock();
+        let team = st.book.set_face(team_id, tag, face)?;
+        self.publish_team(&team);
+        Ok(team)
+    }
+
+    /// tag를 팀에서 빼고 큐를 `dropped`로 버린다. 팀에 있었으면 세션의 `team`도 비운다.
+    fn leave(&self, tag: Uuid) {
+        let left = {
+            let mut st = self.lock();
+            let team_id = st.book.remove_member(tag);
+            for slot in st.slots.values_mut() {
+                slot.news.retain(|m| m.tag != tag);
+                slot.renames.retain(|r| r.0 != tag);
+            }
+            if let Some(slot) = st.slots.remove(&tag) {
+                for item in slot.queue {
+                    st.set_delivery(
+                        &self.bus,
+                        &item.team,
+                        item.msg,
+                        &item.sid,
+                        DeliveryState::Dropped,
+                    );
+                }
+            }
+            if let Some(team) = team_id.as_deref().and_then(|id| st.book.get(id)) {
+                self.publish_team(team);
+            }
+            team_id.is_some()
+        };
+        if left {
+            self.board.set_team(tag, None);
+        }
+    }
+
+    // ---- 메시지 ----
+
+    /// 메시지를 보낸다. 사용자(`Sender::User`)는 `team_id`가 필요하고, 세션은 자기 팀으로 보낸다
+    /// (`team_id`를 주면 그 팀이어야 한다).
+    pub fn send(
+        self: &Arc<Self>,
+        team_id: Option<&str>,
+        from: Sender,
+        to: &To,
+        text: &str,
+    ) -> Result<TeamMessage, TeamError> {
+        // Windows에서 온 글(PowerShell 파이프, 붙여넣기)은 줄 끝이 CRLF다.
+        let text = text.replace("\r\n", "\n");
+        let text = text.as_str();
+        validate_text(text)?;
+        let team = {
+            let st = self.lock();
+            let team = match from {
+                Sender::Session(tag) => {
+                    let t = st.book.team_of(tag).ok_or(TeamError::NotInTeam)?;
+                    if team_id.is_some_and(|id| id != t.id) {
+                        return Err(TeamError::NotInTeam);
+                    }
+                    t
+                }
+                Sender::User => st
+                    .book
+                    .get(team_id.ok_or(TeamError::NotFound)?)
+                    .ok_or(TeamError::NotFound)?,
+            };
+            if team.paused && from != Sender::User {
+                return Err(TeamError::Paused);
+            }
+            team.clone()
+        };
+        let members = self.member_sessions(&team.members);
+        let sender = match from {
+            Sender::Session(tag) => {
+                let (_, s) = members
+                    .iter()
+                    .find(|(t, _)| *t == tag)
+                    .ok_or(TeamError::NotInTeam)?;
+                (
+                    Some(s.id.clone()),
+                    Some(s.name.clone().unwrap_or_else(|| s.id.clone())),
+                )
+            }
+            Sender::User => (None, None),
+        };
+        // 사용자의 빈 `to`는 채널에만 남긴다: 전달·반복 방지 수 변화 없음.
+        let channel_only = from == Sender::User && matches!(to, To::Some(k) if k.is_empty());
+        let targets = if channel_only {
+            Vec::new()
+        } else {
+            resolve(&members, from, to)?
+        };
+        let message = {
+            let mut st = self.lock();
+            let st = &mut *st;
+            let t = st.book.get_mut(&team.id).ok_or(TeamError::NotFound)?;
+            if t.paused && from != Sender::User {
+                return Err(TeamError::Paused);
+            }
+            if !channel_only && st.limiter.record(&team.id, &from, Instant::now()) {
+                // 반복 방지에 걸린 메시지도 기록·큐에는 남고, 이어가기 전까지 넣지 않는다.
+                t.paused = true;
+                let t = t.clone();
+                self.bus.publish(BoardEvent::TeamPaused {
+                    team_id: t.id.clone(),
+                });
+                self.publish_team(&t);
+            }
+            st.enqueue(&self.bus, &team.id, sender, &targets, text)
+        };
+        tracing::info!(
+            team = %team.id,
+            chars = text.chars().count(),
+            to = targets.len(),
+            "team message"
+        );
+        for (tag, _) in &targets {
+            self.pump(*tag);
+        }
+        let st = self.lock();
+        Ok(st.log.get(&team.id, message.id).cloned().unwrap_or(message))
+    }
+
+    // ---- 세션 소식 ----
+
+    /// 세션이 바뀌었다(upsert). 끝났으면 팀에서 빼고, 넣은 차례가 끝났으면 다음 것을 넣는다.
+    pub fn on_session(self: &Arc<Self>, s: &Session) {
+        let Some(tag) = s.origin.tag() else {
+            return;
+        };
+        if s.status == Status::Ended {
+            self.leave_if_still_ended(tag);
+            return;
+        }
+        if s.status.is_terminal() {
+            self.leave(tag);
+            return;
+        }
+        let asking = matches!(s.status, Status::NeedsPermission | Status::NeedsInput);
+        let wake = {
+            let mut st = self.lock();
+            let Some(slot) = st.slots.get_mut(&tag) else {
+                return;
+            };
+            if slot.sid != s.id {
+                slot.sid = s.id.clone();
+            }
+            slot.asking = asking;
+            if let Some(Busy::Awaiting(at)) = slot.busy {
+                let turned = match s.status {
+                    Status::Working | Status::NeedsPermission | Status::NeedsInput => true,
+                    Status::Idle => s.updated_at >= at,
+                    _ => false,
+                };
+                if turned {
+                    slot.busy = None;
+                }
+            }
+            let wake = slot.busy.is_none() && !slot.queue.is_empty();
+            // 세션이 묻는 동안 큐의 것은 `held`, 풀리면 다시 `queued` (바뀐 것만 알린다).
+            let waiting: Vec<(TeamId, u64, SessionId)> = slot
+                .queue
+                .iter()
+                .map(|i| (i.team.clone(), i.msg, i.sid.clone()))
+                .collect();
+            let to = if asking {
+                DeliveryState::Held
+            } else {
+                DeliveryState::Queued
+            };
+            for (team, msg, sid) in waiting {
+                st.set_delivery(&self.bus, &team, msg, &sid, to);
+            }
+            wake
+        };
+        if wake {
+            self.pump(tag);
+        }
+    }
+
+    /// 끝난 팀원을 [`END_GRACE`] 뒤에도 끝나 있을 때만 뺀다.
+    fn leave_if_still_ended(self: &Arc<Self>, tag: Uuid) {
+        if !self.lock().slots.contains_key(&tag) {
+            return;
+        }
+        let hub = Arc::clone(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(END_GRACE).await;
+            if hub.session_of(tag).is_none_or(|s| s.status.is_terminal()) {
+                hub.leave(tag);
+            }
+        });
+    }
+
+    /// 세션이 보드에서 빠졌다. id만 바뀐 것(같은 tag가 보드에 남음)이면 그대로 둔다.
+    fn on_removed(&self, session_id: &str) {
+        let as_tag = Uuid::parse_str(session_id).ok();
+        let tag = self
+            .lock()
+            .slots
+            .iter()
+            .find(|(t, s)| s.sid == session_id || Some(**t) == as_tag)
+            .map(|(t, _)| *t);
+        if let Some(tag) = tag
+            && self.session_of(tag).is_none()
+        {
+            self.leave(tag);
+        }
+    }
+
+    /// 보드에 없는 팀원을 뺀다(이벤트를 놓쳤을 때).
+    fn prune(&self) {
+        let tags: Vec<Uuid> = self.lock().slots.keys().copied().collect();
+        let sessions = self.board.sessions(None);
+        for tag in tags {
+            if !sessions.iter().any(|s| s.origin.tag() == Some(tag)) {
+                self.leave(tag);
+            }
+        }
+    }
+
+    /// 사용자가 세션 PTY에 친 입력(허브가 넣은 것은 빼고). 치다 만 줄이 있으면 넣지 않는다.
+    /// Enter로 끝나면 그 지시의 차례가 지나갈 때까지, Ctrl+C·Esc 두 번으로 비우면 바로 큐를 본다.
+    /// 팀원이 아닌 세션이면 Board를 보지 않고 바로 돌아간다.
+    pub fn on_user_input(self: &Arc<Self>, session_id: &str, data: &[u8]) {
+        // 첫 hook 전이면 세션 id가 tag다. 슬롯마다 문자열을 만들지 않게 한 번만 읽는다.
+        let as_tag = Uuid::parse_str(session_id).ok();
+        let (tag, wake) = {
+            let mut st = self.lock();
+            let Some((tag, slot)) = st
+                .slots
+                .iter_mut()
+                .find(|(t, s)| s.sid == session_id || Some(**t) == as_tag)
+            else {
+                return;
+            };
+            let prev = slot.typing;
+            // 줄에 글이 있었거나 `\r` 앞에 글이 있으면 제출이다(붙여넣기 안의 `\r`는 아니다).
+            let submitted = !data.starts_with(b"\x1b[200~")
+                && data
+                    .iter()
+                    .position(|&b| b == b'\r')
+                    .is_some_and(|at| prev || at > 0);
+            let esc = data == b"\x1b";
+            let twice = esc && slot.esc_at.is_some_and(|t| t.elapsed() < DOUBLE_ESC);
+            slot.esc_at = (esc && !twice).then(Instant::now);
+            slot.typing = if twice {
+                false
+            } else if slot.asking && is_dialog_key(data) {
+                prev
+            } else {
+                typing_after(prev, data)
+            };
+            if submitted {
+                slot.reply.user_submit();
+            } else if prev && !slot.typing {
+                slot.reply.line_cleared();
+            }
+            let wake = if submitted {
+                if slot.busy.is_none() {
+                    slot.busy = Some(Busy::Awaiting(Utc::now()));
+                }
+                false
+            } else if prev && !slot.typing {
+                slot.busy.is_none() && !slot.queue.is_empty()
+            } else {
+                false
+            };
+            (*tag, wake)
+        };
+        if wake {
+            self.pump(tag);
+        }
+    }
+
+    /// hook 소식(Board가 먼저 받은 뒤). "답 기다림"을 켜고 끄고, 켜진 세션의 `Stop` 답을 채널에 올린다.
+    /// 팀원이 아니면 허브 잠금 한 번으로 돌아간다. tag의 현재 세션 id와 다른 `session_id`(하위 claude)는 무시.
+    pub fn on_hook(self: &Arc<Self>, tag: Uuid, kind: HookKind, payload: &HookPayload) {
+        if !matches!(
+            kind,
+            HookKind::UserPromptSubmit
+                | HookKind::Stop
+                | HookKind::StopFailure
+                | HookKind::SessionEnd
+        ) {
+            return;
+        }
+        if !self.lock().slots.contains_key(&tag) {
+            return;
+        }
+        // 잠금 밖에서 Board를 읽는다.
+        let Some(session) = self.session_of(tag) else {
+            return;
+        };
+        if session.id != payload.session_id {
+            return;
+        }
+        let posted = {
+            let mut st = self.lock();
+            let st = &mut *st;
+            let Some(slot) = st.slots.get_mut(&tag) else {
+                return;
+            };
+            match kind {
+                HookKind::UserPromptSubmit => slot.reply.prompt_submitted(),
+                HookKind::StopFailure | HookKind::SessionEnd => slot.reply.off(),
+                HookKind::Stop => {
+                    let background = payload.background_tasks.as_ref().map_or(0, Vec::len);
+                    if !slot.reply.stop(background) {
+                        return;
+                    }
+                }
+                _ => {}
+            }
+            if kind != HookKind::Stop {
+                return;
+            }
+            let Some(text) = payload
+                .last_assistant_message
+                .as_deref()
+                .and_then(reply_text)
+            else {
+                return;
+            };
+            let Some(team) = st.book.team_of(tag).map(|t| t.id.clone()) else {
+                return;
+            };
+            let chars = text.chars().count();
+            let name = session.name.clone().unwrap_or_else(|| session.id.clone());
+            st.push_note(&self.bus, &team, MessageKind::Reply, session.id, name, text);
+            (team, chars)
+        };
+        tracing::info!(team = %posted.0, chars = posted.1, "team reply");
+    }
+
+    // ---- 넣기 ----
+
+    fn session_of(&self, tag: Uuid) -> Option<Session> {
+        self.board
+            .sessions(None)
+            .into_iter()
+            .find(|s| s.origin.tag() == Some(tag))
+    }
+
+    fn member_sessions(&self, members: &[Uuid]) -> Vec<(Uuid, Session)> {
+        let sessions = self.board.sessions(None);
+        members
+            .iter()
+            .filter_map(|tag| {
+                sessions
+                    .iter()
+                    .find(|s| s.origin.tag() == Some(*tag))
+                    .map(|s| (*tag, s.clone()))
+            })
+            .collect()
+    }
+
+    /// 팀원 세션 이름들(붙여넣기에서 `@이름`의 `@`를 빼는 데 쓴다).
+    fn member_names(&self, team: &str) -> Vec<String> {
+        let members = self
+            .lock()
+            .book
+            .get(team)
+            .map(|t| t.members.clone())
+            .unwrap_or_default();
+        self.member_sessions(&members)
+            .into_iter()
+            .filter_map(|(_, s)| s.name)
+            .collect()
+    }
+
+    /// tag의 큐 맨 앞을 넣을 수 있으면 넣는다. 붙여넣기는 바로, Enter는 [`ENTER_DELAY`] 뒤에 쓴다.
+    fn pump(self: &Arc<Self>, tag: Uuid) {
+        loop {
+            let Some(session) = self.session_of(tag) else {
+                return;
+            };
+            let (item, news, renames, notes) = {
+                let mut st = self.lock();
+                let st = &mut *st;
+                let Some(slot) = st.slots.get_mut(&tag) else {
+                    return;
+                };
+                if slot.sid != session.id {
+                    slot.sid = session.id.clone();
+                }
+                let Some(head) = slot.queue.front() else {
+                    return;
+                };
+                if slot.busy.is_some() {
+                    return;
+                }
+                match st.book.get(&head.team).map(|t| t.paused) {
+                    Some(true) => return,
+                    Some(false) => {}
+                    None => {
+                        // 팀이 사라졌다.
+                        slot.queue.pop_front();
+                        continue;
+                    }
+                }
+                if action_for(tag, &session, slot.typing) != Action::Deliver {
+                    return;
+                }
+                let item = slot.queue.pop_front().expect("head가 있다");
+                slot.busy = Some(Busy::Writing);
+                (item, slot.news.clone(), slot.renames.clone(), slot.notes())
+            };
+            let names = self.member_names(&item.team);
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            let text = format!("{}{notes}", item.text);
+            let data = render_input(item.from_name.as_deref(), &text, &names);
+            if let Err(e) = self.input.input(&session.id, data.as_bytes()) {
+                tracing::warn!(team = %item.team, error = %e, "team delivery failed");
+                let mut st = self.lock();
+                if let Some(slot) = st.slots.get_mut(&tag) {
+                    slot.busy = None;
+                }
+                st.set_delivery(
+                    &self.bus,
+                    &item.team,
+                    item.msg,
+                    &item.sid,
+                    DeliveryState::Dropped,
+                );
+                continue;
+            }
+            {
+                let mut st = self.lock();
+                if let Some(slot) = st.slots.get_mut(&tag) {
+                    slot.news.retain(|m| !news.iter().any(|n| n.tag == m.tag));
+                    slot.renames.retain(|r| !renames.contains(r));
+                }
+                st.set_delivery(
+                    &self.bus,
+                    &item.team,
+                    item.msg,
+                    &item.sid,
+                    DeliveryState::Delivered,
+                );
+            }
+            let hub = Arc::clone(self);
+            let sid = session.id;
+            after_delay(move || hub.enter(tag, &sid, item));
+            return;
+        }
+    }
+
+    /// 붙여넣기 뒤의 Enter. 그 사이 세션이 답을 기다리게 됐거나 사용자가 글을 쳤으면 쓰지 않는다.
+    fn enter(self: &Arc<Self>, tag: Uuid, sid: &str, item: Item) {
+        let writable = self.session_of(tag).is_some_and(|s| {
+            s.id == sid
+                && !s.status.is_terminal()
+                && !matches!(s.status, Status::NeedsPermission | Status::NeedsInput)
+        });
+        let typing = self.lock().slots.get(&tag).is_some_and(|s| s.typing);
+        let at = Utc::now();
+        let mut failed = false;
+        let written = writable
+            && !typing
+            && match self.input.input(sid, b"\r") {
+                Ok(()) => true,
+                Err(e) => {
+                    tracing::warn!(team = %item.team, error = %e, "team delivery failed");
+                    failed = true;
+                    false
+                }
+            };
+        let wake = {
+            let mut st = self.lock();
+            if failed {
+                st.set_delivery(
+                    &self.bus,
+                    &item.team,
+                    item.msg,
+                    &item.sid,
+                    DeliveryState::Dropped,
+                );
+            }
+            let Some(slot) = st.slots.get_mut(&tag) else {
+                return;
+            };
+            if written {
+                slot.busy = Some(Busy::Awaiting(at));
+                slot.reply.entered();
+                false
+            } else if failed {
+                slot.busy = None;
+                true
+            } else {
+                // Enter를 건너뛰었다: 붙여넣은 글이 입력 줄에 남아 있다(`delivered` 그대로). 입력 중으로 보고
+                // 사용자가 제출하거나 비울 때까지 더 넣지 않는다(뒤에 이어 붙지 않게).
+                slot.typing = true;
+                slot.busy = None;
+                slot.reply.paste_left();
+                false
+            }
+        };
+        if wake {
+            self.pump(tag);
+        }
+    }
+}
+
+/// [`decide`]와 같되, 첫 hook 전(`id`가 아직 tag)의 `starting`은 큐에 둔다. 그때 화면은 폴더 신뢰 같은 시작
+/// 대화상자일 수 있고, hook이 없는 세션은 권한 질문을 보드가 모른다(DESIGN.md 4.9, 7장 11).
+fn action_for(tag: Uuid, s: &Session, typing: bool) -> Action {
+    if s.status == Status::Starting && s.id == tag.to_string() {
+        return Action::Queue;
+    }
+    decide(s.status, typing)
+}
+
+/// 받는 세션을 고른다. 하나라도 팀 밖이면 전부 거절한다.
+fn resolve(
+    members: &[(Uuid, Session)],
+    from: Sender,
+    to: &To,
+) -> Result<Vec<(Uuid, Session)>, TeamError> {
+    let targets: Vec<(Uuid, Session)> = match to {
+        To::All => members
+            .iter()
+            .filter(|(t, _)| Sender::Session(*t) != from)
+            .cloned()
+            .collect(),
+        To::Some(keys) => {
+            let mut out: Vec<(Uuid, Session)> = Vec::new();
+            for key in keys {
+                let mut hits = members.iter().filter(|(t, s)| {
+                    s.name.as_deref() == Some(key.as_str()) || t.to_string() == *key || s.id == *key
+                });
+                let hit = hits.next().ok_or(TeamError::NotInTeam)?;
+                if hits.next().is_some() {
+                    // 같은 이름이 둘 이상: 누구인지 모르니 거절한다.
+                    return Err(TeamError::NotInTeam);
+                }
+                // 보낸 세션 자신은 뺀다(자기 입력 줄에 넣지 않는다).
+                if Sender::Session(hit.0) != from && !out.iter().any(|(t, _)| *t == hit.0) {
+                    out.push(hit.clone());
+                }
+            }
+            out
+        }
+    };
+    if targets.is_empty() {
+        return Err(TeamError::NotInTeam);
+    }
+    Ok(targets)
+}
+
+/// [`ENTER_DELAY`] 뒤에 부른다. 허브는 늘 tokio 런타임 안에서 돈다.
+fn after_delay(f: impl FnOnce() + Send + 'static) {
+    tokio::spawn(async move {
+        tokio::time::sleep(ENTER_DELAY).await;
+        f();
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use chrono::Utc;
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::events::BoardEvent;
+    use crate::hooks::{HookKind, HookPayload};
+    use crate::session::registry::Board;
+    use crate::session::{Session, Status};
+    use crate::team::{DeliveryState, ENTER_DELAY, Sender, TeamError, render_input, team_brief};
+
+    #[derive(Default)]
+    struct FakeInput {
+        writes: Mutex<Vec<(String, String)>>,
+        fail: AtomicBool,
+    }
+
+    impl Input for FakeInput {
+        fn input(&self, session_id: &str, data: &[u8]) -> Result<(), String> {
+            if self.fail.load(Ordering::SeqCst) {
+                return Err("closed".into());
+            }
+            self.writes.lock().unwrap().push((
+                session_id.to_owned(),
+                String::from_utf8(data.to_vec()).unwrap(),
+            ));
+            Ok(())
+        }
+    }
+
+    struct Env {
+        _dir: tempfile::TempDir,
+        proj: std::path::PathBuf,
+        board: Arc<Board>,
+        input: Arc<FakeInput>,
+        hub: Arc<TeamHub>,
+        team: String,
+    }
+
+    impl Env {
+        fn new() -> Env {
+            let dir = tempfile::tempdir().unwrap();
+            let proj = dir.path().join("app");
+            std::fs::create_dir_all(&proj).unwrap();
+            let board = Arc::new(Board::load(dir.path().join("config.toml")).unwrap());
+            let project = board.add_project(&proj).unwrap();
+            let input = Arc::new(FakeInput::default());
+            let hub = TeamHub::new(board.clone(), input.clone());
+            let team = hub.create(&project.id, "리뷰").unwrap().id;
+            Env {
+                _dir: dir,
+                proj,
+                board,
+                input,
+                hub,
+                team,
+            }
+        }
+
+        fn hook(&self, kind: HookKind, sid: &str, tag: Uuid, f: impl FnOnce(&mut HookPayload)) {
+            let mut p = HookPayload {
+                session_id: sid.into(),
+                cwd: Some(self.proj.clone()),
+                ..Default::default()
+            };
+            f(&mut p);
+            self.board
+                .handle_hook_tagged(kind, &p, Some(tag), Utc::now());
+            self.board.flush();
+        }
+
+        /// owned 세션 하나를 띄워 `sid`로 묶고 idle로 둔다.
+        fn session(&self, sid: &str, name: Option<&str>) -> Uuid {
+            let tag = Uuid::new_v4();
+            self.board
+                .register_owned(tag, self.proj.clone(), None, Utc::now());
+            self.hook(HookKind::SessionStart, sid, tag, |_| {});
+            self.hook(HookKind::Stop, sid, tag, |_| {});
+            if let Some(n) = name {
+                self.board.rename(sid, Some(n)).unwrap();
+            }
+            tag
+        }
+
+        /// 소개 메시지 없이 팀에 넣는다(팀과 함께 띄운 세션처럼).
+        fn member(&self, sid: &str, name: &str) -> Uuid {
+            let tag = self.session(sid, Some(name));
+            self.hub
+                .join_spawned(&self.team, tag, false, &MemberSpec::default(), &[])
+                .unwrap();
+            // 새 팀원 알림은 따로 시험한다.
+            for slot in self.hub.lock().slots.values_mut() {
+                slot.news.clear();
+            }
+            tag
+        }
+
+        /// 들어옴 줄을 뺀 채널 기록.
+        fn said(&self) -> Vec<TeamMessage> {
+            let mut log = self.hub.messages(&self.team).unwrap();
+            log.retain(|m| m.kind != MessageKind::Join);
+            log
+        }
+
+        fn get(&self, sid: &str) -> Session {
+            self.board
+                .sessions(None)
+                .into_iter()
+                .find(|s| s.id == sid)
+                .unwrap()
+        }
+
+        /// 상태를 바꾸고 허브에 알린다.
+        fn status(&self, sid: &str, tag: Uuid, status: Status) {
+            match status {
+                Status::Idle => self.hook(HookKind::Stop, sid, tag, |_| {}),
+                Status::Working => self.hook(HookKind::UserPromptSubmit, sid, tag, |p| {
+                    p.prompt = Some("x".into())
+                }),
+                Status::NeedsPermission => self.hook(HookKind::PermissionRequest, sid, tag, |p| {
+                    p.tool_name = Some("Bash".into())
+                }),
+                Status::NeedsInput => self.hook(HookKind::Notification, sid, tag, |p| {
+                    p.notification_type = Some("elicitation_dialog".into())
+                }),
+                Status::Ended => self.hook(HookKind::SessionEnd, sid, tag, |_| {}),
+                other => panic!("{other:?}"),
+            }
+            let s = self.get(sid);
+            assert_eq!(s.status, status);
+            self.hub.on_session(&s);
+        }
+
+        fn writes(&self) -> Vec<(String, String)> {
+            self.input.writes.lock().unwrap().clone()
+        }
+
+        fn user(&self, to: &[&str], text: &str) -> Result<TeamMessage, TeamError> {
+            let to = To::Some(to.iter().map(|s| s.to_string()).collect());
+            self.hub.send(Some(&self.team), Sender::User, &to, text)
+        }
+
+        fn state(&self, id: u64, sid: &str) -> DeliveryState {
+            let m = self.hub.messages(&self.team).unwrap();
+            m.iter().find(|m| m.id == id).unwrap().deliveries[sid]
+        }
+
+        /// hook을 Board에 넣은 뒤 허브에도 알린다(서버 순서).
+        fn hooked(&self, kind: HookKind, sid: &str, tag: Uuid, f: impl FnOnce(&mut HookPayload)) {
+            let mut p = HookPayload {
+                session_id: sid.into(),
+                cwd: Some(self.proj.clone()),
+                ..Default::default()
+            };
+            f(&mut p);
+            self.board
+                .handle_hook_tagged(kind, &p, Some(tag), Utc::now());
+            self.board.flush();
+            self.hub.on_hook(tag, kind, &p);
+        }
+
+        fn stop(&self, sid: &str, tag: Uuid, text: Option<&str>, background: usize) {
+            self.hooked(HookKind::Stop, sid, tag, |p| {
+                p.last_assistant_message = text.map(Into::into);
+                p.background_tasks = Some(vec![serde_json::json!({}); background]);
+            });
+        }
+
+        fn prompt(&self, sid: &str, tag: Uuid) {
+            self.hooked(HookKind::UserPromptSubmit, sid, tag, |p| {
+                p.prompt = Some("x".into())
+            });
+        }
+
+        fn replies(&self) -> Vec<TeamMessage> {
+            self.hub
+                .messages(&self.team)
+                .unwrap()
+                .into_iter()
+                .filter(|m| m.kind == MessageKind::Reply)
+                .collect()
+        }
+
+        fn reply_texts(&self) -> Vec<String> {
+            self.replies().into_iter().map(|m| m.text).collect()
+        }
+
+        /// 사용자가 sb에 일을 시키고 허브가 Enter까지 쓴 뒤 그 차례가 시작됐다.
+        async fn channel_task(&self, b: Uuid) {
+            self.user(&["sb"], "일").unwrap();
+            after_enter().await;
+            self.prompt("sb", b);
+        }
+    }
+
+    fn pasted(from: Option<&str>, text: &str) -> String {
+        render_input(from, text, &[])
+    }
+
+    async fn after_enter() {
+        tokio::time::sleep(ENTER_DELAY * 2).await;
+    }
+
+    fn drain(rx: &mut tokio::sync::broadcast::Receiver<BoardEvent>) -> Vec<BoardEvent> {
+        std::iter::from_fn(|| rx.try_recv().ok()).collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn idle_member_gets_message_then_enter() {
+        let e = Env::new();
+        let a = e.member("sa", "monza");
+        e.member("sb", "spa");
+        let to = To::Some(vec!["spa".into()]);
+        let m = e.hub.send(None, Sender::Session(a), &to, "hi").unwrap();
+        assert_eq!(m.from.as_deref(), Some("sa"));
+        assert_eq!(m.from_name.as_deref(), Some("monza"));
+        assert_eq!(m.to, vec!["sb".to_string()]);
+        assert_eq!(m.deliveries["sb"], DeliveryState::Delivered);
+        assert_eq!(e.writes(), vec![("sb".into(), pasted(Some("monza"), "hi"))]);
+        after_enter().await;
+        assert_eq!(
+            e.writes(),
+            vec![
+                ("sb".into(), pasted(Some("monza"), "hi")),
+                ("sb".into(), "\r".into())
+            ]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn joining_is_recorded_once_and_writes_nothing() {
+        let e = Env::new();
+        e.member("sb", "spa");
+        e.hub.add_member(&e.team, "sb").unwrap();
+        let log = e.hub.messages(&e.team).unwrap();
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].kind, MessageKind::Join);
+        assert_eq!(log[0].from.as_deref(), Some("sb"));
+        assert_eq!(log[0].from_name.as_deref(), Some("spa"));
+        assert!(log[0].to.is_empty() && log[0].deliveries.is_empty());
+        assert!(e.writes().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn newcomer_is_told_with_the_next_message_once() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        let join = |sid: &str, name: &str, duty: &str, known: &[Mate]| {
+            let tag = e.session(sid, Some(name));
+            let spec = MemberSpec {
+                duty: Some(duty.into()),
+                ..MemberSpec::default()
+            };
+            e.hub
+                .join_spawned(&e.team, tag, false, &spec, known)
+                .unwrap();
+            tag
+        };
+        // spa를 안내에서 이미 들었다: spa만 새 팀원을 듣는다. 알리려고 따로 넣지 않는다.
+        join("sa", "monza", "서버", &e.hub.mates(&e.team));
+        // 들어왔다 바로 빠진 팀원은 알리지 않는다.
+        let gone = join("sc", "fuji", "화면", &[]);
+        e.hub.remove_member(&e.team, &gone.to_string()).unwrap();
+        assert!(e.writes().is_empty());
+        e.user(&["sa", "sb"], "hi").unwrap();
+        let told = "hi\n\n(pitwall 알림: 새 팀원 monza(맡은 일: 서버))";
+        let mut got = e.writes();
+        got.sort();
+        assert_eq!(
+            got,
+            vec![
+                ("sa".into(), pasted(None, "hi")),
+                ("sb".into(), pasted(None, told))
+            ]
+        );
+        // 채널 기록에는 붙이지 않고, 한 번만 알린다.
+        assert_eq!(e.said()[0].text, "hi");
+        after_enter().await;
+        e.status("sb", b, Status::Working);
+        e.status("sb", b, Status::Idle);
+        e.user(&["sb"], "again").unwrap();
+        assert_eq!(
+            e.writes().last(),
+            Some(&("sb".into(), pasted(None, "again")))
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn member_hears_about_mates_missing_from_its_brief() {
+        let e = Env::new();
+        e.member("sb", "spa");
+        e.member("sa", "monza");
+        let tag = e.session("sc", Some("fuji"));
+        // 안내를 만들 때는 spa만 있었다.
+        let known = &e.hub.mates(&e.team)[..1];
+        e.hub
+            .join_spawned(&e.team, tag, false, &MemberSpec::default(), known)
+            .unwrap();
+        e.user(&["sc"], "hi").unwrap();
+        let told = "hi\n\n(pitwall 알림: 새 팀원 monza)";
+        assert_eq!(e.writes(), vec![("sc".into(), pasted(None, told))]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn rename_is_told_once_with_the_next_message() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        let a = e.member("sa", "monza");
+        assert_eq!(
+            e.hub.check_rename(a, Some("x,y")),
+            Err(TeamError::InvalidName)
+        );
+        assert_eq!(
+            e.hub.check_rename(a, Some("spa")),
+            Err(TeamError::DuplicateName)
+        );
+        let old = e.hub.check_rename(a, Some("fuji")).unwrap().unwrap();
+        // 소개를 먼저 비운다.
+        e.user(&["sb"], "one").unwrap();
+        after_enter().await;
+        e.status("sb", b, Status::Working);
+        e.status("sb", b, Status::Idle);
+        e.hub.renamed(a, &old, "fuji");
+        e.user(&["sb"], "two").unwrap();
+        let told = "two\n\n(pitwall 알림: 팀원 이름이 monza에서 fuji(으)로 바뀌었다)";
+        assert_eq!(e.writes().last(), Some(&("sb".into(), pasted(None, told))));
+        after_enter().await;
+        e.status("sb", b, Status::Working);
+        e.status("sb", b, Status::Idle);
+        e.user(&["sb"], "three").unwrap();
+        assert_eq!(
+            e.writes().last(),
+            Some(&("sb".into(), pasted(None, "three")))
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn crlf_text_is_accepted_as_lf() {
+        let e = Env::new();
+        e.member("sb", "spa");
+        assert_eq!(e.user(&["sb"], "a\r\nb\r\n").unwrap().text, "a\nb\n");
+    }
+
+    /// 권한 화면에서 숫자·화살표로 답한 것은 치다 만 글이 아니다.
+    #[tokio::test(start_paused = true)]
+    async fn answering_a_dialog_with_a_key_does_not_block_delivery() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.status("sb", b, Status::NeedsPermission);
+        e.hub.on_user_input("sb", b"\x1b[B");
+        e.hub.on_user_input("sb", b"1");
+        e.status("sb", b, Status::Idle);
+        e.user(&["sb"], "hi").unwrap();
+        assert_eq!(e.writes().len(), 1);
+    }
+
+    /// `/clear`: `SessionEnd` 바로 뒤에 같은 tag로 다시 시작한다.
+    #[tokio::test(start_paused = true)]
+    async fn member_that_restarts_after_session_end_stays() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.status("sb", b, Status::Ended);
+        e.hook(HookKind::SessionStart, "sb2", b, |_| {});
+        e.hub.on_session(&e.get("sb2"));
+        tokio::time::sleep(END_GRACE * 2).await;
+        assert_eq!(e.hub.team_of(b).map(|t| t.id), Some(e.team.clone()));
+        assert_eq!(e.get("sb2").team, Some(e.team.clone()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn working_member_queues_until_idle() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.status("sb", b, Status::Working);
+        let m = e.user(&["sb"], "hi").unwrap();
+        assert_eq!(m.from, None);
+        assert_eq!(m.deliveries["sb"], DeliveryState::Queued);
+        assert!(e.writes().is_empty());
+        e.status("sb", b, Status::Idle);
+        after_enter().await;
+        assert_eq!(
+            e.writes(),
+            vec![
+                ("sb".into(), pasted(None, "hi")),
+                ("sb".into(), "\r".into())
+            ]
+        );
+        assert_eq!(e.state(m.id, "sb"), DeliveryState::Delivered);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn permission_member_held_and_nothing_written() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.status("sb", b, Status::NeedsPermission);
+        let m = e.user(&["spa"], "hi").unwrap();
+        assert_eq!(m.deliveries["sb"], DeliveryState::Held);
+        // 다시 봐도(상태 그대로) 쓰지 않는다.
+        e.hub.on_session(&e.get("sb"));
+        after_enter().await;
+        assert!(e.writes().is_empty());
+        e.status("sb", b, Status::Idle);
+        after_enter().await;
+        assert_eq!(e.writes().len(), 2);
+        assert_eq!(e.state(m.id, "sb"), DeliveryState::Delivered);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn needs_input_held_too() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.status("sb", b, Status::NeedsInput);
+        let m = e.user(&["sb"], "hi").unwrap();
+        assert_eq!(m.deliveries["sb"], DeliveryState::Held);
+        after_enter().await;
+        assert!(e.writes().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn typing_blocks_until_enter() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.hub.on_user_input("sb", b"ab");
+        let m = e.user(&["sb"], "hi").unwrap();
+        assert_eq!(m.deliveries["sb"], DeliveryState::Queued);
+        assert!(e.writes().is_empty());
+        // 사용자가 Enter → 세션이 일하고 다시 idle이 되면 넣는다.
+        e.hub.on_user_input("sb", b"\r");
+        e.status("sb", b, Status::Working);
+        assert!(e.writes().is_empty());
+        e.status("sb", b, Status::Idle);
+        after_enter().await;
+        assert_eq!(e.writes().len(), 2);
+        assert_eq!(e.state(m.id, "sb"), DeliveryState::Delivered);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn focus_report_is_not_typing() {
+        let e = Env::new();
+        e.member("sb", "spa");
+        e.hub.on_user_input("sb", b"[I");
+        let m = e.user(&["sb"], "hi").unwrap();
+        assert_eq!(m.deliveries["sb"], DeliveryState::Delivered);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn typing_cleared_on_idle_session_delivers_right_away() {
+        let e = Env::new();
+        e.member("sb", "spa");
+        e.hub.on_user_input("sb", b"ab");
+        e.user(&["sb"], "hi").unwrap();
+        e.hub.on_user_input("sb", b"\x1b");
+        assert!(e.writes().is_empty(), "Esc 한 번은 글을 지우지 않는다");
+        e.hub.on_user_input("sb", b"\x1b");
+        assert_eq!(e.writes().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_at_a_time_until_the_turn_is_seen() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        let m1 = e.user(&["sb"], "one").unwrap();
+        let m2 = e.user(&["sb"], "two").unwrap();
+        assert_eq!(m1.deliveries["sb"], DeliveryState::Delivered);
+        assert_eq!(m2.deliveries["sb"], DeliveryState::Queued);
+        // Enter 전이나, 넣기 전의 낡은 idle은 다음 것을 넣지 않는다.
+        e.hub.on_session(&e.get("sb"));
+        after_enter().await;
+        e.hub.on_session(&e.get("sb"));
+        assert_eq!(e.writes().len(), 2);
+        e.status("sb", b, Status::Working);
+        e.status("sb", b, Status::Idle);
+        after_enter().await;
+        assert_eq!(e.writes()[2], ("sb".into(), pasted(None, "two")));
+        assert_eq!(e.state(m2.id, "sb"), DeliveryState::Delivered);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn member_kept_by_tag_after_rebind() {
+        let e = Env::new();
+        let a = e.member("sa", "monza");
+        let b = e.member("sb", "spa");
+        e.hook(HookKind::SessionStart, "sb2", b, |p| {
+            p.source = Some("clear".into())
+        });
+        e.hub.on_session(&e.get("sb2"));
+        assert_eq!(e.hub.team_of(b).unwrap().id, e.team);
+        assert_eq!(e.get("sb2").team.as_deref(), Some(e.team.as_str()));
+        let to = To::Some(vec!["sb".into()]);
+        assert_eq!(
+            e.hub.send(None, Sender::Session(a), &to, "x"),
+            Err(TeamError::NotInTeam)
+        );
+        let to = To::Some(vec![b.to_string()]);
+        let m = e.hub.send(None, Sender::Session(a), &to, "x").unwrap();
+        assert_eq!(m.to, vec!["sb2".to_string()]);
+        assert_eq!(e.writes()[0].0, "sb2");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ended_member_leaves_and_queue_dropped() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.status("sb", b, Status::Working);
+        let m = e.user(&["sb"], "hi").unwrap();
+        e.status("sb", b, Status::Ended);
+        tokio::time::sleep(END_GRACE * 2).await;
+        assert!(e.hub.team_of(b).is_none());
+        assert!(e.hub.snapshot()[0].members.is_empty());
+        assert_eq!(e.state(m.id, "sb"), DeliveryState::Dropped);
+        assert_eq!(e.get("sb").team, None);
+        assert!(e.writes().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn outside_team_target_rejects_all() {
+        let e = Env::new();
+        e.member("sb", "spa");
+        e.session("sc", Some("fuji"));
+        assert_eq!(e.user(&["sb", "fuji"], "hi"), Err(TeamError::NotInTeam));
+        assert_eq!(e.user(&["nobody"], "hi"), Err(TeamError::NotInTeam));
+        assert!(e.said().is_empty());
+        assert!(e.writes().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ambiguous_name_and_self_target_rejected() {
+        let e = Env::new();
+        let a = e.member("sa", "monza");
+        e.member("sb", "spa");
+        e.member("sc", "fuji");
+        // 합류 뒤 사용자가 같은 이름으로 바꿨다.
+        e.board.rename("sc", Some("spa")).unwrap();
+        let send = |to: &[&str]| {
+            let to = To::Some(to.iter().map(|s| s.to_string()).collect());
+            e.hub.send(None, Sender::Session(a), &to, "hi")
+        };
+        assert_eq!(send(&["spa"]), Err(TeamError::NotInTeam));
+        // 자기 자신만이면 거절, 목록에 섞이면 뺀다.
+        assert_eq!(send(&["monza"]), Err(TeamError::NotInTeam));
+        let m = send(&["monza", "sb"]).unwrap();
+        assert_eq!(m.to, vec!["sb".to_string()]);
+        assert!(e.writes().iter().all(|(sid, _)| sid != "sa"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn all_excludes_sender() {
+        let e = Env::new();
+        let a = e.member("sa", "monza");
+        e.member("sb", "spa");
+        e.member("sc", "fuji");
+        let m = e
+            .hub
+            .send(None, Sender::Session(a), &To::All, "hi")
+            .unwrap();
+        let mut to = m.to.clone();
+        to.sort();
+        assert_eq!(to, vec!["sb".to_string(), "sc".into()]);
+        let m = e
+            .hub
+            .send(Some(&e.team), Sender::User, &To::All, "u")
+            .unwrap();
+        assert_eq!(m.to.len(), 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn user_message_without_mentions_stays_in_channel() {
+        let e = Env::new();
+        e.member("sb", "spa");
+        let m = e
+            .hub
+            .send(Some(&e.team), Sender::User, &To::Some(vec![]), "메모")
+            .unwrap();
+        assert_eq!(m.kind, MessageKind::Message);
+        assert!(m.to.is_empty());
+        assert!(m.deliveries.is_empty());
+        after_enter().await;
+        assert!(e.writes().is_empty());
+        assert_eq!(e.said().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn empty_user_message_does_not_reset_chain_and_is_taken_while_paused() {
+        let e = Env::new();
+        let a = e.member("sa", "monza");
+        let b = e.member("sb", "spa");
+        e.status("sb", b, Status::Working);
+        let to = To::Some(vec!["spa".into()]);
+        for i in 0..20 {
+            e.hub
+                .send(None, Sender::Session(a), &to, &format!("m{i}"))
+                .unwrap();
+        }
+        let none = To::Some(vec![]);
+        e.hub
+            .send(Some(&e.team), Sender::User, &none, "메모")
+            .unwrap();
+        // 빈 to가 수를 되돌렸다면 21번째도 멈추지 않는다.
+        e.hub.send(None, Sender::Session(a), &to, "m20").unwrap();
+        assert!(e.hub.snapshot()[0].paused);
+        // 멈춘 팀에도 빈 to 사용자 메시지는 받는다.
+        let m = e
+            .hub
+            .send(Some(&e.team), Sender::User, &none, "또 메모")
+            .unwrap();
+        assert!(
+            e.hub
+                .messages(&e.team)
+                .unwrap()
+                .iter()
+                .any(|x| x.id == m.id)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn session_cannot_send_to_nobody() {
+        let e = Env::new();
+        let a = e.member("sa", "monza");
+        e.member("sb", "spa");
+        assert_eq!(
+            e.hub
+                .send(None, Sender::Session(a), &To::Some(vec![]), "hi"),
+            Err(TeamError::NotInTeam)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn terminal_paste_drops_at_but_channel_keeps_it() {
+        let e = Env::new();
+        e.member("sb", "spa");
+        let m = e.user(&["spa"], "@spa 봐줘").unwrap();
+        after_enter().await;
+        let w = e.writes();
+        assert_eq!(w.len(), 2);
+        assert!(
+            w[0].1.contains("spa 봐줘") && !w[0].1.contains("@spa"),
+            "{w:?}"
+        );
+        assert_eq!(e.said()[0].text, "@spa 봐줘");
+        assert_eq!(m.text, "@spa 봐줘");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn send_checks_text_and_sender() {
+        let e = Env::new();
+        e.member("sb", "spa");
+        assert_eq!(e.user(&["sb"], ""), Err(TeamError::InvalidText));
+        let outsider = e.session("sx", None);
+        assert_eq!(
+            e.hub.send(None, Sender::Session(outsider), &To::All, "hi"),
+            Err(TeamError::NotInTeam)
+        );
+        assert_eq!(
+            e.hub.send(Some("nope"), Sender::User, &To::All, "hi"),
+            Err(TeamError::NotFound)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pause_freezes_queue_and_resume_releases() {
+        let e = Env::new();
+        let a = e.member("sa", "monza");
+        let b = e.member("sb", "spa");
+        e.status("sb", b, Status::Working);
+        let to = To::Some(vec!["spa".into()]);
+        for i in 0..20 {
+            e.hub
+                .send(None, Sender::Session(a), &to, &format!("m{i}"))
+                .unwrap();
+        }
+        let mut rx = e.board.subscribe();
+        let m21 = e.hub.send(None, Sender::Session(a), &to, "m20").unwrap();
+        assert_eq!(m21.deliveries["sb"], DeliveryState::Queued);
+        let ev = drain(&mut rx);
+        assert!(
+            ev.iter()
+                .any(|e| matches!(e, BoardEvent::TeamPaused { .. }))
+        );
+        assert!(
+            ev.iter()
+                .any(|e| matches!(e, BoardEvent::TeamUpserted { team } if team.paused))
+        );
+        assert!(e.hub.snapshot()[0].paused);
+        assert_eq!(
+            e.hub.send(None, Sender::Session(a), &to, "m21"),
+            Err(TeamError::Paused)
+        );
+        let u = e.user(&["sb"], "user").unwrap();
+        assert_eq!(u.deliveries["sb"], DeliveryState::Queued);
+        // 멈춤 동안 idle이 돼도 넣지 않는다.
+        e.status("sb", b, Status::Idle);
+        after_enter().await;
+        assert!(e.writes().is_empty());
+        let t = e.hub.resume(&e.team).unwrap();
+        assert!(!t.paused);
+        assert_eq!(e.writes(), vec![("sb".into(), pasted(Some("monza"), "m0"))]);
+        // 이어가기 뒤에는 다시 20개까지 보낼 수 있다.
+        for i in 0..20 {
+            e.hub
+                .send(None, Sender::Session(a), &to, &format!("n{i}"))
+                .unwrap();
+        }
+        assert!(!e.hub.snapshot()[0].paused);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn queue_caps_at_50() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.status("sb", b, Status::Working);
+        let ids: Vec<u64> = (0..51)
+            .map(|i| e.user(&["sb"], &format!("m{i}")).unwrap().id)
+            .collect();
+        assert_eq!(e.state(ids[0], "sb"), DeliveryState::Dropped);
+        assert_eq!(e.state(ids[1], "sb"), DeliveryState::Queued);
+        assert_eq!(e.state(ids[50], "sb"), DeliveryState::Queued);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn names_assigned_and_unique_in_team() {
+        let e = Env::new();
+        let x = e.session("sx", None);
+        let y = e.session("sy", None);
+        e.hub.add_member(&e.team, "sx").unwrap();
+        e.hub.add_member(&e.team, &y.to_string()).unwrap();
+        let (nx, ny) = (e.get("sx").name, e.get("sy").name);
+        assert!(nx.is_some() && ny.is_some());
+        assert_ne!(nx, ny);
+        assert_eq!(e.hub.team_of(x).unwrap().members, vec![x, y]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn add_member_checks_owner_and_end() {
+        let e = Env::new();
+        let other = e.hub.create(&e.hub.snapshot()[0].project_id, "둘").unwrap();
+        let observed = HookPayload {
+            session_id: "obs".into(),
+            cwd: Some(e.proj.clone()),
+            ..Default::default()
+        };
+        e.board
+            .handle_hook(HookKind::SessionStart, &observed, Utc::now());
+        assert_eq!(e.hub.add_member(&e.team, "obs"), Err(TeamError::NotOwned));
+        let codex = Uuid::new_v4();
+        e.board.register_owned_as(
+            codex,
+            e.proj.clone(),
+            None,
+            crate::agent::Agent::Codex,
+            Utc::now(),
+        );
+        assert_eq!(
+            e.hub.add_member(&e.team, &codex.to_string()),
+            Err(TeamError::NotClaude)
+        );
+        let t = e.session("sd", None);
+        e.hook(HookKind::SessionEnd, "sd", t, |_| {});
+        assert_eq!(e.hub.add_member(&e.team, "sd"), Err(TeamError::Ended));
+        assert_eq!(e.hub.add_member(&e.team, "zzz"), Err(TeamError::NotFound));
+        e.member("sb", "spa");
+        assert_eq!(
+            e.hub.add_member(&other.id, "sb"),
+            Err(TeamError::InOtherTeam)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn existing_member_gets_intro_from_pitwall_not_counted() {
+        let e = Env::new();
+        let b = e.session("sb", Some("spa"));
+        let mut rx = e.board.subscribe();
+        e.hub.add_member(&e.team, "sb").unwrap();
+        let brief = team_brief(
+            &std::env::current_exe().unwrap(),
+            "리뷰",
+            e.get("sb").name.as_deref(),
+            None,
+            &[],
+        );
+        assert_eq!(
+            e.writes(),
+            vec![("sb".into(), pasted(Some("pitwall"), &brief))]
+        );
+        let log = e.said();
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].from, None);
+        assert_eq!(log[0].from_name.as_deref(), Some("pitwall"));
+        assert!(
+            drain(&mut rx)
+                .iter()
+                .any(|e| matches!(e, BoardEvent::TeamMessage { .. }))
+        );
+        // 다시 넣어도 소개는 한 번뿐.
+        e.hub.add_member(&e.team, "sb").unwrap();
+        assert_eq!(e.said().len(), 1);
+        // 소개는 반복 방지 수에 들지 않는다: 세션끼리 20개까지 멈추지 않는다.
+        let a = e.member("sa", "monza");
+        e.status("sb", b, Status::Working);
+        for i in 0..20 {
+            e.hub
+                .send(None, Sender::Session(a), &To::All, &format!("m{i}"))
+                .unwrap();
+        }
+        assert!(!e.hub.snapshot()[0].paused);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn input_error_drops_delivery() {
+        let e = Env::new();
+        e.member("sb", "spa");
+        e.input.fail.store(true, Ordering::SeqCst);
+        let m = e.user(&["sb"], "hi").unwrap();
+        assert_eq!(m.deliveries["sb"], DeliveryState::Dropped);
+        // 다음 것은 막히지 않는다.
+        e.input.fail.store(false, Ordering::SeqCst);
+        let m = e.user(&["sb"], "again").unwrap();
+        assert_eq!(m.deliveries["sb"], DeliveryState::Delivered);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn noop_recheck_publishes_nothing() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.status("sb", b, Status::Working);
+        e.user(&["sb"], "hi").unwrap();
+        let mut rx = e.board.subscribe();
+        let s = e.get("sb");
+        e.hub.on_session(&s);
+        e.hub.on_session(&s);
+        e.hub.on_user_input("sb", b"\r");
+        e.hub
+            .join_spawned(&e.team, b, false, &MemberSpec::default(), &[])
+            .unwrap();
+        e.board.set_team(b, Some(&e.team));
+        e.hub.rename(&e.team, "리뷰").unwrap();
+        e.hub.resume(&e.team).unwrap();
+        assert!(drain(&mut rx).is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn remove_member_and_delete_team_clear_session_team() {
+        let e = Env::new();
+        let a = e.member("sa", "monza");
+        let b = e.member("sb", "spa");
+        e.hub.remove_member(&e.team, "sa").unwrap();
+        assert!(e.hub.team_of(a).is_none());
+        assert_eq!(e.get("sa").team, None);
+        assert_eq!(
+            e.hub.remove_member(&e.team, "sa"),
+            Err(TeamError::NotInTeam)
+        );
+        let mut rx = e.board.subscribe();
+        e.hub.delete(&e.team).unwrap();
+        assert!(e.hub.team_of(b).is_none());
+        assert_eq!(e.get("sb").team, None);
+        assert!(
+            drain(&mut rx)
+                .iter()
+                .any(|e| matches!(e, BoardEvent::TeamRemoved { .. }))
+        );
+        assert_eq!(e.hub.messages(&e.team), Err(TeamError::NotFound));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn remove_project_deletes_its_teams() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        let project = e.hub.snapshot()[0].project_id.clone();
+        e.hub.remove_project(&project);
+        assert!(e.hub.snapshot().is_empty());
+        assert_eq!(e.get("sb").team, None);
+        assert!(e.hub.team_of(b).is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn follow_feeds_board_upserts() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.status("sb", b, Status::Working);
+        e.user(&["sb"], "hi").unwrap();
+        tokio::spawn(e.hub.clone().follow());
+        tokio::task::yield_now().await;
+        e.hook(HookKind::Stop, "sb", b, |_| {});
+        after_enter().await;
+        assert_eq!(e.writes().len(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn spawned_member_gets_intro_only_when_asked() {
+        let e = Env::new();
+        let a = e.session("sa", Some("monza"));
+        e.hub
+            .join_spawned(&e.team, a, false, &MemberSpec::default(), &[])
+            .unwrap();
+        assert!(e.writes().is_empty());
+        // claude가 .cmd/.bat이라 안내를 실행 인자로 못 넘겼다: 소개 한 통을 넣는다.
+        let b = e.session("sb", Some("spa"));
+        e.hub
+            .join_spawned(&e.team, b, true, &MemberSpec::default(), &[])
+            .unwrap();
+        let brief = team_brief(
+            &std::env::current_exe().unwrap(),
+            "리뷰",
+            e.get("sb").name.as_deref(),
+            None,
+            &e.hub.mates(&e.team)[..1],
+        );
+        assert_eq!(
+            e.writes(),
+            vec![("sb".into(), pasted(Some("pitwall"), &brief))]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn unbound_starting_member_gets_nothing_until_first_hook() {
+        let e = Env::new();
+        // 띄웠지만 첫 hook 전: id가 아직 tag이고 화면이 시작 대화상자일 수 있다.
+        let b = Uuid::new_v4();
+        e.board.register_owned(b, e.proj.clone(), None, Utc::now());
+        e.hub
+            .join_spawned(&e.team, b, true, &MemberSpec::default(), &[])
+            .unwrap();
+        let m = e.user(&[&b.to_string()], "hi").unwrap();
+        assert_eq!(m.deliveries[&b.to_string()], DeliveryState::Queued);
+        e.hub.on_session(&e.get(&b.to_string()));
+        after_enter().await;
+        assert!(e.writes().is_empty(), "{:?}", e.writes());
+        // 첫 hook으로 묶이면 소개부터 넣는다.
+        e.hook(HookKind::SessionStart, "sb", b, |_| {});
+        let s = e.get("sb");
+        assert_eq!(s.status, Status::Starting);
+        e.hub.on_session(&s);
+        let brief = team_brief(
+            &std::env::current_exe().unwrap(),
+            "리뷰",
+            e.get("sb").name.as_deref(),
+            None,
+            &[],
+        );
+        assert_eq!(
+            e.writes(),
+            vec![("sb".into(), pasted(Some("pitwall"), &brief))]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn follow_drops_removed_member_but_keeps_rebound_one() {
+        let e = Env::new();
+        let a = e.member("sa", "monza");
+        let b = e.member("sb", "spa");
+        tokio::spawn(e.hub.clone().follow());
+        tokio::task::yield_now().await;
+        // id가 바뀌면 옛 id는 removed로 오지만 tag는 그대로라 팀원이다.
+        e.hook(HookKind::SessionStart, "sa-2", a, |_| {});
+        tokio::task::yield_now().await;
+        assert!(e.hub.team_of(a).is_some());
+        // 보드에서 빠진 세션은 팀에서도 빠진다.
+        e.hook(HookKind::SessionEnd, "sb", b, |_| {});
+        e.board.dismiss("sb").unwrap();
+        tokio::task::yield_now().await;
+        assert!(e.hub.team_of(b).is_none());
+        assert_eq!(e.hub.snapshot()[0].members, vec![a]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn create_needs_known_project() {
+        let e = Env::new();
+        assert_eq!(e.hub.create("nope", "x"), Err(TeamError::NotFound));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn add_member_from_other_project_rejected() {
+        let e = Env::new();
+        let other = e._dir.path().join("elsewhere");
+        std::fs::create_dir_all(&other).unwrap();
+        let tag = Uuid::new_v4();
+        e.board.register_owned(tag, other, None, Utc::now());
+        assert_eq!(
+            e.hub.add_member(&e.team, &tag.to_string()),
+            Err(TeamError::NotInTeam)
+        );
+        assert!(e.hub.team_of(tag).is_none());
+        assert!(e.writes().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn enter_skipped_when_status_changes_keeps_line_blocked() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.user(&["sb"], "one").unwrap();
+        // 붙여넣기와 Enter 사이에 권한 요청이 떴다: Enter를 쓰지 않는다.
+        e.status("sb", b, Status::NeedsPermission);
+        after_enter().await;
+        assert_eq!(e.writes(), vec![("sb".into(), pasted(None, "one"))]);
+        // 입력 줄에 붙여넣은 글이 남아 있으니 사용자가 비우거나 제출할 때까지 더 넣지 않는다.
+        e.status("sb", b, Status::Idle);
+        let m = e.user(&["sb"], "two").unwrap();
+        assert_eq!(m.deliveries["sb"], DeliveryState::Queued);
+        after_enter().await;
+        assert_eq!(e.writes().len(), 1);
+        e.hub.on_user_input("sb", b"\x03");
+        after_enter().await;
+        assert_eq!(e.writes()[1], ("sb".into(), pasted(None, "two")));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn enter_skipped_when_user_types_during_delay() {
+        let e = Env::new();
+        e.member("sb", "spa");
+        e.user(&["sb"], "one").unwrap();
+        e.hub.on_user_input("sb", b"x");
+        after_enter().await;
+        assert_eq!(e.writes().len(), 1, "{:?}", e.writes());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_chunk_submit_waits_for_the_turn() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.hub.on_user_input("sb", b"abc\r");
+        let m = e.user(&["sb"], "hi").unwrap();
+        assert_eq!(m.deliveries["sb"], DeliveryState::Queued);
+        assert!(e.writes().is_empty());
+        e.status("sb", b, Status::Working);
+        e.status("sb", b, Status::Idle);
+        assert_eq!(e.writes().len(), 1);
+        // 빈 줄의 Enter는 제출이 아니다.
+        after_enter().await;
+        e.status("sb", b, Status::Working);
+        e.status("sb", b, Status::Idle);
+        e.hub.on_user_input("sb", b"\r");
+        e.user(&["sb"], "again").unwrap();
+        assert_eq!(e.writes().len(), 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn queued_flip_to_held_while_session_asks() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.status("sb", b, Status::Working);
+        let m1 = e.user(&["sb"], "one").unwrap();
+        let m2 = e.user(&["sb"], "two").unwrap();
+        e.status("sb", b, Status::NeedsPermission);
+        assert_eq!(e.state(m1.id, "sb"), DeliveryState::Held);
+        assert_eq!(e.state(m2.id, "sb"), DeliveryState::Held);
+        let mut rx = e.board.subscribe();
+        e.hub.on_session(&e.get("sb"));
+        assert!(drain(&mut rx).is_empty(), "바뀐 것이 없으면 알리지 않는다");
+        e.status("sb", b, Status::Idle);
+        assert_eq!(e.state(m1.id, "sb"), DeliveryState::Delivered);
+        assert_eq!(e.state(m2.id, "sb"), DeliveryState::Queued);
+    }
+
+    // ---- 답 올리기 ----
+
+    #[tokio::test(start_paused = true)]
+    async fn channel_task_reply_posted_once_per_stop() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.channel_task(b).await;
+        e.stop("sb", b, Some("끝났습니다"), 0);
+        let r = e.replies();
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].from.as_deref(), Some("sb"));
+        assert_eq!(r[0].from_name.as_deref(), Some("spa"));
+        assert!(r[0].to.is_empty());
+        assert!(r[0].deliveries.is_empty());
+        assert_eq!(r[0].text, "끝났습니다");
+        e.stop("sb", b, Some("또"), 0);
+        assert_eq!(e.replies().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stop_without_channel_message_is_ignored() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.prompt("sb", b);
+        e.stop("sb", b, Some("x"), 0);
+        assert!(e.replies().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn own_terminal_prompt_turns_wait_off() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.channel_task(b).await;
+        e.hub.on_user_input("sb", "내 일\r".as_bytes());
+        e.prompt("sb", b);
+        e.stop("sb", b, Some("x"), 0);
+        assert!(e.replies().is_empty());
+    }
+
+    /// 하위 에이전트의 완료 메시지도 `UserPromptSubmit`으로 온다. 사용자가 친 것이 아니면 답을 올린다.
+    #[tokio::test(start_paused = true)]
+    async fn prompt_nobody_typed_keeps_wait() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.channel_task(b).await;
+        e.prompt("sb", b);
+        e.stop("sb", b, Some("중간"), 1);
+        e.prompt("sb", b);
+        e.stop("sb", b, Some("끝"), 0);
+        assert_eq!(e.reply_texts(), vec!["중간".to_string(), "끝".into()]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn background_tasks_keep_wait_for_next_stop() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.channel_task(b).await;
+        e.stop("sb", b, Some("a"), 2);
+        e.stop("sb", b, Some("b"), 0);
+        assert_eq!(e.reply_texts(), vec!["a".to_string(), "b".into()]);
+        e.stop("sb", b, Some("c"), 0);
+        assert_eq!(e.replies().len(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn empty_last_message_posts_nothing_but_turns_off() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.channel_task(b).await;
+        e.stop("sb", b, None, 0);
+        e.stop("sb", b, Some("x"), 0);
+        assert!(e.replies().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stop_failure_and_session_end_turn_off() {
+        for kind in [HookKind::StopFailure, HookKind::SessionEnd] {
+            let e = Env::new();
+            let b = e.member("sb", "spa");
+            e.channel_task(b).await;
+            e.hooked(kind, "sb", b, |_| {});
+            e.stop("sb", b, Some("x"), 0);
+            assert!(e.replies().is_empty(), "{kind:?}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn skipped_enter_then_user_enter_arms() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.user(&["sb"], "one").unwrap();
+        e.hub.on_user_input("sb", b"x");
+        after_enter().await;
+        assert_eq!(e.writes().len(), 1, "Enter를 건너뛰었다");
+        e.hub.on_user_input("sb", b"\r");
+        e.prompt("sb", b);
+        e.stop("sb", b, Some("ok"), 0);
+        assert_eq!(e.reply_texts(), vec!["ok".to_string()]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cleared_paste_then_own_prompt_does_not_reply() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.user(&["sb"], "one").unwrap();
+        e.hub.on_user_input("sb", b"x");
+        after_enter().await;
+        e.hub.on_user_input("sb", b"\x03");
+        e.hub.on_user_input("sb", "내 일\r".as_bytes());
+        e.prompt("sb", b);
+        e.stop("sb", b, Some("x"), 0);
+        assert!(e.replies().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reply_posts_while_paused_and_is_not_counted() {
+        let e = Env::new();
+        let a = e.member("sa", "monza");
+        let b = e.member("sb", "spa");
+        let to = To::Some(vec!["spa".into()]);
+        e.hub.send(None, Sender::Session(a), &to, "m0").unwrap();
+        after_enter().await;
+        e.prompt("sb", b);
+        for i in 1..=20 {
+            e.hub
+                .send(None, Sender::Session(a), &to, &format!("m{i}"))
+                .unwrap();
+        }
+        assert!(e.hub.snapshot()[0].paused);
+        e.stop("sb", b, Some("x"), 0);
+        assert_eq!(e.replies().len(), 1);
+        assert!(e.hub.snapshot()[0].paused);
+
+        // 답은 세션끼리 메시지 수에 들지 않는다.
+        let e = Env::new();
+        let a = e.member("sa", "monza");
+        let b = e.member("sb", "spa");
+        for _ in 0..25 {
+            e.channel_task(b).await;
+            e.hub.on_session(&e.get("sb"));
+            e.stop("sb", b, Some("x"), 0);
+        }
+        assert_eq!(e.replies().len(), 25);
+        e.status("sb", b, Status::Working);
+        for i in 0..20 {
+            e.hub
+                .send(None, Sender::Session(a), &to, &format!("n{i}"))
+                .unwrap();
+        }
+        assert!(!e.hub.snapshot()[0].paused);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn member_to_member_message_reply_also_posted() {
+        let e = Env::new();
+        let a = e.member("sa", "monza");
+        let b = e.member("sb", "spa");
+        let to = To::Some(vec!["spa".into()]);
+        e.hub.send(None, Sender::Session(a), &to, "봐줘").unwrap();
+        after_enter().await;
+        e.prompt("sb", b);
+        let before = e.writes().len();
+        e.stop("sb", b, Some("y"), 0);
+        let r = e.replies();
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].from.as_deref(), Some("sb"));
+        assert_eq!(e.writes().len(), before);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn nested_claude_stop_with_same_tag_is_ignored() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.channel_task(b).await;
+        let child = HookPayload {
+            session_id: "child".into(),
+            cwd: Some(e.proj.clone()),
+            last_assistant_message: Some("하위".into()),
+            background_tasks: Some(vec![]),
+            ..Default::default()
+        };
+        e.hub.on_hook(b, HookKind::Stop, &child);
+        assert!(e.replies().is_empty());
+        e.stop("sb", b, Some("위"), 0);
+        assert_eq!(e.reply_texts(), vec!["위".to_string()]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn leave_clears_wait() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.channel_task(b).await;
+        e.hub.remove_member(&e.team, "sb").unwrap();
+        e.hub
+            .join_spawned(&e.team, b, false, &MemberSpec::default(), &[])
+            .unwrap();
+        e.stop("sb", b, Some("x"), 0);
+        assert!(e.replies().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reply_event_published() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        let mut rx = e.board.subscribe();
+        e.channel_task(b).await;
+        e.stop("sb", b, Some("끝"), 0);
+        let replies: Vec<BoardEvent> = drain(&mut rx)
+            .into_iter()
+            .filter(|ev| {
+                matches!(ev, BoardEvent::TeamMessage { message } if message.kind == MessageKind::Reply)
+            })
+            .collect();
+        assert_eq!(replies.len(), 1);
+    }
+}

@@ -1,0 +1,180 @@
+// 팀 API 타입 (DESIGN.md 4.9, 6.1 "팀", 6.2 `team.*`). Rust 정의: crates/pitwall-core/src/team/{book,log}.rs
+// 파싱 원칙은 types.dart와 같다: 모르는 필드·상태값에 크래시하지 않고, 못 읽는 항목만 건너뛴다.
+
+import 'package:flutter/foundation.dart' show mapEquals;
+
+T? _as<T>(Object? v) => v is T ? v : null;
+
+/// 팀원 그림 수 (`assets/faces/0..7.svg`, 서버 `FACES`와 같다).
+const teamFaces = 8;
+
+/// 팀원 소개: 그림 번호와 맡은 일.
+class TeamProfile {
+  const TeamProfile({required this.face, this.duty, this.spawned = false});
+  final int face;
+  final String? duty;
+
+  /// 팀에서 띄운 세션이라 팀을 지우면 같이 끝난다.
+  final bool spawned;
+
+  @override
+  bool operator ==(Object other) => other is TeamProfile && other.face == face && other.duty == duty && other.spawned == spawned;
+
+  @override
+  int get hashCode => Object.hash(face, duty, spawned);
+}
+
+/// 한 프로젝트 안의 팀. 멤버는 `Session.team`으로 안다(서버 `members`(tag 목록)는 쓰지 않는다).
+class Team {
+  const Team({required this.id, required this.projectId, required this.name, this.paused = false, this.profiles = const {}});
+  final String id;
+  final String projectId;
+  final String name;
+
+  /// 반복 방지로 멈췄다 (`resume`으로만 풀린다).
+  final bool paused;
+
+  /// 팀원 tag(= [Session.key])별 소개.
+  final Map<String, TeamProfile> profiles;
+
+  /// id가 없으면 null (이 항목만 건너뛴다).
+  static Team? fromJson(Object? json) {
+    final m = _as<Map>(json);
+    final id = _as<String>(m?['id']);
+    if (m == null || id == null || id.isEmpty) return null;
+    return Team(
+      id: id,
+      projectId: _as<String>(m['project_id']) ?? '',
+      name: _as<String>(m['name']) ?? '',
+      paused: _as<bool>(m['paused']) ?? false,
+      profiles: {
+        for (final e in (_as<Map>(m['profiles']) ?? const {}).entries)
+          if ((e.key, _as<Map>(e.value)) case (final String tag, final Map v))
+            tag: TeamProfile(
+              face: (_as<int>(v['face']) ?? 0).clamp(0, teamFaces - 1),
+              duty: _as<String>(v['duty']),
+              spawned: _as<bool>(v['spawned']) ?? false,
+            ),
+      },
+    );
+  }
+
+  Team withPaused(bool v) => Team(id: id, projectId: projectId, name: name, paused: v, profiles: profiles);
+
+  @override
+  bool operator ==(Object other) =>
+      other is Team &&
+      other.id == id &&
+      other.projectId == projectId &&
+      other.name == name &&
+      other.paused == paused &&
+      mapEquals(other.profiles, profiles);
+
+  @override
+  int get hashCode => Object.hash(id, projectId, name, paused, profiles.length);
+
+  @override
+  String toString() => 'Team($id, $projectId, $name${paused ? ', paused' : ''})';
+}
+
+List<Team> parseTeams(Object? json) => (_as<List>(json) ?? const []).map(Team.fromJson).whereType<Team>().toList();
+
+/// 받는 세션 하나에 대한 전달 상태. 모르는 값은 [unknown].
+enum DeliveryState {
+  delivered('delivered'),
+  queued('queued'),
+  held('held'),
+  dropped('dropped'),
+  unknown('');
+
+  const DeliveryState(this.wire);
+  final String wire;
+
+  static DeliveryState parse(Object? v) {
+    for (final s in values) {
+      if (s != unknown && s.wire == v) return s;
+    }
+    return unknown;
+  }
+}
+
+/// 메시지 종류. 필드가 없으면 [message], 모르는 값은 [unknown].
+/// [join]은 팀원이 들어왔다는 줄이다 (본문 없음).
+/// [reply]는 팀원 세션이 일을 마치고 남긴 한 줄 답이다 (`from` = 그 세션, `to` 없음).
+enum TeamMessageKind {
+  message('message'),
+  reply('reply'),
+  join('join'),
+  unknown('');
+
+  const TeamMessageKind(this.wire);
+  final String wire;
+
+  static TeamMessageKind parse(Object? v) {
+    if (v == null) return message;
+    for (final k in values) {
+      if (k != unknown && k.wire == v) return k;
+    }
+    return unknown;
+  }
+}
+
+/// 팀 메시지. 세션 id는 보낼 때의 id다.
+class TeamMessage {
+  const TeamMessage({
+    required this.id,
+    required this.teamId,
+    required this.at,
+    required this.from,
+    required this.fromName,
+    required this.to,
+    required this.text,
+    required this.deliveries,
+    this.kind = TeamMessageKind.message,
+  });
+  final int id;
+  final String teamId;
+  final DateTime? at;
+
+  /// 보낸 세션 id. null = 사용자.
+  final String? from;
+  final String? fromName;
+  final List<String> to;
+  final String text;
+  final Map<String, DeliveryState> deliveries;
+  final TeamMessageKind kind;
+
+  bool get isReply => kind == TeamMessageKind.reply;
+
+  /// `from`이 null이어도 `from_name`이 있으면 pitwall 안내(소개 메시지)다.
+  bool get fromUser => from == null && fromName == null;
+
+  /// id·team_id가 없으면 null.
+  static TeamMessage? fromJson(Object? json) {
+    final m = _as<Map>(json);
+    final id = _as<int>(m?['id']);
+    final teamId = _as<String>(m?['team_id']);
+    if (m == null || id == null || teamId == null || teamId.isEmpty) return null;
+    final at = _as<String>(m['at']);
+    return TeamMessage(
+      id: id,
+      teamId: teamId,
+      at: at == null ? null : DateTime.tryParse(at),
+      from: _as<String>(m['from']),
+      fromName: _as<String>(m['from_name']),
+      to: [
+        for (final t in _as<List>(m['to']) ?? const [])
+          if (t is String) t,
+      ],
+      text: _as<String>(m['text']) ?? '',
+      deliveries: {
+        for (final e in (_as<Map>(m['deliveries']) ?? const {}).entries)
+          if (e.key is String) e.key as String: DeliveryState.parse(e.value),
+      },
+      kind: TeamMessageKind.parse(m['kind']),
+    );
+  }
+}
+
+List<TeamMessage> parseTeamMessages(Object? json) =>
+    (_as<List>(json) ?? const []).map(TeamMessage.fromJson).whereType<TeamMessage>().toList();

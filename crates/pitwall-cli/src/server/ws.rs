@@ -16,6 +16,7 @@ use pitwall_core::events::BoardEvent;
 use pitwall_core::launch::PtyAccessError;
 use pitwall_core::pty::{Attachment, PtyError, RESYNC_BEHIND, SizeMark};
 use pitwall_core::session::registry::Board;
+use pitwall_core::team::Team;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{broadcast, mpsc, watch};
@@ -171,12 +172,19 @@ fn is_cli(headers: &HeaderMap) -> bool {
 pub(crate) const SNAPSHOT_BEGIN: &str = r#"{"type":"board.snapshot_begin"}"#;
 pub(crate) const SNAPSHOT_END: &str = r#"{"type":"board.snapshot_end"}"#;
 
-/// 연결 직후와 다시 맞출 때 보내는 메시지들: 시작 표시, 지금 세션마다 `session.upserted`, 끝 표시.
-fn snapshot_messages(board: &Board) -> Vec<String> {
+/// 연결 직후와 다시 맞출 때 보내는 메시지들: 시작 표시, 지금 세션마다 `session.upserted`, 팀마다
+/// `team.upserted`, 끝 표시.
+fn snapshot_messages(board: &Board, teams: Vec<Team>) -> Vec<String> {
     let mut out = vec![SNAPSHOT_BEGIN.to_owned()];
     out.extend(board.sessions(None).into_iter().filter_map(|session| {
         serde_json::to_string(&BoardEvent::SessionUpserted {
             session: Box::new(session),
+        })
+        .ok()
+    }));
+    out.extend(teams.into_iter().filter_map(|team| {
+        serde_json::to_string(&BoardEvent::TeamUpserted {
+            team: Box::new(team),
         })
         .ok()
     }));
@@ -185,7 +193,7 @@ fn snapshot_messages(board: &Board) -> Vec<String> {
 }
 
 async fn send_snapshot(socket: &mut WebSocket, st: &AppState) -> bool {
-    for text in snapshot_messages(&st.board) {
+    for text in snapshot_messages(&st.board, st.teams.snapshot()) {
         if !send_text(socket, text).await {
             return false;
         }
@@ -665,7 +673,8 @@ async fn handle_client(
             // PTY마다 있는 쓰기 스레드의 큐에 넣기만 한다 (순서는 큐가 지킨다).
             // 프로세스가 입력을 안 읽어 쓰기가 막혀도 이 연결은 멈추지 않는다.
             match st.launcher.input(&session_id, data.as_bytes()) {
-                Ok(()) => {}
+                // 사용자가 친 것만 허브에 알린다(허브가 넣은 것은 이 길로 오지 않는다). 팀원이 아니면 바로 돌아온다.
+                Ok(()) => st.teams.on_user_input(&session_id, data.as_bytes()),
                 // 입력이 버려졌다(큐가 참). 사용자가 알아챌 수 있게 info로 남긴다. 내용은 남기지 않는다.
                 Err(e) if input_dropped(&e) => {
                     tracing::info!(bytes = data.len(), "pty.input dropped: {e}");
@@ -1100,7 +1109,7 @@ mod tests {
                 .collect()
         };
         assert_eq!(
-            types(snapshot_messages(&b)),
+            types(snapshot_messages(&b, Vec::new())),
             vec!["board.snapshot_begin", "board.snapshot_end"]
         );
         assert_eq!(SNAPSHOT_BEGIN, r#"{"type":"board.snapshot_begin"}"#);
@@ -1118,7 +1127,7 @@ mod tests {
             );
         }
         assert_eq!(
-            types(snapshot_messages(&b)),
+            types(snapshot_messages(&b, Vec::new())),
             vec![
                 "board.snapshot_begin",
                 "session.upserted",

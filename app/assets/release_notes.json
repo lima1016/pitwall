@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.10.0",
+    "date": "2026-12-13",
+    "features": [
+      { "head": true, "ko": "세션을 팀으로 묶고 채널에서 함께 대화", "en": "Group sessions into a team and talk in one channel" },
+      { "head": true, "ko": "팀원끼리도 메시지를 주고받음", "en": "Team members message each other" },
+      { "ko": "팀원마다 이름·맡을 일·헬멧 그림", "en": "Each member gets a name, a job and a helmet" },
+      { "ko": "팀원의 승인 요청을 채널에서 바로 답함", "en": "Answer members' permission requests in the channel" },
+      { "ko": "새 앱 아이콘과 로고", "en": "New app icon and logo" }
+    ],
+    "fixes": []
+  },
+  {
     "version": "0.9.0",
     "date": "2026-12-12",
     "features": [
@@ -74,17 +86,6 @@
       { "ko": "Jira 응답이 늦어도 오래 기다리지 않음", "en": "Slow Jira responses no longer stall" },
       { "ko": "사용 중인 임시 파일은 디스크 정리에서 지우지 않음", "en": "Disk cleanup skips temp files still in use" },
       { "ko": "깨진 설정 파일은 .bad로 남기고 기본값으로 시작", "en": "A broken settings file is kept as .bad and defaults are used" }
-    ]
-  },
-  {
-    "version": "0.6.2",
-    "date": "2026-12-05",
-    "features": [
-      { "head": true, "ko": "대기·작업·준비·완료 수를 사이드바 맨 아래 한 줄로", "en": "Session counts moved to one line at the bottom of the sidebar" }
-    ],
-    "fixes": [
-      { "ko": "맨 위 줄을 끌어 창 옮기기·두 번 눌러 최대화", "en": "Dragging and double-clicking the top row moves and maximizes the window again" },
-      { "ko": "대시보드 [새로고침]을 오른쪽 끝으로", "en": "Dashboard refresh button sits at the right end" }
     ]
   }
 ]

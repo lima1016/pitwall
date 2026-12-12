@@ -7,7 +7,7 @@ import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/board_state.dart';
 
-Session s(String id, {String? project = 'p1', Status status = Status.working}) => Session(
+Session s(String id, {String? project = 'p1', Status status = Status.working, String? team}) => Session(
   id: id,
   projectId: project,
   workspace: r'C:\git\app',
@@ -20,6 +20,7 @@ Session s(String id, {String? project = 'p1', Status status = Status.working}) =
   stale: false,
   startedAt: null,
   updatedAt: null,
+  team: team,
 );
 
 const projects = [

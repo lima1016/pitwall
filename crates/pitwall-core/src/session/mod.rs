@@ -76,6 +76,8 @@ pub struct Session {
     pub name: Option<String>,
     /// 세션 그룹 id. 그 세션 프로젝트의 그룹만. None이면 "그룹 없음". 표시용 값이다.
     pub group: Option<String>,
+    /// 팀 id(DESIGN.md 4.9). None이면 팀 없음. 상태가 아니라 표시용 값이다.
+    pub team: Option<String>,
     /// 세션을 돌리는 에이전트 CLI (DESIGN.md 4.8).
     pub agent: Agent,
     pub started_at: DateTime<Utc>,
@@ -101,6 +103,7 @@ impl Session {
             context_percent: None,
             name: None,
             group: None,
+            team: None,
             agent: Agent::Claude,
             started_at: now,
             updated_at: now,
