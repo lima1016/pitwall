@@ -115,14 +115,18 @@ void main() {
     await tester.pump();
     final paneA = c.split!.paneOf('obsa1111')!;
     expect(find.byKey(ValueKey('pane-done-$paneA')), findsNothing);
+    // 테두리가 켜지고 꺼져도 칸 안(터미널)은 다시 만들지 않는다.
+    final body = tester.element(find.byKey(ValueKey('pane-drop-$paneA')));
 
     c.debugApplyLive(SessionUpserted(session('obsa1111', status: Status.idle)));
     await tester.pump();
     expect(find.byKey(ValueKey('pane-done-$paneA')), findsOneWidget);
+    expect(identical(tester.element(find.byKey(ValueKey('pane-drop-$paneA'))), body), isTrue, reason: '켤 때');
     await tester.pump(const Duration(seconds: 5));
 
     c.activatePane(paneA);
     await tester.pump();
     expect(find.byKey(ValueKey('pane-done-$paneA')), findsNothing);
+    expect(identical(tester.element(find.byKey(ValueKey('pane-drop-$paneA'))), body), isTrue, reason: '끌 때');
   });
 }
