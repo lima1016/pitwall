@@ -4,6 +4,7 @@ import 'package:flutter/services.dart' show SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/restore_types.dart';
+import 'package:pitwall_app/api/types.dart' show Agent;
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/state/board_controller.dart' show RightPanelTab;
 
@@ -14,9 +15,16 @@ import 'right_panel_test.dart' show pumpWithGit, settle;
 
 const _ko = KoStrings();
 
-HistoryEntry entry(String id, {String? title, bool resumable = true, String cwd = r'C:\git\app', String? branch = 'main'}) =>
-    HistoryEntry(
+HistoryEntry entry(
+  String id, {
+  String? title,
+  bool resumable = true,
+  String cwd = r'C:\git\app',
+  String? branch = 'main',
+  Agent agent = Agent.claude,
+}) => HistoryEntry(
       sessionId: id,
+      agent: agent,
       projectId: 'p1',
       cwd: cwd,
       firstPrompt: 'prompt of $id',
@@ -154,6 +162,27 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('history-copy-id-sub1')));
       await tester.pump();
       expect(copied, ['claude --resume sub1', 'sub1']);
+    });
+
+    testWidgets('줄마다 에이전트 로고, Codex 대화는 codex 명령을 복사한다', (tester) async {
+      final copied = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied.add((call.arguments as Map)['text'] as String);
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')], tab: RightPanelTab.history);
+      c.onHistory = (_, _) async => [entry('cl1'), entry('cx1', agent: Agent.codex)];
+      await open(tester, 'obsa1111');
+      await settle(tester);
+
+      expect(find.byKey(const ValueKey('history-agent-cl1-claude')), findsOneWidget);
+      expect(find.byKey(const ValueKey('history-agent-cx1-codex')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('history-row-cx1')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('history-copy-command-cx1')));
+      await tester.pump();
+      expect(copied, ['codex resume cx1']);
     });
 
     testWidgets('못 읽으면 한 줄, 비어 있으면 [기록 없음]', (tester) async {

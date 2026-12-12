@@ -17,6 +17,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::is_safe_session_id;
+use crate::agent::Agent;
 
 /// 훑는 파일 수 상한(수정 시각 최근 순).
 pub const MAX_FILES: usize = 300;
@@ -36,6 +37,7 @@ pub(crate) struct Scanned {
     pub title: Option<String>,
     pub first_prompt: String,
     pub last_at: DateTime<Utc>,
+    pub agent: Agent,
 }
 
 /// `GET /api/history` 항목.
@@ -51,6 +53,7 @@ pub struct HistoryEntry {
     pub last_at: DateTime<Utc>,
     /// `cwd`가 프로젝트 루트나 worktree와 같아 pitwall 안에서 이어서 열 수 있다.
     pub resumable: bool,
+    pub agent: Agent,
 }
 
 /// (경로 → 수정 시각, 크기, 결과). 같은 파일은 다시 읽지 않는다.
@@ -62,13 +65,24 @@ type Entries = HashMap<PathBuf, (SystemTime, u64, Option<Scanned>)>;
 
 impl Cache {
     fn get_or_scan(&self, path: &Path, modified: SystemTime, len: u64) -> Option<Scanned> {
+        self.get_or_scan_with(path, modified, len, scan_file)
+    }
+
+    /// [`Cache::get_or_scan`]과 같고 읽는 함수를 고른다(Codex 기록).
+    pub(crate) fn get_or_scan_with(
+        &self,
+        path: &Path,
+        modified: SystemTime,
+        len: u64,
+        scan: fn(&Path, SystemTime) -> Option<Scanned>,
+    ) -> Option<Scanned> {
         if let Some((m, l, v)) = self.lock().get(path)
             && *m == modified
             && *l == len
         {
             return v.clone();
         }
-        let v = scan_file(path, modified);
+        let v = scan(path, modified);
         self.lock()
             .insert(path.to_path_buf(), (modified, len, v.clone()));
         v
@@ -79,7 +93,7 @@ impl Cache {
     }
 
     /// 이번 훑기에 없던 파일은 잊는다(지운 파일이 메모리에 남지 않게).
-    fn retain(&self, keep: &[PathBuf]) {
+    pub(crate) fn retain(&self, keep: &[PathBuf]) {
         let keep: std::collections::HashSet<&PathBuf> = keep.iter().collect();
         self.lock().retain(|k, _| keep.contains(k));
     }
@@ -183,6 +197,7 @@ pub(crate) fn scan_file(path: &Path, modified: SystemTime) -> Option<Scanned> {
         title: tail.custom.or(tail.title),
         first_prompt,
         last_at: DateTime::<Utc>::from(modified),
+        agent: Agent::Claude,
     })
 }
 
@@ -305,7 +320,7 @@ fn slash_command(text: &str) -> Option<String> {
 }
 
 /// 공백을 한 칸으로 줄이고 [`PROMPT_CHARS`]자까지 자른다.
-fn one_line(s: &str) -> String {
+pub(crate) fn one_line(s: &str) -> String {
     let mut out = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if let Some((i, _)) = out.char_indices().nth(PROMPT_CHARS) {
         out.truncate(i);

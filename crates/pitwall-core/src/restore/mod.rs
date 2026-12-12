@@ -20,6 +20,7 @@ use crate::project::ProjectId;
 use crate::session::registry::Board;
 use crate::session::{Session, Status};
 
+mod codex_history;
 mod history;
 mod transcript;
 
@@ -431,6 +432,9 @@ pub struct Restore {
     transcripts: Option<PathBuf>,
     /// 세션 기록(M6.3-2)을 읽은 결과. 바뀐 파일만 다시 읽는다.
     history: history::Cache,
+    /// Codex `sessions` 폴더(`$CODEX_HOME/sessions`). 있으면 기록에 Codex 대화도 넣는다 (예외 4).
+    codex_sessions: Option<PathBuf>,
+    codex_history: history::Cache,
 }
 
 impl Restore {
@@ -451,6 +455,8 @@ impl Restore {
             }),
             transcripts: None,
             history: history::Cache::default(),
+            codex_sessions: None,
+            codex_history: history::Cache::default(),
         };
         (restore, outcome)
     }
@@ -458,6 +464,12 @@ impl Restore {
     /// Claude Code `projects` 폴더를 알려 준다. 대화 기록 파일이 없는 세션은 목록·[이어서]에서 뺀다.
     pub fn with_transcripts(mut self, projects: PathBuf) -> Self {
         self.transcripts = Some(projects);
+        self
+    }
+
+    /// Codex `sessions` 폴더를 알려 준다. 세션 기록에 Codex 대화도 나온다.
+    pub fn with_codex_sessions(mut self, sessions: PathBuf) -> Self {
+        self.codex_sessions = Some(sessions);
         self
     }
 
@@ -764,10 +776,15 @@ impl Restore {
             Some(id) => vec![board.project(id).ok_or(HistoryError::ProjectNotFound)?],
             None => board.projects().into_iter().map(|p| p.project).collect(),
         };
-        let Some(dir) = self.transcripts.as_deref() else {
-            return Ok(Vec::new());
-        };
-        let found = history::scan(dir, &self.history);
+        let mut found: Vec<history::Scanned> = self
+            .transcripts
+            .as_deref()
+            .map(|dir| history::scan(dir, &self.history))
+            .unwrap_or_default();
+        if let Some(dir) = self.codex_sessions.as_deref() {
+            found.extend(codex_history::scan(dir, &self.codex_history));
+            found.sort_by_key(|s| std::cmp::Reverse(s.last_at));
+        }
         // 보드가 들고 있는 worktree 목록을 쓴다. 안 맞는 cwd만 hook과 같은 규칙으로 필요한 만큼 다시 읽는다
         // (프로젝트마다 `git worktree list`를 차례로 부르지 않는다).
         let mut cwds: Vec<&Path> = found.iter().map(|s| s.cwd.as_path()).collect();
@@ -814,6 +831,7 @@ impl Restore {
                     title: s.title,
                     first_prompt: s.first_prompt,
                     last_at: s.last_at,
+                    agent: s.agent,
                 })
             })
             .collect())
@@ -839,16 +857,31 @@ impl Restore {
                 && s.status.is_terminal()
                 && paths::compare_key(&s.workspace) == key
         });
-        if !codex {
-            let scanned = self
+        // 보드에 없으면 기록에서 찾는다: Claude 대화 기록, 없으면 Codex 기록.
+        let codex = codex
+            || match self
                 .transcripts
                 .as_deref()
                 .and_then(|dir| history::find(dir, session_id))
-                .ok_or(ResumeError::NotFound)?;
-            if paths::compare_key(&scanned.cwd) != key {
-                return Err(ResumeError::UnknownWorktree(cwd.to_path_buf()));
-            }
-        }
+            {
+                Some(scanned) => {
+                    if paths::compare_key(&scanned.cwd) != key {
+                        return Err(ResumeError::UnknownWorktree(cwd.to_path_buf()));
+                    }
+                    false
+                }
+                None => {
+                    let scanned = self
+                        .codex_sessions
+                        .as_deref()
+                        .and_then(|dir| codex_history::find(dir, session_id))
+                        .ok_or(ResumeError::NotFound)?;
+                    if paths::compare_key(&scanned.cwd) != key {
+                        return Err(ResumeError::UnknownWorktree(cwd.to_path_buf()));
+                    }
+                    true
+                }
+            };
         if live_ids(&board).contains(session_id) {
             return Err(ResumeError::Running);
         }
