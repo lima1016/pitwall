@@ -19,9 +19,9 @@ use uuid::Uuid;
 
 use super::reply::ReplyWait;
 use super::{
-    Action, DeliveryState, ENTER_DELAY, Limiter, MemberSpec, MessageKind, MessageLog, Sender, Team,
-    TeamBook, TeamError, TeamId, TeamMessage, decide, render_input, reply_text, team_brief,
-    typing_after, validate_text,
+    Action, DeliveryState, ENTER_DELAY, Limiter, Mate, MemberSpec, MessageKind, MessageLog, Sender,
+    Team, TeamBook, TeamError, TeamId, TeamMessage, decide, mates_text, render_input, reply_text,
+    team_brief, typing_after, validate_text,
 };
 use crate::events::{BoardEvent, EventBus};
 use crate::hooks::{HookKind, HookPayload};
@@ -71,6 +71,8 @@ struct Slot {
     busy: Option<Busy>,
     /// 채널에서 시킨 차례의 답을 기다린다(DESIGN.md 4.9 "답 올리기"). 팀에서 빠지면 슬롯과 함께 사라진다.
     reply: ReplyWait,
+    /// 아직 알리지 않은 새 팀원. 따로 보내면 모두가 한 차례씩 일하게 되니 다음 메시지 끝에 붙인다.
+    news: Vec<Mate>,
 }
 
 #[derive(Default)]
@@ -346,20 +348,22 @@ impl TeamHub {
         let session = self.board.sessions(None).into_iter().find(|s| {
             s.id == id_or_tag || s.origin.tag().is_some_and(|t| t.to_string() == id_or_tag)
         });
-        self.join(team_id, session, true, &MemberSpec::default())
+        self.join(team_id, session, true, &MemberSpec::default(), &[])
     }
 
     /// 팀과 함께 띄운 세션을 넣는다. 안내를 실행 인자로 이미 넘겼으면 소개 메시지는 없다. 못 넘겼으면
     /// (claude가 `.cmd`/`.bat`, `Launched::brief_in_args`가 false) `intro`로 소개 한 통을 넣는다.
+    /// `known`은 실행 인자 안내에 넣은 팀원. 띄우는 사이 들어온 팀원은 다음 메시지에 붙여 알린다.
     pub fn join_spawned(
         self: &Arc<Self>,
         team_id: &str,
         tag: Uuid,
         intro: bool,
         spec: &MemberSpec,
+        known: &[Mate],
     ) -> Result<Session, TeamError> {
         let session = self.session_of(tag);
-        self.join(team_id, session, intro, spec)
+        self.join(team_id, session, intro, spec, known)
     }
 
     fn join(
@@ -368,6 +372,7 @@ impl TeamHub {
         session: Option<Session>,
         intro: bool,
         spec: &MemberSpec,
+        known: &[Mate],
     ) -> Result<Session, TeamError> {
         let session = session.ok_or(TeamError::NotFound)?;
         let tag = session.origin.tag().ok_or(TeamError::NotOwned)?;
@@ -404,12 +409,34 @@ impl TeamHub {
             self.leave(tag);
             return Err(TeamError::Ended);
         }
-        if intro && added {
+        if !added {
+            return Ok(session);
+        }
+        let (me, others): (Vec<Mate>, Vec<Mate>) =
+            self.mates(team_id).into_iter().partition(|m| m.tag == tag);
+        {
+            let mut st = self.lock();
+            for m in &others {
+                if let Some(slot) = st.slots.get_mut(&m.tag) {
+                    slot.news.extend(me.iter().cloned());
+                }
+            }
+            if !intro && let Some(slot) = st.slots.get_mut(&tag) {
+                for m in &others {
+                    let told = |x: &Mate| x.tag == m.tag;
+                    if !known.iter().any(told) && !slot.news.iter().any(told) {
+                        slot.news.push(m.clone());
+                    }
+                }
+            }
+        }
+        if intro {
             let text = team_brief(
                 &self.exe,
                 &team.name,
                 session.name.as_deref(),
                 spec.duty.as_deref(),
+                &others,
             );
             self.lock().enqueue(
                 &self.bus,
@@ -436,6 +463,21 @@ impl TeamHub {
         Ok(())
     }
 
+    /// 팀원 소개 목록 (들어온 순서).
+    pub fn mates(&self, team_id: &str) -> Vec<Mate> {
+        let Some(team) = self.lock().book.get(team_id).cloned() else {
+            return Vec::new();
+        };
+        self.member_sessions(&team.members)
+            .into_iter()
+            .map(|(tag, s)| Mate {
+                tag,
+                name: s.name.unwrap_or(s.id),
+                duty: team.profiles.get(&tag).and_then(|p| p.duty.clone()),
+            })
+            .collect()
+    }
+
     /// 새 팀원 이름이 팀 안에서 겹치지 않는지 본다.
     pub fn name_free(&self, team_id: &str, name: &str) -> bool {
         !self.member_names(team_id).iter().any(|n| n == name)
@@ -455,6 +497,9 @@ impl TeamHub {
         let left = {
             let mut st = self.lock();
             let team_id = st.book.remove_member(tag);
+            for slot in st.slots.values_mut() {
+                slot.news.retain(|m| m.tag != tag);
+            }
             if let Some(slot) = st.slots.remove(&tag) {
                 for item in slot.queue {
                     st.set_delivery(
@@ -786,7 +831,7 @@ impl TeamHub {
             let Some(session) = self.session_of(tag) else {
                 return;
             };
-            let item = {
+            let (item, news) = {
                 let mut st = self.lock();
                 let st = &mut *st;
                 let Some(slot) = st.slots.get_mut(&tag) else {
@@ -815,11 +860,20 @@ impl TeamHub {
                 }
                 let item = slot.queue.pop_front().expect("head가 있다");
                 slot.busy = Some(Busy::Writing);
-                item
+                (item, slot.news.clone())
             };
             let names = self.member_names(&item.team);
             let names: Vec<&str> = names.iter().map(String::as_str).collect();
-            let data = render_input(item.from_name.as_deref(), &item.text, &names);
+            let text = if news.is_empty() {
+                item.text.clone()
+            } else {
+                format!(
+                    "{}\n\n(pitwall 알림: 새 팀원 {})",
+                    item.text,
+                    mates_text(&news)
+                )
+            };
+            let data = render_input(item.from_name.as_deref(), &text, &names);
             if let Err(e) = self.input.input(&session.id, data.as_bytes()) {
                 tracing::warn!(team = %item.team, error = %e, "team delivery failed");
                 let mut st = self.lock();
@@ -835,13 +889,19 @@ impl TeamHub {
                 );
                 continue;
             }
-            self.lock().set_delivery(
-                &self.bus,
-                &item.team,
-                item.msg,
-                &item.sid,
-                DeliveryState::Delivered,
-            );
+            {
+                let mut st = self.lock();
+                if let Some(slot) = st.slots.get_mut(&tag) {
+                    slot.news.retain(|m| !news.iter().any(|n| n.tag == m.tag));
+                }
+                st.set_delivery(
+                    &self.bus,
+                    &item.team,
+                    item.msg,
+                    &item.sid,
+                    DeliveryState::Delivered,
+                );
+            }
             let hub = Arc::clone(self);
             let sid = session.id;
             after_delay(move || hub.enter(tag, &sid, item));
@@ -1051,8 +1111,12 @@ mod tests {
         fn member(&self, sid: &str, name: &str) -> Uuid {
             let tag = self.session(sid, Some(name));
             self.hub
-                .join_spawned(&self.team, tag, false, &MemberSpec::default())
+                .join_spawned(&self.team, tag, false, &MemberSpec::default(), &[])
                 .unwrap();
+            // 새 팀원 알림은 따로 시험한다.
+            for slot in self.hub.lock().slots.values_mut() {
+                slot.news.clear();
+            }
             tag
         }
 
@@ -1179,6 +1243,66 @@ mod tests {
                 ("sb".into(), "\r".into())
             ]
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn newcomer_is_told_with_the_next_message_once() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        let join = |sid: &str, name: &str, duty: &str, known: &[Mate]| {
+            let tag = e.session(sid, Some(name));
+            let spec = MemberSpec {
+                duty: Some(duty.into()),
+                ..MemberSpec::default()
+            };
+            e.hub
+                .join_spawned(&e.team, tag, false, &spec, known)
+                .unwrap();
+            tag
+        };
+        // spa를 안내에서 이미 들었다: spa만 새 팀원을 듣는다. 알리려고 따로 넣지 않는다.
+        join("sa", "monza", "서버", &e.hub.mates(&e.team));
+        // 들어왔다 바로 빠진 팀원은 알리지 않는다.
+        let gone = join("sc", "fuji", "화면", &[]);
+        e.hub.remove_member(&e.team, &gone.to_string()).unwrap();
+        assert!(e.writes().is_empty());
+        e.user(&["sa", "sb"], "hi").unwrap();
+        let told = "hi\n\n(pitwall 알림: 새 팀원 monza(맡은 일: 서버))";
+        let mut got = e.writes();
+        got.sort();
+        assert_eq!(
+            got,
+            vec![
+                ("sa".into(), pasted(None, "hi")),
+                ("sb".into(), pasted(None, told))
+            ]
+        );
+        // 채널 기록에는 붙이지 않고, 한 번만 알린다.
+        assert_eq!(e.hub.messages(&e.team).unwrap()[0].text, "hi");
+        after_enter().await;
+        e.status("sb", b, Status::Working);
+        e.status("sb", b, Status::Idle);
+        e.user(&["sb"], "again").unwrap();
+        assert_eq!(
+            e.writes().last(),
+            Some(&("sb".into(), pasted(None, "again")))
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn member_hears_about_mates_missing_from_its_brief() {
+        let e = Env::new();
+        e.member("sb", "spa");
+        e.member("sa", "monza");
+        let tag = e.session("sc", Some("fuji"));
+        // 안내를 만들 때는 spa만 있었다.
+        let known = &e.hub.mates(&e.team)[..1];
+        e.hub
+            .join_spawned(&e.team, tag, false, &MemberSpec::default(), known)
+            .unwrap();
+        e.user(&["sc"], "hi").unwrap();
+        let told = "hi\n\n(pitwall 알림: 새 팀원 monza)";
+        assert_eq!(e.writes(), vec![("sc".into(), pasted(None, told))]);
     }
 
     #[tokio::test(start_paused = true)]
@@ -1586,6 +1710,7 @@ mod tests {
             "리뷰",
             e.get("sb").name.as_deref(),
             None,
+            &[],
         );
         assert_eq!(
             e.writes(),
@@ -1639,7 +1764,7 @@ mod tests {
         e.hub.on_session(&s);
         e.hub.on_user_input("sb", b"\r");
         e.hub
-            .join_spawned(&e.team, b, false, &MemberSpec::default())
+            .join_spawned(&e.team, b, false, &MemberSpec::default(), &[])
             .unwrap();
         e.board.set_team(b, Some(&e.team));
         e.hub.rename(&e.team, "리뷰").unwrap();
@@ -1700,19 +1825,20 @@ mod tests {
         let e = Env::new();
         let a = e.session("sa", Some("monza"));
         e.hub
-            .join_spawned(&e.team, a, false, &MemberSpec::default())
+            .join_spawned(&e.team, a, false, &MemberSpec::default(), &[])
             .unwrap();
         assert!(e.writes().is_empty());
         // claude가 .cmd/.bat이라 안내를 실행 인자로 못 넘겼다: 소개 한 통을 넣는다.
         let b = e.session("sb", Some("spa"));
         e.hub
-            .join_spawned(&e.team, b, true, &MemberSpec::default())
+            .join_spawned(&e.team, b, true, &MemberSpec::default(), &[])
             .unwrap();
         let brief = team_brief(
             &std::env::current_exe().unwrap(),
             "리뷰",
             e.get("sb").name.as_deref(),
             None,
+            &e.hub.mates(&e.team)[..1],
         );
         assert_eq!(
             e.writes(),
@@ -1727,7 +1853,7 @@ mod tests {
         let b = Uuid::new_v4();
         e.board.register_owned(b, e.proj.clone(), None, Utc::now());
         e.hub
-            .join_spawned(&e.team, b, true, &MemberSpec::default())
+            .join_spawned(&e.team, b, true, &MemberSpec::default(), &[])
             .unwrap();
         let m = e.user(&[&b.to_string()], "hi").unwrap();
         assert_eq!(m.deliveries[&b.to_string()], DeliveryState::Queued);
@@ -1744,6 +1870,7 @@ mod tests {
             "리뷰",
             e.get("sb").name.as_deref(),
             None,
+            &[],
         );
         assert_eq!(
             e.writes(),
@@ -2053,7 +2180,7 @@ mod tests {
         e.channel_task(b).await;
         e.hub.remove_member(&e.team, "sb").unwrap();
         e.hub
-            .join_spawned(&e.team, b, false, &MemberSpec::default())
+            .join_spawned(&e.team, b, false, &MemberSpec::default(), &[])
             .unwrap();
         e.stop("sb", b, Some("x"), 0);
         assert!(e.replies().is_empty());

@@ -245,6 +245,7 @@ pub(super) fn team_for_launch(
         return Err(BadTeamLaunch::Member(TeamError::DuplicateName));
     }
     Ok(Some(TeamLaunch {
+        mates: st.teams.mates(&team.id),
         id: team.id,
         name: team.name,
         member,
@@ -258,10 +259,13 @@ pub(super) fn join_launched(st: &AppState, team: &TeamLaunch, launched: Launched
     let Some(tag) = session.origin.tag() else {
         return session;
     };
-    match st
-        .teams
-        .join_spawned(&team.id, tag, !launched.brief_in_args, &team.member)
-    {
+    match st.teams.join_spawned(
+        &team.id,
+        tag,
+        !launched.brief_in_args,
+        &team.member,
+        &team.mates,
+    ) {
         Ok(s) => s,
         Err(e) => {
             tracing::warn!(team = %team.id, "spawned session could not join its team: {e}");
@@ -887,7 +891,13 @@ mod tests {
         // 소개 메시지 없이 넣는다(소개를 넣은 뒤의 기다림과 섞이지 않게).
         for s in [&b, &c] {
             st.teams
-                .join_spawned(&team, s.origin.tag().unwrap(), false, &Default::default())
+                .join_spawned(
+                    &team,
+                    s.origin.tag().unwrap(),
+                    false,
+                    &Default::default(),
+                    &[],
+                )
                 .unwrap();
         }
         let mut ws = connect_ws(port).await;

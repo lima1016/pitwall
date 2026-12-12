@@ -79,6 +79,8 @@ pub struct TeamLaunch {
     pub id: String,
     pub name: String,
     pub member: crate::team::MemberSpec,
+    /// 이미 있는 팀원. 안내에 넣는다.
+    pub mates: Vec<crate::team::Mate>,
 }
 
 /// [`Launcher::launch_with_team`] 결과.
@@ -601,7 +603,13 @@ fn team_launch_args(
 ) -> (Vec<String>, bool) {
     let allow_rules = !is_batch(program);
     let brief = if allow_rules {
-        team_brief(exe, &team.name, name, team.member.duty.as_deref())
+        team_brief(
+            exe,
+            &team.name,
+            name,
+            team.member.duty.as_deref(),
+            &team.mates,
+        )
     } else {
         String::new()
     };
@@ -981,6 +989,7 @@ mod tests {
             id: "t".into(),
             name: name.into(),
             member: Default::default(),
+            mates: Vec::new(),
         }
     }
 
@@ -1764,6 +1773,7 @@ mod tests {
             id: "t1".into(),
             name: "팀".into(),
             member: Default::default(),
+            mates: Vec::new(),
         };
         let l = f.launcher.launch_with_team(&r, Some(&team)).unwrap();
         assert!(!l.brief_in_args);
