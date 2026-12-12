@@ -658,6 +658,16 @@ fn team_message_reaches_shell_intact() {
 
     // 긴 줄을 접지 않을 만큼 넓힌다. 접으면 화면 다시 그리기가 접힌 자리 글자를 한 번 더 찍는다(입력과 무관).
     st.launcher.resize(&b, 4500, 50).unwrap();
+    // unix의 sh는 붙여넣은 첫 줄을 바로 실행해 그 출력이 되비친 글 사이에 낀다. 받은 바이트를 그대로 내보내는 cat으로 바꾼다.
+    if cfg!(unix) {
+        st.launcher
+            .input(&b, b"stty raw -echo; echo READY; cat\r")
+            .unwrap();
+        eventually("cat in the terminal", || {
+            // 친 명령이 되비친 것 말고 출력까지 두 번 보일 때.
+            (ok(ctx, &["tail", &b]).matches("READY").count() >= 2).then_some(())
+        });
+    }
     std::thread::scope(|scope| {
         let follower = scope.spawn(|| ok(ctx, &["tail", &b, "--follow"]));
         std::thread::sleep(Duration::from_millis(500));
