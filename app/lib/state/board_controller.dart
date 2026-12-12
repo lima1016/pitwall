@@ -963,20 +963,20 @@ class BoardController extends ChangeNotifier {
   @visibleForTesting
   void debugSetHooks(HookStatus? s, {Agent agent = Agent.claude}) => _setHooks(s, agent: agent);
 
-  // ---- 기본 에이전트 (`default_agent`, DESIGN.md 4.8) ----
+  // ---- 마지막에 고른 에이전트 (`last_agent`, DESIGN.md 4.8) ----
 
   /// 없으면(테스트) 저장하지 않는다.
-  DefaultAgentStore? agentStore;
-  Agent? _defaultAgent;
+  AgentStore? agentStore;
+  Agent? _lastAgent;
 
-  /// 바로 시작·이전 대화 열기·새 세션 창의 처음 값.
-  Agent get defaultAgent => _defaultAgent ??= agentStore?.loadDefaultAgent() ?? Agent.claude;
+  /// 새 세션 창의 처음 값, [⋯] 이전 대화 열기의 에이전트. 세션은 늘 사용자가 고른 에이전트로 띄운다.
+  Agent get lastAgent => _lastAgent ??= agentStore?.loadLastAgent() ?? Agent.claude;
 
-  void setDefaultAgent(Agent agent) {
-    if (agent == defaultAgent) return;
-    _defaultAgent = agent;
-    unawaited(agentStore?.saveDefaultAgent(agent));
-    _notify();
+  /// 세션을 띄울 때 부른다. 화면을 다시 그리지 않는다(다음에 여는 창이 읽는다).
+  void rememberAgent(Agent agent) {
+    if (agent == lastAgent) return;
+    _lastAgent = agent;
+    unawaited(agentStore?.saveLastAgent(agent));
   }
 
   // ---- 확인하지 않은 완료 (DESIGN.md 2026-12-01). 앱 메모리에만 둔다. ----
@@ -1699,27 +1699,30 @@ class BoardController extends ChangeNotifier {
 
   /// 한 번 누르기 시작(탭 줄 [+], 프로젝트 빈 화면 [바로 시작])의 요청 (DESIGN.md 2026-12-08):
   /// 메인 폴더, 첫 지시 없음: 세션 이름은 서버가 서킷 이름으로 짓는다. 새 worktree는 새 세션 창에서 고른다.
-  CreateSessionRequest quickRequest(String projectId) =>
-      CreateSessionRequest(projectId: projectId, location: LaunchLocation.mainFolder, agent: defaultAgent);
+  /// [agent]는 [+] 목록에서 고른 것 (DESIGN.md 4.8).
+  CreateSessionRequest quickRequest(String projectId, {Agent agent = Agent.claude}) =>
+      CreateSessionRequest(projectId: projectId, location: LaunchLocation.mainFolder, agent: agent);
 
   /// [바로 시작]. 누를 때마다 하나씩 보낸다(앞 세션을 기다리지 않는다). 실패는 [sidebarError].
-  Future<void> quickStart(ProjectSummary p) => _quickStart(p, () => quickRequest(p.id));
+  Future<void> quickStart(ProjectSummary p, {Agent agent = Agent.claude}) =>
+      _quickStart(p, () => quickRequest(p.id, agent: agent));
 
   /// 분할 칸 [+]: [quickStart]와 같고, 만든 세션은 그 칸에 들어간다.
-  Future<void> quickStartInPane(ProjectSummary p, int paneId) =>
-      _quickStart(p, () => quickRequest(p.id), intoPane: paneId);
+  Future<void> quickStartInPane(ProjectSummary p, int paneId, {Agent agent = Agent.claude}) =>
+      _quickStart(p, () => quickRequest(p.id, agent: agent), intoPane: paneId);
 
   /// [⋯] "이전 대화 열기": 메인 폴더에서 `claude --resume`(대화 고르기). orca·herdr 등에서 쓰던 대화를 연다
   /// (DESIGN.md M6.3 "이전 대화 열기").
   /// [intoPane]: 탭 줄 [v]에서 골랐으면 그 칸에 연다.
   Future<void> openPastConversation(ProjectSummary p, {int? intoPane}) => _quickStart(
     p,
-    () => CreateSessionRequest(projectId: p.id, location: LaunchLocation.mainFolder, resume: true, agent: defaultAgent),
+    () => CreateSessionRequest(projectId: p.id, location: LaunchLocation.mainFolder, resume: true, agent: lastAgent),
     intoPane: intoPane,
   );
 
   Future<void> _quickStart(ProjectSummary p, CreateSessionRequest Function() request, {int? intoPane}) async {
     _quickStarting.update(p.id, (n) => n + 1, ifAbsent: () => 1);
+    rememberAgent(request().agent);
     sidebarError = null;
     _notify();
     try {

@@ -270,7 +270,6 @@ abstract class Strings {
   String get codexDisconnected;
   String get newAgent;
   String get newCodexMissing;
-  String get defaultAgentLabel;
   String get notConnected;
   String get errorClose;
 

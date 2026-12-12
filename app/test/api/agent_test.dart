@@ -35,16 +35,16 @@ void main() {
     expect(HookStatus.parse({'state': 'missing'}), isNull);
   });
 
-  test('기본 에이전트: Codex만 파일에 남기고 Claude로 돌리면 키를 뺀다', () async {
+  test('마지막 에이전트: Codex만 파일에 남기고 Claude로 돌리면 키를 뺀다', () async {
     final dir = Directory.systemTemp.createTempSync('pitwall_agent_');
     addTearDown(() => dir.deleteSync(recursive: true));
     final file = File('${dir.path}${Platform.pathSeparator}app_settings.json');
     final store = SettingsStore(file);
-    expect(store.loadDefaultAgent(), Agent.claude);
-    await store.saveDefaultAgent(Agent.codex);
-    expect(jsonDecode(file.readAsStringSync())['default_agent'], 'codex');
-    expect(SettingsStore(file).loadDefaultAgent(), Agent.codex);
-    await store.saveDefaultAgent(Agent.claude);
-    expect((jsonDecode(file.readAsStringSync()) as Map).containsKey('default_agent'), isFalse);
+    expect(store.loadLastAgent(), Agent.claude);
+    await store.saveLastAgent(Agent.codex);
+    expect(jsonDecode(file.readAsStringSync())['last_agent'], 'codex');
+    expect(SettingsStore(file).loadLastAgent(), Agent.codex);
+    await store.saveLastAgent(Agent.claude);
+    expect((jsonDecode(file.readAsStringSync()) as Map).containsKey('last_agent'), isFalse);
   });
 }

@@ -409,8 +409,6 @@ class EnStrings extends Strings {
   @override
   final newCodexMissing = 'Codex is not installed';
   @override
-  final defaultAgentLabel = 'Default agent';
-  @override
   String dismissFailed(String m) => 'Could not remove the session: $m';
   @override
   final notConnected = 'Not connected to pitwall.';
@@ -526,7 +524,7 @@ class EnStrings extends Strings {
   @override
   final projectsOpenPanelMenu = 'View memory / Git';
   @override
-  String quickStartFailed(String name, String m) => 'Could not start Claude in $name: $m';
+  String quickStartFailed(String name, String m) => 'Could not start a session in $name: $m';
 
   // Session restore (M6.3)
   @override

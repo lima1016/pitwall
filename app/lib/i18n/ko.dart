@@ -397,8 +397,6 @@ class KoStrings extends Strings {
   @override
   final newCodexMissing = 'Codex가 설치되어 있지 않습니다';
   @override
-  final defaultAgentLabel = '기본 에이전트';
-  @override
   String dismissFailed(String m) => '세션을 지우지 못했습니다: $m';
   @override
   final notConnected = 'pitwall에 연결되어 있지 않습니다.';
@@ -512,7 +510,7 @@ class KoStrings extends Strings {
   @override
   final projectsOpenPanelMenu = '메모리/Git 보기';
   @override
-  String quickStartFailed(String name, String m) => '$name에서 Claude를 시작하지 못했습니다: $m';
+  String quickStartFailed(String name, String m) => '$name에서 세션을 시작하지 못했습니다: $m';
 
   // 세션 복원 (M6.3)
   @override

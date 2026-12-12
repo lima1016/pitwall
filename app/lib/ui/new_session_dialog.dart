@@ -84,7 +84,7 @@ class _TreesFailed extends _Trees {
 class _NewSessionDialogState extends State<NewSessionDialog> {
   late String _projectId;
   late LaunchLocation _location = widget.initialLocation;
-  late Agent _agent = _codexMissing ? Agent.claude : widget.controller.defaultAgent;
+  late Agent _agent = _codexMissing ? Agent.claude : widget.controller.lastAgent;
 
   /// Codex 칸을 눌렀는데 Codex가 없다: 한 줄 안내.
   bool _codexMissingShown = false;

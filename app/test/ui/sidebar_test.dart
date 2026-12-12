@@ -62,7 +62,7 @@ class FakeController extends BoardController {
   Future<void> removeProject(ProjectSummary p) async => removed.add(p.id);
 
   @override
-  Future<void> quickStart(ProjectSummary p) async => quick.add(p.id);
+  Future<void> quickStart(ProjectSummary p, {Agent agent = Agent.claude}) async => quick.add(p.id);
 
   @override
   Future<void> openPastConversation(ProjectSummary p, {int? intoPane}) async => pastConversation.add(p.id);

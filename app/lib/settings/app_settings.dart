@@ -99,7 +99,7 @@ File? settingsFile(Map<String, String> env, {bool? macos}) {
   return File('$dir${appDataSep(macos: macos)}app_settings.json');
 }
 
-class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore, WhatsNewStore, DefaultAgentStore {
+class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore, WhatsNewStore, AgentStore {
   SettingsStore(this.file);
 
   /// 이 프로세스 환경의 기본 위치.
@@ -189,14 +189,14 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
   );
 
   @override
-  Agent loadDefaultAgent() => Agent.parse(_read()?['default_agent']);
+  Agent loadLastAgent() => Agent.parse(_read()?['last_agent']);
 
   @override
-  Future<void> saveDefaultAgent(Agent agent) => _updateAll(
+  Future<void> saveLastAgent(Agent agent) => _updateAll(
     (old) => {
       for (final e in (old ?? const <String, Object?>{}).entries)
-        if (e.key != 'default_agent') e.key: e.value,
-      if (agent != Agent.claude) 'default_agent': agent.wire,
+        if (e.key != 'last_agent') e.key: e.value,
+      if (agent != Agent.claude) 'last_agent': agent.wire,
     },
   );
 

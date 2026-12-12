@@ -278,7 +278,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
   Widget _general() {
     final lang = widget.language;
     return ListenableBuilder(
-      listenable: Listenable.merge([widget.theme, ?lang, widget.controller]),
+      listenable: Listenable.merge([widget.theme, ?lang]),
       builder: (context, _) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -322,20 +322,6 @@ class _SettingsDialogState extends State<SettingsDialog> {
                 icon: Icons.text_fields,
                 title: L.terminalFontLabel,
                 control: _TerminalFontStepper(theme: widget.theme),
-              ),
-              _SettingRow(
-                icon: Icons.smart_toy_outlined,
-                title: L.defaultAgentLabel,
-                control: Segmented<Agent>(
-                  keyPrefix: 'default-agent',
-                  semanticPrefix: L.defaultAgentLabel,
-                  value: widget.controller.defaultAgent,
-                  onChanged: widget.controller.setDefaultAgent,
-                  options: [
-                    SegmentOption(Agent.claude, 'Claude Code', id: Agent.claude.wire),
-                    SegmentOption(Agent.codex, 'Codex', id: Agent.codex.wire),
-                  ],
-                ),
               ),
               if (lang != null)
                 _SettingRow(
