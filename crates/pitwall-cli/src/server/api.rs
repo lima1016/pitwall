@@ -786,7 +786,7 @@ pub async fn receive_hook(
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.trim() == "codex");
     let tag = match tag {
-        None if codex => codex_tag_by_pid(&st, &headers).await,
+        None if codex => codex_tag_by_pid(&st, &headers, &body).await,
         tag => tag,
     };
     if tag.is_some() && !from_session && !codex && st.launcher.uses_session_hooks() {
@@ -1046,9 +1046,15 @@ fn bad_days() -> Response {
     )
 }
 
+#[derive(serde::Deserialize)]
+struct SessionIdOnly {
+    session_id: String,
+}
+
 /// tag 없는 Codex hook: `X-Pitwall-Pid`의 조상 중 pitwall이 띄운 owned Codex 프로세스의 tag (DESIGN.md 4.8).
 /// 프로세스 목록을 읽으므로 async 워커 밖에서. 못 찾으면 None(폴더로 짐작하는 쪽으로 넘어간다).
-async fn codex_tag_by_pid(st: &AppState, headers: &HeaderMap) -> Option<Uuid> {
+/// 이미 owned 세션에 묶인 `session_id`면 목록을 읽지 않는다(묶을 때 한 번만, 읽기는 hook마다 몇 ms).
+async fn codex_tag_by_pid(st: &AppState, headers: &HeaderMap, body: &Bytes) -> Option<Uuid> {
     let pid: u32 = headers
         .get(PID_HEADER)?
         .to_str()
@@ -1056,6 +1062,12 @@ async fn codex_tag_by_pid(st: &AppState, headers: &HeaderMap) -> Option<Uuid> {
         .trim()
         .parse()
         .ok()?;
+    if !body_is_large(body)
+        && let Ok(SessionIdOnly { session_id }) = serde_json::from_slice(body)
+        && let Some(tag) = st.board.owned_tag(&session_id)
+    {
+        return Some(tag);
+    }
     let launcher = st.launcher.clone();
     let tag = blocking(move || launcher.tag_of_process(pid)).await??;
     st.board
