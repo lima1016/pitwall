@@ -11,6 +11,7 @@ use chrono::Utc;
 use serde::Deserialize;
 use uuid::Uuid;
 
+use crate::agent::Agent;
 use crate::git::{self, BranchError, GitError};
 use crate::names;
 use crate::paths;
@@ -105,6 +106,8 @@ pub struct Launcher {
     ptys: PtyManager,
     /// 실행할 프로그램 이름이나 경로. 기본 `claude`. 테스트에서 셸로 바꾼다.
     program: String,
+    /// Codex 세션에 띄울 프로그램. 기본 `codex` (DESIGN.md 4.8).
+    codex_program: String,
     /// 세션 hook 설정 파일 (DESIGN.md 4.5 "세션 hook"). 있으면 `claude --settings <이 파일>`로 띄운다.
     session_settings: Option<PathBuf>,
     /// 고른 뒤 아직 보드에 등록하지 않은 서킷 이름(소문자). 이름 고르기만 이 잠금 안에서 하고
@@ -119,14 +122,25 @@ pub struct Launcher {
 
 impl Launcher {
     pub fn new(board: Arc<Board>) -> Self {
-        Launcher::with_program(board, "claude")
+        Launcher::with_programs(board, "claude", "codex")
     }
 
+    /// 두 에이전트 모두 `program`으로 띄운다(테스트).
     pub fn with_program(board: Arc<Board>, program: impl Into<String>) -> Self {
+        let program = program.into();
+        Launcher::with_programs(board, program.clone(), program)
+    }
+
+    pub fn with_programs(
+        board: Arc<Board>,
+        claude: impl Into<String>,
+        codex: impl Into<String>,
+    ) -> Self {
         Launcher {
             board,
             ptys: PtyManager::default(),
-            program: program.into(),
+            program: claude.into(),
+            codex_program: codex.into(),
             session_settings: None,
             reserved: Mutex::new(HashSet::new()),
             worktree_add: Mutex::new(()),
@@ -149,11 +163,21 @@ impl Launcher {
         self.session_settings.is_some()
     }
 
-    /// 띄울 claude. npm 심(`claude.cmd`)이면 안의 exe를 바로 띄운다 (DESIGN.md 4.5).
-    fn find_program(&self) -> Result<PathBuf, LaunchError> {
-        pty::find_program(&self.program)
-            .map(pty::unwrap_npm_shim)
-            .ok_or_else(|| LaunchError::ProgramNotFound(self.program.clone()))
+    /// 띄울 프로그램과 앞붙이 인자. claude는 npm 심(`claude.cmd`)이면 안의 exe를 바로 띄운다 (DESIGN.md 4.5).
+    /// codex는 npm 심(`codex.cmd`)이면 node로 `codex.js`를 띄운다 (4.8). 못 풀면 심 그대로.
+    fn find_program(&self, agent: Agent) -> Result<(PathBuf, Vec<String>), LaunchError> {
+        let name = match agent {
+            Agent::Claude => &self.program,
+            Agent::Codex => &self.codex_program,
+        };
+        let found =
+            pty::find_program(name).ok_or_else(|| LaunchError::ProgramNotFound(name.clone()))?;
+        Ok(match agent {
+            Agent::Claude => (pty::unwrap_npm_shim(found), Vec::new()),
+            Agent::Codex => {
+                pty::unwrap_node_shim(&found, pty::CODEX_NPM_SCRIPT).unwrap_or((found, Vec::new()))
+            }
+        })
     }
 
     /// 세션을 만든다. 실패하면 세션을 남기지 않는다. 블로킹(git, 프로세스 실행).
@@ -190,7 +214,7 @@ impl Launcher {
             .project(&req.project_id)
             .ok_or(LaunchError::ProjectNotFound)?;
         // worktree를 만들기 전에 실패할 수 있는 것을 먼저 검사한다.
-        let program = self.find_program()?;
+        let (program, pre) = self.find_program(req.agent)?;
         t.path_ms = ms(started);
         let git_started = Instant::now();
         let prompt = req
@@ -233,13 +257,18 @@ impl Launcher {
         let name = auto_name.filter(|_| location == Location::MainFolder);
         t.git_ms = ms(git_started);
         let spawn_started = Instant::now();
+        let args = match req.agent {
+            Agent::Claude => claude_args(prompt, req.resume),
+            Agent::Codex => codex_args(prompt, req.resume),
+        };
         let session = self.spawn_owned(
             Some(&project.id),
-            program,
+            req.agent,
+            (program, pre),
             workspace,
             branch,
             name,
-            claude_args(prompt, req.resume),
+            args,
         )?;
         t.spawn_ms = ms(spawn_started);
         t.location = location.label();
@@ -250,10 +279,15 @@ impl Launcher {
 
     /// 이미 정해진 작업 폴더에서 주어진 인자로 claude를 owned로 띄운다 (M6.3 세션 복원).
     /// 폴더 검사와 인자 검사는 호출한 쪽이 한다. 브랜치는 그 폴더의 지금 브랜치. 블로킹.
-    pub fn launch_in(&self, workspace: PathBuf, args: Vec<String>) -> Result<Session, LaunchError> {
-        let program = self.find_program()?;
+    pub fn launch_in(
+        &self,
+        workspace: PathBuf,
+        agent: Agent,
+        args: Vec<String>,
+    ) -> Result<Session, LaunchError> {
+        let program = self.find_program(agent)?;
         let branch = git::current_branch(&workspace);
-        self.spawn_owned(None, program, workspace, branch, None, args)
+        self.spawn_owned(None, agent, program, workspace, branch, None, args)
     }
 
     /// PTY로 띄우고 보드에 등록한다. 띄우기가 실패하면 등록하지 않는다.
@@ -261,10 +295,12 @@ impl Launcher {
     /// 서버가 버려 화면이 빈 채로 남았다(띄우기가 느린 PC에서 프로젝트의 첫 세션). claude의 첫 hook은 그보다 한참 늦다.
     /// `project_id`를 알면 새 worktree를 찾을 때 그 프로젝트의 worktree 목록만 다시 읽는다.
     /// `name`이 있으면 등록하면서 세션 이름으로 붙인다(탭 이름 바꾸기와 같은 값). `project_id`가 있을 때만 쓴다.
+    #[allow(clippy::too_many_arguments)]
     fn spawn_owned(
         &self,
         project_id: Option<&str>,
-        program: PathBuf,
+        agent: Agent,
+        (program, pre): (PathBuf, Vec<String>),
         workspace: PathBuf,
         branch: Option<String>,
         name: Option<String>,
@@ -274,8 +310,10 @@ impl Launcher {
         let gate = Arc::new(ExitGate::default());
         let board = self.board.clone();
         let shutting_down = self.shutting_down.clone();
-        let spec = owned_spec(
+        let spec = agent_spec(
+            agent,
             program,
+            pre,
             workspace.clone(),
             self.session_settings.as_deref(),
             args,
@@ -294,16 +332,12 @@ impl Launcher {
             .map_err(LaunchError::Spawn)?;
         let now = Utc::now();
         let session = match project_id {
-            Some(id) => self.board.register_owned_in(
-                id,
-                tag,
-                workspace,
-                branch,
-                name,
-                crate::agent::Agent::Claude,
-                now,
-            ),
-            None => self.board.register_owned(tag, workspace, branch, now),
+            Some(id) => self
+                .board
+                .register_owned_in(id, tag, workspace, branch, name, agent, now),
+            None => self
+                .board
+                .register_owned_as(tag, workspace, branch, agent, now),
         };
         if let Some(success) = gate.registered() {
             report_exit(&self.board, &self.shutting_down, tag, success);
@@ -423,6 +457,35 @@ fn claude_args(prompt: Option<&str>, resume: bool) -> Vec<String> {
         Some(p) => vec!["--".to_owned(), p.to_owned()],
         None => Vec::new(),
     }
+}
+
+/// 새 세션의 codex 인자. 첫 지시는 `--` 뒤 한 인자, 이전 대화 열기는 `resume`(고르기 화면) (DESIGN.md 4.8).
+fn codex_args(prompt: Option<&str>, resume: bool) -> Vec<String> {
+    if resume {
+        return vec!["resume".to_owned()];
+    }
+    match prompt {
+        Some(p) => vec!["--".to_owned(), p.to_owned()],
+        None => Vec::new(),
+    }
+}
+
+/// 에이전트별 실행 명령. Codex는 세션 hook이 없어 `settings`를 쓰지 않는다(전역 hook + tag로 묶는다).
+/// `pre`(npm 심을 푼 스크립트)는 맨 앞에 둔다.
+fn agent_spec(
+    agent: Agent,
+    program: PathBuf,
+    pre: Vec<String>,
+    cwd: PathBuf,
+    settings: Option<&Path>,
+    args: Vec<String>,
+) -> SpawnSpec {
+    let settings = settings.filter(|_| agent == Agent::Claude);
+    let mut spec = owned_spec(program, cwd, settings, args);
+    if !pre.is_empty() {
+        spec.args.splice(0..0, pre);
+    }
+    spec
 }
 
 /// 세션 hook: `--settings <파일>`을 다른 인자(첫 지시, `--resume <id>`)보다 앞에 둔다 (DESIGN.md 4.5 "세션 hook").
@@ -703,6 +766,58 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(15), "{:?}", s.status);
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn codex_args_cover_prompt_resume_and_empty() {
+        assert_eq!(codex_args(Some("-x"), false), vec!["--", "-x"]);
+        assert_eq!(codex_args(None, true), vec!["resume"]);
+        assert!(codex_args(None, false).is_empty());
+    }
+
+    /// Codex에는 세션 hook이 없다: `--settings`도 `PITWALL_SESSION_HOOKS`도 넣지 않는다. 앞붙이(codex.js)는 맨 앞.
+    #[test]
+    fn codex_launch_has_no_session_settings() {
+        let settings = Path::new("/s/session-hooks.json");
+        let spec = agent_spec(
+            crate::agent::Agent::Codex,
+            "node".into(),
+            vec!["codex.js".into()],
+            "/w".into(),
+            Some(settings),
+            codex_args(Some("go"), false),
+        );
+        assert_eq!(spec.args, vec!["codex.js", "--", "go"]);
+        assert!(spec.env.is_empty(), "{:?}", spec.env);
+        let claude = agent_spec(
+            crate::agent::Agent::Claude,
+            "claude".into(),
+            Vec::new(),
+            "/w".into(),
+            Some(settings),
+            claude_args(Some("go"), false),
+        );
+        assert_eq!(claude.args[0], "--settings");
+        assert!(!claude.env.is_empty());
+    }
+
+    #[test]
+    fn codex_session_is_registered_as_codex() {
+        let f = fixture(shell());
+        let mut r = req(&f, Location::MainFolder);
+        r.agent = crate::agent::Agent::Codex;
+        let s = f.launcher.launch(&r).unwrap();
+        assert_eq!(s.agent, crate::agent::Agent::Codex);
+        let tag = s.origin.tag().unwrap();
+        let on_board = f
+            .launcher
+            .board()
+            .sessions(None)
+            .into_iter()
+            .find(|x| x.origin.tag() == Some(tag))
+            .unwrap();
+        assert_eq!(on_board.agent, crate::agent::Agent::Codex);
+        f.launcher.end_all();
     }
 
     #[test]

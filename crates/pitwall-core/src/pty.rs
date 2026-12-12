@@ -692,6 +692,33 @@ pub fn unwrap_npm_shim(program: PathBuf) -> PathBuf {
     npm_shim_exe(&program).unwrap_or(program)
 }
 
+/// npm 전역 설치 `codex.cmd` 옆에서 실제로 도는 스크립트 (DESIGN.md 4.8).
+pub const CODEX_NPM_SCRIPT: &str = "node_modules/@openai/codex/bin/codex.js";
+
+/// node 스크립트를 띄우는 npm 심(`codex.cmd`)이면 `(node, [스크립트])`. 심 옆 `script_rel`이 파일이어야 한다.
+/// node는 심 옆 `node.exe`, 없으면 `PATH`의 `node`. `.cmd`를 거치지 않으니 인자가 cmd에 다시 읽히지 않는다.
+pub fn unwrap_node_shim(program: &Path, script_rel: &str) -> Option<(PathBuf, Vec<String>)> {
+    let is_cmd = program
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("cmd"));
+    if !cfg!(windows) || !is_cmd {
+        return None;
+    }
+    let dir = program.parent()?;
+    let script = dir.join(script_rel);
+    if !script.is_file() {
+        return None;
+    }
+    let local = dir.join("node.exe");
+    let node = if local.is_file() {
+        local
+    } else {
+        find_program("node")?
+    };
+    Some((node, vec![script.to_string_lossy().into_owned()]))
+}
+
 /// npm 심은 수백 바이트다. 이보다 크면 심이 아니다.
 const SHIM_MAX_BYTES: u64 = 4096;
 
@@ -1790,5 +1817,34 @@ mod tests {
         let padded = format!("{NPM_SHIM}{}", "\r\n".repeat(SHIM_MAX_BYTES as usize));
         std::fs::write(&big, padded).unwrap();
         assert_eq!(unwrap_npm_shim(big.clone()), big);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unwrap_node_shim_finds_codex_js() {
+        let dir = tempfile::tempdir().unwrap();
+        let shim = dir.path().join("codex.cmd");
+        std::fs::write(
+            &shim,
+            "@ECHO off
+",
+        )
+        .unwrap();
+        // codex.js가 없으면 풀지 않는다.
+        assert_eq!(unwrap_node_shim(&shim, CODEX_NPM_SCRIPT), None);
+        let script = dir.path().join(CODEX_NPM_SCRIPT);
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::write(&script, "").unwrap();
+        let node = dir.path().join("node.exe");
+        std::fs::write(&node, "").unwrap();
+        assert_eq!(
+            unwrap_node_shim(&shim, CODEX_NPM_SCRIPT),
+            Some((node, vec![script.to_string_lossy().into_owned()]))
+        );
+        // .cmd가 아니면 손대지 않는다.
+        assert_eq!(
+            unwrap_node_shim(&dir.path().join("codex.exe"), CODEX_NPM_SCRIPT),
+            None
+        );
     }
 }

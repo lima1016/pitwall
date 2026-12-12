@@ -1398,7 +1398,9 @@ fn resumable_after_shutdown(graceful: bool) -> Vec<String> {
     let launcher =
         Launcher::with_program(f.board.clone(), lasting_claude(&f.root).to_string_lossy());
 
-    let plain = launcher.launch_in(f.repo.clone(), Vec::new()).unwrap();
+    let plain = launcher
+        .launch_in(f.repo.clone(), Agent::Claude, Vec::new())
+        .unwrap();
     let plain_tag = plain.origin.tag().unwrap();
     hook(
         &f.board,
@@ -1570,4 +1572,26 @@ fn record_keeps_session_agent() {
     assert_eq!(r.agent, Agent::Codex);
     let text = serde_json::to_string(&r).unwrap();
     assert!(text.contains("\"agent\":\"codex\""), "{text}");
+}
+
+// ---- Codex 세션 (DESIGN.md 4.8) ----
+
+/// Codex 기록은 Claude 대화 기록 파일을 보지 않는다: 파일이 없어도 목록에 남고, `codex resume <id>`로 띄운다.
+#[test]
+fn codex_record_skips_conversation_check() {
+    let f = fixture();
+    let mut codex = rec_for(&f, Some(SID), 2);
+    codex.agent = Agent::Codex;
+    seed(&f, &[codex, rec_for(&f, Some("claude-no-file"), 1)]);
+    let projects = f.root.join("claude-projects");
+    std::fs::create_dir_all(projects.join("x")).unwrap();
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let r = r.with_transcripts(projects);
+    let list = r.list(&f.board);
+    assert_eq!(ids(&list), vec![SID]);
+    assert_eq!(list[0].agent, Agent::Codex);
+    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
+    let s = r.resume(&launcher, SID).unwrap();
+    assert_eq!(s.agent, Agent::Codex);
+    wait_output(&launcher, &s.id, &format!("ARGS=resume {SID}"));
 }
