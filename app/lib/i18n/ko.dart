@@ -6,6 +6,7 @@ import '../api/maintenance.dart';
 import '../api/project_types.dart' show CleanBlock;
 import '../api/team_types.dart' show DeliveryState;
 import '../api/types.dart';
+import '../platform.dart';
 import 'strings.dart';
 
 /// 한국어 사전. 테스트는 기대값을 이것으로 쓴다 (테스트 기본 언어가 한국어다).
@@ -262,9 +263,9 @@ class KoStrings extends Strings {
   @override
   final rpNoSession = '세션 없음';
   @override
-  final rpOpenExplorer = '탐색기에서 열기';
+  String get rpOpenExplorer => isMac ? 'Finder에서 열기' : '탐색기에서 열기';
   @override
-  String rpExplorerFailed(String e) => '탐색기를 열지 못했습니다: $e';
+  String rpExplorerFailed(String e) => isMac ? 'Finder를 열지 못했습니다: $e' : '탐색기를 열지 못했습니다: $e';
   @override
   final rpCollapse = '패널 접기';
   @override
@@ -848,7 +849,7 @@ class KoStrings extends Strings {
   @override
   final memoryUnsaved = '저장하지 않은 수정';
   @override
-  final memorySaveHint = 'Ctrl+S 저장';
+  String get memorySaveHint => '$commandKeyName+S 저장';
   @override
   String memorySaveFailed(String m) => '저장하지 못했습니다: $m';
   @override
@@ -1107,7 +1108,7 @@ class KoStrings extends Strings {
   @override
   String accDisconnectTitle(String name) => "'$name' 연결 해제";
   @override
-  final accDisconnectBody = '저장된 토큰도 이 PC의 자격 증명 관리자에서 지웁니다.';
+  String get accDisconnectBody => isMac ? '저장된 토큰도 이 Mac의 키체인에서 지웁니다.' : '저장된 토큰도 이 PC의 자격 증명 관리자에서 지웁니다.';
   @override
   @override
   final accAddJira = 'Jira 연결';
@@ -1133,7 +1134,7 @@ class KoStrings extends Strings {
   @override
   final accJiraServerPat = 'Jira 8.14 이상의 개인 액세스 토큰(PAT)을 씁니다.';
   @override
-  final accTokenStored = '토큰은 이 PC의 Windows 자격 증명 관리자에만 저장됩니다.';
+  String get accTokenStored => isMac ? '토큰은 이 Mac의 키체인에만 저장됩니다.' : '토큰은 이 PC의 Windows 자격 증명 관리자에만 저장됩니다.';
   @override
   String accCheckMessage(AccountCheck c) => switch (c) {
     AccountCheck.ok => '연결됨',
@@ -1375,7 +1376,7 @@ class KoStrings extends Strings {
   @override
   final jiraNoTransitions = '바꿀 수 있는 상태가 없습니다';
   @override
-  final jiraCommentHint = '댓글 쓰기 (@로 멘션, Ctrl+Enter로 보내기)';
+  String get jiraCommentHint => '댓글 쓰기 (@로 멘션, $commandKeyName+Enter로 보내기)';
   @override
   final jiraCommentSend = '댓글 달기';
   @override
@@ -1647,11 +1648,14 @@ class KoStrings extends Strings {
   @override
   final updateFailLaunch = '교체 도우미를 실행하지 못했습니다';
   @override
+  final updateFailSwap = '새 버전으로 바꾸지 못했습니다';
+  @override
   final updateFailZipHint = '네트워크가 막혀 있으면 아래 "zip 파일로 설치"를 쓸 수 있습니다';
   @override
   final updateZipTitle = 'zip 파일로 설치';
   @override
-  final updateZipHint = 'github.com/lima1016/pitwall/releases에서 pitwall-windows-x64.zip을 받아 고릅니다';
+  String get updateZipHint =>
+      'github.com/lima1016/pitwall/releases에서 ${isMac ? 'pitwall-macos-arm64.zip' : 'pitwall-windows-x64.zip'}을 받아 고릅니다';
   @override
   final updateZipPick = 'zip 고르기…';
   @override

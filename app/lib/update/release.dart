@@ -15,7 +15,7 @@ const releaseSumAsset = '$releaseAsset.sha256';
 /// zip 바이트의 ed25519 서명(base64 한 줄). DESIGN.md "코드 서명"의 "업데이트 서명".
 const releaseSigAsset = '$releaseAsset.sig';
 
-/// macOS 앱. 앱 안에서 내려받지 않고 [macInstallCommand]로 다시 설치한다(DESIGN.md M6.11).
+/// macOS 앱(DESIGN.md M6.11). 앱이 스스로 바꿀 수 없으면 [macInstallCommand]를 보여 준다.
 const releaseMacAsset = 'pitwall-macos-arm64.zip';
 const macInstallCommand = 'curl -fsSL https://raw.githubusercontent.com/$releaseRepo/main/install.sh | sh';
 final latestReleaseUri = Uri.parse('https://api.github.com/repos/$releaseRepo/releases/latest');
@@ -90,7 +90,7 @@ class CheckFailed extends UpdateCheck {
 /// GitHub "latest release" 응답을 푼다. 새 버전은 태그 형식이 맞고, zip·`.sha256`·`.sig` 자산이 정해진 주소로 있고,
 /// [current]보다 높을 때만. 자산이 아직 없거나 주소가 다르면 최신으로 본다(올리는 중일 수 있다).
 /// 서명(`.sig`) 없는 릴리스도 받지 않는다.
-/// [mac]이면 macOS zip도 있어야 한다(Windows보다 몇 분 늦게 올라간다).
+/// [mac]이면 macOS 자산 셋을 본다(Windows보다 몇 분 늦게 올라간다).
 /// 그 밖에 이상한 응답은 확인 실패.
 UpdateCheck interpretRelease(int status, String body, ReleaseVersion current, {bool mac = false}) {
   if (status != 200) return const CheckFailed();
@@ -115,11 +115,11 @@ UpdateCheck interpretRelease(int status, String body, ReleaseVersion current, {b
     return null;
   }
 
-  final zip = url(releaseAsset);
-  final sum = url(releaseSumAsset);
-  final sig = url(releaseSigAsset);
+  final asset = mac ? releaseMacAsset : releaseAsset;
+  final zip = url(asset);
+  final sum = url('$asset.sha256');
+  final sig = url('$asset.sig');
   if (zip == null || sum == null || sig == null) return const UpToDate();
-  if (mac && url(releaseMacAsset) == null) return const UpToDate();
   return UpdateAvailable(v, zipUrl: zip, sumUrl: sum, sigUrl: sig);
 }
 
@@ -158,10 +158,15 @@ bool canSelfUpdate(String exePath) {
 }
 
 /// 설치 폴더 옆 작업 폴더 `<installDir>.update` (DESIGN.md M6.8 "작업 폴더").
+/// macOS 번들(`…/pitwall.app`)이면 Finder에 안 보이게 앞에 점을 붙인다(M6.11).
 String updateWorkDir(String installDir) {
   var d = installDir;
   while (d.length > 1 && (d.endsWith(r'\') || d.endsWith('/'))) {
     d = d.substring(0, d.length - 1);
+  }
+  if (d.endsWith('.app')) {
+    final i = d.lastIndexOf('/') + 1;
+    return '${d.substring(0, i)}.${d.substring(i)}.update';
   }
   return '$d.update';
 }

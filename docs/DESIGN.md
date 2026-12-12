@@ -308,7 +308,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 4. 메모리 API는 등록된 프로젝트의 `CLAUDE.md`, `CLAUDE.local.md`, `.claude/**` 텍스트만. 파일 API는 읽기만, worktree 안·`.git` 밖·무시되지 않은 텍스트만. 경로·링크 탈출을 막는다. 파일 경로·내용은 로그에 남기지 않는다.
 5. 서버 로그에 프롬프트 내용과 도구 입력을 기본으로 남기지 않는다.
 6. 텔레메트리 없음.
-7. 앱의 외부 접속은 업데이트뿐: 확인 `GET https://api.github.com/repos/lima1016/pitwall/releases/latest`(시작 5초 뒤·6시간마다, `update_check` 끄면 [지금 확인] 전에는 접속 없음)와, [업데이트]를 눌렀을 때 `pitwall-windows-x64.zip`·`.zip.sha256`·`.zip.sig` 내려받기. 세 `browser_download_url`은 `…/lima1016/pitwall/releases/download/<tag>/`만. 토큰·사용자 정보를 보내지 않는다. 앱이 sha256과 zip 전체의 ed25519 서명을 확인한다(M6.8). macOS 앱은 확인만 하고 내려받지 않는다(다시 설치).
+7. 앱의 외부 접속은 업데이트뿐: 확인 `GET https://api.github.com/repos/lima1016/pitwall/releases/latest`(시작 5초 뒤·6시간마다, `update_check` 끄면 [지금 확인] 전에는 접속 없음)와, [업데이트]를 눌렀을 때 `pitwall-windows-x64.zip`(macOS는 `pitwall-macos-arm64.zip`)·`.zip.sha256`·`.zip.sig` 내려받기. 세 `browser_download_url`은 `…/lima1016/pitwall/releases/download/<tag>/`만. 토큰·사용자 정보를 보내지 않는다. 앱이 sha256과 zip 전체의 ed25519 서명을 확인한다(M6.8).
 8. 연결된 계정의 외부 접속은 **서버**가 등록된 주소로만 한다(7.3). 앱은 `127.0.0.1`(과 7항)에만 접속한다.
 9. 권한 요청에 사용자 응답 없이 `allow`를 보내는 경로는 어디에도(앱·CLI·알림·펫) 만들지 않는다.
 10. 앱 진단 기록은 숫자만 메모리에 모은다. 예외: 개발자 칸 [터미널 출력]을 켜고 기록하면 포커스된 터미널의 출력·화면·크기·키 이름(글자 내용 없음)을 `<PITWALL_HOME>/diag/terminal.jsonl` 하나에 덮어쓴다(2MB에서 멈춤). 보내지 않는다.
@@ -408,7 +408,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
   - 공식 문서("Cleaned up automatically")가 Claude Code가 스스로 지운다고 적은 폴더만(예외: `codex_transcripts`). 이름·크기·수정 시각(Windows는 만든 시각도)만 보고 내용은 읽지 않는다. `memory/`, `plans/`, `tasks/`, `uploads/`, `backups/`, `cache/`, `telemetry/`, `plugins/`, `settings.json`, `history.jsonl`, 로그인 정보는 건드리지 않는다.
   - 앱은 두 묶음(임시 파일 / 대화·되돌리기), 묶음 머리마다 기간. 기간 1(기본)/3/5일. 체크포인트·대화 기록(Codex 포함)은 `history_days` 1/3/5/7일(기본 7)이고 세션 묶음(`<id>.jsonl`·`projects/*/<id>/`·`file-history/<id>/`) 단위로, 가장 최근 파일이 그 기간 안이면 묶음 전체를 남기고 모두 지났을 때만 통째로 지운다. 보드의 끝나지 않은 세션과 [이어서 하기]로 열 수 있는 기록(폴더가 있고 프로젝트가 등록됨)은 늘 남긴다. worktree를 지운 기록은 보통 후보다. `temp`는 수정·만든 시각이 모두 지나야 후보이고, 하위 폴더는 폴더 자신과 바로 아래 항목 중 하나라도 기간 안이면 통째로 남긴다(막 푼 압축·쓰는 중인 폴더). `%TEMP%`가 루트·홈이거나 이름이 `temp`/`tmp`(아래 숫자 폴더 포함)가 아니면 `root: null`. 260자 넘는 경로도 `\\?\`를 떼고 비교한다. 링크·정션은 따라가지 않고, 지우기 직전 루트 아래인지 다시 본다. 폴더 자체는 지우지 않는다.
 - **M6.10** 진행 창과 PowerShell 없는 제거: `pitwall uninstall-app`은 `pitwall.exe`·`pitwall_app.exe`가 함께 있거나 업데이트가 끊긴(`.update\moving`) 폴더에서 pitwall 것만 지운다. 릴리스 이름: `pitwall.exe`·`pitwall_app.exe`·`pitwall-hook.exe`·`flutter_windows.dll`·`msvcp140.dll`·`vcruntime140.dll`·`vcruntime140_1.dll`·`LICENSE`·`uninstall.ps1`·`pitwall-files.txt`와 `data/` 통째. 설치 목록 `pitwall-files.txt`(install.ps1과 업데이트가 넣은 맨 위 이름을 한 줄씩)가 있으면 그 이름 중 릴리스 이름만 pitwall 것으로 보고, 없으면(옛 설치본) 릴리스 이름 전부. 다른 파일·폴더는 남기고, 폴더는 비었을 때만 지운다. `.update` 작업 폴더도 지운다. 끄는 프로세스도 그 폴더의 pitwall exe 셋뿐이다. 릴리스가 이 밖의 이름을 넣으면 release.yml이 멈춘다. `~/.pitwall`은 pitwall이 만든 이름만 지운다: `session-hooks.json`·`runtime.json`·`server.lock`, `logs/server.log(.1)`, hook 제거가 성공했을 때만 `bin/pitwall-hook.exe`(남은 `.new`·`.old` 포함). `bin/`·`logs/`는 비었을 때만 지우고, 설정·기록과 `%APPDATA%\pitwall`은 남긴다. `%TEMP%` 사본은 끝난 뒤 창 없는 `cmd`가 지우고(경로는 환경 변수로 넘김), 남았으면 다음 제거가 지운다.
-- **M6.11** macOS(Apple Silicon, 미리 보기): `v*` 태그 릴리스에 Windows 다음으로 `pitwall-macos-arm64.zip`(`pitwall.app` 안에 앱·`pitwall`·`pitwall-hook`, ad-hoc 서명)과 `.sha256`을 더한다. 설치·업데이트는 `install.sh`(sha256 확인, 옆에 풀고 이름 바꾸기, pitwall이 켜져 있으면 아무것도 안 바꾸고 멈춤). 기본 제목 표시줄, 메뉴 막대 아이콘, 알림 센터, 샌드박스 끔.
+- **M6.11** macOS(Apple Silicon, 미리 보기): `v*` 태그 릴리스에 Windows 다음으로 `pitwall-macos-arm64.zip`(`pitwall.app` 안에 앱·`pitwall`·`pitwall-hook`, ad-hoc 서명)과 `.sha256`·`.sig`를 더한다. 설치는 `install.sh`(sha256 확인, 옆에 풀고 이름 바꾸기, pitwall이 켜져 있으면 아무것도 안 바꾸고 멈춤). 앱 안 업데이트: 확인·내려받기·서명 검사는 M6.8과 같고, `ditto`로 같은 폴더의 `.pitwall.app.update/new`에 풀어 `codesign --verify`와 `Info.plist` 버전을 본 뒤, 적용 때 `renamex_np(RENAME_SWAP)`로 맞바꾸고 → 서버를 끄고 → 앱이 끝나면 `open`으로 다시 연다. 맞바꾸기가 실패하면 서버를 끄지 않고 설치 명령을 보인다. 번들이나 그 폴더에 쓸 수 없거나 `pitwall.app`이 아니면(개발 빌드) 설치 명령만 보인다. 기본 제목 표시줄, 메뉴 막대 아이콘, 알림 센터, 샌드박스 끔.
 - **코드 서명**: Authenticode 없이 릴리스(계획 없음). `irm | iex`가 막히면 `install.cmd`. zip은 ed25519 서명(비밀 `UPDATE_SIGNING_KEY`, 공개 키 `app/lib/update/signature.dart`·`.github/update-signing-key.pub.pem`).
 
 남은 것:
@@ -522,7 +522,8 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-09 | 업데이트 적용은 10초 뒤에도 남은 설치 폴더의 pitwall exe를 직접 끔 | 앱이 끄지 못한 서버·두 번째 창이 남아 `in_use`로 실패했고, 사용자가 작업 관리자로 끄면 됐다 |
 | 2026-12-05 | 제거는 hook 사본·로그·`%TEMP%` 사본도 지움, 설정·기록은 남김 | 제거마다 7MB가 `%TEMP%`에 쌓였다 |
 | 2026-12-01 | 코드 서명 없이 릴리스(12-05 유지, 막히면 `install.cmd`) | SignPath 거절, 유료는 매년 비용 |
-| 2026-12-08 | macOS는 ad-hoc 서명 zip을 `curl`(`install.sh`)로 설치, 공증·앱 안 업데이트 없음 | Apple 개발자 계정 없음, `curl`로 받은 파일은 격리 표시가 없다 |
+| 2026-12-12 | macOS 앱 안 업데이트는 `RENAME_SWAP`으로 번들째 맞바꿈 | 사용자 결정, 중간 상태가 없어 되돌릴 것이 없다 |
+| 2026-12-08 | macOS는 ad-hoc 서명 zip을 `curl`(`install.sh`)로 설치, 공증 없음 | Apple 개발자 계정 없음, `curl`로 받은 파일은 격리 표시가 없다 |
 | 2026-12-08 | macOS 창은 기본 제목 표시줄, 서버는 로그인 셸 `PATH`, 앱 샌드박스 끔 | 실기기 없이 만든 첫 빌드, Finder로 띄우면 launchd `PATH`라 `claude`를 못 찾음, 서버 실행·`~/.pitwall` 읽기 |
 | 2026-12-01 | [파일] 탭 읽기 전용, `git ls-files`, [@ 넣기]는 Enter 없이 | 확인 없이 세션에 보내지 않음 |
 | 2026-12-01 | worktree 정리는 `remove_worktree` 하나, 합쳐진 브랜치만 지움 | 커밋 보호 |

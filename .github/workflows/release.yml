@@ -11,7 +11,7 @@ name: Release
 # 없으면 태그 릴리스는 실패하고(새 앱은 서명 없는 릴리스를 받지 않는다), 수동 실행은 서명을 건너뛴다.
 #
 # macOS(Apple Silicon): windows가 릴리스를 만든 뒤 macos가 pitwall.app(앱 + 서버 + hook)을 ad-hoc 서명해
-# pitwall-macos-arm64.zip과 .sha256을 같은 릴리스에 더한다. Apple 공증은 없고 앱 안 업데이트도 없다(다시 설치).
+# pitwall-macos-arm64.zip과 .sha256·.sig를 같은 릴리스에 더한다. Apple 공증은 없다.
 # 수동 실행은 artifact로만. macOS가 실패해도 이미 올린 Windows 릴리스는 그대로다.
 #
 # 빌드 시간: 서버(server)와 앱(app)을 따로 동시에 빌드하고 windows가 모아 묶는다.
@@ -299,11 +299,37 @@ jobs:
           (cd dist && shasum -a 256 pitwall-macos-arm64.zip > pitwall-macos-arm64.zip.sha256)
           ls -l dist
 
+      # windows의 "sign zip"과 같다. 러너의 기본 openssl은 LibreSSL이라 Homebrew의 OpenSSL 3을 쓴다.
+      - name: sign zip
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          set -euo pipefail
+          zip=dist/pitwall-macos-arm64.zip
+          if [ -z "$UPDATE_SIGNING_KEY" ]; then
+            [ "$IS_TAG" != true ] || { echo "UPDATE_SIGNING_KEY is not set: refusing to publish an unsigned release"; exit 1; }
+            echo "UPDATE_SIGNING_KEY is not set: skipping the signature (manual run)"
+            exit 0
+          fi
+          openssl=$(brew --prefix openssl@3)/bin/openssl
+          "$openssl" version
+          key=$RUNNER_TEMP/update-signing-key.pem
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s' "$UPDATE_SIGNING_KEY" > "$key")
+          "$openssl" pkeyutl -sign -rawin -inkey "$key" -in "$zip" -out "$RUNNER_TEMP/signature.bin"
+          rm -f "$key"
+          [ "$(stat -f %z "$RUNNER_TEMP/signature.bin")" = 64 ]
+          base64 -i "$RUNNER_TEMP/signature.bin" | tr -d '\n' > "$zip.sig"
+          # .sig를 다시 풀어 저장소의 공개 키로 확인한다. 비밀이 다른 키면 여기서 실패한다.
+          base64 -D -i "$zip.sig" -o "$RUNNER_TEMP/check.bin"
+          "$openssl" pkeyutl -verify -pubin -inkey .github/update-signing-key.pub.pem -rawin -in "$zip" -sigfile "$RUNNER_TEMP/check.bin"
+
       - name: add to release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.ref_name }}" dist/pitwall-macos-arm64.zip dist/pitwall-macos-arm64.zip.sha256 --clobber
+        run: gh release upload "${{ github.ref_name }}" dist/pitwall-macos-arm64.zip dist/pitwall-macos-arm64.zip.sha256 dist/pitwall-macos-arm64.zip.sig --clobber
 
       - name: upload artifact (manual runs)
         if: "!startsWith(github.ref, 'refs/tags/v')"
@@ -313,3 +339,4 @@ jobs:
           path: |
             dist/pitwall-macos-arm64.zip
             dist/pitwall-macos-arm64.zip.sha256
+            dist/pitwall-macos-arm64.zip.sig

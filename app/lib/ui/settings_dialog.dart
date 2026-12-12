@@ -6,7 +6,6 @@
 
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/agent.dart';
@@ -14,6 +13,7 @@ import '../api/jira_types.dart';
 import '../i18n/strings.dart';
 import '../notify/notify_prefs.dart';
 import '../notify/notify_rules.dart' show NotifyPrefs;
+import '../platform.dart';
 import '../settings/app_settings.dart';
 import '../state/board_controller.dart';
 import '../state/notices.dart';
@@ -458,8 +458,8 @@ class _SettingsDialogState extends State<SettingsDialog> {
               UpdatePhase.ready => staged?.version != null ? L.updateReady(staged!.version!.tag) : L.updateReadyZip,
               UpdatePhase.failed => L.updateFailed,
             };
-      // macOS는 앱 안에서 바꾸지 않고 설치 명령을 보여 준다.
-      final macCommand = available != null && !u.canInstall && defaultTargetPlatform == TargetPlatform.macOS;
+      // macOS에서 앱이 스스로 바꿀 수 없거나 바꾸다 실패했으면 설치 명령을 보여 준다.
+      final macCommand = isMac && available != null && (!u.canInstall || error != null);
       final String? hint;
       if (macCommand) {
         hint = L.updateMacHint;
@@ -488,7 +488,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
               label: L.updateApply,
               onPressed: u.canInstall ? () => confirmApply(context, u, widget.controller) : null,
             )
-          : (available != null && !macCommand) || preparing
+          : (available != null && (u.canInstall || !isMac)) || preparing
           ? PwButton(
               key: const ValueKey('update-install'),
               label: L.updateInstall,

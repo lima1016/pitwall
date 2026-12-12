@@ -12,8 +12,10 @@ import 'package:flutter/foundation.dart';
 
 import '../i18n/strings.dart';
 import '../pet/pet_file_picker.dart' show pickFileNative;
+import '../platform.dart';
 import '../settings/app_settings.dart';
 import 'installer.dart';
+import 'mac_update.dart';
 import 'registry.dart';
 import 'release.dart';
 import 'signature.dart';
@@ -104,7 +106,8 @@ class UpdateController extends ChangeNotifier {
     this._readSig = readSigBeside,
     this._verifySignature = verifyUpdateSignature,
     this._launch = systemLaunch,
-    this._stage = stageUpdate,
+    StageFn? stage,
+    this._swapBundle = swapMacBundle,
     this._pickZip = pickUpdateZip,
     Future<void> Function()? stopServer,
     DisplayVersionStore? registry,
@@ -113,8 +116,14 @@ class UpdateController extends ChangeNotifier {
   }) : _store = store,
        _log = log ?? UpdateLog(updateLogFile(Platform.environment)),
        current = current ?? ReleaseVersion.parse(appVersion)!,
-       installDir = installDir ?? File(Platform.resolvedExecutable).parent.path,
-       canInstall = installable ?? canSelfUpdate(Platform.resolvedExecutable),
+       _stage = stage ?? (isMac ? stageMacUpdate : stageUpdate),
+       installDir =
+           installDir ??
+           (isMac ? macBundleOf(Platform.resolvedExecutable) : null) ??
+           File(Platform.resolvedExecutable).parent.path,
+       canInstall =
+           installable ??
+           (isMac ? canSelfUpdateMac(Platform.resolvedExecutable) : canSelfUpdate(Platform.resolvedExecutable)),
        _stopServer = stopServer ?? (() async {}),
        _registry = registry ?? const Win32DisplayVersionStore(),
        _quit = quit ?? (() => exit(0)),
@@ -126,10 +135,10 @@ class UpdateController extends ChangeNotifier {
   final SettingsStore _store;
   final ReleaseVersion current;
 
-  /// 앱 exe 폴더 = 설치 폴더.
+  /// 앱 exe 폴더 = 설치 폴더. macOS는 번들 폴더(`…/pitwall.app`).
   final String installDir;
 
-  /// 설치 스크립트로 깔았을 때만 true. 아니면 [업데이트]와 zip 설치가 비활성이다.
+  /// 설치 스크립트로 깔았을 때만(macOS는 [canSelfUpdateMac]) true. 아니면 [업데이트]와 zip 설치가 비활성이다.
   final bool canInstall;
 
   final ReleaseFetcher _fetch;
@@ -140,6 +149,9 @@ class UpdateController extends ChangeNotifier {
   final SignatureCheck _verifySignature;
   final UpdateLauncher _launch;
   final StageFn _stage;
+
+  /// macOS만 쓴다.
+  final BundleSwapper _swapBundle;
   final Future<String?> Function() _pickZip;
 
   /// zip 고르기 대화상자. 취소하면 null.
@@ -394,14 +406,30 @@ class UpdateController extends ChangeNotifier {
   Future<void> apply() async {
     final staged = this.staged;
     if (staged == null || !canInstall) return;
+    // macOS는 켜진 채로 맞바꿀 수 있어, 서버(세션)를 끄기 전에 먼저 한다. 실패하면 세션이 그대로 남는다.
+    if (isMac) {
+      try {
+        _swapBundle(installDir);
+      } catch (e) {
+        _log.append(['apply swap failed ${e is UpdateFailure ? e.detail : e.runtimeType} current=$current']);
+        clearWorkDir(installDir);
+        _staged = null;
+        _fail(UpdateFailReason.swap, _found != null ? UpdatePhase.available : UpdatePhase.idle);
+        return;
+      }
+    }
     // 앱이 띄운 서버를 끈다. 끄지 못해도 도우미가 30초까지 기다리고, 그래도 안 되면 되돌린다.
     try {
       await _stopServer();
     } catch (_) {}
     try {
-      await _launch(updateLaunch(installDir, staged.version, lang: currentLanguage.name));
+      await _launch(
+        isMac ? macRelaunch(installDir, pid) : updateLaunch(installDir, staged.version, lang: currentLanguage.name),
+      );
     } catch (e) {
       _log.append(['apply launch failed ${e.runtimeType} current=$current']);
+      // macOS는 이미 새 앱으로 바뀌었다. 다시 켜기만 못 했으니 끝내고 사용자가 연다.
+      if (isMac) return _quit();
       clearWorkDir(installDir);
       _staged = null;
       _fail(UpdateFailReason.launch, _found != null ? UpdatePhase.available : UpdatePhase.idle);

@@ -68,7 +68,9 @@ void main() {
         body: jsonEncode({
           'tag_name': tag,
           'assets': [
-            for (final a in [releaseAsset, releaseSumAsset, releaseSigAsset, releaseMacAsset])
+            for (final a in [
+              for (final zip in [releaseAsset, releaseMacAsset]) ...[zip, '$zip.sha256', '$zip.sig'],
+            ])
               {'name': a, 'browser_download_url': 'https://github.com/lima1016/pitwall/releases/download/$tag/$a'},
           ],
         }),
@@ -262,6 +264,23 @@ void main() {
     await tester.tap(find.byTooltip(ko.copyCommand));
     await tester.pumpAndSettle();
     expect(clip, macInstallCommand);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('macOS도 [업데이트]로 받고, 실패하면 설치 명령도 보인다', (tester) async {
+    final u = make();
+    await u.checkNow();
+    failDownload = true;
+    await pumpApp(tester, update: u);
+    await openSettings(tester);
+    expect(find.text(ko.updateMacHint), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('update-install')));
+    await tester.pumpAndSettle();
+    expect(find.text(ko.updateMacHint), findsOneWidget);
+    failDownload = false;
+    await tester.tap(find.byKey(const ValueKey('update-install')));
+    await tester.pumpAndSettle();
+    expect(staged, ['v0.3.0']);
+    expect(find.byKey(const ValueKey('update-apply')), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('[받기]: 확인창 없이 내려받아 준비만 하고, 말풍선이 [다시 시작해서 업데이트]로 바뀐다', (tester) async {
