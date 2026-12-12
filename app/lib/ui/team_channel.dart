@@ -24,6 +24,7 @@ import 'new_session_dialog.dart' show showNewSessionDialog;
 import 'permission_actions.dart' show ExpandableCode, PermissionActions;
 import 'team_composer.dart';
 import 'team_face.dart';
+import 'team_mark.dart';
 import 'team_message_row.dart';
 import 'top_bar.dart' show WindowTopRow;
 
@@ -308,7 +309,7 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
               key: const ValueKey('team-channel-head'),
               children: [
                 const SizedBox(width: 14),
-                IgnorePointer(child: Text('◆', style: F.text(size: 11, color: p.muted).copyWith(height: 1))),
+                const IgnorePointer(child: TeamMark(size: 16)),
                 const SizedBox(width: S.s2),
                 Expanded(
                   child: IgnorePointer(
@@ -439,7 +440,7 @@ class _PitwallFace extends StatelessWidget {
       height: 38,
       alignment: Alignment.center,
       decoration: BoxDecoration(color: p.lineSoft, shape: BoxShape.circle),
-      child: Text('◆', style: F.text(size: 15, color: p.muted).copyWith(height: 1)),
+      child: const TeamMark(size: 20),
     );
   }
 }

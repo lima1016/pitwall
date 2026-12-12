@@ -283,7 +283,7 @@ class EnStrings extends Strings {
   @override
   final teamResume = 'Resume';
   @override
-  String teamPausedNotice(String name) => '◆ $name paused';
+  String teamPausedNotice(String name) => '$name paused';
   @override
   final teamAsking = 'asking';
   @override

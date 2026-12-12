@@ -1,4 +1,4 @@
-// 사이드바 팀 (DESIGN.md 4.9): 프로젝트 안 ◆ 팀 줄, 그 아래 팀원, [+ 팀원] → 새 세션 창(팀 채움),
+// 사이드바 팀 (DESIGN.md 4.9): 프로젝트 안 팀 줄, 그 아래 팀원, [+ 팀원] → 새 세션 창(팀 채움),
 // 새 팀 창, 끌어 넣기(observed·끝난 세션은 거부), 팀원 메뉴 "팀에서 빼기", 팀 넣기 실패 알림.
 
 import 'package:flutter/gestures.dart' show kSecondaryMouseButton, PointerDeviceKind;
@@ -15,6 +15,7 @@ import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/ui/dialog_kit.dart' show PwTextField;
 import 'package:pitwall_app/ui/team_sidebar.dart' show canJoinTeam;
+import 'package:pitwall_app/ui/team_mark.dart';
 
 class TeamController extends BoardController {
   TeamController() : super(loadRuntime: () => const RuntimeMissing());
@@ -128,7 +129,7 @@ void main() {
   testWidgets('team_members_render_under_team_not_in_groups', (tester) async {
     await pumpApp(tester, sessions);
     expect(find.descendant(of: teamHead, matching: find.text('결제 개편')), findsOneWidget);
-    expect(find.descendant(of: teamHead, matching: find.text('◆')), findsOneWidget);
+    expect(find.descendant(of: teamHead, matching: find.byType(TeamMark)), findsOneWidget);
     // 팀원은 팀 줄 아래 한 번만, 그룹·그룹 없음 묶음에는 없다.
     expect(row('s1'), findsOneWidget);
     expect(find.descendant(of: find.byKey(const ValueKey('tree-loose-p1')), matching: row('s1')), findsNothing);
@@ -232,7 +233,7 @@ void main() {
     c.rememberAgent(Agent.codex);
     await tester.tap(find.byKey(const ValueKey('team-add-t1')));
     await tester.pumpAndSettle();
-    expect(find.text('${ko.teamMemberTitle} · ◆ 결제 개편'), findsOneWidget);
+    expect(find.text('${ko.teamMemberTitle} · 결제 개편'), findsOneWidget);
     expect(find.byKey(const ValueKey('new-prompt')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('team-role-2')));
     await tester.tap(find.byKey(const ValueKey('team-face-5')));
@@ -319,7 +320,7 @@ void main() {
     expect(c.teamChannel, 'new', reason: '만들면 바로 채널');
     await tester.tap(find.byKey(const ValueKey('team-chat-add')));
     await tester.pumpAndSettle();
-    expect(find.text('${ko.teamMemberTitle} · ◆ 온보딩'), findsOneWidget);
+    expect(find.text('${ko.teamMemberTitle} · 온보딩'), findsOneWidget);
   });
 
   testWidgets('member_context_menu_removes_from_team', (tester) async {

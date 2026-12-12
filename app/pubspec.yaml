@@ -33,6 +33,7 @@ flutter:
     - assets/agents/codex.svg
     # 팀원 그림 (헬멧 0~7, 나 = 왕관 헬멧). 직접 그렸다
     - assets/faces/
+    - assets/team.svg
     - assets/pets/default.svg
     - assets/pets/default-working.svg
     - assets/pets/default-waiting.svg

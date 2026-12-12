@@ -399,7 +399,7 @@ class SidebarGroupHeader extends StatelessWidget {
   /// 사이드바 선택 줄 배경 (지금 가운데에 보이는 팀).
   final bool selected;
 
-  /// 폴더 아이콘 대신 (팀 줄의 ◆).
+  /// 폴더 아이콘 대신 (팀 줄의 팀 표시).
   final Widget? icon;
 
   /// 살아 있는 수 대신 오른쪽 끝에 (팀 줄의 안 읽은 수 배지).
