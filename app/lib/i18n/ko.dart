@@ -1567,11 +1567,14 @@ class KoStrings extends Strings {
   @override
   final updateFailLaunch = '교체 도우미를 실행하지 못했습니다';
   @override
+  final updateFailSwap = '새 버전으로 바꾸지 못했습니다';
+  @override
   final updateFailZipHint = '네트워크가 막혀 있으면 아래 "zip 파일로 설치"를 쓸 수 있습니다';
   @override
   final updateZipTitle = 'zip 파일로 설치';
   @override
-  final updateZipHint = 'github.com/lima1016/pitwall/releases에서 pitwall-windows-x64.zip을 받아 고릅니다';
+  String get updateZipHint =>
+      'github.com/lima1016/pitwall/releases에서 ${isMac ? 'pitwall-macos-arm64.zip' : 'pitwall-windows-x64.zip'}을 받아 고릅니다';
   @override
   final updateZipPick = 'zip 고르기…';
   @override
