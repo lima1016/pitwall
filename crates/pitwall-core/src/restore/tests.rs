@@ -6,6 +6,7 @@ use chrono::{DateTime, TimeZone, Utc};
 use uuid::Uuid;
 
 use super::*;
+use crate::agent::Agent;
 use crate::git;
 use crate::hooks::{HookKind, HookPayload};
 use crate::launch::Launcher;
@@ -30,6 +31,7 @@ fn record(tag: Uuid, session_id: Option<&str>, last: i64) -> SessionRecord {
         resumed_from: None,
         prompted: true,
         name: None,
+        agent: Agent::Claude,
     }
 }
 
@@ -1396,7 +1398,9 @@ fn resumable_after_shutdown(graceful: bool) -> Vec<String> {
     let launcher =
         Launcher::with_program(f.board.clone(), lasting_claude(&f.root).to_string_lossy());
 
-    let plain = launcher.launch_in(f.repo.clone(), Vec::new()).unwrap();
+    let plain = launcher
+        .launch_in(f.repo.clone(), Agent::Claude, Vec::new())
+        .unwrap();
     let plain_tag = plain.origin.tag().unwrap();
     hook(
         &f.board,
@@ -1550,4 +1554,44 @@ fn locked_file_at_start_is_kept_and_read_after_unlock() {
         "{text}"
     );
     assert_eq!(ids(&r.list(&f.board)), vec!["keep"]);
+}
+
+#[test]
+fn old_record_without_agent_reads_as_claude() {
+    let mut v = serde_json::to_value(record(Uuid::new_v4(), Some("s"), 1)).unwrap();
+    v.as_object_mut().unwrap().remove("agent");
+    let r: SessionRecord = serde_json::from_value(v).unwrap();
+    assert_eq!(r.agent, Agent::Claude);
+}
+
+#[test]
+fn record_keeps_session_agent() {
+    let mut s = Session::new("sid".into(), PathBuf::from("/w"), at(0));
+    s.agent = Agent::Codex;
+    let r = record_of(&s, Uuid::new_v4(), LocationKind::MainFolder, None, true);
+    assert_eq!(r.agent, Agent::Codex);
+    let text = serde_json::to_string(&r).unwrap();
+    assert!(text.contains("\"agent\":\"codex\""), "{text}");
+}
+
+// ---- Codex 세션 (DESIGN.md 4.8) ----
+
+/// Codex 기록은 Claude 대화 기록 파일을 보지 않는다: 파일이 없어도 목록에 남고, `codex resume <id>`로 띄운다.
+#[test]
+fn codex_record_skips_conversation_check() {
+    let f = fixture();
+    let mut codex = rec_for(&f, Some(SID), 2);
+    codex.agent = Agent::Codex;
+    seed(&f, &[codex, rec_for(&f, Some("claude-no-file"), 1)]);
+    let projects = f.root.join("claude-projects");
+    std::fs::create_dir_all(projects.join("x")).unwrap();
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let r = r.with_transcripts(projects);
+    let list = r.list(&f.board);
+    assert_eq!(ids(&list), vec![SID]);
+    assert_eq!(list[0].agent, Agent::Codex);
+    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
+    let s = r.resume(&launcher, SID).unwrap();
+    assert_eq!(s.agent, Agent::Codex);
+    wait_output(&launcher, &s.id, &format!("ARGS=resume {SID}"));
 }

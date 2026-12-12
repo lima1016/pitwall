@@ -9,6 +9,7 @@ import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../state/status_groups.dart';
 import '../theme/tokens.dart';
+import 'agent_logo.dart';
 import 'common.dart';
 import 'context_chip.dart';
 import 'live_session.dart';
@@ -82,15 +83,23 @@ class SessionCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 // 마지막 지시는 카드에 늘 보이지 않고 툴팁에만 둔다 (DESIGN.md 2026-12-01 사용자 요청).
-                _withPromptTip(
-                  s,
-                  Text(
-                    s.name,
-                    key: ValueKey('card-name-${s.key}'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: F.title(size: 13.5, weight: 590, color: p.fg),
-                  ),
+                Row(
+                  children: [
+                    AgentLogo(s.agent, key: ValueKey('agent-logo-${s.key}')),
+                    const SizedBox(width: S.s1 + 2),
+                    Flexible(
+                      child: _withPromptTip(
+                        s,
+                        Text(
+                          s.name,
+                          key: ValueKey('card-name-${s.key}'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: F.title(size: 13.5, weight: 590, color: p.fg),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),

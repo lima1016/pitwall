@@ -12,6 +12,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::agent::Agent;
 use crate::git;
 use crate::launch::{LaunchError, Launcher, is_cmd_special};
 use crate::paths;
@@ -103,6 +104,9 @@ pub struct SessionRecord {
     /// 사용자가 붙인 세션 이름(탭 이름 바꾸기). [이어서 하기]로 띄운 세션이 이어 받는다.
     #[serde(default)]
     pub name: Option<String>,
+    /// 세션을 돌린 에이전트. Claude Code면 쓰지 않는다(옛 파일과 같은 모양).
+    #[serde(default, skip_serializing_if = "Agent::is_claude")]
+    pub agent: Agent,
     // 세션 그룹은 두지 않는다. 예전 파일의
     // `group` 키는 serde가 무시하고, 다음에 쓸 때 사라진다.
 }
@@ -385,6 +389,7 @@ pub struct Resumable {
     pub last_status: String,
     /// 사용자가 붙인 이름. 없으면 화면이 자동 이름을 쓴다.
     pub name: Option<String>,
+    pub agent: Agent,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -586,7 +591,7 @@ impl Restore {
         };
         candidates
             .into_iter()
-            .filter(|r| folders.has(&r.session_id))
+            .filter(|r| r.agent == Agent::Codex || folders.has(&r.session_id))
             .collect()
     }
 
@@ -677,7 +682,9 @@ impl Restore {
         if live_ids(board).contains(session_id) {
             return Err(ResumeError::Running);
         }
-        if resumable(record, board).is_none() || !self.has_conversation(session_id) {
+        // Codex 기록은 Claude 대화 기록 파일을 보지 않는다 (DESIGN.md 4.8).
+        let known = record.agent == Agent::Codex || self.has_conversation(session_id);
+        if resumable(record, board).is_none() || !known {
             return Err(ResumeError::NotFound);
         }
         launch_resume(
@@ -686,6 +693,7 @@ impl Restore {
             record.project_id.as_deref(),
             &record.workspace,
             session_id,
+            record.agent,
         )
     }
 
@@ -704,7 +712,7 @@ impl Restore {
         if !source.status.is_terminal() {
             return Err(ResumeError::Running);
         }
-        if !self.has_conversation(session_id) {
+        if source.agent == Agent::Claude && !self.has_conversation(session_id) {
             return Err(ResumeError::NotFound);
         }
         {
@@ -720,6 +728,7 @@ impl Restore {
             source.project_id.as_deref(),
             &source.workspace,
             session_id,
+            source.agent,
         );
         drop(guard);
         let session = carry_name(&board, result?, source.name.as_deref());
@@ -861,7 +870,14 @@ impl Restore {
             .into_iter()
             .find(|s| s.id == session_id)
             .and_then(|s| s.name);
-        let result = launch_resume(launcher, &board, Some(&project_id), cwd, session_id);
+        let result = launch_resume(
+            launcher,
+            &board,
+            Some(&project_id),
+            cwd,
+            session_id,
+            Agent::Claude,
+        );
         drop(guard);
         let session = carry_name(&board, result?, name.as_deref());
         if let Some(tag) = session.origin.tag() {
@@ -883,6 +899,7 @@ fn launch_resume(
     project_id: Option<&str>,
     workspace: &Path,
     session_id: &str,
+    agent: Agent,
 ) -> Result<Session, ResumeError> {
     let project = project_id
         .and_then(|id| board.project(id))
@@ -897,12 +914,15 @@ fn launch_resume(
         return Err(ResumeError::UnknownWorktree(workspace.to_path_buf()));
     }
     let workspace = paths::normalize(workspace);
-    let args = vec!["--resume".to_owned(), session_id.to_owned()];
+    let args = match agent {
+        Agent::Claude => vec!["--resume".to_owned(), session_id.to_owned()],
+        Agent::Codex => vec!["resume".to_owned(), session_id.to_owned()],
+    };
     // Windows `.cmd` 규칙(4.5): 형식 검사로 이미 막히지만 실행 인자 전체를 한 번 더 본다.
     if args.iter().any(|a| a.chars().any(is_cmd_special)) {
         return Err(ResumeError::InvalidId);
     }
-    let session = launcher.launch_in(workspace, args)?;
+    let session = launcher.launch_in(workspace, agent, args)?;
     // 같은 id의 끝난 세션은 띄운 뒤에 지운다. 먼저 지우면 띄우기가 실패하거나 느릴 때 마지막 화면과 탭이 사라진다.
     // 첫 hook이 이보다 먼저 와도 된다: `resume` SessionStart가 끝난 세션을 빼고 묶이며, 그때 아래는 할 일이 없다.
     if board
@@ -981,6 +1001,7 @@ fn record_of(
         resumed_from,
         prompted,
         name: session.name.clone(),
+        agent: session.agent,
     }
 }
 
@@ -1013,6 +1034,7 @@ fn resumable(r: &SessionRecord, board: &Board) -> Option<Resumable> {
         last_at: r.last_at,
         last_status: r.last_status.clone(),
         name: r.name.clone(),
+        agent: r.agent,
     })
 }
 

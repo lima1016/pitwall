@@ -11,6 +11,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use pitwall_core::agent::Agent;
 use pitwall_core::discover;
 use pitwall_core::files::{self, FilesError};
 use pitwall_core::git;
@@ -29,7 +30,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::git_cache::Summary;
-use super::{AppState, SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
+use super::{AGENT_HEADER, AppState, SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
 use crate::init::{self, InitError};
 
 pub(super) fn error(status: StatusCode, message: impl ToString) -> Response {
@@ -81,59 +82,121 @@ fn init_error(e: InitError) -> Response {
     error(status, e)
 }
 
-pub async fn hooks_status(State(st): State<AppState>) -> Response {
-    let Some((settings, exe)) = hooks_target(&st) else {
-        return unknown_paths();
+/// `/api/hooks/*?agent=codex` (DESIGN.md 6.1). 없거나 다른 값이면 Claude Code.
+#[derive(Deserialize, Default)]
+pub struct HooksQuery {
+    agent: Option<String>,
+}
+
+impl HooksQuery {
+    fn agent(&self) -> Agent {
+        match self.agent.as_deref() {
+            Some("codex") => Agent::Codex,
+            _ => Agent::Claude,
+        }
+    }
+}
+
+/// 에이전트별 hook 파일과 실행 파일. Codex 폴더가 없으면(설치 안 됨) `Err(None)`, 경로를 모르면 `Err(Some(503))`.
+fn hooks_target_for(st: &AppState, agent: Agent) -> Result<(PathBuf, PathBuf), Box<Response>> {
+    match agent {
+        Agent::Claude => hooks_target(st).ok_or_else(|| Box::new(unknown_paths())),
+        Agent::Codex => {
+            let exe = st
+                .hook_exe
+                .clone()
+                .ok_or_else(|| Box::new(unknown_paths()))?;
+            let file = init::codex_hooks_target(st.codex_home.clone())
+                .ok_or_else(|| Box::new(error(StatusCode::CONFLICT, "Codex is not installed")))?;
+            Ok((file, exe))
+        }
+    }
+}
+
+/// Codex 상태에 붙이는 `needs_trust`: pitwall hook이 있는데 Codex에서 아직 승인하지 않았다.
+fn codex_needs_trust(file: &std::path::Path, state: init::HookState) -> bool {
+    if state == init::HookState::Missing {
+        return false;
+    }
+    let Ok(root) = init::read_root(file) else {
+        return false;
     };
-    let path = settings.clone();
-    match blocking(move || init::status(&settings, &exe)).await {
-        Some(Ok(state)) => Json(json!({ "state": state, "settings_path": path })).into_response(),
+    let config = file
+        .parent()
+        .and_then(|d| std::fs::read_to_string(d.join("config.toml")).ok());
+    init::codex_needs_trust(config.as_deref(), &root, file)
+}
+
+fn status_body(agent: Agent, path: &std::path::Path, state: init::HookState) -> serde_json::Value {
+    let mut v = json!({ "state": state, "settings_path": path });
+    if agent == Agent::Codex {
+        v["needs_trust"] = json!(codex_needs_trust(path, state));
+    }
+    v
+}
+
+pub async fn hooks_status(State(st): State<AppState>, Query(q): Query<HooksQuery>) -> Response {
+    let agent = q.agent();
+    if agent == Agent::Codex && init::codex_hooks_target(st.codex_home.clone()).is_none() {
+        return Json(json!({ "state": "unavailable" })).into_response();
+    }
+    let (settings, exe) = match hooks_target_for(&st, agent) {
+        Ok(t) => t,
+        Err(r) => return *r,
+    };
+    match blocking(move || {
+        let state = init::status_for(&settings, &exe, agent)?;
+        Ok::<_, InitError>(status_body(agent, &settings, state))
+    })
+    .await
+    {
+        Some(Ok(body)) => Json(body).into_response(),
         Some(Err(e)) => init_error(e),
         None => internal(),
     }
 }
 
-pub async fn hooks_preview(State(st): State<AppState>) -> Response {
-    let Some((settings, exe)) = hooks_target(&st) else {
-        return unknown_paths();
+pub async fn hooks_preview(State(st): State<AppState>, Query(q): Query<HooksQuery>) -> Response {
+    let agent = q.agent();
+    let (settings, exe) = match hooks_target_for(&st, agent) {
+        Ok(t) => t,
+        Err(r) => return *r,
     };
-    match blocking(move || init::preview(&settings, &exe)).await {
+    match blocking(move || init::preview_for(&settings, &exe, agent)).await {
         Some(Ok(p)) => Json(p).into_response(),
         Some(Err(e)) => init_error(e),
         None => internal(),
     }
 }
 
-async fn hooks_apply(st: AppState, remove: bool) -> Response {
-    let Some((settings, exe)) = hooks_target(&st) else {
-        return unknown_paths();
+async fn hooks_apply(st: AppState, agent: Agent, remove: bool) -> Response {
+    let (settings, exe) = match hooks_target_for(&st, agent) {
+        Ok(t) => t,
+        Err(r) => return *r,
     };
-    let path = settings.clone();
     let done = blocking(move || {
-        let applied = init::apply(&settings, &exe, remove)?;
-        Ok::<_, InitError>((applied, init::status(&settings, &exe)?))
+        let applied = init::apply_for(&settings, &exe, remove, agent)?;
+        let state = init::status_for(&settings, &exe, agent)?;
+        let mut body = status_body(agent, &settings, state);
+        body["changed"] = json!(applied.changed);
+        body["backup_path"] = json!(applied.backup);
+        Ok::<_, InitError>(body)
     })
     .await;
     match done {
-        Some(Ok((applied, state))) => Json(json!({
-            "state": state,
-            "settings_path": path,
-            "changed": applied.changed,
-            "backup_path": applied.backup,
-        }))
-        .into_response(),
+        Some(Ok(body)) => Json(body).into_response(),
         Some(Err(e)) => init_error(e),
         None => internal(),
     }
 }
 
 /// 사용자가 앱 미리 보기에서 [추가]를 눌렀을 때만 부른다.
-pub async fn hooks_install(State(st): State<AppState>) -> Response {
-    hooks_apply(st, false).await
+pub async fn hooks_install(State(st): State<AppState>, Query(q): Query<HooksQuery>) -> Response {
+    hooks_apply(st, q.agent(), false).await
 }
 
-pub async fn hooks_uninstall(State(st): State<AppState>) -> Response {
-    hooks_apply(st, true).await
+pub async fn hooks_uninstall(State(st): State<AppState>, Query(q): Query<HooksQuery>) -> Response {
+    hooks_apply(st, q.agent(), true).await
 }
 
 /// 살아 있는 서버인지 확인 (DESIGN.md 6.1, 7.2). 토큰 검사는 `auth::guard`가 한다.
@@ -717,13 +780,25 @@ pub async fn receive_hook(
         .get(SOURCE_HEADER)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.trim() == SOURCE_SESSION);
-    if tag.is_some() && !from_session && st.launcher.uses_session_hooks() {
+    // Codex hook(`--agent codex`). Codex owned 세션에는 세션 hook이 없어 전역 hook으로만 온다 (DESIGN.md 4.8).
+    let codex = headers
+        .get(AGENT_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim() == "codex");
+    if tag.is_some() && !from_session && !codex && st.launcher.uses_session_hooks() {
         return StatusCode::NO_CONTENT.into_response();
     }
+    let agent_of = move |p: &HookPayload| {
+        if codex || p.turn_id.is_some() {
+            Agent::Codex
+        } else {
+            Agent::Claude
+        }
+    };
     let large = body_is_large(&body);
     let parse = move || {
         let payload = HookPayload::parse(&body)?;
-        tracing::debug!(event = kind.as_str(), session = %payload.session_id, owned = tag.is_some(), "hook");
+        tracing::debug!(event = kind.as_str(), session = %payload.session_id, owned = tag.is_some(), agent = agent_of(&payload).as_str(), "hook");
         Ok::<_, serde_json::Error>(payload)
     };
     if kind == HookKind::PermissionRequest {
@@ -738,7 +813,8 @@ pub async fn receive_hook(
             Some(Ok(payload)) if payload.is_question() => {
                 let board = st.board.clone();
                 match blocking(move || {
-                    board.handle_hook_tagged(kind, &payload, tag, chrono::Utc::now())
+                    let agent = agent_of(&payload);
+                    board.handle_hook_agent(kind, &payload, tag, agent, chrono::Utc::now())
                 })
                 .await
                 {
@@ -746,18 +822,30 @@ pub async fn receive_hook(
                     None => internal(),
                 }
             }
-            Some(Ok(payload)) => wait_for_permission(st, payload, tag).await,
+            Some(Ok(payload)) => {
+                let agent = agent_of(&payload);
+                wait_for_permission(st, payload, tag, agent).await
+            }
             Some(Err(e)) => error(StatusCode::BAD_REQUEST, e),
             None => internal(),
         };
     }
     // 파싱과 처리를 한 blocking 작업으로: `pitwall hook`이 먼저 끊어 이 future가 버려져도
     // 끝까지 처리된다(spawn_blocking은 취소되지 않는다). DESIGN.md 4.2.
+    // 본문이 비었거나 깨졌는데 tag가 있다(한글 프롬프트에서 Codex가 빈 본문을 보낸 적이 있다, DESIGN.md 4.8):
+    // 그 owned 세션에 이벤트만 반영한다. 권한 요청은 위에서 400(무엇을 허용하는지 모르면 받지 않는다).
     let board = st.board.clone();
     match blocking(move || {
-        let payload = parse()?;
+        let payload = match parse() {
+            Ok(p) => p,
+            Err(e) => {
+                let Some(tag) = tag else { return Err(e) };
+                board.handle_tag_only(kind, tag, chrono::Utc::now());
+                return Ok(());
+            }
+        };
         let now = chrono::Utc::now();
-        let id = board.handle_hook_tagged(kind, &payload, tag, now);
+        let id = board.handle_hook_agent(kind, &payload, tag, agent_of(&payload), now);
         if kind == HookKind::SessionStart && tag.is_some() && pitwall_core::launch::timing_log() {
             log_claude_start(&board, id.as_deref(), now);
         }
@@ -822,14 +910,20 @@ pub async fn receive_statusline(
 ///   세션 상태(`needs_permission`, 보드에서 답할 수 없는 요청)는 그대로 반영한다.
 ///
 /// 결정은 `answer_permission`(사용자 응답)에서만 온다. 여기서 결정을 만들지 않는다.
-async fn wait_for_permission(st: AppState, payload: HookPayload, tag: Option<Uuid>) -> Response {
+async fn wait_for_permission(
+    st: AppState,
+    payload: HookPayload,
+    tag: Option<Uuid>,
+    agent: Agent,
+) -> Response {
     let board = st.board.clone();
     if !has_ui(&st) {
         return match blocking(move || {
-            board.handle_hook_tagged(
+            board.handle_hook_agent(
                 HookKind::PermissionRequest,
                 &payload,
                 tag,
+                agent,
                 chrono::Utc::now(),
             )
         })
@@ -839,12 +933,17 @@ async fn wait_for_permission(st: AppState, payload: HookPayload, tag: Option<Uui
             None => internal(),
         };
     }
-    let wait =
-        match blocking(move || board.request_permission(&payload, tag, chrono::Utc::now())).await {
-            Some(Some(wait)) => wait,
-            Some(None) => return StatusCode::NO_CONTENT.into_response(),
-            None => return internal(),
-        };
+    let wait = match blocking(move || {
+        let wait = board.request_permission(&payload, tag, chrono::Utc::now());
+        board.set_observed_agent(&payload.session_id, agent);
+        wait
+    })
+    .await
+    {
+        Some(Some(wait)) => wait,
+        Some(None) => return StatusCode::NO_CONTENT.into_response(),
+        None => return internal(),
+    };
     // 확인과 등록 사이에 마지막 클라이언트가 떠났으면 그쪽 만료를 놓쳤을 수 있다. 다시 본다.
     // wait가 버려지면 요청은 만료된다(결정 없음).
     if !has_ui(&st) {

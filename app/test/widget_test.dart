@@ -220,18 +220,19 @@ class FakeController extends BoardController {
   final hookWrites = <String>[];
 
   @override
-  Future<HookPreview> previewHooks() async => hookPreview ?? (throw const NotConnectedException());
+  Future<HookPreview> previewHooks({Agent agent = Agent.claude}) async =>
+      hookPreview ?? (throw const NotConnectedException());
 
   @override
-  Future<HookApplied> installHooks() => _fakeHooks('install', HookState.installed);
+  Future<HookApplied> installHooks({Agent agent = Agent.claude}) => _fakeHooks('install', HookState.installed, agent);
 
   @override
-  Future<HookApplied> uninstallHooks() => _fakeHooks('uninstall', HookState.missing);
+  Future<HookApplied> uninstallHooks({Agent agent = Agent.claude}) => _fakeHooks('uninstall', HookState.missing, agent);
 
-  Future<HookApplied> _fakeHooks(String what, HookState next) async {
-    hookWrites.add(what);
-    final status = HookStatus(state: next, settingsPath: hooks?.settingsPath ?? 'settings.json');
-    debugSetHooks(status);
+  Future<HookApplied> _fakeHooks(String what, HookState next, Agent agent) async {
+    hookWrites.add(agent == Agent.claude ? what : '$what-${agent.wire}');
+    final status = HookStatus(state: next, settingsPath: hooksFor(agent)?.settingsPath ?? 'settings.json');
+    debugSetHooks(status, agent: agent);
     return HookApplied(status: status, changed: true, backupPath: 'settings.json.pitwall-backup-1');
   }
 }

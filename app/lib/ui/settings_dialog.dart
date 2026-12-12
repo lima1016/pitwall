@@ -9,6 +9,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
+import '../api/agent.dart';
 import '../api/jira_types.dart';
 import '../i18n/strings.dart';
 import '../notify/notify_prefs.dart';
@@ -393,10 +394,22 @@ class _SettingsDialogState extends State<SettingsDialog> {
     ],
   );
 
-  Widget _claude() => _SettingGroup(
-    key: const ValueKey('settings-group-claude'),
-    title: L.settingsGroupHooks,
-    children: [HooksSettingsSection(controller: widget.controller)],
+  // 에이전트마다 한 묶음. 이름은 제품 이름이라 번역하지 않는다 (DESIGN.md 4.8).
+  Widget _claude() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      _SettingGroup(
+        key: const ValueKey('settings-group-claude'),
+        title: 'Claude Code',
+        children: [HooksSettingsSection(controller: widget.controller)],
+      ),
+      const SizedBox(height: S.s4),
+      _SettingGroup(
+        key: const ValueKey('settings-group-codex'),
+        title: 'Codex',
+        children: [HooksSettingsSection(controller: widget.controller, agent: Agent.codex)],
+      ),
+    ],
   );
 
   /// 목록의 "업데이트" 점. 새 버전을 찾았으면 hot 점(상단 바 알약과 달리 설치할 수 없어도 보인다),

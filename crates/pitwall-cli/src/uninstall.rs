@@ -69,6 +69,18 @@ const HOOK_EXE: &str = if cfg!(windows) {
 /// `%TEMP%`에 만드는 자기 사본 이름: `pitwall-uninstall-<pid>.exe`.
 const COPY_PREFIX: &str = "pitwall-uninstall-";
 
+/// 있는 파일마다 pitwall hook만 지운다(Claude Code `settings.json`, Codex `hooks.json`). 하나라도 바꿨으면 Ok(true).
+/// 없는 파일은 만들지 않는다. 첫 오류에서 멈춘다.
+fn remove_hooks_in(files: &[PathBuf], exe: &Path) -> Result<bool, String> {
+    let mut changed = false;
+    for file in files.iter().filter(|f| f.exists()) {
+        changed |= crate::init::apply_for(file, exe, true, pitwall_core::agent::Agent::Claude)
+            .map(|a| a.changed)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(changed)
+}
+
 struct SystemOps;
 
 impl Ops for SystemOps {
@@ -79,15 +91,13 @@ impl Ops for SystemOps {
         procs::kill(pid);
     }
     fn remove_hooks(&mut self, exe: &Path) -> Result<bool, String> {
-        let Some(settings) = pitwall_core::paths::claude_user_settings() else {
-            return Ok(false);
-        };
-        if !settings.exists() {
-            return Ok(false);
-        }
-        crate::init::apply(&settings, exe, true)
-            .map(|a| a.changed)
-            .map_err(|e| e.to_string())
+        let files: Vec<PathBuf> = pitwall_core::paths::claude_user_settings()
+            .into_iter()
+            .chain(crate::init::codex_hooks_target(
+                pitwall_core::paths::codex_home(),
+            ))
+            .collect();
+        remove_hooks_in(&files, exe)
     }
     fn shortcuts(&self) -> Vec<PathBuf> {
         sys::shortcut_dirs()
@@ -1152,5 +1162,31 @@ mod tests {
         assert!(status.success());
         assert!(!target.exists());
         assert!(decoy.exists());
+    }
+
+    /// 앱 제거는 Claude Code 설정과 Codex hook 파일 둘 다에서 pitwall 항목만 지운다 (DESIGN.md 4.1, 4.8).
+    #[test]
+    fn remove_hooks_cleans_claude_and_codex_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let claude = dir.path().join("settings.json");
+        let codex = dir.path().join("hooks.json");
+        let exe = dir.path().join("pitwall.exe");
+        std::fs::write(&claude, r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"\"C:/p/pitwall-hook.exe\" hook Stop"}]}]}}"#).unwrap();
+        std::fs::write(&codex, r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"& \"C:/p/pitwall-hook.exe\" hook Stop --agent codex"},{"type":"command","command":"python x.py"}]}]}}"#).unwrap();
+        let missing = dir.path().join("nope.json");
+        assert_eq!(
+            remove_hooks_in(&[claude.clone(), codex.clone(), missing.clone()], &exe),
+            Ok(true)
+        );
+        assert!(
+            !std::fs::read_to_string(&claude)
+                .unwrap()
+                .contains("pitwall-hook")
+        );
+        let left = std::fs::read_to_string(&codex).unwrap();
+        assert!(!left.contains("pitwall-hook"), "{left}");
+        assert!(left.contains("python x.py"), "{left}");
+        assert!(!missing.exists());
+        assert_eq!(remove_hooks_in(&[claude, codex], &exe), Ok(false));
     }
 }

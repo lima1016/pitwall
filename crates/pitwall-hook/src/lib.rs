@@ -12,6 +12,10 @@ pub const TAG_HEADER: &str = "x-pitwall-session-tag";
 /// 세션 hook(`--session`)에서 왔다는 헤더와 값 (DESIGN.md 4.5 "세션 hook").
 pub const SOURCE_HEADER: &str = "x-pitwall-hook-source";
 pub const SOURCE_SESSION: &str = "session";
+/// Codex hook에서 왔다는 헤더와 값, 그 명령 인자 (DESIGN.md 4.8).
+pub const AGENT_HEADER: &str = "x-pitwall-agent";
+pub const AGENT_CODEX: &str = "codex";
+pub const AGENT_FLAG: &str = "--agent";
 
 /// 빌드 표시(이 crate 소스 해시, `build.rs`). 서버는 옆의 `pitwall-hook.exe`에 같은 표시가 있을 때만
 /// 그것을 hook 사본으로 쓴다: 개발 중 다시 빌드하지 않은 옛 hook exe를 쓰지 않게 (DESIGN.md 4.1).
@@ -21,7 +25,11 @@ pub const BUILD_MARKER: &str = concat!("pitwall-hook-build:", env!("PITWALL_HOOK
 /// Claude Code가 실행하는 명령은 exit 2를 내면 "막기"로 읽힌다 (DESIGN.md 4.2).
 pub fn run_args(args: &[String]) {
     match parse(args) {
-        Some(Command::Hook { event, session }) => hook::run(&event, session),
+        Some(Command::Hook {
+            event,
+            session,
+            codex,
+        }) => hook::run(&event, session, codex),
         Some(Command::Statusline) => statusline::run(),
         // 실행 파일에 빌드 표시를 남긴다(링커가 지우지 않게 쓰는 곳).
         Some(Command::BuildId) => println!("{BUILD_MARKER}"),
@@ -31,7 +39,11 @@ pub fn run_args(args: &[String]) {
 
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
-    Hook { event: String, session: bool },
+    Hook {
+        event: String,
+        session: bool,
+        codex: bool,
+    },
     Statusline,
     BuildId,
 }
@@ -42,15 +54,31 @@ fn parse(args: &[String]) -> Option<Command> {
         "statusline" if rest.is_empty() => Some(Command::Statusline),
         "--build-id" if rest.is_empty() => Some(Command::BuildId),
         "hook" => {
-            let session = rest.iter().any(|a| a == "--session");
-            let mut positional = rest.iter().filter(|a| *a != "--session");
-            let event = positional.next()?;
-            let ok = positional.next().is_none()
-                && !event.starts_with('-')
-                && rest.iter().filter(|a| *a == "--session").count() <= 1;
+            let mut session = 0;
+            let mut codex = 0;
+            let mut positional = Vec::new();
+            let mut it = rest.iter();
+            while let Some(a) = it.next() {
+                match a.as_str() {
+                    "--session" => session += 1,
+                    AGENT_FLAG => {
+                        // 값은 `codex`만. 다른 값·값 없음이면 명령 전체를 무시한다.
+                        if it.next().map(String::as_str) != Some(AGENT_CODEX) {
+                            return None;
+                        }
+                        codex += 1;
+                    }
+                    _ => positional.push(a),
+                }
+            }
+            let [event] = positional[..] else {
+                return None;
+            };
+            let ok = !event.starts_with('-') && session <= 1 && codex <= 1;
             ok.then(|| Command::Hook {
                 event: event.clone(),
-                session,
+                session: session == 1,
+                codex: codex == 1,
             })
         }
         _ => None,
@@ -72,6 +100,7 @@ mod tests {
             Some(Command::Hook {
                 event: event.into(),
                 session,
+                codex: false,
             })
         };
         assert_eq!(p(&["hook", "Stop"]), hook("Stop", false));
@@ -86,6 +115,10 @@ mod tests {
             &["hook", "Stop", "--bogus"],
             &["hook", "--session"],
             &["hook", "Stop", "--session", "--session"],
+            &["hook", "Stop", "--agent"],
+            &["hook", "Stop", "--agent", "gemini"],
+            &["hook", "Stop", "--agent", "codex", "--agent", "codex"],
+            &["hook", "--agent", "codex"],
             &["statusline", "extra"],
             &["statusline", "--bogus"],
             &["serve"],
@@ -93,5 +126,16 @@ mod tests {
         ] {
             assert_eq!(p(bad), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn parse_accepts_agent_codex() {
+        let want = Some(Command::Hook {
+            event: "Stop".into(),
+            session: false,
+            codex: true,
+        });
+        assert_eq!(p(&["hook", "Stop", "--agent", "codex"]), want);
+        assert_eq!(p(&["hook", "--agent", "codex", "Stop"]), want);
     }
 }

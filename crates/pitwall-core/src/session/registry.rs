@@ -11,6 +11,7 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use super::{Origin, PendingRequest, Session, SessionEvent, SessionId, state};
+use crate::agent::Agent;
 use crate::events::{BoardEvent, EventBus};
 use crate::git;
 use crate::hooks::{HookKind, HookPayload};
@@ -304,6 +305,84 @@ impl Board {
         self.ingest(kind, payload, tag, payload.to_event(kind), None, now)
     }
 
+    /// [`Board::handle_hook_tagged`]와 같고, 받은 hook의 에이전트를 observed 세션에 붙인다 (DESIGN.md 4.8).
+    /// owned 세션은 띄울 때 정한 에이전트를 그대로 둔다.
+    pub fn handle_hook_agent(
+        &self,
+        kind: HookKind,
+        payload: &HookPayload,
+        tag: Option<Uuid>,
+        agent: Agent,
+        now: DateTime<Utc>,
+    ) -> Option<SessionId> {
+        let tag = tag.or_else(|| self.guess_codex_tag(payload, agent));
+        let id = self.handle_hook_tagged(kind, payload, tag, now)?;
+        self.set_observed_agent(&id, agent);
+        Some(id)
+    }
+
+    /// Codex는 hook에 tag 환경 변수를 넘기지 않는다(DESIGN.md 4.8). 보드에 없는 Codex `session_id`면
+    /// 같은 폴더의 아직 안 묶인 owned Codex 세션이 하나뿐일 때 그 tag로 본다. 둘 이상이면 None.
+    fn guess_codex_tag(&self, payload: &HookPayload, agent: Agent) -> Option<Uuid> {
+        if agent != Agent::Codex {
+            return None;
+        }
+        let id = payload.session_id.as_str();
+        let key = crate::paths::compare_key(payload.cwd.as_deref()?);
+        let inner = self.lock();
+        if inner.sessions.contains_key(id) {
+            return None;
+        }
+        let mut found = inner.sessions.values().filter_map(|s| {
+            let tag = s.origin.tag()?;
+            (s.agent == Agent::Codex
+                && s.id == tag.to_string()
+                && crate::paths::compare_key(&s.workspace) == key)
+                .then_some(tag)
+        });
+        let first = found.next()?;
+        found.next().is_none().then_some(first)
+    }
+
+    /// observed 세션이면 에이전트를 붙인다. Claude(기본)면 아무것도 안 한다.
+    pub fn set_observed_agent(&self, id: &str, agent: Agent) {
+        if agent == Agent::Claude {
+            return;
+        }
+        let mut inner = self.lock();
+        if let Some(s) = inner.sessions.get_mut(id)
+            && s.origin.tag().is_none()
+            && s.agent != agent
+        {
+            s.agent = agent;
+            inner.dirty.insert(id.to_owned());
+        }
+    }
+
+    /// 본문 없이 tag만 온 hook: 그 owned 세션에 이벤트만 반영한다(한글 프롬프트에서 Codex가 빈 본문을 보낸 적이 있다,
+    /// DESIGN.md 4.8). 모르는 tag면 None.
+    pub fn handle_tag_only(
+        &self,
+        kind: HookKind,
+        tag: Uuid,
+        now: DateTime<Utc>,
+    ) -> Option<SessionId> {
+        let (id, workspace) = {
+            let inner = self.lock();
+            let s = inner
+                .sessions
+                .values()
+                .find(|s| s.origin.tag() == Some(tag))?;
+            (s.id.clone(), s.workspace.clone())
+        };
+        let payload = HookPayload {
+            session_id: id,
+            cwd: Some(workspace),
+            ..Default::default()
+        };
+        self.handle_hook_tagged(kind, &payload, Some(tag), now)
+    }
+
     /// `PermissionRequest` hook: 대기 요청을 만들고 사용자 응답을 기다릴 핸들을 돌려준다
     /// (DESIGN.md 4.4). session_id가 없으면 None. 끝난 세션이면 곧바로 "결정 없음"으로 끝나는 핸들.
     pub fn request_permission(
@@ -457,9 +536,9 @@ impl Board {
         let mut events = Vec::new();
         // `/clear`의 새 SessionStart는 앞 세션의 SessionEnd보다 먼저 올 수 있다 (DESIGN.md 4.5).
         let clearing = kind == HookKind::SessionStart && payload.source.as_deref() == Some("clear");
-        // 대화 고르기(`claude --resume`, id 없이)로 고른 대화.
-        let resuming =
-            kind == HookKind::SessionStart && payload.source.as_deref() == Some("resume");
+        // 대화 고르기(`claude --resume`, id 없이)로 고른 대화. Codex `fork`도 같다 (DESIGN.md 4.8).
+        let resuming = kind == HookKind::SessionStart
+            && matches!(payload.source.as_deref(), Some("resume" | "fork"));
         let rebind_when = Rebind { clearing, resuming };
         // 고른 id의 끝난 세션을 보드에서 뺐으면 그 id. 새 카드보다 먼저 removed를 보낸다.
         let mut replaced: Option<SessionId> = None;
@@ -687,12 +766,25 @@ impl Board {
         branch: Option<String>,
         now: DateTime<Utc>,
     ) -> Session {
-        self.register_owned_with(None, tag, workspace, branch, None, now)
+        self.register_owned_as(tag, workspace, branch, Agent::Claude, now)
+    }
+
+    /// [`Board::register_owned`]와 같고 에이전트를 정한다(Codex [이어서]).
+    pub fn register_owned_as(
+        &self,
+        tag: Uuid,
+        workspace: PathBuf,
+        branch: Option<String>,
+        agent: Agent,
+        now: DateTime<Utc>,
+    ) -> Session {
+        self.register_owned_with(None, tag, workspace, branch, None, agent, now)
     }
 
     /// [`Board::register_owned`]와 같되, `workspace`가 아는 경로가 아니면(새 worktree)
     /// `project_id` 프로젝트의 worktree 목록만 다시 읽는다. 세션을 띄울 때마다 모든 프로젝트에
     /// `git worktree list`를 부르지 않게 한다. `name`은 처음부터 붙일 세션 이름(메인 폴더 세션의 서킷 이름).
+    #[allow(clippy::too_many_arguments)]
     pub fn register_owned_in(
         &self,
         project_id: &str,
@@ -700,11 +792,13 @@ impl Board {
         workspace: PathBuf,
         branch: Option<String>,
         name: Option<String>,
+        agent: Agent,
         now: DateTime<Utc>,
     ) -> Session {
-        self.register_owned_with(Some(project_id), tag, workspace, branch, name, now)
+        self.register_owned_with(Some(project_id), tag, workspace, branch, name, agent, now)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn register_owned_with(
         &self,
         project_id: Option<&str>,
@@ -712,6 +806,7 @@ impl Board {
         workspace: PathBuf,
         branch: Option<String>,
         name: Option<String>,
+        agent: Agent,
         now: DateTime<Utc>,
     ) -> Session {
         let mut inner = self.lock();
@@ -727,10 +822,24 @@ impl Board {
         session.origin = Origin::Owned { tag };
         session.branch = branch;
         session.name = name;
+        session.agent = agent;
         session.project_id = match_project(&workspace, &inner.roots).map(|p| p.id.clone());
         inner.sessions.insert(id.clone(), session.clone());
         inner.dirty.insert(id);
         session
+    }
+
+    /// 세션의 에이전트를 바꾼다(Codex hook으로 처음 본 observed 세션). 같으면 아무것도 안 한다.
+    pub fn set_agent(&self, id: &str, agent: Agent) {
+        let mut inner = self.lock();
+        let Some(session) = inner.sessions.get_mut(id) else {
+            return;
+        };
+        if session.agent == agent {
+            return;
+        }
+        session.agent = agent;
+        inner.dirty.insert(id.to_owned());
     }
 
     /// owned 세션의 컨텍스트 사용률을 넣는다 (statusLine에서 온다).
@@ -1342,6 +1451,43 @@ mod tests {
     }
 
     #[test]
+    fn owned_codex_session_carries_agent() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let p = b.add_project(dir.path()).unwrap();
+        let ws = dir.path().to_owned();
+        let s = b.register_owned_in(
+            &p.id,
+            Uuid::new_v4(),
+            ws.clone(),
+            None,
+            None,
+            Agent::Codex,
+            Utc::now(),
+        );
+        assert_eq!(s.agent, Agent::Codex);
+        let s2 = b.register_owned_as(Uuid::new_v4(), ws, None, Agent::Codex, Utc::now());
+        assert_eq!(s2.agent, Agent::Codex);
+        let all = b.sessions(None);
+        assert_eq!(all.len(), 2);
+        assert!(all.iter().all(|s| s.agent == Agent::Codex));
+    }
+
+    #[test]
+    fn set_agent_marks_observed_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        b.handle_hook(
+            HookKind::SessionStart,
+            &payload("s1", dir.path()),
+            Utc::now(),
+        );
+        assert_eq!(b.sessions(None)[0].agent, Agent::Claude);
+        b.set_agent("s1", Agent::Codex);
+        assert_eq!(b.sessions(None)[0].agent, Agent::Codex);
+    }
+
+    #[test]
     fn hook_creates_session_matched_to_project() {
         let dir = tempfile::tempdir().unwrap();
         let proj = dir.path().join("app");
@@ -1857,6 +2003,127 @@ mod tests {
         // 옛 id의 늦은 hook은 버린다.
         tagged(&b, HookKind::SessionEnd, "fresh", dir.path(), tag);
         assert_eq!(b.sessions(None).len(), 1);
+    }
+
+    /// Codex `fork`(지난 대화에서 갈라짐)도 `resume`처럼 고른 대화로 옮겨 간다 (DESIGN.md 4.8).
+    #[test]
+    fn fork_session_start_rebinds_like_resume() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        b.register_owned_as(tag, dir.path().to_owned(), None, Agent::Codex, Utc::now());
+        tagged_start(&b, "fresh", dir.path(), tag, "startup");
+        tagged_start(&b, "forked", dir.path(), tag, "fork");
+        let list = b.sessions(None);
+        assert_eq!(list.len(), 1, "{list:?}");
+        assert_eq!(list[0].id, "forked");
+        assert_eq!(list[0].agent, Agent::Codex);
+    }
+
+    /// observed 세션을 처음 만들 때 받은 에이전트로 만든다.
+    #[test]
+    fn observed_session_takes_hook_agent() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        b.handle_hook_agent(
+            HookKind::SessionStart,
+            &payload("cx", dir.path()),
+            None,
+            Agent::Codex,
+            Utc::now(),
+        );
+        assert_eq!(b.sessions(None)[0].agent, Agent::Codex);
+    }
+
+    /// Codex는 hook에 tag 환경 변수를 넘기지 않는다. tag 없는 Codex hook은 같은 폴더의
+    /// 아직 안 묶인 owned Codex 세션이 하나뿐이면 그 세션에 붙는다.
+    #[test]
+    fn untagged_codex_hook_binds_single_unbound_owned_codex() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        b.register_owned_as(tag, dir.path().to_owned(), None, Agent::Codex, Utc::now());
+        let id = b.handle_hook_agent(
+            HookKind::SessionStart,
+            &payload("cx", dir.path()),
+            None,
+            Agent::Codex,
+            Utc::now(),
+        );
+        assert_eq!(id.as_deref(), Some("cx"));
+        let all = b.sessions(None);
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].origin.tag(), Some(tag));
+        // 묶인 뒤 같은 폴더에서 따로 켠 Codex는 observed로 남는다.
+        b.handle_hook_agent(
+            HookKind::SessionStart,
+            &payload("other", dir.path()),
+            None,
+            Agent::Codex,
+            Utc::now(),
+        );
+        assert_eq!(b.sessions(None).len(), 2);
+    }
+
+    /// 후보가 둘이면 어느 쪽인지 모르니 붙이지 않는다. Claude hook도 붙이지 않는다.
+    #[test]
+    fn untagged_hook_does_not_guess_when_ambiguous_or_claude() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let t1 = Uuid::new_v4();
+        b.register_owned_as(t1, dir.path().to_owned(), None, Agent::Codex, Utc::now());
+        b.register_owned(Uuid::new_v4(), dir.path().to_owned(), None, Utc::now());
+        b.handle_hook_agent(
+            HookKind::SessionStart,
+            &payload("cl", dir.path()),
+            None,
+            Agent::Claude,
+            Utc::now(),
+        );
+        assert!(
+            b.sessions(None)
+                .iter()
+                .any(|s| s.id == "cl" && s.origin.tag().is_none())
+        );
+        b.register_owned_as(
+            Uuid::new_v4(),
+            dir.path().to_owned(),
+            None,
+            Agent::Codex,
+            Utc::now(),
+        );
+        b.handle_hook_agent(
+            HookKind::SessionStart,
+            &payload("cx", dir.path()),
+            None,
+            Agent::Codex,
+            Utc::now(),
+        );
+        assert!(
+            b.sessions(None)
+                .iter()
+                .any(|s| s.id == "cx" && s.origin.tag().is_none())
+        );
+    }
+
+    /// 본문 없이 tag만 온 hook(한글 프롬프트에서 Codex가 빈 본문을 보냈다)은 그 owned 세션에 이벤트만 반영한다.
+    #[test]
+    fn tag_only_hook_updates_owned_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        b.register_owned_as(tag, dir.path().to_owned(), None, Agent::Codex, Utc::now());
+        tagged_start(&b, "c1", dir.path(), tag, "startup");
+        assert_eq!(
+            b.handle_tag_only(HookKind::UserPromptSubmit, tag, Utc::now())
+                .as_deref(),
+            Some("c1")
+        );
+        assert_eq!(b.sessions(None)[0].status, Status::Working);
+        assert_eq!(
+            b.handle_tag_only(HookKind::UserPromptSubmit, Uuid::new_v4(), Utc::now()),
+            None
+        );
     }
 
     /// 고른 대화가 보드에 끝난 observed 세션으로 있으면(바깥에서 쓰다 끝남) 그 카드를 owned로 바꾼다.
@@ -2896,7 +3163,15 @@ mod tests {
         g.gate.worktrees.lock().unwrap().push(wt2.clone());
         let id = s.project_id.clone().unwrap();
         let called = g.run(move |b| {
-            b.register_owned_in(&id, Uuid::new_v4(), wt2, None, None, Utc::now());
+            b.register_owned_in(
+                &id,
+                Uuid::new_v4(),
+                wt2,
+                None,
+                None,
+                Agent::Claude,
+                Utc::now(),
+            );
         });
         assert_eq!(called, vec!["worktrees"]);
     }
@@ -2933,7 +3208,15 @@ mod tests {
         calls.lock().unwrap().clear();
 
         let tag = Uuid::new_v4();
-        let s = board.register_owned_in(&pa.id, tag, wt.clone(), None, None, Utc::now());
+        let s = board.register_owned_in(
+            &pa.id,
+            tag,
+            wt.clone(),
+            None,
+            None,
+            Agent::Claude,
+            Utc::now(),
+        );
         assert_eq!(s.project_id.as_deref(), Some(pa.id.as_str()));
         let calls = calls.lock().unwrap().clone();
         assert_eq!(calls.get(&pa.path), Some(&1), "{calls:?}");

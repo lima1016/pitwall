@@ -26,6 +26,7 @@ import '../api/ws_decode.dart';
 import '../diag/diag_recorder.dart';
 import '../i18n/strings.dart';
 import 'board_state.dart';
+import 'default_agent.dart';
 import 'jira_notices.dart';
 import 'jira_workspace.dart' show JiraViewsStore;
 import 'file_tree.dart' show mentionText;
@@ -885,21 +886,29 @@ class BoardController extends ChangeNotifier {
   // 읽기(상태·미리 보기)는 자동으로 해도 되지만, 쓰기(설치·해제)는 사용자가 누른 버튼에서만 부른다.
 
   HookStatus? _hooks;
+  HookStatus? _codexHooks;
 
-  /// 마지막으로 읽은 hook 상태. 아직 모르거나 읽지 못했으면(깨진 설정, 경로 모름, 끊김) null.
+  /// 마지막으로 읽은 Claude Code hook 상태. 아직 모르거나 읽지 못했으면(깨진 설정, 경로 모름, 끊김) null.
   HookStatus? get hooks => _hooks;
+
+  /// 에이전트별 hook 상태 (Codex는 설정 창 연결 칸과 새 세션 창이 본다, DESIGN.md 4.8).
+  HookStatus? hooksFor(Agent agent) => agent == Agent.codex ? _codexHooks : _hooks;
 
   /// 상태를 다시 읽는다. 실패하면 null로 둔다(카드를 그리지 않는다).
   Future<void> refreshHooks() async {
     final api = this.api;
     if (api == null) return;
-    HookStatus? next;
-    try {
-      next = await api.hooksStatus();
-    } on Object {
-      next = null;
+    Future<HookStatus?> read(Agent agent) async {
+      try {
+        return await api.hooksStatus(agent: agent);
+      } on Object {
+        return null;
+      }
     }
-    _setHooks(next);
+
+    final (claude, codex) = await (read(Agent.claude), read(Agent.codex)).wait;
+    _setHooks(claude);
+    _setHooks(codex, agent: Agent.codex);
   }
 
   /// 앱을 켜고 처음 hook이 없거나 낡았다고 알게 되면 연결 창을 한 번 바로 연다
@@ -909,6 +918,7 @@ class BoardController extends ChangeNotifier {
 
   /// 지금 연결 창을 자동으로 열어야 하면 true를 한 번만 돌려준다(이번 실행 동안).
   bool takeHooksPrompt() {
+    // Claude Code만 자동으로 연다. Codex는 설정 창에서 연결한다.
     if (!hooksPromptEnabled || _hooksPrompted) return false;
     if (!(_hooks?.state.needsConnect ?? false)) return false;
     _hooksPrompted = true;
@@ -916,36 +926,58 @@ class BoardController extends ChangeNotifier {
   }
 
   /// 바뀌었을 때만 알린다. 사이드바 연결 줄의 "hook 미연결"도 보므로 사이드바(shell)도 다시 그린다(드물게 바뀐다).
-  void _setHooks(HookStatus? s) {
-    if (_disposed || s == _hooks) return;
-    _hooks = s;
+  void _setHooks(HookStatus? s, {Agent agent = Agent.claude}) {
+    if (_disposed || s == hooksFor(agent)) return;
+    if (agent == Agent.codex) {
+      _codexHooks = s;
+    } else {
+      _hooks = s;
+    }
     _notify();
   }
 
   /// 설치하면 바뀔 내용. 실패면 던진다(대화상자가 문구를 보인다).
-  Future<HookPreview> previewHooks() async {
+  Future<HookPreview> previewHooks({Agent agent = Agent.claude}) async {
     final api = this.api;
     if (api == null) throw const NotConnectedException();
-    return api.hooksPreview();
+    return api.hooksPreview(agent: agent);
   }
 
   /// 미리 보기의 [추가]에서만 부른다. 성공하면 상태를 바꾼다. 실패면 던진다.
-  Future<HookApplied> installHooks() => _applyHooks((api) => api.hooksInstall());
+  Future<HookApplied> installHooks({Agent agent = Agent.claude}) =>
+      _applyHooks(agent, (api) => api.hooksInstall(agent: agent));
 
   /// 확인한 [연결 해제]에서만 부른다.
-  Future<HookApplied> uninstallHooks() => _applyHooks((api) => api.hooksUninstall());
+  Future<HookApplied> uninstallHooks({Agent agent = Agent.claude}) =>
+      _applyHooks(agent, (api) => api.hooksUninstall(agent: agent));
 
-  Future<HookApplied> _applyHooks(Future<HookApplied> Function(PitwallApi api) call) async {
+  Future<HookApplied> _applyHooks(Agent agent, Future<HookApplied> Function(PitwallApi api) call) async {
     final api = this.api;
     if (api == null) throw const NotConnectedException();
     final done = await call(api);
-    _setHooks(done.status);
+    _setHooks(done.status, agent: agent);
     return done;
   }
 
   /// 위젯 테스트용: hook 상태를 넣는다.
   @visibleForTesting
-  void debugSetHooks(HookStatus? s) => _setHooks(s);
+  void debugSetHooks(HookStatus? s, {Agent agent = Agent.claude}) => _setHooks(s, agent: agent);
+
+  // ---- 마지막에 고른 에이전트 (`last_agent`, DESIGN.md 4.8) ----
+
+  /// 없으면(테스트) 저장하지 않는다.
+  AgentStore? agentStore;
+  Agent? _lastAgent;
+
+  /// 새 세션 창의 처음 값, [⋯] 이전 대화 열기의 에이전트. 세션은 늘 사용자가 고른 에이전트로 띄운다.
+  Agent get lastAgent => _lastAgent ??= agentStore?.loadLastAgent() ?? Agent.claude;
+
+  /// 세션을 띄울 때 부른다. 화면을 다시 그리지 않는다(다음에 여는 창이 읽는다).
+  void rememberAgent(Agent agent) {
+    if (agent == lastAgent) return;
+    _lastAgent = agent;
+    unawaited(agentStore?.saveLastAgent(agent));
+  }
 
   // ---- 확인하지 않은 완료 (DESIGN.md 2026-12-01). 앱 메모리에만 둔다. ----
 
@@ -1667,27 +1699,30 @@ class BoardController extends ChangeNotifier {
 
   /// 한 번 누르기 시작(탭 줄 [+], 프로젝트 빈 화면 [바로 시작])의 요청 (DESIGN.md 2026-12-08):
   /// 메인 폴더, 첫 지시 없음: 세션 이름은 서버가 서킷 이름으로 짓는다. 새 worktree는 새 세션 창에서 고른다.
-  CreateSessionRequest quickRequest(String projectId) =>
-      CreateSessionRequest(projectId: projectId, location: LaunchLocation.mainFolder);
+  /// [agent]는 [+] 목록에서 고른 것 (DESIGN.md 4.8).
+  CreateSessionRequest quickRequest(String projectId, {Agent agent = Agent.claude}) =>
+      CreateSessionRequest(projectId: projectId, location: LaunchLocation.mainFolder, agent: agent);
 
   /// [바로 시작]. 누를 때마다 하나씩 보낸다(앞 세션을 기다리지 않는다). 실패는 [sidebarError].
-  Future<void> quickStart(ProjectSummary p) => _quickStart(p, () => quickRequest(p.id));
+  Future<void> quickStart(ProjectSummary p, {Agent agent = Agent.claude}) =>
+      _quickStart(p, () => quickRequest(p.id, agent: agent));
 
   /// 분할 칸 [+]: [quickStart]와 같고, 만든 세션은 그 칸에 들어간다.
-  Future<void> quickStartInPane(ProjectSummary p, int paneId) =>
-      _quickStart(p, () => quickRequest(p.id), intoPane: paneId);
+  Future<void> quickStartInPane(ProjectSummary p, int paneId, {Agent agent = Agent.claude}) =>
+      _quickStart(p, () => quickRequest(p.id, agent: agent), intoPane: paneId);
 
   /// [⋯] "이전 대화 열기": 메인 폴더에서 `claude --resume`(대화 고르기). orca·herdr 등에서 쓰던 대화를 연다
   /// (DESIGN.md M6.3 "이전 대화 열기").
   /// [intoPane]: 탭 줄 [v]에서 골랐으면 그 칸에 연다.
   Future<void> openPastConversation(ProjectSummary p, {int? intoPane}) => _quickStart(
     p,
-    () => CreateSessionRequest(projectId: p.id, location: LaunchLocation.mainFolder, resume: true),
+    () => CreateSessionRequest(projectId: p.id, location: LaunchLocation.mainFolder, resume: true, agent: lastAgent),
     intoPane: intoPane,
   );
 
   Future<void> _quickStart(ProjectSummary p, CreateSessionRequest Function() request, {int? intoPane}) async {
     _quickStarting.update(p.id, (n) => n + 1, ifAbsent: () => 1);
+    rememberAgent(request().agent);
     sidebarError = null;
     _notify();
     try {

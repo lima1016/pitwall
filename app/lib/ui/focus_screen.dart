@@ -28,6 +28,7 @@ import 'dashboard.dart' show ResumeChip;
 import 'focus_footer.dart';
 import 'new_session_dialog.dart' show pwMenuItemStyle, pwMenuStyle, showNewSessionDialog;
 import 'right_panel.dart';
+import 'agent_logo.dart';
 import 'session_card.dart' show promptSnippet;
 import 'session_rename_dialog.dart';
 import 'slop_draggable.dart';
@@ -405,7 +406,7 @@ class _FocusScreenState extends State<FocusScreen> {
       onSplit: (s, edge) => c.dropTab(id, s, edge),
       onDropEdge: (s, edge) => c.dropTab(id, s, edge),
       onDropTab: (s, index) => c.moveTab(s, id, index: index),
-      onNew: project == null ? null : () => c.quickStartInPane(project, id),
+      onNew: project == null ? null : (agent) => c.quickStartInPane(project, id, agent: agent),
       newMenu: project == null
           ? null
           : (
@@ -481,7 +482,7 @@ class _PaneTabs extends StatefulWidget {
   final void Function(Session s, int index) onDropTab;
 
   /// [+]. 시작할 프로젝트가 없으면(미분류) null.
-  final VoidCallback? onNew;
+  final ValueChanged<Agent>? onNew;
 
   /// [+] 옆 [v] 메뉴 ([NewTabMenu]).
   final NewTabMenu? newMenu;
@@ -641,13 +642,16 @@ class _PaneTabsState extends State<_PaneTabs> {
                                   ),
                                 ),
                               ),
-                            // [+]: 이 프로젝트의 메인 폴더에서 바로 시작하고 이 칸에 연다. 미분류면 없다.
+                            // [+]: 에이전트를 고르면 이 프로젝트의 메인 폴더에서 바로 시작하고 이 칸에 연다. 미분류면 없다.
                             if (widget.onNew case final start?)
-                              PwIconButton(
-                                key: ValueKey('pane-new-${widget.paneId}'),
-                                icon: Icons.add,
-                                tooltip: L.focusNewTab,
-                                onPressed: start,
+                              AgentMenu(
+                                onStart: start,
+                                builder: (context, toggle) => PwIconButton(
+                                  key: ValueKey('pane-new-${widget.paneId}'),
+                                  icon: Icons.add,
+                                  tooltip: L.focusNewTab,
+                                  onPressed: toggle,
+                                ),
                               ),
                             if (widget.newMenu case final m?)
                               NewTabMenuButton(
@@ -1001,6 +1005,8 @@ class _TabState extends State<_Tab> {
                 // 상태 아이콘(움직이지 않음, 색만으로 구분하지 않는다).
                 StatusGlyph(key: ValueKey('focus-tab-status-${s.key}'), s.status, size: 12),
                 const SizedBox(width: S.s1 + 2),
+                AgentLogo(s.agent, key: ValueKey('agent-logo-${s.key}'), size: 12),
+                const SizedBox(width: S.s1 + 1),
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 220),
                   child: Text(
@@ -1115,7 +1121,7 @@ class SplitPaneView extends StatelessWidget {
 
   /// 탭을 이 칸 탭 줄의 자리에 놓았다.
   final void Function(Session s, int index) onDropTab;
-  final VoidCallback? onNew;
+  final ValueChanged<Agent>? onNew;
   final NewTabMenu? newMenu;
   final Widget? afterAnswer;
 

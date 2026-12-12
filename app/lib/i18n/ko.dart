@@ -357,7 +357,7 @@ class KoStrings extends Strings {
   @override
   String hooksFailed(String m) => 'Claude Code 설정을 바꾸지 못했습니다: $m';
   @override
-  final settingsClaude = 'Claude Code';
+  final settingsClaude = '에이전트';
   @override
   final hooksSettingsHint = '세션 상태와 권한 요청을 받는 hook';
   @override
@@ -376,6 +376,26 @@ class KoStrings extends Strings {
   final hooksDisconnectConfirm = 'Claude Code 설정에서 pitwall hook만 지웁니다. 다른 hook과 설정은 그대로입니다. 지울까요?';
   @override
   final hooksDisconnected = '연결을 해제했습니다. 이미 열려 있는 claude 세션은 다시 시작해야 반영됩니다.';
+  @override
+  final hooksStateUnavailable = '설치되지 않음';
+  @override
+  final codexTrustLine = 'Codex에서 /hooks로 승인하세요';
+  @override
+  final codexPreviewTitle = 'Codex에 hook 추가';
+  @override
+  final codexBackupNote = '기존 파일은 hooks.json.pitwall-backup-<시각>으로 백업합니다.';
+  @override
+  final codexDone = '추가했습니다. Codex에서 /hooks로 승인하세요.';
+  @override
+  String codexFailed(String m) => 'Codex 설정을 바꾸지 못했습니다: $m';
+  @override
+  final codexDisconnectConfirm = 'Codex hooks.json에서 pitwall hook만 지웁니다. 다른 hook은 그대로입니다. 지울까요?';
+  @override
+  final codexDisconnected = '연결을 해제했습니다.';
+  @override
+  final newAgent = '에이전트';
+  @override
+  final newCodexMissing = 'Codex가 설치되어 있지 않습니다';
   @override
   String dismissFailed(String m) => '세션을 지우지 못했습니다: $m';
   @override
@@ -490,7 +510,7 @@ class KoStrings extends Strings {
   @override
   final projectsOpenPanelMenu = '메모리/Git 보기';
   @override
-  String quickStartFailed(String name, String m) => '$name에서 Claude를 시작하지 못했습니다: $m';
+  String quickStartFailed(String name, String m) => '$name에서 세션을 시작하지 못했습니다: $m';
 
   // 세션 복원 (M6.3)
   @override
@@ -1438,9 +1458,7 @@ class KoStrings extends Strings {
   @override
   final settingsUpdateDesc = 'pitwall 버전과 새 버전 확인';
   @override
-  final settingsClaudeDesc = 'Claude Code가 세션 상태를 pitwall에 알려 주는 hook 연결';
-  @override
-  final settingsGroupHooks = 'hook 연결';
+  final settingsClaudeDesc = 'Claude Code·Codex가 세션 상태를 pitwall에 알려 주는 hook 연결';
   @override
   String settingsVersionFooter(String version) => 'pitwall v$version';
   @override
