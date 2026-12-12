@@ -628,6 +628,9 @@ fn team_args(exe: &Path, brief: &str, allow_rules: bool) -> Vec<String> {
         args.push("--allowedTools".to_owned());
         args.push(format!("Bash(\"{exe}\" team send:*)"));
         args.push(format!("Bash(\"{exe}\" team members)"));
+        // Windows의 Claude Code는 PowerShell로도 실행한다. 같은 두 명령만 허용한다.
+        args.push(format!("PowerShell(& \"{exe}\" team send:*)"));
+        args.push(format!("PowerShell(& \"{exe}\" team members)"));
         args.push("--append-system-prompt".to_owned());
         args.push(brief.to_owned());
     }
@@ -1694,9 +1697,9 @@ mod tests {
         assert_eq!(&a[..2], ["--settings", "/h/s.json"]);
         assert_eq!(&a[2..5], ["--disallowedTools", "SendMessage", "ListAgents"]);
         assert_eq!(a[5], "--allowedTools");
-        assert_eq!(a[8], "--append-system-prompt");
-        assert_eq!(&a[10..], ["--", "go"]);
-        assert_eq!(a.len(), 12);
+        assert_eq!(a[10], "--append-system-prompt");
+        assert_eq!(&a[12..], ["--", "go"]);
+        assert_eq!(a.len(), 14);
     }
 
     #[test]
@@ -1723,7 +1726,15 @@ mod tests {
             args[5],
             r#"Bash("C:\Users\홍 길동\Program Files (x86)\pitwall.exe" team members)"#
         );
-        assert_eq!(args[7], "b");
+        assert_eq!(
+            args[6],
+            r#"PowerShell(& "C:\Users\홍 길동\Program Files (x86)\pitwall.exe" team send:*)"#
+        );
+        assert_eq!(
+            args[7],
+            r#"PowerShell(& "C:\Users\홍 길동\Program Files (x86)\pitwall.exe" team members)"#
+        );
+        assert_eq!(args[9], "b");
     }
 
     #[test]
