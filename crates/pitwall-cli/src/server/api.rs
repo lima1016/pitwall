@@ -1052,6 +1052,7 @@ fn disk_roots(st: &AppState) -> maintenance::DiskRoots {
     maintenance::DiskRoots {
         claude_home: st.claude_home.clone(),
         temp: st.temp_dir.clone(),
+        codex_home: st.codex_home.clone(),
     }
 }
 

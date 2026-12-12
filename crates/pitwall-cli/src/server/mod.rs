@@ -3729,7 +3729,7 @@ trusted_hash = \"sha256:x\"
     }
 
     #[tokio::test]
-    async fn disk_scan_returns_five_rows() {
+    async fn disk_scan_returns_every_row() {
         let dir = tempfile::tempdir().unwrap();
         let (st, _, temp) = maint_state(dir.path());
         old_file(&temp.join("a.tmp"));
@@ -3741,7 +3741,8 @@ trusted_hash = \"sha256:x\"
         let v: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(v["days"], 1);
         let items = v["items"].as_array().unwrap();
-        assert_eq!(items.len(), 5);
+        assert_eq!(items.len(), 6);
+        assert!(items.iter().any(|i| i["id"] == "codex_transcripts"));
         let t = items.iter().find(|i| i["id"] == "temp").unwrap();
         assert_eq!(t["removable_files"], 1);
         // 한 번 재서 1/3/5일을 모두 담는다. 앱은 기간을 바꿀 때 다시 부르지 않는다.
