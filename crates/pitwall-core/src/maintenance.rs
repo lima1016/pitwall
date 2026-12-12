@@ -105,14 +105,17 @@ pub struct CodexCli {
 /// `codex delete` 한 번의 시간 제한.
 const CODEX_DELETE_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// 정리 한 번에 `codex delete`에 쓰는 시간 상한. 넘으면 남은 Codex 대화는 파일만 지운다.
+const CODEX_DELETE_BUDGET: Duration = Duration::from_secs(120);
+
 /// `codex delete --force <id>`: 대화 파일과 Codex 목록 DB를 Codex가 지운다. 성공(종료 코드 0)이면 true.
 fn run_codex_delete(cli: &CodexCli, home: &Path, sid: &str) -> bool {
     let mut cmd = crate::process::command(&cli.program);
     cmd.args(&cli.pre)
         .args(["delete", "--force", sid])
         .env("CODEX_HOME", home);
-    crate::process::output_with_timeout(&mut cmd, CODEX_DELETE_TIMEOUT)
-        .is_ok_and(|o| o.status.success())
+    crate::process::status_with_timeout_tree(&mut cmd, CODEX_DELETE_TIMEOUT)
+        .is_some_and(|s| s.success())
 }
 
 /// 항목 하나를 잰 결과 (`GET /api/maintenance/disk`의 `items` 한 줄).
@@ -279,10 +282,21 @@ pub fn clean(
         (Some(cli), Some(home)) => run_codex_delete(cli, home, sid),
         _ => false,
     };
-    clean_with(roots, ids, days, history_days, protected, now, Some(&real))
+    clean_with(
+        roots,
+        ids,
+        days,
+        history_days,
+        protected,
+        now,
+        Some((&real, CODEX_DELETE_BUDGET)),
+    )
 }
 
-/// [`clean`]과 같되 Codex 대화를 지우는 쪽을 받는다(`false`면 파일을 직접 지운다).
+/// Codex 대화를 지우는 쪽과 정리 한 번의 시간 상한.
+type CodexDelete<'a> = (&'a dyn Fn(&str) -> bool, Duration);
+
+/// [`clean`]과 같되 Codex 대화를 지우는 쪽과 그 시간 상한을 받는다(`false`면 파일을 직접 지운다).
 fn clean_with(
     roots: &DiskRoots,
     ids: &[DiskItemId],
@@ -290,13 +304,14 @@ fn clean_with(
     history_days: u32,
     protected: &HashSet<String>,
     now: SystemTime,
-    codex_delete: Option<&dyn Fn(&str) -> bool>,
+    codex: Option<CodexDelete>,
 ) -> CleanReport {
     let mut cleaner = Cleaner {
         cutoff: Cutoff::new(now, days),
         history: Cutoff::new(now, history_days),
         report: CleanReport::default(),
-        codex_delete,
+        codex_delete: codex.map(|(f, _)| f),
+        codex_until: std::time::Instant::now() + codex.map_or(Duration::ZERO, |(_, b)| b),
     };
     let sessions = ids.iter().any(|id| id.is_history());
     let ctx = Ctx::new(roots, protected, sessions);
@@ -314,12 +329,15 @@ struct Cleaner<'a> {
     history: Cutoff,
     report: CleanReport,
     codex_delete: Option<&'a dyn Fn(&str) -> bool>,
+    /// 이 시각이 지나면 `codex delete`를 부르지 않는다.
+    codex_until: std::time::Instant,
 }
 
 impl Cleaner<'_> {
     /// Codex 대화: `codex delete`가 성공하고 파일이 없어졌으면 지운 것으로 센다. 아니면 직접 지운다.
     fn remove_codex(&mut self, f: &Found, sid: &str, root: &Path) {
         if let Some(delete) = self.codex_delete
+            && std::time::Instant::now() < self.codex_until
             && delete(sid)
             && !f.path.exists()
         {
@@ -1142,7 +1160,7 @@ mod tests {
             7,
             &keep,
             SystemTime::now(),
-            Some(&delete),
+            Some((&delete, Duration::from_secs(60))),
         );
         let mut asked = asked.into_inner();
         asked.sort();
@@ -1154,6 +1172,32 @@ mod tests {
             "실패한 것은 파일을 직접 지운다"
         );
         assert!(file(kept_id).exists() && file(new_id).exists());
+    }
+
+    /// 정리 한 번에 `codex delete`에 쓰는 시간에 상한이 있다. 넘으면 남은 것은 파일만 지운다.
+    #[test]
+    fn codex_delete_stops_after_the_time_budget() {
+        let fx = Fixture::new();
+        let day = fx.codex.join("sessions").join("2026").join("11").join("01");
+        let f = day.join("rollout-2026-11-01T10-00-00-01a268ce-d0ec-7112-8ce0-6e120d8a89b0.jsonl");
+        put(&f, old());
+        let called = std::cell::Cell::new(false);
+        let delete = |_: &str| {
+            called.set(true);
+            false
+        };
+        let report = clean_with(
+            &fx.roots(),
+            &[DiskItemId::CodexTranscripts],
+            7,
+            7,
+            &none(),
+            SystemTime::now(),
+            Some((&delete, Duration::ZERO)),
+        );
+        assert!(!called.get());
+        assert_eq!(report.removed_files, 1);
+        assert!(!f.exists());
     }
 
     #[test]
