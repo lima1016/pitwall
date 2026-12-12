@@ -1,17 +1,38 @@
 // 팀 API 타입 (DESIGN.md 4.9, 6.1 "팀", 6.2 `team.*`). Rust 정의: crates/pitwall-core/src/team/{book,log}.rs
 // 파싱 원칙은 types.dart와 같다: 모르는 필드·상태값에 크래시하지 않고, 못 읽는 항목만 건너뛴다.
 
+import 'package:flutter/foundation.dart' show mapEquals;
+
 T? _as<T>(Object? v) => v is T ? v : null;
+
+/// 팀원 그림 수 (`assets/faces/0..7.svg`, 서버 `FACES`와 같다).
+const teamFaces = 8;
+
+/// 팀원 소개: 그림 번호와 맡은 일.
+class TeamProfile {
+  const TeamProfile({required this.face, this.duty});
+  final int face;
+  final String? duty;
+
+  @override
+  bool operator ==(Object other) => other is TeamProfile && other.face == face && other.duty == duty;
+
+  @override
+  int get hashCode => Object.hash(face, duty);
+}
 
 /// 한 프로젝트 안의 팀. 멤버는 `Session.team`으로 안다(서버 `members`(tag 목록)는 쓰지 않는다).
 class Team {
-  const Team({required this.id, required this.projectId, required this.name, this.paused = false});
+  const Team({required this.id, required this.projectId, required this.name, this.paused = false, this.profiles = const {}});
   final String id;
   final String projectId;
   final String name;
 
   /// 반복 방지로 멈췄다 (`resume`으로만 풀린다).
   final bool paused;
+
+  /// 팀원 tag(= [Session.key])별 소개.
+  final Map<String, TeamProfile> profiles;
 
   /// id가 없으면 null (이 항목만 건너뛴다).
   static Team? fromJson(Object? json) {
@@ -23,17 +44,27 @@ class Team {
       projectId: _as<String>(m['project_id']) ?? '',
       name: _as<String>(m['name']) ?? '',
       paused: _as<bool>(m['paused']) ?? false,
+      profiles: {
+        for (final e in (_as<Map>(m['profiles']) ?? const {}).entries)
+          if ((e.key, _as<Map>(e.value)) case (final String tag, final Map v))
+            tag: TeamProfile(face: (_as<int>(v['face']) ?? 0).clamp(0, teamFaces - 1), duty: _as<String>(v['duty'])),
+      },
     );
   }
 
-  Team withPaused(bool v) => Team(id: id, projectId: projectId, name: name, paused: v);
+  Team withPaused(bool v) => Team(id: id, projectId: projectId, name: name, paused: v, profiles: profiles);
 
   @override
   bool operator ==(Object other) =>
-      other is Team && other.id == id && other.projectId == projectId && other.name == name && other.paused == paused;
+      other is Team &&
+      other.id == id &&
+      other.projectId == projectId &&
+      other.name == name &&
+      other.paused == paused &&
+      mapEquals(other.profiles, profiles);
 
   @override
-  int get hashCode => Object.hash(id, projectId, name, paused);
+  int get hashCode => Object.hash(id, projectId, name, paused, profiles.length);
 
   @override
   String toString() => 'Team($id, $projectId, $name${paused ? ', paused' : ''})';

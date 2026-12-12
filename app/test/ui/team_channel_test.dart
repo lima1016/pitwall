@@ -17,6 +17,8 @@ import 'package:pitwall_app/state/notices.dart';
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/common.dart' show PwIconButton;
 import 'package:pitwall_app/ui/focus_screen.dart' show FocusScreen;
+import 'package:pitwall_app/ui/team_channel.dart';
+import 'package:pitwall_app/ui/team_face.dart';
 
 import '../widget_test.dart' show FakeController;
 
@@ -50,6 +52,11 @@ class ChatController extends FakeController {
 
   @override
   Future<void> resumeTeam(String teamId) async => teamResumes.add(teamId);
+
+  final faces = <(String, String, int)>[];
+
+  @override
+  Future<void> setMemberFace(String teamId, Session s, int face) async => faces.add((teamId, s.key, face));
 }
 
 Session member(String id, {String? team = 't1'}) => Session(
@@ -114,6 +121,22 @@ Future<ChatController> pumpChat(
   await tester.pumpAndSettle();
   return c;
 }
+
+Session waiting(String id, Status status, PendingRequest? pending, {String? activity}) => Session(
+  id: id,
+  projectId: 'p1',
+  workspace: 'C:\\git\\app-$id',
+  branch: 'b-$id',
+  origin: OwnedOrigin(id),
+  status: status,
+  currentActivity: activity,
+  lastPrompt: null,
+  pending: pending,
+  stale: false,
+  startedAt: null,
+  updatedAt: null,
+  team: 't1',
+);
 
 final teamTab = find.byKey(const ValueKey('right-panel-tab-team'));
 final backChip = find.byKey(const ValueKey('channel-back-chip'));
@@ -189,7 +212,7 @@ void main() {
     expect(c.sends, hasLength(1));
   });
 
-  testWidgets('reply_shows_tag_and_collapses_past_four_lines', (tester) async {
+  testWidgets('reply_collapses_past_four_lines', (tester) async {
     final c = await pumpChat(tester);
     c.teams.apply(
       TeamMessageEvent(
@@ -197,7 +220,6 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text(ko.teamReplyTag), findsOneWidget);
     SelectableText body() => tester.widget<SelectableText>(find.descendant(of: find.byKey(const ValueKey('team-msg-1')), matching: find.byType(SelectableText)));
     expect(body().maxLines, 4);
     await tester.tap(find.byKey(const ValueKey('team-expand-1')));
@@ -206,23 +228,80 @@ void main() {
     expect(find.text(ko.teamCollapse), findsOneWidget);
   });
 
+  testWidgets('expanded_reply_stays_open_when_new_message_arrives', (tester) async {
+    final c = await pumpChat(tester);
+    c.teams.apply(
+      TeamMessageEvent(
+        msg(1, to: const [], kind: TeamMessageKind.reply, text: List.generate(8, (i) => 'line$i').join('\n')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('team-expand-1')));
+    await tester.pumpAndSettle();
+    c.teams.apply(TeamMessageEvent(msg(2, from: null, to: const [], text: '고마워')));
+    await tester.pumpAndSettle();
+    expect(find.text(ko.teamCollapse), findsOneWidget);
+  });
+
+  testWidgets('consecutive_messages_share_one_name', (tester) async {
+    final c = await pumpChat(tester);
+    c.teams.apply(TeamMessageEvent(msg(1, from: null, to: const [], text: '하나')));
+    c.teams.apply(TeamMessageEvent(msg(2, from: null, to: const [], text: '둘')));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: chat, matching: find.text(ko.teamMe)), findsOneWidget);
+    c.teams.apply(TeamMessageEvent(msg(3, to: const [], kind: TeamMessageKind.reply, text: '네')));
+    c.teams.apply(TeamMessageEvent(msg(4, from: null, to: const [], text: '셋')));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: chat, matching: find.text(ko.teamMe)), findsNWidgets(2));
+  });
+
+  testWidgets('tapping_a_face_changes_it', (tester) async {
+    final c = await pumpChat(tester);
+    c.teams.apply(
+      const TeamUpserted(
+        Team(id: 't1', projectId: 'p1', name: '결제 개편', profiles: {'s2': TeamProfile(face: 4)}),
+      ),
+    );
+    c.teams.apply(TeamMessageEvent(msg(1, to: const [], kind: TeamMessageKind.reply, text: '네')));
+    await tester.pumpAndSettle();
+    final row = find.byKey(const ValueKey('team-msg-1'));
+    expect(tester.widget<TeamFace>(find.descendant(of: row, matching: find.byType(TeamFace))).face, 4);
+    await tester.tap(find.descendant(of: row, matching: find.byKey(const ValueKey('team-avatar'))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('team-face-6')));
+    await tester.pumpAndSettle();
+    expect(c.faces, [('t1', 's2', 6)]);
+  });
+
+  testWidgets('narrow_channel_does_not_overflow', (tester) async {
+    final c = await pumpChat(tester, size: const Size(760, 600));
+    c.debugApplyLive(SessionUpserted(waiting('s2', Status.needsPermission, const PermissionPending(requestId: 'r1', toolName: 'Bash', summary: 'cargo test'))));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  test('activity_text_is_plain', () {
+    expect(teamActivityText('Read: /a/b.rs'), ko.teamReading('b.rs'));
+    expect(teamActivityText('Bash: rm -rf a/b'), ko.teamRunning);
+    expect(teamActivityText('Edit'), ko.teamWorkingNow);
+    expect(teamActivityText(null), ko.teamWorkingNow);
+  });
+
   testWidgets('short_reply_has_no_expand', (tester) async {
     final c = await pumpChat(tester);
     c.teams.apply(TeamMessageEvent(msg(1, to: const [], kind: TeamMessageKind.reply, text: 'a\nb')));
     await tester.pumpAndSettle();
-    expect(find.text(ko.teamReplyTag), findsOneWidget);
     expect(find.byKey(const ValueKey('team-expand-1')), findsNothing);
   });
 
-  testWidgets('member_to_member_shows_label_and_recipients', (tester) async {
+  testWidgets('member_to_member_shows_recipients', (tester) async {
     final c = await pumpChat(tester);
     c.teams.apply(TeamMessageEvent(msg(1, from: 's1', to: const ['s2'], text: '봐줘')));
     await tester.pumpAndSettle();
-    expect(find.text(ko.teamToMember), findsOneWidget);
     expect(find.textContaining('@b-s2', findRichText: true), findsOneWidget);
   });
 
-  testWidgets('delivery_line_names_each_member', (tester) async {
+  testWidgets('receipts_group_members_by_state', (tester) async {
     final c = await pumpChat(tester);
     c.teams.apply(
       TeamMessageEvent(
@@ -235,14 +314,18 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('b-s2 ${'전달됨'} · b-s3 대기'), findsOneWidget);
+    final got = find.byKey(const ValueKey('team-receipt-1-delivered'));
+    expect(find.descendant(of: got, matching: find.text('받음')), findsOneWidget);
+    expect(find.descendant(of: got, matching: find.byType(TeamFace)), findsOneWidget);
+    expect(find.byTooltip('b-s2'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('team-receipt-1-queued')), matching: find.text('대기')), findsOneWidget);
   });
 
-  testWidgets('empty_to_user_message_has_no_delivery_line', (tester) async {
+  testWidgets('empty_to_user_message_has_no_receipts', (tester) async {
     final c = await pumpChat(tester);
     c.teams.apply(TeamMessageEvent(msg(1, from: null, to: const [], text: '메모')));
     await tester.pumpAndSettle();
-    expect(find.textContaining('전달됨'), findsNothing);
+    expect(find.text('받음'), findsNothing);
   });
 
   testWidgets('mention_text_is_highlighted', (tester) async {
@@ -274,7 +357,7 @@ void main() {
     c.teams.apply(TeamMessageEvent(msg(1, from: null, to: const [], text: '**굵게**\n둘째 줄')));
     await tester.pumpAndSettle();
     expect(find.descendant(of: chat, matching: find.text('**굵게**\n둘째 줄')), findsOneWidget);
-    expect(find.descendant(of: chat, matching: find.text(ko.teamMe)), findsNWidgets(2));
+    expect(find.descendant(of: chat, matching: find.text(ko.teamMe)), findsOneWidget);
   });
 
   testWidgets('visible_channel_marks_read_and_counts_nothing_while_open', (tester) async {
@@ -452,21 +535,6 @@ void main() {
     expect(tester.widget<TextField>(input).controller!.text, '');
   });
 
-  Session waiting(String id, Status status, PendingRequest? pending) => Session(
-    id: id,
-    projectId: 'p1',
-    workspace: 'C:\\git\\app-$id',
-    branch: 'b-$id',
-    origin: OwnedOrigin(id),
-    status: status,
-    currentActivity: null,
-    lastPrompt: null,
-    pending: pending,
-    stale: false,
-    startedAt: null,
-    updatedAt: null,
-    team: 't1',
-  );
   const permPending = PermissionPending(requestId: 'r1', toolName: 'Bash', summary: 'cargo test');
 
   testWidgets('permission_card_answers_only_on_click', (tester) async {
@@ -529,16 +597,16 @@ void main() {
     expect(c.focused?.key, 's2');
   });
 
-  testWidgets('working_row_lists_waiting_members_only', (tester) async {
+  testWidgets('working_member_shows_what_it_is_doing', (tester) async {
     final c = await pumpChat(tester);
-    c.debugApplyLive(SessionUpserted(waiting('s1', Status.working, null)));
+    c.debugApplyLive(SessionUpserted(waiting('s1', Status.working, null, activity: r'Edit: C:\git\app\pay_button.dart')));
     c.teams.apply(
       TeamMessageEvent(msg(1, from: null, to: const ['s1'], deliveries: {'s1': DeliveryState.delivered})),
     );
     await tester.pumpAndSettle();
-    final row = find.byKey(const ValueKey('team-working'));
+    final row = find.byKey(const ValueKey('team-working-s1'));
     expect(row, findsOneWidget);
-    expect(tester.widget<Text>(row).data, ko.teamWorking('b-s1'));
+    expect(tester.widget<Text>(row).data, ko.teamEditing('pay_button.dart'));
     c.teams.apply(TeamMessageEvent(msg(2, from: 's1', to: const [], kind: TeamMessageKind.reply)));
     await tester.pumpAndSettle();
     expect(row, findsNothing);
@@ -548,7 +616,7 @@ void main() {
     await pumpChat(tester);
     expect(find.byKey(const ValueKey('team-perm-s2')), findsNothing);
     expect(find.byKey(const ValueKey('team-ask-s2')), findsNothing);
-    expect(find.byKey(const ValueKey('team-working')), findsNothing);
+    expect(find.byKey(const ValueKey('team-live-s1')), findsNothing);
   });
 
   testWidgets('text_edited_while_sending_is_kept', (tester) async {

@@ -215,19 +215,57 @@ class KoStrings extends Strings {
   @override
   final teamSend = '보내기';
   @override
-  String teamDeliveryOf(String name, DeliveryState s) => switch (s) {
-    DeliveryState.delivered => '$name 전달됨',
-    DeliveryState.queued => '$name 대기',
-    DeliveryState.held => '$name 보류',
-    DeliveryState.dropped => '$name 버림',
-    DeliveryState.unknown => name,
+  String teamDelivery(DeliveryState s) => switch (s) {
+    DeliveryState.delivered => '받음',
+    DeliveryState.queued => '대기',
+    DeliveryState.held => '멈춤',
+    DeliveryState.dropped => '못 받음',
+    DeliveryState.unknown => '',
   };
   @override
-  final teamReplyTag = '답';
+  String teamClock(DateTime t) =>
+      '${t.hour < 12 ? '오전' : '오후'} ${(t.hour + 11) % 12 + 1}:${t.minute.toString().padLeft(2, '0')}';
   @override
-  final teamToMember = '팀원에게';
+  final teamIdle = '쉬는 중';
   @override
-  final teamExpand = '펼치기';
+  String teamEditing(String file) => '$file 고치는 중…';
+  @override
+  String teamReading(String file) => '$file 읽는 중…';
+  @override
+  final teamRunning = '명령 돌리는 중…';
+  @override
+  final teamSearching = '찾는 중…';
+  @override
+  final teamWorkingNow = '작업 중…';
+  @override
+  final teamMemberTitle = '팀원 추가';
+  @override
+  final teamMemberRole = '역할';
+  @override
+  final teamMemberName = '이름';
+  @override
+  final teamMemberDuty = '맡을 일';
+  @override
+  final teamMemberFace = '헬멧';
+  @override
+  final teamMemberAdd = '추가';
+  @override
+  final teamRoleCustom = '직접 쓰기';
+  @override
+  final teamRoles = const [
+    ('프론트', '화면과 버튼 쪽만 고친다. 서버 코드는 건드리지 않는다.'),
+    ('백엔드', '서버와 API만 고친다. 화면 코드는 건드리지 않는다.'),
+    ('리뷰어', '코드를 고치지 않고 읽는다. 버그와 빠진 테스트를 알려 준다.'),
+    ('테스트', '테스트를 쓰고 돌린다. 실패하면 원인을 담당 팀원에게 알린다.'),
+  ];
+  @override
+  final teamMemberNameInvalid = '1~40자, 쉼표와 all은 안 됩니다';
+  @override
+  final teamMemberNameDuplicate = '같은 이름의 팀원이 있습니다';
+  @override
+  final teamMemberDutyTooLong = '맡을 일은 500자까지';
+  @override
+  final teamExpand = '자세히 보기';
   @override
   final teamCollapse = '접기';
   @override
@@ -240,8 +278,6 @@ class KoStrings extends Strings {
   final teamAsking = '묻는 중';
   @override
   final teamAnswerInTerminal = '터미널에서 답하기';
-  @override
-  String teamWorking(String names) => '$names 작업 중';
   @override
   final teamSendInvalid = '보낼 수 없음';
   @override

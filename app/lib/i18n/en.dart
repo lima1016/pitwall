@@ -221,19 +221,57 @@ class EnStrings extends Strings {
   @override
   final teamSend = 'Send';
   @override
-  String teamDeliveryOf(String name, DeliveryState s) => switch (s) {
-    DeliveryState.delivered => '$name delivered',
-    DeliveryState.queued => '$name queued',
-    DeliveryState.held => '$name held',
-    DeliveryState.dropped => '$name dropped',
-    DeliveryState.unknown => name,
+  String teamDelivery(DeliveryState s) => switch (s) {
+    DeliveryState.delivered => 'received',
+    DeliveryState.queued => 'queued',
+    DeliveryState.held => 'held',
+    DeliveryState.dropped => 'not delivered',
+    DeliveryState.unknown => '',
   };
   @override
-  final teamReplyTag = 'reply';
+  String teamClock(DateTime t) =>
+      '${(t.hour + 11) % 12 + 1}:${t.minute.toString().padLeft(2, '0')} ${t.hour < 12 ? 'AM' : 'PM'}';
   @override
-  final teamToMember = 'to member';
+  final teamIdle = 'idle';
   @override
-  final teamExpand = 'Expand';
+  String teamEditing(String file) => 'editing $file…';
+  @override
+  String teamReading(String file) => 'reading $file…';
+  @override
+  final teamRunning = 'running a command…';
+  @override
+  final teamSearching = 'searching…';
+  @override
+  final teamWorkingNow = 'working…';
+  @override
+  final teamMemberTitle = 'Add member';
+  @override
+  final teamMemberRole = 'Role';
+  @override
+  final teamMemberName = 'Name';
+  @override
+  final teamMemberDuty = 'Job';
+  @override
+  final teamMemberFace = 'Helmet';
+  @override
+  final teamMemberAdd = 'Add';
+  @override
+  final teamRoleCustom = 'Custom';
+  @override
+  final teamRoles = const [
+    ('frontend', 'Change only screens and buttons. Do not touch server code.'),
+    ('backend', 'Change only the server and API. Do not touch UI code.'),
+    ('reviewer', 'Read code without changing it. Report bugs and missing tests.'),
+    ('tester', 'Write and run tests. Tell the member in charge why a test fails.'),
+  ];
+  @override
+  final teamMemberNameInvalid = '1 to 40 characters, no comma, not "all"';
+  @override
+  final teamMemberNameDuplicate = 'A member already has this name';
+  @override
+  final teamMemberDutyTooLong = 'Job is limited to 500 characters';
+  @override
+  final teamExpand = 'Show more';
   @override
   final teamCollapse = 'Collapse';
   @override
@@ -246,8 +284,6 @@ class EnStrings extends Strings {
   final teamAsking = 'asking';
   @override
   final teamAnswerInTerminal = 'Answer in terminal';
-  @override
-  String teamWorking(String names) => '$names working';
   @override
   final teamSendInvalid = 'Cannot send';
   @override

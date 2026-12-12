@@ -239,6 +239,12 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   Future<List<TeamMessage>> teamMessages(String teamId) async =>
       parseTeamMessages(await _getJson('/api/teams/${_seg(teamId)}/messages'));
 
+  /// 팀원 그림 바꾸기.
+  Future<Team> setMemberFace(String teamId, String sessionId, int face) async {
+    final json = await _send('PATCH', '/api/teams/${_seg(teamId)}/members/${_seg(sessionId)}', {'face': face});
+    return Team.fromJson(json) ?? (throw const FormatException('team'));
+  }
+
   /// 사용자가 팀에 보낸다. [to]는 세션(id·tag·이름) 목록, null이면 전체(`"all"`), 빈 목록이면 채널에만. 응답은 201 + TeamMessage.
   Future<TeamMessage> sendTeamMessage(String teamId, List<String>? to, String text) async {
     final json = await _send('POST', '/api/teams/${_seg(teamId)}/messages', {'to': to ?? 'all', 'text': text});

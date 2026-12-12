@@ -1,5 +1,5 @@
-// 팀 채널 메시지 한 줄 (DESIGN.md 4.9): 보낸 사람 점·이름·시각, `답`/`팀원에게` 표시, 본문(@멘션 강조, 마크다운 없음),
-// 답은 4줄 접기, 팀원별 전달 줄.
+// 팀 채널의 말 한 줄 (DESIGN.md 4.9): 왼쪽 그림, 이름·시각, 본문(@멘션 강조, 마크다운 없음), 긴 답은 4줄 접기,
+// 받은 팀원 그림 + `받음`.
 
 import 'package:material_ui/material_ui.dart';
 
@@ -7,26 +7,112 @@ import '../api/team_types.dart';
 import '../i18n/strings.dart';
 import '../state/team_mentions.dart';
 import '../theme/tokens.dart';
+import 'team_face.dart';
 
 const _foldLines = 4;
 
-/// 전달 줄: `inje 전달됨 · okayama 대기` (키 순서, 모르는 상태는 뺀다, 없으면 빈 문자열).
-String deliveryLine(Map<String, DeliveryState> deliveries, String Function(String id) nameOf) => [
-  for (final e in deliveries.entries)
-    if (e.value != DeliveryState.unknown) L.teamDeliveryOf(nameOf(e.key), e.value),
-].join(' · ');
+/// 넓은 화면에서 글줄이 끝없이 길어지지 않게.
+const _maxBody = 760.0;
+
+/// 같은 사람이 이 시간 안에 이어 쓴 말은 그림·이름 없이 붙인다.
+const _groupGap = Duration(minutes: 5);
+
+/// [m]을 바로 앞 말 [prev]에 붙여 보일지.
+bool continuesSpeaker(TeamMessage? prev, TeamMessage m) {
+  if (prev == null || prev.from != m.from || prev.fromName != m.fromName) return false;
+  final (a, b) = (prev.at, m.at);
+  return a == null || b == null || b.difference(a) < _groupGap;
+}
+
+/// 한 사람의 말: 왼쪽 그림, 이름·시각, 그 아래 [child]. [head]가 아니면 앞 말에 붙은 줄이라 [child]만.
+class TeamSpeaker extends StatelessWidget {
+  const TeamSpeaker({
+    super.key,
+    required this.avatar,
+    required this.name,
+    required this.child,
+    this.at,
+    this.head = true,
+    this.onAvatarTap,
+  });
+  final Widget avatar;
+  final String name;
+  final DateTime? at;
+  final bool head;
+  final VoidCallback? onAvatarTap;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final time = at;
+    Widget face = avatar;
+    if (onAvatarTap case final tap?) {
+      face = MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(key: const ValueKey('team-avatar'), onTap: tap, child: face),
+      );
+    }
+    return Padding(
+      padding: EdgeInsets.only(top: head ? S.s3 : S.s2),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(width: 38, child: head ? face : null),
+          const SizedBox(width: S.s3 - 4),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (head)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: F.text(size: 13.5, weight: 650, color: p.fg),
+                          ),
+                        ),
+                        if (time != null)
+                          Padding(
+                            padding: const EdgeInsets.only(left: S.s2),
+                            child: Text(L.teamClock(time.toLocal()), style: F.text(size: 11.5, color: p.muted)),
+                          ),
+                      ],
+                    ),
+                  ),
+                ConstrainedBox(constraints: const BoxConstraints(maxWidth: _maxBody), child: child),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 class TeamMessageRow extends StatefulWidget {
   const TeamMessageRow({
     super.key,
     required this.message,
     required this.fromLabel,
+    required this.avatar,
     required this.toNames,
     required this.memberNames,
     required this.nameOf,
+    required this.faceOf,
+    this.head = true,
+    this.onAvatarTap,
   });
   final TeamMessage message;
   final String fromLabel;
+  final Widget avatar;
+  final bool head;
+  final VoidCallback? onAvatarTap;
 
   /// 팀원이 보낸 메시지의 받는 사람 이름 (본문 앞에 `@이름`으로 강조). 사용자 메시지는 빈 목록.
   final List<String> toNames;
@@ -34,6 +120,7 @@ class TeamMessageRow extends StatefulWidget {
   /// 본문에서 강조할 `@이름` 후보.
   final List<String> memberNames;
   final String Function(String id) nameOf;
+  final int Function(String id) faceOf;
 
   @override
   State<TeamMessageRow> createState() => _TeamMessageRowState();
@@ -42,19 +129,11 @@ class TeamMessageRow extends StatefulWidget {
 class _TeamMessageRowState extends State<TeamMessageRow> {
   bool _expanded = false;
 
-  String _time(DateTime? at) {
-    if (at == null) return '';
-    final t = at.toLocal();
-    return '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
-  }
-
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
     final m = widget.message;
-    final label = widget.fromLabel;
-    final dot = m.fromUser ? p.ok : p.accent;
-    final body = F.text(size: 12.5, color: p.fg, height: 1.45);
+    final body = F.text(size: 13.5, color: p.fg, height: 1.5);
     final mention = body.copyWith(color: p.accent, fontWeight: FontWeight.w600);
     final prefix = widget.toNames.map((n) => '@$n').join(' ');
     final text = m.text;
@@ -68,15 +147,8 @@ class _TeamMessageRowState extends State<TeamMessageRow> {
     if (at < text.length) spans.add(TextSpan(text: text.substring(at)));
     final plain = spans.length == 1 && spans.first.style == null;
     final span = TextSpan(style: body, children: spans);
-    final delivery = deliveryLine(m.deliveries, widget.nameOf);
-    final toMember = !m.fromUser && m.from != null && !m.isReply && m.kind == TeamMessageKind.message;
 
-    Widget tag(String t) => Padding(
-      padding: const EdgeInsets.only(left: S.s2),
-      child: Text(t, style: F.text(size: 10.5, weight: 600, color: p.muted)),
-    );
-
-    Widget content() => LayoutBuilder(
+    final content = LayoutBuilder(
       builder: (context, box) {
         var over = false;
         if (m.isReply) {
@@ -85,23 +157,27 @@ class _TeamMessageRowState extends State<TeamMessageRow> {
           over = tp.didExceedMaxLines;
           tp.dispose();
         }
+        final lines = over && !_expanded ? _foldLines : null;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (plain)
-              SelectableText(text, style: body, maxLines: over && !_expanded ? _foldLines : null)
+              SelectableText(text, style: body, maxLines: lines)
             else
-              SelectableText.rich(span, maxLines: over && !_expanded ? _foldLines : null),
+              SelectableText.rich(span, maxLines: lines),
             if (over)
-              GestureDetector(
-                key: ValueKey('team-expand-${m.id}'),
-                behavior: HitTestBehavior.opaque,
-                onTap: () => setState(() => _expanded = !_expanded),
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: Text(
-                    _expanded ? L.teamCollapse : L.teamExpand,
-                    style: F.text(size: 11, weight: 600, color: p.accent),
+              MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  key: ValueKey('team-expand-${m.id}'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => setState(() => _expanded = !_expanded),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Text(
+                      _expanded ? L.teamCollapse : L.teamExpand,
+                      style: F.text(size: 12, weight: 600, color: p.accent),
+                    ),
                   ),
                 ),
               ),
@@ -110,54 +186,56 @@ class _TeamMessageRowState extends State<TeamMessageRow> {
       },
     );
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: S.s1),
+    return TeamSpeaker(
+      avatar: widget.avatar,
+      name: widget.fromLabel,
+      at: m.at,
+      head: widget.head,
+      onAvatarTap: widget.onAvatarTap,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
+        children: [content, _Receipts(message: m, nameOf: widget.nameOf, faceOf: widget.faceOf)],
+      ),
+    );
+  }
+}
+
+/// 전달 상태마다 그 팀원들의 작은 그림 + `받음`·`대기`… 이름은 올려 두면 보인다.
+class _Receipts extends StatelessWidget {
+  const _Receipts({required this.message, required this.nameOf, required this.faceOf});
+  final TeamMessage message;
+  final String Function(String id) nameOf;
+  final int Function(String id) faceOf;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final by = <DeliveryState, List<String>>{};
+    for (final e in message.deliveries.entries) {
+      if (e.value != DeliveryState.unknown) (by[e.value] ??= []).add(e.key);
+    }
+    if (by.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: S.s1),
+      child: Wrap(
+        spacing: S.s3 - 4,
+        runSpacing: S.s1,
         children: [
-          Row(
-            children: [
-              Container(
-                width: 16,
-                height: 16,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
-                child: Text(
-                  label.isEmpty ? '' : String.fromCharCode(label.runes.first),
-                  style: F.text(size: 9, weight: 700, color: p.bg).copyWith(height: 1),
-                ),
-              ),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: F.text(size: 11.5, weight: 600, color: p.fg),
-                ),
-              ),
-              if (_time(m.at).isNotEmpty) tag(_time(m.at)),
-              if (m.isReply) tag(L.teamReplyTag),
-              if (toMember) tag(L.teamToMember),
-            ],
-          ),
-          const SizedBox(height: 2),
-          Padding(
-            padding: const EdgeInsets.only(left: 22),
-            child: m.isReply
-                ? Container(
-                    padding: const EdgeInsets.only(left: S.s2),
-                    decoration: BoxDecoration(
-                      border: Border(left: BorderSide(color: p.lineStrong, width: 2)),
+          for (final e in by.entries)
+            Tooltip(
+              message: e.value.map(nameOf).join(', '),
+              child: Row(
+                key: ValueKey('team-receipt-${message.id}-${e.key.wire}'),
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final id in e.value)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 3),
+                      child: TeamFace(faceOf(id), size: 18),
                     ),
-                    child: content(),
-                  )
-                : content(),
-          ),
-          if (delivery.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(left: 22, top: 2),
-              child: Text(delivery, style: F.text(size: 10.5, color: p.faint)),
+                  Text(L.teamDelivery(e.key), style: F.text(size: 11.5, color: p.muted)),
+                ],
+              ),
             ),
         ],
       ),

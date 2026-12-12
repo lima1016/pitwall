@@ -166,9 +166,29 @@ abstract class Strings {
   String get teamMe;
   String get teamSendHint;
   String get teamSend;
-  String teamDeliveryOf(String name, DeliveryState s);
-  String get teamReplyTag;
-  String get teamToMember;
+  String teamDelivery(DeliveryState s);
+  String teamClock(DateTime t);
+  String get teamIdle;
+
+  /// 팀원이 하는 일 한 줄: [file] 고치는·읽는 중, 명령 돌리는·찾는 중, 그 밖.
+  String teamEditing(String file);
+  String teamReading(String file);
+  String get teamRunning;
+  String get teamSearching;
+  String get teamWorkingNow;
+
+  /// 팀원 추가 창: 제목·칸 이름·역할(이름, 맡을 일)·검사.
+  String get teamMemberTitle;
+  String get teamMemberRole;
+  String get teamMemberName;
+  String get teamMemberDuty;
+  String get teamMemberFace;
+  String get teamMemberAdd;
+  String get teamRoleCustom;
+  List<(String, String)> get teamRoles;
+  String get teamMemberNameInvalid;
+  String get teamMemberNameDuplicate;
+  String get teamMemberDutyTooLong;
   String get teamExpand;
   String get teamCollapse;
   String get teamPaused;
@@ -176,7 +196,6 @@ abstract class Strings {
   String teamPausedNotice(String name);
   String get teamAsking;
   String get teamAnswerInTerminal;
-  String teamWorking(String names);
   String get teamSendInvalid;
   String teamSendFailed(String m);
   String teamResumeFailed(String m);

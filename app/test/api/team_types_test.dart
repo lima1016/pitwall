@@ -148,6 +148,14 @@ void main() {
     const withTeam = CreateSessionRequest(projectId: 'p1', location: LaunchLocation.mainFolder, team: 'ab12cd34');
     expect(withTeam.toJson()['team'], 'ab12cd34');
     expect(withTeam == base, isFalse);
+    expect(withTeam.toJson().containsKey('member'), isFalse);
+    const withMember = CreateSessionRequest(
+      projectId: 'p1',
+      location: LaunchLocation.mainFolder,
+      team: 'ab12cd34',
+      member: TeamMemberSpec(name: '프론트', face: 2),
+    );
+    expect(withMember.toJson()['member'], {'name': '프론트', 'face': 2});
   });
 
   group('REST', () {
@@ -214,6 +222,21 @@ void main() {
       final s = await api.addMember('t1', 's1');
       expect((s.id, s.team), ('s1', 't1'));
       expect((seen.single.$1, seen.single.$2), ('PUT', '/api/teams/t1/members/s1'));
+    });
+
+    test('팀원 그림 바꾸기: PATCH, 응답은 Team(profiles 포함)', () async {
+      reply = {
+        ...teamJson(),
+        'profiles': {
+          's 1': {'face': 6, 'duty': '화면만'},
+          's2': {'face': 99, 'duty': null},
+          's3': 3,
+        },
+      };
+      final t = await api.setMemberFace('t1', 's 1', 6);
+      expect(t.profiles, {'s 1': const TeamProfile(face: 6, duty: '화면만'), 's2': const TeamProfile(face: 7)});
+      expect((seen.single.$1, seen.single.$2), ('PATCH', '/api/teams/t1/members/s%201'));
+      expect(seen.single.$3, {'face': 6});
     });
 
     test('메시지 읽기: 못 읽는 항목은 건너뛴다', () async {

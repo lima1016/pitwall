@@ -1434,6 +1434,10 @@ class BoardController extends ChangeNotifier {
 
   Future<void> removeTeamMember(String teamId, Session s) => _requireApi().removeMember(teamId, s.key);
 
+  Future<void> setMemberFace(String teamId, Session s, int face) async {
+    teams.apply(TeamUpserted(await _requireApi().setMemberFace(teamId, s.key, face)));
+  }
+
   /// 사용자 팀 메시지 보내기 ([to]가 null이면 전체). 응답을 바로 넣는다(같은 `team.message`가 뒤따라와도 그대로).
   Future<TeamMessage> sendTeamMessage(String teamId, List<String>? to, String text) async {
     final m = await _requireApi().sendTeamMessage(teamId, to, text);

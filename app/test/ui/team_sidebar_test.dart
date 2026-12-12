@@ -13,6 +13,7 @@ import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/main.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
+import 'package:pitwall_app/ui/dialog_kit.dart' show PwTextField;
 import 'package:pitwall_app/ui/team_sidebar.dart' show canJoinTeam;
 
 class TeamController extends BoardController {
@@ -228,14 +229,41 @@ void main() {
     final c = await pumpApp(tester, sessions);
     await tester.tap(find.byKey(const ValueKey('team-add-t1')));
     await tester.pumpAndSettle();
-    expect(find.text('${ko.newTitle} · ◆ 결제 개편'), findsOneWidget);
-    await tester.tap(find.text(ko.newSubmit));
+    expect(find.text('${ko.teamMemberTitle} · ◆ 결제 개편'), findsOneWidget);
+    expect(find.byKey(const ValueKey('new-prompt')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('team-role-2')));
+    await tester.tap(find.byKey(const ValueKey('team-face-5')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(ko.teamMemberAdd));
     await tester.pumpAndSettle();
     expect(c.requests.single.team, 't1');
+    final (name, duty) = ko.teamRoles[2];
+    expect(c.requests.single.member!.toJson(), {'name': name, 'duty': duty, 'face': 5});
     expect(c.requests.single.projectId, 'p1');
     expect(c.requests.single.location, LaunchLocation.mainFolder);
     // 201인데 team이 비었다: 알림 한 줄.
     expect(find.text(ko.teamJoinFailed), findsOneWidget);
+  });
+
+  testWidgets('role_keeps_what_the_user_typed_and_bad_name_is_blocked', (tester) async {
+    final c = await pumpApp(tester, sessions);
+    await tester.tap(find.byKey(const ValueKey('team-add-t1')));
+    await tester.pumpAndSettle();
+    String text(String key) =>
+        tester.widget<PwTextField>(find.byKey(ValueKey(key))).controller.text;
+    expect((text('team-member-name'), text('team-member-duty')), ko.teamRoles[0]);
+    await tester.enterText(find.byKey(const ValueKey('team-member-duty')), '결제 화면만');
+    await tester.tap(find.byKey(const ValueKey('team-role-1')));
+    await tester.pumpAndSettle();
+    expect(text('team-member-name'), ko.teamRoles[1].$1);
+    expect(text('team-member-duty'), '결제 화면만');
+    for (final (bad, message) in [('a,b', ko.teamMemberNameInvalid), ('b-s1', ko.teamMemberNameDuplicate)]) {
+      await tester.enterText(find.byKey(const ValueKey('team-member-name')), bad);
+      await tester.tap(find.text(ko.teamMemberAdd));
+      await tester.pumpAndSettle();
+      expect(find.text(message), findsOneWidget);
+    }
+    expect(c.requests, isEmpty);
   });
 
   testWidgets('new_team_dialog_shows_server_error_in_one_line', (tester) async {

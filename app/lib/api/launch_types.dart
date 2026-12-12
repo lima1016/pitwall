@@ -34,6 +34,23 @@ enum LaunchLocation {
   final String wire;
 }
 
+/// 새 팀원의 이름·맡을 일·그림 (DESIGN.md 4.9). `team`과 같이만 보낸다.
+class TeamMemberSpec {
+  const TeamMemberSpec({this.name, this.duty, this.face});
+  final String? name;
+  final String? duty;
+  final int? face;
+
+  Map<String, Object?> toJson() => {'name': ?name, 'duty': ?duty, 'face': ?face};
+
+  @override
+  bool operator ==(Object other) =>
+      other is TeamMemberSpec && other.name == name && other.duty == duty && other.face == face;
+
+  @override
+  int get hashCode => Object.hash(name, duty, face);
+}
+
 /// `POST /api/sessions` 본문. 응답은 201 + `Session`.
 class CreateSessionRequest {
   const CreateSessionRequest({
@@ -45,6 +62,7 @@ class CreateSessionRequest {
     this.prompt,
     this.resume = false,
     this.team,
+    this.member,
     this.agent = Agent.claude,
   });
   final String projectId;
@@ -66,6 +84,7 @@ class CreateSessionRequest {
 
   /// 이 프로젝트의 팀 id. 있으면 서버가 띄운 세션을 그 팀에 넣는다 (DESIGN.md 4.9). 이전 대화 열기와는 같이 못 쓴다.
   final String? team;
+  final TeamMemberSpec? member;
 
   Map<String, Object?> toJson() => {
     'project_id': projectId,
@@ -76,6 +95,7 @@ class CreateSessionRequest {
     'prompt': ?prompt,
     if (resume) 'resume': true,
     'team': ?team,
+    'member': ?member?.toJson(),
     if (agent != Agent.claude) 'agent': agent.wire,
   };
 
@@ -90,10 +110,11 @@ class CreateSessionRequest {
       other.prompt == prompt &&
       other.resume == resume &&
       other.team == team &&
+      other.member == member &&
       other.agent == agent;
 
   @override
-  int get hashCode => Object.hash(projectId, location, branch, base, worktree, prompt, resume, team, agent);
+  int get hashCode => Object.hash(projectId, location, branch, base, worktree, prompt, resume, team, member, agent);
 
   @override
   String toString() => 'CreateSessionRequest(${toJson()})';
