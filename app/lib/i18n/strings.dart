@@ -148,7 +148,8 @@ abstract class Strings {
   String get teamCreate;
   String get teamAddMember;
   String get teamDelete;
-  String teamDeleteConfirm(String name);
+  /// [ended]: 같이 끝나는 팀원 이름들.
+  String teamDeleteConfirm(String name, List<String> ended);
   String get teamLeave;
   String get teamNameInvalid;
   String get teamNameDuplicate;

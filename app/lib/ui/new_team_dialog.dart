@@ -79,7 +79,8 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
     });
     try {
       if (team == null) {
-        await widget.controller.createTeam(widget.projectId, name);
+        final made = await widget.controller.createTeam(widget.projectId, name);
+        widget.controller.openTeamChannel(made.id);
       } else {
         await widget.controller.renameTeam(team.id, name);
       }

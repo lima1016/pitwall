@@ -10,15 +10,18 @@ const teamFaces = 8;
 
 /// 팀원 소개: 그림 번호와 맡은 일.
 class TeamProfile {
-  const TeamProfile({required this.face, this.duty});
+  const TeamProfile({required this.face, this.duty, this.spawned = false});
   final int face;
   final String? duty;
 
-  @override
-  bool operator ==(Object other) => other is TeamProfile && other.face == face && other.duty == duty;
+  /// 팀에서 띄운 세션이라 팀을 지우면 같이 끝난다.
+  final bool spawned;
 
   @override
-  int get hashCode => Object.hash(face, duty);
+  bool operator ==(Object other) => other is TeamProfile && other.face == face && other.duty == duty && other.spawned == spawned;
+
+  @override
+  int get hashCode => Object.hash(face, duty, spawned);
 }
 
 /// 한 프로젝트 안의 팀. 멤버는 `Session.team`으로 안다(서버 `members`(tag 목록)는 쓰지 않는다).
@@ -47,7 +50,11 @@ class Team {
       profiles: {
         for (final e in (_as<Map>(m['profiles']) ?? const {}).entries)
           if ((e.key, _as<Map>(e.value)) case (final String tag, final Map v))
-            tag: TeamProfile(face: (_as<int>(v['face']) ?? 0).clamp(0, teamFaces - 1), duty: _as<String>(v['duty'])),
+            tag: TeamProfile(
+              face: (_as<int>(v['face']) ?? 0).clamp(0, teamFaces - 1),
+              duty: _as<String>(v['duty']),
+              spawned: _as<bool>(v['spawned']) ?? false,
+            ),
       },
     );
   }

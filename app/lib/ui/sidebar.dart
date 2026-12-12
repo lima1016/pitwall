@@ -686,7 +686,10 @@ class _SidebarState extends State<Sidebar> {
     final ok = await showConfirm(
       context,
       title: L.teamDelete,
-      body: L.teamDeleteConfirm(t.name),
+      body: L.teamDeleteConfirm(t.name, [
+        for (final s in controller.teams.members(t.id))
+          if (controller.teams.team(t.id)?.profiles[s.key]?.spawned ?? false) s.name,
+      ]),
       confirmLabel: L.teamDelete,
       danger: true,
     );

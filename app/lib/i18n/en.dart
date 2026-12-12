@@ -191,7 +191,9 @@ class EnStrings extends Strings {
   @override
   final teamDelete = 'Delete team';
   @override
-  String teamDeleteConfirm(String name) => 'Delete team "$name".';
+  String teamDeleteConfirm(String name, List<String> ended) => ended.isEmpty
+      ? 'Delete team "$name".'
+      : 'Delete team "$name" and end Claude Code for ${ended.join(', ')}.';
   @override
   final teamLeave = 'Remove from team';
   @override

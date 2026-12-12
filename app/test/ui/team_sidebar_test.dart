@@ -29,7 +29,9 @@ class TeamController extends BoardController {
   Future<Team> createTeam(String projectId, String name) async {
     if (createTeamError case final e?) throw e;
     created.add((projectId, name));
-    return Team(id: 'new', projectId: projectId, name: name);
+    final t = Team(id: 'new', projectId: projectId, name: name);
+    teams.apply(TeamUpserted(t));
+    return t;
   }
 
   @override
@@ -268,6 +270,25 @@ void main() {
     expect(c.requests, isEmpty);
   });
 
+  testWidgets('delete_names_only_members_that_will_end', (tester) async {
+    final c = await pumpApp(tester, sessions);
+    c.teams.apply(
+      const TeamUpserted(
+        Team(
+          id: 't1',
+          projectId: 'p1',
+          name: '결제 개편',
+          profiles: {'s1': TeamProfile(face: 0, spawned: true), 's2': TeamProfile(face: 1)},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await rightClick(tester, teamHead);
+    await tester.tap(find.text(ko.teamDelete));
+    await tester.pumpAndSettle();
+    expect(find.text(ko.teamDeleteConfirm('결제 개편', ['b-s1'])), findsOneWidget);
+  });
+
   testWidgets('new_team_dialog_shows_server_error_in_one_line', (tester) async {
     final c = await pumpApp(tester, sessions);
     c.createTeamError = const ApiException(409, 'duplicate_name');
@@ -292,6 +313,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(c.created, [('p1', '온보딩')]);
     expect(field, findsNothing);
+    expect(c.teamChannel, 'new', reason: '만들면 바로 채널');
+    await tester.tap(find.byKey(const ValueKey('team-chat-add')));
+    await tester.pumpAndSettle();
+    expect(find.text('${ko.teamMemberTitle} · ◆ 온보딩'), findsOneWidget);
   });
 
   testWidgets('member_context_menu_removes_from_team', (tester) async {

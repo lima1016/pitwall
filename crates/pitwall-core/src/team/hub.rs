@@ -269,9 +269,9 @@ impl TeamHub {
         Ok(team)
     }
 
-    /// 팀을 지운다. 세션은 그대로 두고 팀만 뺀다.
-    pub fn delete(&self, team_id: &str) -> Result<(), TeamError> {
-        let members = {
+    /// 팀을 지우고 세션에서 팀을 뺀다. 팀에서 띄운 세션의 tag를 돌려준다(끝내는 것은 부르는 쪽).
+    pub fn delete(&self, team_id: &str) -> Result<Vec<Uuid>, TeamError> {
+        let (members, spawned) = {
             let mut st = self.lock();
             let team = st.book.delete(team_id)?;
             for m in &team.members {
@@ -282,12 +282,18 @@ impl TeamHub {
             self.bus.publish(BoardEvent::TeamRemoved {
                 team_id: team_id.to_owned(),
             });
-            team.members
+            let spawned = team
+                .profiles
+                .iter()
+                .filter(|(_, p)| p.spawned)
+                .map(|(tag, _)| *tag)
+                .collect();
+            (team.members, spawned)
         };
         for tag in members {
             self.board.set_team(tag, None);
         }
-        Ok(())
+        Ok(spawned)
     }
 
     /// 프로젝트 등록 해제: 그 프로젝트의 팀을 모두 지운다.
@@ -364,7 +370,11 @@ impl TeamHub {
         known: &[Mate],
     ) -> Result<Session, TeamError> {
         let session = self.session_of(tag);
-        self.join(team_id, session, intro, spec, known)
+        let spec = MemberSpec {
+            spawned: true,
+            ..spec.clone()
+        };
+        self.join(team_id, session, intro, &spec, known)
     }
 
     fn join(

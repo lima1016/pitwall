@@ -121,9 +121,24 @@ pub async fn rename(
 }
 
 pub async fn delete(State(st): State<AppState>, Path(team_id): Path<String>) -> Response {
-    match st.teams.delete(&team_id) {
+    let spawned = match st.teams.delete(&team_id) {
+        Ok(tags) => tags,
+        Err(e) => return team_error(e),
+    };
+    let launcher = st.launcher.clone();
+    let end = tokio::task::spawn_blocking(move || {
+        for tag in spawned {
+            let id = tag.to_string();
+            // 그 사이 사라진 세션이면 할 일이 없다.
+            let _ = launcher.stop(&id);
+            if let Err(e) = launcher.dismiss(&id) {
+                tracing::warn!("team member could not be removed with its team: {e}");
+            }
+        }
+    });
+    match end.await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(e) => team_error(e),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
     }
 }
 
@@ -1009,7 +1024,7 @@ mod tests {
         .await;
         assert_eq!(
             parse(&out)[0]["profiles"][&tag],
-            json!({"face": 2, "duty": "화면만 고친다."})
+            json!({"face": 2, "duty": "화면만 고친다.", "spawned": true})
         );
 
         for (member, status, code) in [
@@ -1042,6 +1057,38 @@ mod tests {
         assert_eq!(s, StatusCode::OK, "{out}");
         assert_eq!(parse(&out)["profiles"][&tag]["face"], 5);
         assert_eq!(send(&st, patch(99)).await.0, StatusCode::BAD_REQUEST);
+        stop_all(&st);
+    }
+
+    #[tokio::test]
+    async fn deleting_a_team_ends_only_the_members_it_spawned() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (_, project) = repo_project(&st, dir.path());
+        let team = new_team(&st, &project, "리뷰").await;
+        let mut ids = Vec::new();
+        for body in [
+            json!({"project_id": project, "location": "main_folder", "team": team}),
+            json!({"project_id": project, "location": "main_folder"}),
+        ] {
+            let (s, _, out) = send(&st, create(body)).await;
+            assert_eq!(s, StatusCode::CREATED, "{out}");
+            ids.push(parse(&out)["id"].as_str().unwrap().to_owned());
+        }
+        st.teams.add_member(&team, &ids[1]).unwrap();
+        let (s, _, _) = send(
+            &st,
+            authed("DELETE", &format!("/api/teams/{team}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        let left = st.board.sessions(None);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].id, ids[1]);
+        assert!(!left[0].status.is_terminal());
+        assert_eq!(left[0].team, None);
         stop_all(&st);
     }
 

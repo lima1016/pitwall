@@ -25,6 +25,8 @@ pub const DUTY_MAX_CHARS: usize = 500;
 pub struct Profile {
     pub face: u8,
     pub duty: Option<String>,
+    /// 팀에서 띄운 세션. 팀을 지우면 같이 끝낸다(끌어다 넣은 세션은 아니다).
+    pub spawned: bool,
 }
 
 /// 새 팀원으로 띄울 때 사용자가 정한 것 (`POST /api/sessions`의 `member`).
@@ -36,6 +38,9 @@ pub struct MemberSpec {
     pub duty: Option<String>,
     #[serde(default)]
     pub face: Option<u8>,
+    /// 요청으로는 못 정한다. [`TeamHub::join_spawned`](super::TeamHub::join_spawned)가 켠다.
+    #[serde(skip)]
+    pub spawned: bool,
 }
 
 impl MemberSpec {
@@ -64,6 +69,7 @@ impl MemberSpec {
             name,
             duty: (!duty.is_empty()).then_some(duty),
             face: self.face,
+            spawned: false,
         })
     }
 }
@@ -220,6 +226,7 @@ impl TeamBook {
             Profile {
                 face,
                 duty: spec.duty.clone(),
+                spawned: spec.spawned,
             },
         );
         Ok(())
@@ -385,6 +392,7 @@ mod tests {
             name: Some(name.into()),
             duty: Some(duty.into()),
             face,
+            spawned: false,
         };
         let ok = spec(" 프론트 ", "화면만\n 고친다", Some(2))
             .checked()

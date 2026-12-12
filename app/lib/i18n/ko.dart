@@ -185,7 +185,9 @@ class KoStrings extends Strings {
   @override
   final teamDelete = '팀 지우기';
   @override
-  String teamDeleteConfirm(String name) => '"$name" 팀을 지웁니다.';
+  String teamDeleteConfirm(String name, List<String> ended) => ended.isEmpty
+      ? '"$name" 팀을 지웁니다.'
+      : '"$name" 팀을 지우고 팀원 ${ended.length}명(${ended.join(', ')})의 Claude Code를 끝냅니다.';
   @override
   final teamLeave = '팀에서 빼기';
   @override

@@ -19,6 +19,7 @@ import '../state/team_state.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'dialog_kit.dart' show InlineError, PwDialog, PwPressable;
+import 'new_session_dialog.dart' show showNewSessionDialog;
 import 'permission_actions.dart' show ExpandableCode, PermissionActions;
 import 'team_composer.dart';
 import 'team_face.dart';
@@ -351,6 +352,20 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
                     children: [
                       ..._live(p, members),
                       if (paused) _PausedRow(onResume: _resume),
+                      if (members.isEmpty)
+                        Center(
+                          child: PwButton(
+                            key: const ValueKey('team-chat-add'),
+                            label: L.teamAddMember,
+                            icon: Icons.add_rounded,
+                            onPressed: () => showNewSessionDialog(
+                              context,
+                              c,
+                              projectId: teams.team(widget.teamId)?.projectId,
+                              team: widget.teamId,
+                            ),
+                          ),
+                        ),
                     ],
                   )
                 : _message(messages, messages.length - i, memberNames),
