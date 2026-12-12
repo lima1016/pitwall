@@ -546,6 +546,9 @@ class BoardController extends ChangeNotifier {
       _tabSeen.remove(peek);
     }
     _teamChannel = teamId;
+    for (final s in teams.members(teamId)) {
+      _unseenDone.remove(s.key);
+    }
     _focusKey = null;
     _previousKey = null;
     _answeredKey = null;
@@ -1097,6 +1100,9 @@ class BoardController extends ChangeNotifier {
   /// pitwall 창이 앞에 없으면(다른 창을 보는 중) 지금 칸도 안 본 것으로 친다.
   bool _lookingAt(String key) => _view == AppView.board && key == _focusKey && _windowFocused();
 
+  /// 열려 있는 팀 채널의 팀원. 답이 채널에 바로 보이므로 본 것으로 친다(팀의 안 읽은 수와 같은 기준).
+  bool _inOpenChannel(Session s) => _view == AppView.board && s.team != null && s.team == teamChannel;
+
   bool Function() _windowFocused = _lifecycleFocused;
 
   /// 테스트용: 창이 앞에 있는지 정한다.
@@ -1117,7 +1123,7 @@ class BoardController extends ChangeNotifier {
     if (before == null) return;
     final wasBusy = before == Status.working || before == Status.starting || before.isWaiting;
     final done = after.status == Status.idle || after.status == Status.ended || after.status == Status.failed;
-    if (wasBusy && done && !_lookingAt(after.key)) {
+    if (wasBusy && done && !_lookingAt(after.key) && !_inOpenChannel(after)) {
       _unseenDone.removeWhere((k) => board.byKey(k) == null);
       _unseenDone.add(after.key);
     } else if (!done) {
