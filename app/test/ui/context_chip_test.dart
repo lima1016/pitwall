@@ -1,4 +1,4 @@
-// 세션 컨텍스트 사용률 : 카드·크게 보기 탭·사이드바 세션 줄.
+// 세션 컨텍스트 사용률: 카드·크게 보기 아래 정보 줄·오른쪽 패널.
 // 70% 이상 주황(hot), 90% 이상 빨강(bad), 모르면 그리지 않는다. 사용률만 바뀌어도 가볍게 다시 그린다.
 
 import 'package:flutter_test/flutter_test.dart';
@@ -43,7 +43,7 @@ void main() {
     expect(find.byTooltip(ko.contextTip(90)), findsWidgets);
   });
 
-  testWidgets('카드와 크게 보기 탭에 보인다. 사이드바 줄에는 없다(2026-12-02)', (tester) async {
+  testWidgets('카드에 보인다. 사이드바 줄과 크게 보기 탭에는 없다(아래 정보 줄에 있다)', (tester) async {
     final s = session('a1', tag: 't-a1', context: 55);
     final c = await pumpApp(tester, sessions: [s]);
     expect(chip('t-a1'), findsOneWidget, reason: '보드 카드');
@@ -54,7 +54,8 @@ void main() {
     expect(chip('t-a1'), findsOneWidget, reason: '카드만');
     c.openSession(s);
     await tester.pumpAndSettle();
-    expect(find.descendant(of: find.byKey(const ValueKey('focus-tab-t-a1')), matching: chip('t-a1')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('focus-tab-t-a1')), matching: chip('t-a1')), findsNothing);
+    expect(find.descendant(of: find.byKey(const ValueKey('focus-footer')), matching: chip('t-a1')), findsOneWidget);
   });
 
   testWidgets('오른쪽 worktree 패널 세션 줄과 크게 보기 아래 정보 줄에도 보인다', (tester) async {

@@ -23,7 +23,6 @@ import '../state/split_layout.dart';
 import '../theme/tokens.dart';
 import 'board_view.dart' show FocusView;
 import 'common.dart';
-import 'context_chip.dart';
 import 'dashboard.dart' show ResumeChip;
 import 'focus_footer.dart';
 import 'new_session_dialog.dart' show pwMenuItemStyle, pwMenuStyle, showNewSessionDialog;
@@ -1023,10 +1022,6 @@ class _TabState extends State<_Tab> {
                 if (widget.unseen) ...[
                   const SizedBox(width: S.s1 + 1),
                   UnseenDot(key: ValueKey('unseen-tab-${s.key}')),
-                ],
-                if (s.contextPercent != null) ...[
-                  const SizedBox(width: S.s1 + 1),
-                  ContextChip(session: s, controller: widget.controller),
                 ],
                 // 대기 상태는 색만으로 구분하지 않게 라벨도 붙인다.
                 if (waiting) ...[
