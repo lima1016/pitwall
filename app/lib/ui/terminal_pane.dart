@@ -9,6 +9,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart' show GestureBinding, PointerScrollEvent, PointerSignalEvent, kPrimaryButton;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -611,6 +612,10 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       return KeyEventResult.skipRemainingHandlers;
     }
     if (event is KeyUpEvent) return KeyEventResult.ignored;
+    if (_silentIme && _sent.isNotEmpty && (_connection?.attached ?? false)) {
+      if (_isBareBackspace(event)) return KeyEventResult.skipRemainingHandlers; // 입력기가 지운다([performSelector]).
+      if (!_isTextKey(event, HardwareKeyboard.instance) && !_modifierKeys.contains(event.logicalKey)) _restartInput();
+    }
     if (tabShortcutDigit(event) > 0) return KeyEventResult.handled; // 크게 보기가 HardwareKeyboard에서 받는다.
     final kb = HardwareKeyboard.instance;
     if (_isShiftEnter(event, kb)) {
@@ -641,6 +646,37 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       _pasteOrImage();
     }
     return KeyEventResult.handled;
+  }
+
+  /// macOS 한글 입력기는 조합 표시([TextEditingValue.composing]) 없이 앞 글자를 바꿔 넣는다(가 → 간).
+  /// 그래서 조합 중인지 알 수 없고, 키를 터미널만 받으면 입력기는 앞 글자를 계속 조합한다(가, Enter, ㄴ → 간).
+  static bool get _silentIme => defaultTargetPlatform == TargetPlatform.macOS;
+
+  static bool _isBareBackspace(KeyEvent event) {
+    final kb = HardwareKeyboard.instance;
+    return event.logicalKey == LogicalKeyboardKey.backspace &&
+        !kb.isControlPressed &&
+        !kb.isAltPressed &&
+        !kb.isMetaPressed;
+  }
+
+  static final _modifierKeys = {
+    LogicalKeyboardKey.shiftLeft,
+    LogicalKeyboardKey.shiftRight,
+    LogicalKeyboardKey.controlLeft,
+    LogicalKeyboardKey.controlRight,
+    LogicalKeyboardKey.altLeft,
+    LogicalKeyboardKey.altRight,
+    LogicalKeyboardKey.metaLeft,
+    LogicalKeyboardKey.metaRight,
+    LogicalKeyboardKey.capsLock,
+    LogicalKeyboardKey.fn,
+  };
+
+  /// 입력 연결을 새로 붙인다. 엔진이 옛 연결을 닫으며 입력기의 조합을 버리고, 버퍼도 빈다.
+  void _restartInput() {
+    _closeInput(rebuild: false);
+    _openInput();
   }
 
   /// 터미널 출력 기록에 키 이름만 남긴다. 글자 키는 남기지 않는다(확정 글자 수는 텍스트 입력에서 센다).
@@ -750,6 +786,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void receiveDrop(String text) {
     if (!mounted || widget.readOnly) return;
     _terminal.paste(text);
+    if (_silentIme && _sent.isNotEmpty) _closeInput(rebuild: false); // 아래에서 다시 붙는다([_restartInput]).
     _takeFocus();
   }
 
@@ -799,8 +836,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       diag.composingEnd(); // 확정으로 조합 하나가 끝났다. 이어지는 조합은 새로 잰다.
     }
     // 엔진이 보낸 글자를 바꾸면서(가나 → 가다) 새 글자도 더했다: 바뀐 만큼 지우고 보낸다.
-    // 짧아지기만 한 것은 Backspace 키로 이미 지웠으니 보내지 않는다.
-    final rewritten = fresh.isEmpty ? 0 : _sent.substring(same).runes.length;
+    // 짧아지기만 한 것은 Backspace 키로 이미 지웠으니 보내지 않는다. macOS는 그 키를 입력기에 맡겼으니 보낸다.
+    final rewritten = fresh.isEmpty && !_silentIme ? 0 : _sent.substring(same).runes.length;
     _sent = committed;
     if (rewritten > 0 && !widget.readOnly) widget.hub.input(widget.tag, '\x7f' * rewritten);
     if (rewritten > 0) _trace?.key(_tracePane, 'ime-rewrite×$rewritten');
@@ -818,10 +855,13 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       return;
     }
     _setComposing(null);
-    if (_resetFrom == null && committed.length >= _resetAfter) {
+    final maybeComposing = _silentIme && _endsWithHangul.hasMatch(committed);
+    if (_resetFrom == null && committed.length >= _resetAfter && !maybeComposing) {
       _resetTimer = Timer(TerminalPane.inputResetIdle, _resetBuffer);
     }
   }
+
+  static final _endsWithHangul = RegExp(r'[\u1100-\u11ff\u3131-\u318e\uac00-\ud7a3]$');
 
   Timer? _resetTimer;
 
@@ -829,6 +869,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     _resetTimer = null;
     final c = _connection;
     if (!mounted || _composing != null || c == null || !c.attached) return;
+    if (_silentIme) return _restartInput();
     _resetFrom = _sent;
     c.setEditingState(TextEditingValue.empty);
   }
@@ -845,6 +886,15 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   /// Enter는 키 이벤트로 이미 보낸다. 여기서 또 보내면 두 번 들어간다.
   @override
   void performAction(TextInputAction action) {}
+
+  /// macOS: 입력기가 쓰지 않고 돌려준 편집 명령. 터미널에 맡긴 Backspace만 온다.
+  @override
+  void performSelector(String selectorName) {
+    if (selectorName != 'deleteBackward:' || widget.readOnly) return;
+    widget.hub.input(widget.tag, '\x7f');
+    _toBottom();
+    _restartInput(); // 엔진 버퍼에는 지운 글자가 남아 있다.
+  }
 
   @override
   void connectionClosed() {
