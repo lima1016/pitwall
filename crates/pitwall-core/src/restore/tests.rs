@@ -1595,3 +1595,33 @@ fn codex_record_skips_conversation_check() {
     assert_eq!(s.agent, Agent::Codex);
     wait_output(&launcher, &s.id, &format!("ARGS=resume {SID}"));
 }
+
+/// 끝난 owned Codex 세션의 [이어서]: Claude 대화 기록 없이 같은 폴더에서 `codex resume <id>`로 띄운다.
+#[test]
+fn resume_history_of_ended_codex_session_runs_codex_resume() {
+    let f = fixture();
+    let tag = Uuid::new_v4();
+    f.board.register_owned_as(
+        tag,
+        f.repo.clone(),
+        Some("main".into()),
+        Agent::Codex,
+        Utc::now(),
+    );
+    hook(
+        &f.board,
+        HookKind::SessionStart,
+        serde_json::json!({"session_id": SID, "cwd": f.repo}),
+        Some(tag),
+    );
+    f.board.process_exited(tag, true, Utc::now());
+    let projects = f.root.join("claude-projects");
+    std::fs::create_dir_all(&projects).unwrap();
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let r = r.with_transcripts(projects);
+    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
+
+    let s = r.resume_history(&launcher, SID, &f.repo).unwrap();
+    assert_eq!(s.agent, Agent::Codex);
+    wait_output(&launcher, &s.id, &format!("ARGS=resume {SID}"));
+}
