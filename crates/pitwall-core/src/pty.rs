@@ -489,6 +489,24 @@ impl PtyManager {
         self.get(tag).ok()?.pid
     }
 
+    /// `pid` 프로세스나 그 조상이 띄운 프로세스인 세션 tag (DESIGN.md 4.8, Codex hook 묶기).
+    /// 띄운 것이 없으면 프로세스 목록을 읽지 않는다.
+    pub fn tag_of_process(&self, pid: u32) -> Option<Uuid> {
+        let owners: HashMap<u32, Uuid> = lock(&self.shared.ptys)
+            .iter()
+            .filter_map(|(tag, p)| Some((p.pid?, *tag)))
+            .collect();
+        if owners.is_empty() {
+            return None;
+        }
+        owner_in_ancestry(
+            pid,
+            &crate::process::parent_map(),
+            &owners,
+            &crate::process::birth_time,
+        )
+    }
+
     /// 프로세스를 죽인다. Windows는 그 아래 창 없는 프로세스(MCP 서버, 셸, dev 서버)도 끝내고,
     /// 화면에 창이 있는 프로세스(브라우저, 편집기)와 그 자식은 남긴다 (DESIGN.md 4.5).
     /// 이미 끝났으면 아무 일도 하지 않는다.
@@ -810,6 +828,31 @@ fn find_in(name: &str, path: &OsStr, exts: &[String]) -> Option<PathBuf> {
     std::env::split_paths(path)
         .flat_map(|dir| exts.iter().map(move |ext| dir.join(format!("{name}{ext}"))))
         .find(|p| p.is_file())
+}
+
+/// 조상을 따라 올라가는 최대 단계 (hook ← PowerShell ← codex ← node 정도면 충분하다).
+const MAX_ANCESTRY: usize = 16;
+
+/// `pid`부터 부모를 따라 [`MAX_ANCESTRY`]단계 안에서 `owners`에 있는 첫 프로세스의 값.
+/// 부모가 자식보다 늦게 태어났으면(끝난 부모의 pid를 다른 프로세스가 다시 씀) 멈추고, 만든 시각을 모르면 멈춘다.
+fn owner_in_ancestry(
+    pid: u32,
+    parent: &HashMap<u32, u32>,
+    owners: &HashMap<u32, Uuid>,
+    born: &dyn Fn(u32) -> Option<u64>,
+) -> Option<Uuid> {
+    let mut cur = pid;
+    for _ in 0..MAX_ANCESTRY {
+        if let Some(tag) = owners.get(&cur) {
+            return Some(*tag);
+        }
+        let up = *parent.get(&cur)?;
+        if born(up)? > born(cur)? {
+            return None;
+        }
+        cur = up;
+    }
+    None
 }
 
 #[cfg(test)]
@@ -1303,6 +1346,77 @@ mod tests {
         String::from_utf8_lossy(&out.stdout)
             .lines()
             .any(|l| l.split(',').nth(1) == Some(field.as_str()))
+    }
+
+    /// Codex hook 묶기(DESIGN.md 4.8): 조상을 따라 올라가 띄운 프로세스를 찾는다. 고리·깊이 제한에서 멈춘다.
+    #[test]
+    fn owner_in_ancestry_walks_parents() {
+        let t = Uuid::new_v4();
+        let owners: HashMap<u32, Uuid> = [(10, t)].into();
+        let parent: HashMap<u32, u32> =
+            [(40, 30), (30, 20), (20, 10), (10, 1), (7, 8), (8, 7)].into();
+        let any = |_: u32| Some(0);
+        assert_eq!(owner_in_ancestry(40, &parent, &owners, &any), Some(t));
+        assert_eq!(
+            owner_in_ancestry(10, &parent, &owners, &any),
+            Some(t),
+            "자기 자신"
+        );
+        assert_eq!(owner_in_ancestry(7, &parent, &owners, &any), None, "고리");
+        assert_eq!(
+            owner_in_ancestry(99, &parent, &owners, &any),
+            None,
+            "모르는 pid"
+        );
+        let deep: HashMap<u32, u32> = (100..200).map(|p| (p + 1, p)).collect();
+        let far: HashMap<u32, Uuid> = [(100, t)].into();
+        assert_eq!(
+            owner_in_ancestry(200, &deep, &far, &any),
+            None,
+            "16단계 넘음"
+        );
+    }
+
+    /// Windows는 끝난 부모의 pid를 그대로 남긴다. 그 pid를 다른 프로세스가 다시 쓰면 부모가 자식보다
+    /// 늦게 태어난 것으로 보이므로 거기서 멈춘다. 만든 시각을 모르면 멈춘다(폴더 짐작으로 넘어간다).
+    #[test]
+    fn owner_in_ancestry_stops_at_reused_parent_pid() {
+        let t = Uuid::new_v4();
+        let owners: HashMap<u32, Uuid> = [(10, t)].into();
+        let parent: HashMap<u32, u32> = [(40, 30), (30, 10)].into();
+        let ok = |pid: u32| Some(pid as u64); // 10 → 30 → 40 순으로 태어남
+        assert_eq!(owner_in_ancestry(40, &parent, &owners, &ok), Some(t));
+        let reused = |pid: u32| Some(if pid == 10 { 99 } else { pid as u64 });
+        assert_eq!(owner_in_ancestry(40, &parent, &owners, &reused), None);
+        let unknown = |pid: u32| (pid != 30).then_some(pid as u64);
+        assert_eq!(owner_in_ancestry(40, &parent, &owners, &unknown), None);
+    }
+
+    /// 띄운 셸 아래 손자 프로세스(ping)의 pid로 그 세션 tag를 찾는다.
+    #[cfg(windows)]
+    #[test]
+    fn tag_of_process_finds_session_of_grandchild() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = PtyManager::default();
+        let (tag, exited) = spawn(&m, spec(interactive_shell(), vec![], dir.path()));
+        let shell = m.pid(tag).expect("pid");
+        m.write(tag, b"ping -n 120 127.0.0.1 > nul\r\n").unwrap();
+        let start = Instant::now();
+        let grandchild = loop {
+            if let Some(pid) = child_pid(shell, "PING.EXE") {
+                break pid;
+            }
+            assert!(start.elapsed() < WAIT, "ping이 뜨지 않았다");
+            std::thread::sleep(Duration::from_millis(200));
+        };
+        assert_eq!(m.tag_of_process(grandchild), Some(tag));
+        assert_eq!(
+            m.tag_of_process(std::process::id()),
+            None,
+            "테스트 프로세스는 세션 밖"
+        );
+        m.kill(tag).unwrap();
+        exited.recv_timeout(WAIT).unwrap();
     }
 
     /// #72: 중지는 자식(`cmd.exe`, npm의 `claude.cmd`)만이 아니라 그 아래 프로세스까지 죽인다.

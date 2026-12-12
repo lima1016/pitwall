@@ -73,6 +73,21 @@ void main() {
     }
   });
 
+  group('프로젝트 빈 화면', () {
+    testWidgets('이름·[+] 줄이 맨 위 줄, 창 버튼은 그 줄 끝(빈 줄 없음)', (tester) async {
+      final c = await pumpChrome(tester, 1280, sessions: 0);
+      c.openProject(projects.first.id);
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('project-home')), findsOneWidget);
+      expectButtonsTopRight(tester, 1280);
+      expect(find.byType(TopBar), findsNothing, reason: '따로 된 머리 줄 없음');
+      final add = tester.getRect(find.byKey(const ValueKey('home-tab-new')));
+      expect(add.bottom, lessThanOrEqualTo(36), reason: '[+]가 맨 위 줄 안');
+      expectClean(tester);
+    });
+  });
+
   group('대시보드', () {
     testWidgets('제목은 맨 위 줄에 한 번, [새로고침]은 창 버튼 앞', (tester) async {
       final c = await pumpChrome(tester, 1280);

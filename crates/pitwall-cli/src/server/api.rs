@@ -30,7 +30,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::git_cache::Summary;
-use super::{AGENT_HEADER, AppState, SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
+use super::{AGENT_HEADER, AppState, PID_HEADER, SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
 use crate::init::{self, InitError};
 
 pub(super) fn error(status: StatusCode, message: impl ToString) -> Response {
@@ -802,6 +802,10 @@ pub async fn receive_hook(
         .get(AGENT_HEADER)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.trim() == "codex");
+    let tag = match tag {
+        None if codex => codex_tag_by_pid(&st, &headers, &body).await,
+        tag => tag,
+    };
     if tag.is_some() && !from_session && !codex && st.launcher.uses_session_hooks() {
         return StatusCode::NO_CONTENT.into_response();
     }
@@ -1064,6 +1068,47 @@ fn bad_days() -> Response {
     )
 }
 
+/// hook 본문에서 Codex 탭을 찾을 때 보는 두 값.
+#[derive(serde::Deserialize)]
+struct SessionIdOnly {
+    session_id: String,
+    #[serde(default)]
+    cwd: Option<PathBuf>,
+}
+
+/// tag 없는 Codex hook: `X-Pitwall-Pid`의 조상 중 pitwall이 띄운 owned Codex 프로세스의 tag (DESIGN.md 4.8).
+/// 프로세스 목록을 읽으므로 async 워커 밖에서. 못 찾으면 None(폴더로 짐작하는 쪽으로 넘어간다).
+/// 이미 owned 세션에 묶인 `session_id`면 목록을 읽지 않는다(묶을 때 한 번만, 읽기는 hook마다 몇 ms).
+async fn codex_tag_by_pid(st: &AppState, headers: &HeaderMap, body: &Bytes) -> Option<Uuid> {
+    let pid: u32 = headers
+        .get(PID_HEADER)?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
+    if body_is_large(body) {
+        return None;
+    }
+    let head: SessionIdOnly = serde_json::from_slice(body).ok()?;
+    if let Some(tag) = st.board.owned_tag(&head.session_id) {
+        return Some(tag);
+    }
+    let cwd = head.cwd?;
+    let launcher = st.launcher.clone();
+    let tag = blocking(move || launcher.tag_of_process(pid)).await??;
+    // 그 탭의 폴더 안에서 온 hook만 묶는다.
+    st.board
+        .sessions(None)
+        .iter()
+        .any(|s| {
+            s.origin.tag() == Some(tag)
+                && s.agent == Agent::Codex
+                && paths::is_within(&cwd, &s.workspace)
+        })
+        .then_some(tag)
+}
+
 /// 체크포인트·대화 기록 기간. 없으면 기본 7일.
 fn history_days_ok(history_days: Option<u32>) -> Option<u32> {
     let d = history_days.unwrap_or(maintenance::DEFAULT_HISTORY_DAYS);
@@ -1075,6 +1120,8 @@ fn disk_roots(st: &AppState) -> maintenance::DiskRoots {
         claude_home: st.claude_home.clone(),
         temp: st.temp_dir.clone(),
         codex_home: st.codex_home.clone(),
+        // PATH를 훑으므로 정리할 때 blocking 스레드에서 채운다 (재기에는 쓰지 않는다).
+        codex_cli: None,
     }
 }
 
@@ -1257,10 +1304,16 @@ pub async fn disk_clean(State(st): State<AppState>, Json(body): Json<DiskClean>)
     let Some(guard) = BusyGuard::take(&st.maintenance_busy) else {
         return busy();
     };
-    let roots = disk_roots(&st);
+    let mut roots = disk_roots(&st);
     let cache = st.disk_cache.clone();
     let report = blocking(move || {
         let _guard = guard;
+        if body
+            .ids
+            .contains(&maintenance::DiskItemId::CodexTranscripts)
+        {
+            roots.codex_cli = st.launcher.codex_cli();
+        }
         let keep = protected_sessions(&st);
         let now = SystemTime::now();
         let report = maintenance::clean(&roots, &body.ids, days, history_days, &keep, now);

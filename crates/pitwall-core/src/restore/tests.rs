@@ -1243,6 +1243,22 @@ fn resume_history_runs_claude_resume_in_that_folder() {
     assert!(rec.prompted);
 }
 
+/// 이어서 띄운 뒤 첫 입력 전(보드 id가 아직 tag)에도 원래 대화는 정리 대상에서 빠진다.
+#[test]
+fn resumed_but_unbound_session_protects_its_original_id() {
+    let f = fixture();
+    let projects = f.root.join("claude-projects");
+    transcript(&projects, SID, &f.repo, "a");
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let r = r.with_transcripts(projects);
+    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
+    assert!(!r.resumable_session_ids(&f.board).contains(SID));
+
+    let s = r.resume_history(&launcher, SID, &f.repo).unwrap();
+    assert_ne!(s.id, SID, "아직 묶이지 않았다");
+    assert!(r.resumable_session_ids(&f.board).contains(SID));
+}
+
 #[test]
 fn resume_history_keeps_the_name_of_the_ended_session() {
     let f = fixture();

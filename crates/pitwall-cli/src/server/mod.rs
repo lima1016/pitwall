@@ -35,7 +35,7 @@ const FLUSH_EVERY: Duration = Duration::from_millis(250);
 const STALE_CHECK_EVERY: Duration = Duration::from_secs(60);
 
 /// `pitwall hook`이 보내는 헤더: owned 세션 tag, 세션 hook 표시 (DESIGN.md 4.5). 값은 hook과 같은 것 하나.
-pub use pitwall_hook::{AGENT_HEADER, SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
+pub use pitwall_hook::{AGENT_HEADER, PID_HEADER, SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
 
 /// 세션 hook 설정 파일 이름. `runtime.json`과 같은 폴더에 둔다.
 const SESSION_HOOKS_FILE: &str = "session-hooks.json";
@@ -2440,6 +2440,81 @@ mod tests {
         assert_eq!(v[0]["id"], "c1");
         assert_eq!(v[0]["status"], "working");
         assert_eq!(v[0]["agent"], "codex");
+    }
+
+    /// 같은 폴더에 새 owned Codex 탭이 둘이어도 hook pid의 조상으로 그 탭에 붙인다 (DESIGN.md 4.8).
+    #[tokio::test]
+    async fn untagged_codex_hook_binds_by_process_ancestry() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (_, project_id) = repo_project(&st, dir.path());
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            let launcher = st.launcher.clone();
+            let project_id = project_id.clone();
+            let s = tokio::task::spawn_blocking(move || {
+                launcher.launch(&pitwall_core::launch::LaunchRequest {
+                    team: None,
+                    member: None,
+                    project_id,
+                    location: pitwall_core::launch::Location::MainFolder,
+                    branch: None,
+                    base: None,
+                    worktree: None,
+                    prompt: None,
+                    resume: false,
+                    agent: pitwall_core::agent::Agent::Codex,
+                })
+            })
+            .await
+            .unwrap()
+            .unwrap();
+            ids.push(s.id);
+        }
+        let pid = st.launcher.pid(&ids[1]).expect("pid");
+        let workspace = sessions_json(&st).await[0]["workspace"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        // 폴더가 탭과 다르면 묶지 않는다(끝난 부모의 pid가 다시 쓰인 경우 대비).
+        let r = authed("POST", "/hooks/SessionStart")
+            .header(AGENT_HEADER, "codex")
+            .header(PID_HEADER, pid.to_string())
+            .body(json_body(
+                json!({"session_id": "elsewhere", "cwd": dir.path().join("other"), "source": "startup"}),
+            ))
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
+        let v = sessions_json(&st).await;
+        assert!(
+            v.as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["id"] == "elsewhere" && r["origin"]["kind"] == "observed"),
+            "{v}"
+        );
+        let r = authed("POST", "/hooks/SessionStart")
+            .header(AGENT_HEADER, "codex")
+            .header(PID_HEADER, pid.to_string())
+            .body(json_body(
+                json!({"session_id": "cx2", "cwd": workspace, "source": "startup"}),
+            ))
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
+        let v = sessions_json(&st).await;
+        let rows: Vec<_> = v
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["id"] != "elsewhere")
+            .collect();
+        assert_eq!(rows.len(), 2, "observed 세션이 새로 생기지 않는다: {v}");
+        assert!(rows.iter().any(|r| r["id"] == "cx2"), "{v}");
+        assert!(
+            rows.iter().any(|r| r["id"] == ids[0].as_str()),
+            "다른 탭은 그대로: {v}"
+        );
+        st.launcher.end_all();
     }
 
     #[tokio::test]

@@ -50,10 +50,16 @@ pub fn hook_command_for(exe: &Path, kind: HookKind, agent: Agent) -> String {
         Agent::Claude => hook_command(exe, kind),
         Agent::Codex => {
             let base = format!("{} --agent codex", hook_command(exe, kind));
-            if cfg!(windows) {
-                format!("& {base}")
+            if !cfg!(windows) {
+                return base;
+            }
+            // PowerShell 큰따옴표 안에서는 `$`·백틱이 풀린다. 그런 경로만 작은따옴표(`'`는 `''`)로 감싼다.
+            let path = exe.to_string_lossy().replace('\\', "/");
+            if path.contains(['$', '`', '"']) {
+                let quoted = path.replace('\'', "''");
+                format!("& '{quoted}' hook {} --agent codex", kind.as_str())
             } else {
-                base
+                format!("& {base}")
             }
         }
     }
@@ -123,9 +129,12 @@ fn pitwall_hook_event(cmd: &str) -> Option<&str> {
 fn pitwall_args(cmd: &str) -> Option<&str> {
     let cmd = cmd.trim_start();
     let cmd = cmd.strip_prefix('&').map_or(cmd, str::trim_start);
-    let (program, rest) = match cmd.strip_prefix('"') {
-        Some(quoted) => quoted.split_once('"')?,
-        None => cmd.split_at(cmd.find(char::is_whitespace).unwrap_or(cmd.len())),
+    let (program, rest) = if let Some(quoted) = cmd.strip_prefix('"') {
+        quoted.split_once('"')?
+    } else if let Some(quoted) = cmd.strip_prefix('\'') {
+        split_single_quoted(quoted)?
+    } else {
+        cmd.split_at(cmd.find(char::is_whitespace).unwrap_or(cmd.len()))
     };
     // 따옴표 바로 뒤에 붙은 인자(`"…"hook`)는 셸에서 프로그램 이름의 일부가 된다.
     if !rest.starts_with(char::is_whitespace) {
@@ -143,6 +152,23 @@ fn pitwall_args(cmd: &str) -> Option<&str> {
         .iter()
         .any(|n| name.eq_ignore_ascii_case(n))
         .then_some(rest)
+}
+
+/// PowerShell 작은따옴표 문자열(`''`는 `'` 하나)의 끝에서 나눈다: (따옴표 안, 닫는 따옴표 뒤).
+fn split_single_quoted(s: &str) -> Option<(&str, &str)> {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\'' {
+            if bytes.get(i + 1) == Some(&b'\'') {
+                i += 2;
+                continue;
+            }
+            return Some((&s[..i], &s[i + 1..]));
+        }
+        i += 1;
+    }
+    None
 }
 
 /// 그 이벤트 자리의 pitwall 명령인지. Claude는 예전 규칙 그대로(`--session` 줄은 남의 것으로 본다),
@@ -1293,6 +1319,22 @@ mod tests {
 
     fn copy() -> PathBuf {
         PathBuf::from(HOOK_COPY)
+    }
+
+    #[test]
+    fn codex_command_single_quotes_powershell_specials_on_windows() {
+        // PowerShell 큰따옴표 안에서는 `$`·백틱이 풀린다. 그런 경로만 작은따옴표로 감싸고 `'`는 `''`로.
+        let exe = Path::new(r"C:\Users\a$b'c\.pitwall\bin\pitwall-hook.exe");
+        let c = hook_command_for(exe, HookKind::Stop, Agent::Codex);
+        if cfg!(windows) {
+            assert_eq!(
+                c,
+                "& 'C:/Users/a$b''c/.pitwall/bin/pitwall-hook.exe' hook Stop --agent codex"
+            );
+        }
+        assert!(is_pitwall_command(&c), "{c}");
+        assert!(is_ours(&c, HookKind::Stop, Agent::Codex), "{c}");
+        assert!(!is_ours(&c, HookKind::SessionStart, Agent::Codex), "{c}");
     }
 
     #[test]

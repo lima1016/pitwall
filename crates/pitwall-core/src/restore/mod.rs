@@ -610,11 +610,19 @@ impl Restore {
     /// 기록 중 아직 이어서 열 수 있는(`resumable`: 폴더가 있고 프로젝트가 등록됨) `session_id`.
     /// 디스크 정리(M6.9)가 이 대화를 지우지 않게 쓴다. worktree를 지운 기록은 보통 후보가 된다. 블로킹(폴더 확인).
     /// 폴더 확인(네트워크 드라이브면 느리다)은 기록을 복사해 잠금을 놓은 뒤에 한다(기록하기가 멈추지 않게).
+    /// 이어서 띄웠는데 아직 묶이지 않은(보드 id가 tag인) 살아 있는 세션의 원래 id도 넣는다(정리가 지우지 않게).
     pub fn resumable_session_ids(&self, board: &Board) -> HashSet<String> {
         let records = self.lock().store.records().to_vec();
+        let live = live_tags(board);
         records
             .iter()
             .filter_map(|r| resumable(r, board).map(|x| x.session_id))
+            .chain(
+                records
+                    .iter()
+                    .filter(|r| r.session_id.is_none() && live.contains(&r.tag))
+                    .filter_map(|r| r.resumed_from.clone()),
+            )
             .collect()
     }
 
@@ -1078,6 +1086,16 @@ fn resumable(r: &SessionRecord, board: &Board) -> Option<Resumable> {
         name: r.name.clone(),
         agent: r.agent,
     })
+}
+
+/// 보드에서 끝나지 않은 owned 세션의 tag.
+fn live_tags(board: &Board) -> HashSet<Uuid> {
+    board
+        .sessions(None)
+        .into_iter()
+        .filter(|s| !s.status.is_terminal())
+        .filter_map(|s| s.origin.tag())
+        .collect()
 }
 
 /// `sessions.broken-*.json` 중 이름(시각)이 최근인 3개만 남긴다. 실패는 무시한다.
