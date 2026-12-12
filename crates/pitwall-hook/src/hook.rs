@@ -517,6 +517,20 @@ mod tests {
         drop(listener);
     }
 
+    /// 헤더 끝과 `Content-Length`만큼의 본문까지 다 왔는가.
+    fn request_complete(buf: &[u8]) -> bool {
+        let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
+            return false;
+        };
+        let body: usize = String::from_utf8_lossy(&buf[..end])
+            .lines()
+            .filter_map(|l| l.split_once(':'))
+            .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+            .and_then(|(_, v)| v.trim().parse().ok())
+            .unwrap_or(0);
+        buf.len() >= end + 4 + body
+    }
+
     /// 요청을 차례로 받아 `responses`로 답하고 요청 첫 줄들을 돌려주는 가짜 서버.
     fn serve_seq(responses: Vec<String>) -> (u16, std::thread::JoinHandle<Vec<String>>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -538,9 +552,16 @@ mod tests {
                 sock.set_nonblocking(false).unwrap();
                 sock.set_read_timeout(Some(Duration::from_millis(500)))
                     .unwrap();
-                let mut buf = [0u8; 4096];
-                let n = sock.read(&mut buf).unwrap_or(0);
-                let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+                // 헤더와 본문이 따로 올 수 있다. 덜 읽고 닫으면 Windows가 연결을 끊어(RST) 클라이언트가 답을 못 읽는다.
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                while !request_complete(&buf) {
+                    match sock.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                let req = String::from_utf8_lossy(&buf).into_owned();
                 lines.push(req.lines().next().unwrap_or("").to_owned());
                 let _ = sock.write_all(response.as_bytes());
             }
