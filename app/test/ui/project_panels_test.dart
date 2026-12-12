@@ -185,6 +185,19 @@ void main() {
     expect(h.source.saves.length, 1);
   });
 
+  testWidgets('macOS는 Cmd+S로 저장하고 안내도 Cmd로 적는다', variant: TargetPlatformVariant.only(TargetPlatform.macOS), (tester) async {
+    final h = await pumpHost(tester);
+    await open(tester);
+    await tester.enterText(editor, 'x');
+    await tester.pump();
+    expect(find.text('Cmd+S 저장'), findsOneWidget);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pumpAndSettle();
+    expect(h.source.saves.length, 1);
+  });
+
   testWidgets('바깥에서 바뀌면 "방금 변경됨"이 붙고 편집 칸이 최신 내용이 된다. 열면 지운다', (tester) async {
     final h = await pumpHost(tester);
     await open(tester);

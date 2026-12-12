@@ -5,6 +5,7 @@ import '../api/accounts_types.dart';
 import '../api/maintenance.dart';
 import '../api/project_types.dart' show CleanBlock;
 import '../api/types.dart';
+import '../platform.dart';
 import 'ko.dart';
 import 'strings.dart';
 
@@ -189,9 +190,9 @@ class EnStrings extends Strings {
   @override
   final rpNoSession = 'No session';
   @override
-  final rpOpenExplorer = 'Open in Explorer';
+  String get rpOpenExplorer => isMac ? 'Open in Finder' : 'Open in Explorer';
   @override
-  String rpExplorerFailed(String e) => "Couldn't open Explorer: $e";
+  String rpExplorerFailed(String e) => "Couldn't open ${isMac ? 'Finder' : 'Explorer'}: $e";
   @override
   final rpCollapse = 'Collapse panel';
   @override
@@ -786,7 +787,7 @@ class EnStrings extends Strings {
   @override
   final memoryUnsaved = 'Unsaved changes';
   @override
-  final memorySaveHint = 'Ctrl+S to save';
+  String get memorySaveHint => '$commandKeyName+S to save';
   @override
   String memorySaveFailed(String m) => 'Could not save: $m';
   @override
@@ -1055,7 +1056,9 @@ class EnStrings extends Strings {
   @override
   String accDisconnectTitle(String name) => "Disconnect '$name'";
   @override
-  final accDisconnectBody = 'The saved token is also removed from Credential Manager on this PC.';
+  String get accDisconnectBody => isMac
+      ? 'The saved token is also removed from the keychain on this Mac.'
+      : 'The saved token is also removed from Credential Manager on this PC.';
   @override
   @override
   final accAddJira = 'Connect Jira';
@@ -1081,7 +1084,9 @@ class EnStrings extends Strings {
   @override
   final accJiraServerPat = 'Uses a personal access token (Jira 8.14 or later).';
   @override
-  final accTokenStored = 'The token is stored only in Windows Credential Manager on this PC.';
+  String get accTokenStored => isMac
+      ? 'The token is stored only in the keychain on this Mac.'
+      : 'The token is stored only in Windows Credential Manager on this PC.';
   @override
   String accCheckMessage(AccountCheck c) => switch (c) {
     AccountCheck.ok => 'Connected',
@@ -1323,7 +1328,7 @@ class EnStrings extends Strings {
   @override
   final jiraNoTransitions = 'No status changes available';
   @override
-  final jiraCommentHint = 'Write a comment (@ to mention, Ctrl+Enter to send)';
+  String get jiraCommentHint => 'Write a comment (@ to mention, $commandKeyName+Enter to send)';
   @override
   final jiraCommentSend = 'Comment';
   @override
