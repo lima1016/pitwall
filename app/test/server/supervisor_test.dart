@@ -67,7 +67,7 @@ class FakeOps implements ProcessOps {
   @override
   Future<int> startDetached(String exe, List<String> args, {required String workingDirectory}) async {
     started.add((exe, args, workingDirectory));
-    images[pid] = 'pitwall.exe';
+    images[pid] = serverExeName;
     onStart?.call();
     return pid;
   }
@@ -371,7 +371,7 @@ void main() {
   group('stopForUpdate', () {
     test('앱이 띄우지 않은 서버도 health pid와 이미지가 맞으면 끈다', () async {
       writeRuntime(port: server.port);
-      ops.images[4242] = 'pitwall.exe';
+      ops.images[4242] = serverExeName;
       expect(await make().stopForUpdate(), isTrue);
       expect(ops.killed, [4242]);
     });
@@ -380,7 +380,7 @@ void main() {
       writeRuntime(port: server.port);
       ops.images[4242] = 'notepad.exe';
       expect(await make().stopForUpdate(), isFalse);
-      ops.images[4242] = 'pitwall.exe';
+      ops.images[4242] = serverExeName;
       server.healthPid = 5555;
       expect(await make().stopForUpdate(), isFalse);
       expect(ops.killed, isEmpty);
@@ -394,7 +394,7 @@ void main() {
       ops.images.remove(4242);
       server.healthPid = 5555;
       writeRuntime(port: server.port, pid: 5555);
-      ops.images[5555] = 'pitwall.exe';
+      ops.images[5555] = serverExeName;
       expect(await s.stopForUpdate(), isTrue);
       expect(ops.killed, [5555]);
     });

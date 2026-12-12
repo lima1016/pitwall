@@ -1,6 +1,7 @@
 // 크게 보기 오른쪽 worktree 패널.
 
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
@@ -578,7 +579,7 @@ void main() {
         await rightClickRow(tester, 'C:/git/app-api');
         await tester.tap(item(ko.rpOpenExplorer));
         await tester.pumpAndSettle();
-        expect(opened, [r'C:\git\app-api'], reason: 'explorer.exe는 / 경로를 받지 못한다: 역슬래시로 바꿔 넘긴다');
+        expect(opened, [Platform.isWindows ? r'C:\git\app-api' : 'C:/git/app-api'], reason: 'explorer.exe는 / 경로를 받지 못한다: 역슬래시로 바꿔 넘긴다');
 
         openInExplorer = (_) => Future.error(Exception('boom'));
         await rightClickRow(tester, 'C:/git/app-api');

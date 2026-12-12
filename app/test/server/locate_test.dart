@@ -73,6 +73,7 @@ void main() {
         settingsExe: null,
         pathEnv: r'.;;bin;"C:\quoted dir";C:\tools\bin\',
         isFile: (p) => p == r'.\pitwall.exe' || p == r'bin\pitwall.exe' || p == r'C:\tools\bin\pitwall.exe',
+        windows: true,
       );
       expect((r as ExeFound).path, r'C:\tools\bin\pitwall.exe');
     });
@@ -83,6 +84,7 @@ void main() {
         settingsExe: null,
         pathEnv: r'"C:\quoted dir"',
         isFile: (p) => p == r'C:\quoted dir\pitwall.exe',
+        windows: true,
       );
       expect((r as ExeFound).path, r'C:\quoted dir\pitwall.exe');
     });
@@ -90,12 +92,13 @@ void main() {
     test('디렉터리나 없는 파일은 후보가 아니다 (실제 파일 시스템)', () {
       final dir = Directory.systemTemp.createTempSync('pitwall_loc_');
       addTearDown(() => dir.deleteSync(recursive: true));
-      Directory('${dir.path}\\pitwall.exe').createSync(); // 같은 이름의 폴더
-      final app = '${dir.path}\\pitwall_app.exe';
+      final sep = Platform.pathSeparator;
+      Directory('${dir.path}$sep$serverExeName').createSync(); // 같은 이름의 폴더
+      final app = '${dir.path}${sep}pitwall_app';
       expect(locateServerExe(appExe: app, settingsExe: null, pathEnv: ''), isA<ExeNotFound>());
 
-      final other = Directory('${dir.path}\\real')..createSync();
-      final exe = File('${other.path}\\pitwall.exe')..writeAsStringSync('MZ');
+      final other = Directory('${dir.path}${sep}real')..createSync();
+      final exe = File('${other.path}$sep$serverExeName')..writeAsStringSync('MZ');
       final r = locateServerExe(appExe: app, settingsExe: exe.path, pathEnv: '');
       expect((r as ExeFound).path, exe.path);
     });

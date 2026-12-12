@@ -14,9 +14,9 @@ void main() {
   File logIn(Directory d) => File('${d.path}${Platform.pathSeparator}logs${Platform.pathSeparator}app.log');
 
   test('기본 위치는 %APPDATA%\\pitwall\\logs\\app.log, APPDATA가 없으면 기록하지 않는다', () {
-    final f = errorLogFile({'APPDATA': r'C:\Users\u\AppData\Roaming'})!;
+    final f = errorLogFile({'APPDATA': r'C:\Users\u\AppData\Roaming'}, macos: false)!;
     expect(f.path.replaceAll(r'\', '/'), endsWith('pitwall/logs/app.log'));
-    expect(errorLogFile({}), isNull);
+    expect(errorLogFile({}, macos: false), isNull);
     ErrorLog(null).record('x', 'boom', null);
   });
 

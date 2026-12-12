@@ -6,6 +6,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
+
 const releaseRepo = 'lima1016/pitwall';
 const releaseAsset = 'pitwall-windows-x64.zip';
 const releaseSumAsset = '$releaseAsset.sha256';
@@ -142,7 +144,7 @@ Future<ReleaseReply> httpFetch(Uri uri, Map<String, String> headers) async {
 Future<UpdateCheck> checkForUpdate({required ReleaseVersion current, ReleaseFetcher fetch = httpFetch}) async {
   try {
     final r = await fetch(latestReleaseUri, releaseHeaders).timeout(releaseTimeout);
-    return interpretRelease(r.status, r.body, current, mac: Platform.isMacOS);
+    return interpretRelease(r.status, r.body, current, mac: defaultTargetPlatform == TargetPlatform.macOS);
   } catch (_) {
     return const CheckFailed();
   }

@@ -12,14 +12,16 @@ void main() {
   File file(String name) => File('${dir.path}${Platform.pathSeparator}$name');
 
   group('runtimeFile', () {
+    final s = Platform.pathSeparator;
+
     test('PITWALL_HOME이 있으면 그 아래 runtime.json', () {
       final f = runtimeFile({'PITWALL_HOME': r'C:\ph', 'USERPROFILE': r'C:\Users\u'});
-      expect(f!.path, r'C:\ph\runtime.json');
+      expect(f!.path, 'C:\\ph${s}runtime.json');
     });
 
     test('PITWALL_HOME이 비어 있으면 %USERPROFILE%\\.pitwall', () {
       final f = runtimeFile({'PITWALL_HOME': '', 'USERPROFILE': r'C:\Users\u'});
-      expect(f!.path, r'C:\Users\u\.pitwall\runtime.json');
+      expect(f!.path, 'C:\\Users\\u$s.pitwall${s}runtime.json');
     });
 
     test('홈을 모르면 null', () {

@@ -5,8 +5,6 @@
 // 화면 전환([대시보드]·[◆ Jira])은 사이드바 화면 메뉴에 있다(M6.5-J3). 찾기 자리·[+ 새 세션]·앱 단축키는 없다(13장).
 // 빈 곳은 창 끌기 영역이다(WindowDragArea). 세션 수 칩은 사용자가 누를 때만 동작하고, 권한 응답은 하지 않는다.
 
-import 'dart:io' show Platform;
-
 import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
@@ -304,7 +302,7 @@ class WindowStripTrailing extends StatelessWidget {
             children: [
               if (recording) ...[const DiagPill(), const SizedBox(width: 10)],
               // macOS는 기본 제목 표시줄의 신호등 버튼을 쓴다.
-              if (chrome != null && !Platform.isMacOS) WindowButtons(chrome: chrome, height: height),
+              if (chrome != null && !nativeTitleBar) WindowButtons(chrome: chrome, height: height),
             ],
           ),
         );
