@@ -1046,9 +1046,12 @@ fn bad_days() -> Response {
     )
 }
 
+/// hook 본문에서 Codex 탭을 찾을 때 보는 두 값.
 #[derive(serde::Deserialize)]
 struct SessionIdOnly {
     session_id: String,
+    #[serde(default)]
+    cwd: Option<PathBuf>,
 }
 
 /// tag 없는 Codex hook: `X-Pitwall-Pid`의 조상 중 pitwall이 띄운 owned Codex 프로세스의 tag (DESIGN.md 4.8).
@@ -1062,18 +1065,25 @@ async fn codex_tag_by_pid(st: &AppState, headers: &HeaderMap, body: &Bytes) -> O
         .trim()
         .parse()
         .ok()?;
-    if !body_is_large(body)
-        && let Ok(SessionIdOnly { session_id }) = serde_json::from_slice(body)
-        && let Some(tag) = st.board.owned_tag(&session_id)
-    {
+    if body_is_large(body) {
+        return None;
+    }
+    let head: SessionIdOnly = serde_json::from_slice(body).ok()?;
+    if let Some(tag) = st.board.owned_tag(&head.session_id) {
         return Some(tag);
     }
+    let cwd = head.cwd?;
     let launcher = st.launcher.clone();
     let tag = blocking(move || launcher.tag_of_process(pid)).await??;
+    // 그 탭의 폴더 안에서 온 hook만 묶는다.
     st.board
         .sessions(None)
         .iter()
-        .any(|s| s.origin.tag() == Some(tag) && s.agent == Agent::Codex)
+        .any(|s| {
+            s.origin.tag() == Some(tag)
+                && s.agent == Agent::Codex
+                && paths::is_within(&cwd, &s.workspace)
+        })
         .then_some(tag)
 }
 
@@ -1088,7 +1098,8 @@ fn disk_roots(st: &AppState) -> maintenance::DiskRoots {
         claude_home: st.claude_home.clone(),
         temp: st.temp_dir.clone(),
         codex_home: st.codex_home.clone(),
-        codex_cli: st.launcher.codex_cli(),
+        // PATH를 훑으므로 정리할 때 blocking 스레드에서 채운다 (재기에는 쓰지 않는다).
+        codex_cli: None,
     }
 }
 
@@ -1271,10 +1282,16 @@ pub async fn disk_clean(State(st): State<AppState>, Json(body): Json<DiskClean>)
     let Some(guard) = BusyGuard::take(&st.maintenance_busy) else {
         return busy();
     };
-    let roots = disk_roots(&st);
+    let mut roots = disk_roots(&st);
     let cache = st.disk_cache.clone();
     let report = blocking(move || {
         let _guard = guard;
+        if body
+            .ids
+            .contains(&maintenance::DiskItemId::CodexTranscripts)
+        {
+            roots.codex_cli = st.launcher.codex_cli();
+        }
         let keep = protected_sessions(&st);
         let now = SystemTime::now();
         let report = maintenance::clean(&roots, &body.ids, days, history_days, &keep, now);

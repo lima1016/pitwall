@@ -499,7 +499,12 @@ impl PtyManager {
         if owners.is_empty() {
             return None;
         }
-        owner_in_ancestry(pid, &crate::process::parent_map(), &owners)
+        owner_in_ancestry(
+            pid,
+            &crate::process::parent_map(),
+            &owners,
+            &crate::process::birth_time,
+        )
     }
 
     /// 프로세스를 죽인다. Windows는 그 아래 창 없는 프로세스(MCP 서버, 셸, dev 서버)도 끝내고,
@@ -829,17 +834,23 @@ fn find_in(name: &str, path: &OsStr, exts: &[String]) -> Option<PathBuf> {
 const MAX_ANCESTRY: usize = 16;
 
 /// `pid`부터 부모를 따라 [`MAX_ANCESTRY`]단계 안에서 `owners`에 있는 첫 프로세스의 값.
+/// 부모가 자식보다 늦게 태어났으면(끝난 부모의 pid를 다른 프로세스가 다시 씀) 멈추고, 만든 시각을 모르면 멈춘다.
 fn owner_in_ancestry(
     pid: u32,
     parent: &HashMap<u32, u32>,
     owners: &HashMap<u32, Uuid>,
+    born: &dyn Fn(u32) -> Option<u64>,
 ) -> Option<Uuid> {
     let mut cur = pid;
     for _ in 0..MAX_ANCESTRY {
         if let Some(tag) = owners.get(&cur) {
             return Some(*tag);
         }
-        cur = *parent.get(&cur)?;
+        let up = *parent.get(&cur)?;
+        if born(up)? > born(cur)? {
+            return None;
+        }
+        cur = up;
     }
     None
 }
@@ -1344,17 +1355,41 @@ mod tests {
         let owners: HashMap<u32, Uuid> = [(10, t)].into();
         let parent: HashMap<u32, u32> =
             [(40, 30), (30, 20), (20, 10), (10, 1), (7, 8), (8, 7)].into();
-        assert_eq!(owner_in_ancestry(40, &parent, &owners), Some(t));
+        let any = |_: u32| Some(0);
+        assert_eq!(owner_in_ancestry(40, &parent, &owners, &any), Some(t));
         assert_eq!(
-            owner_in_ancestry(10, &parent, &owners),
+            owner_in_ancestry(10, &parent, &owners, &any),
             Some(t),
             "자기 자신"
         );
-        assert_eq!(owner_in_ancestry(7, &parent, &owners), None, "고리");
-        assert_eq!(owner_in_ancestry(99, &parent, &owners), None, "모르는 pid");
+        assert_eq!(owner_in_ancestry(7, &parent, &owners, &any), None, "고리");
+        assert_eq!(
+            owner_in_ancestry(99, &parent, &owners, &any),
+            None,
+            "모르는 pid"
+        );
         let deep: HashMap<u32, u32> = (100..200).map(|p| (p + 1, p)).collect();
         let far: HashMap<u32, Uuid> = [(100, t)].into();
-        assert_eq!(owner_in_ancestry(200, &deep, &far), None, "16단계 넘음");
+        assert_eq!(
+            owner_in_ancestry(200, &deep, &far, &any),
+            None,
+            "16단계 넘음"
+        );
+    }
+
+    /// Windows는 끝난 부모의 pid를 그대로 남긴다. 그 pid를 다른 프로세스가 다시 쓰면 부모가 자식보다
+    /// 늦게 태어난 것으로 보이므로 거기서 멈춘다. 만든 시각을 모르면 멈춘다(폴더 짐작으로 넘어간다).
+    #[test]
+    fn owner_in_ancestry_stops_at_reused_parent_pid() {
+        let t = Uuid::new_v4();
+        let owners: HashMap<u32, Uuid> = [(10, t)].into();
+        let parent: HashMap<u32, u32> = [(40, 30), (30, 10)].into();
+        let ok = |pid: u32| Some(pid as u64); // 10 → 30 → 40 순으로 태어남
+        assert_eq!(owner_in_ancestry(40, &parent, &owners, &ok), Some(t));
+        let reused = |pid: u32| Some(if pid == 10 { 99 } else { pid as u64 });
+        assert_eq!(owner_in_ancestry(40, &parent, &owners, &reused), None);
+        let unknown = |pid: u32| (pid != 30).then_some(pid as u64);
+        assert_eq!(owner_in_ancestry(40, &parent, &owners, &unknown), None);
     }
 
     /// 띄운 셸 아래 손자 프로세스(ping)의 pid로 그 세션 tag를 찾는다.
