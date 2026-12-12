@@ -12,6 +12,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::agent::Agent;
 use crate::git;
 use crate::launch::{LaunchError, Launcher, is_cmd_special};
 use crate::paths;
@@ -103,6 +104,9 @@ pub struct SessionRecord {
     /// 사용자가 붙인 세션 이름(탭 이름 바꾸기). [이어서 하기]로 띄운 세션이 이어 받는다.
     #[serde(default)]
     pub name: Option<String>,
+    /// 세션을 돌린 에이전트. Claude Code면 쓰지 않는다(옛 파일과 같은 모양).
+    #[serde(default, skip_serializing_if = "Agent::is_claude")]
+    pub agent: Agent,
     // 세션 그룹은 두지 않는다. 예전 파일의
     // `group` 키는 serde가 무시하고, 다음에 쓸 때 사라진다.
 }
@@ -981,6 +985,7 @@ fn record_of(
         resumed_from,
         prompted,
         name: session.name.clone(),
+        agent: session.agent,
     }
 }
 

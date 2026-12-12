@@ -11,6 +11,7 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use super::{Origin, PendingRequest, Session, SessionEvent, SessionId, state};
+use crate::agent::Agent;
 use crate::events::{BoardEvent, EventBus};
 use crate::git;
 use crate::hooks::{HookKind, HookPayload};
@@ -687,7 +688,19 @@ impl Board {
         branch: Option<String>,
         now: DateTime<Utc>,
     ) -> Session {
-        self.register_owned_with(None, tag, workspace, branch, None, now)
+        self.register_owned_as(tag, workspace, branch, Agent::Claude, now)
+    }
+
+    /// [`Board::register_owned`]와 같고 에이전트를 정한다(Codex [이어서]).
+    pub fn register_owned_as(
+        &self,
+        tag: Uuid,
+        workspace: PathBuf,
+        branch: Option<String>,
+        agent: Agent,
+        now: DateTime<Utc>,
+    ) -> Session {
+        self.register_owned_with(None, tag, workspace, branch, None, agent, now)
     }
 
     /// [`Board::register_owned`]와 같되, `workspace`가 아는 경로가 아니면(새 worktree)
@@ -700,11 +713,13 @@ impl Board {
         workspace: PathBuf,
         branch: Option<String>,
         name: Option<String>,
+        agent: Agent,
         now: DateTime<Utc>,
     ) -> Session {
-        self.register_owned_with(Some(project_id), tag, workspace, branch, name, now)
+        self.register_owned_with(Some(project_id), tag, workspace, branch, name, agent, now)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn register_owned_with(
         &self,
         project_id: Option<&str>,
@@ -712,6 +727,7 @@ impl Board {
         workspace: PathBuf,
         branch: Option<String>,
         name: Option<String>,
+        agent: Agent,
         now: DateTime<Utc>,
     ) -> Session {
         let mut inner = self.lock();
@@ -727,10 +743,24 @@ impl Board {
         session.origin = Origin::Owned { tag };
         session.branch = branch;
         session.name = name;
+        session.agent = agent;
         session.project_id = match_project(&workspace, &inner.roots).map(|p| p.id.clone());
         inner.sessions.insert(id.clone(), session.clone());
         inner.dirty.insert(id);
         session
+    }
+
+    /// 세션의 에이전트를 바꾼다(Codex hook으로 처음 본 observed 세션). 같으면 아무것도 안 한다.
+    pub fn set_agent(&self, id: &str, agent: Agent) {
+        let mut inner = self.lock();
+        let Some(session) = inner.sessions.get_mut(id) else {
+            return;
+        };
+        if session.agent == agent {
+            return;
+        }
+        session.agent = agent;
+        inner.dirty.insert(id.to_owned());
     }
 
     /// owned 세션의 컨텍스트 사용률을 넣는다 (statusLine에서 온다).
@@ -1339,6 +1369,43 @@ mod tests {
             cwd: Some(cwd.to_owned()),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn owned_codex_session_carries_agent() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let p = b.add_project(dir.path()).unwrap();
+        let ws = dir.path().to_owned();
+        let s = b.register_owned_in(
+            &p.id,
+            Uuid::new_v4(),
+            ws.clone(),
+            None,
+            None,
+            Agent::Codex,
+            Utc::now(),
+        );
+        assert_eq!(s.agent, Agent::Codex);
+        let s2 = b.register_owned_as(Uuid::new_v4(), ws, None, Agent::Codex, Utc::now());
+        assert_eq!(s2.agent, Agent::Codex);
+        let all = b.sessions(None);
+        assert_eq!(all.len(), 2);
+        assert!(all.iter().all(|s| s.agent == Agent::Codex));
+    }
+
+    #[test]
+    fn set_agent_marks_observed_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        b.handle_hook(
+            HookKind::SessionStart,
+            &payload("s1", dir.path()),
+            Utc::now(),
+        );
+        assert_eq!(b.sessions(None)[0].agent, Agent::Claude);
+        b.set_agent("s1", Agent::Codex);
+        assert_eq!(b.sessions(None)[0].agent, Agent::Codex);
     }
 
     #[test]
@@ -2896,7 +2963,15 @@ mod tests {
         g.gate.worktrees.lock().unwrap().push(wt2.clone());
         let id = s.project_id.clone().unwrap();
         let called = g.run(move |b| {
-            b.register_owned_in(&id, Uuid::new_v4(), wt2, None, None, Utc::now());
+            b.register_owned_in(
+                &id,
+                Uuid::new_v4(),
+                wt2,
+                None,
+                None,
+                Agent::Claude,
+                Utc::now(),
+            );
         });
         assert_eq!(called, vec!["worktrees"]);
     }
@@ -2933,7 +3008,15 @@ mod tests {
         calls.lock().unwrap().clear();
 
         let tag = Uuid::new_v4();
-        let s = board.register_owned_in(&pa.id, tag, wt.clone(), None, None, Utc::now());
+        let s = board.register_owned_in(
+            &pa.id,
+            tag,
+            wt.clone(),
+            None,
+            None,
+            Agent::Claude,
+            Utc::now(),
+        );
         assert_eq!(s.project_id.as_deref(), Some(pa.id.as_str()));
         let calls = calls.lock().unwrap().clone();
         assert_eq!(calls.get(&pa.path), Some(&1), "{calls:?}");

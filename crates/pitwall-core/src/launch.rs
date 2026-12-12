@@ -60,6 +60,9 @@ pub struct LaunchRequest {
     /// 이전 대화 열기: id 없이 `claude --resume`(대화 고르기). DESIGN.md 6.1 "`resume: true`".
     #[serde(default)]
     pub resume: bool,
+    /// 띄울 에이전트 CLI. 없으면 Claude Code (DESIGN.md 4.8).
+    #[serde(default)]
+    pub agent: crate::agent::Agent,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -291,9 +294,15 @@ impl Launcher {
             .map_err(LaunchError::Spawn)?;
         let now = Utc::now();
         let session = match project_id {
-            Some(id) => self
-                .board
-                .register_owned_in(id, tag, workspace, branch, name, now),
+            Some(id) => self.board.register_owned_in(
+                id,
+                tag,
+                workspace,
+                branch,
+                name,
+                crate::agent::Agent::Claude,
+                now,
+            ),
             None => self.board.register_owned(tag, workspace, branch, now),
         };
         if let Some(success) = gate.registered() {
@@ -674,6 +683,7 @@ mod tests {
             worktree: None,
             prompt: None,
             resume: false,
+            agent: crate::agent::Agent::Claude,
         }
     }
 
@@ -693,6 +703,17 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(15), "{:?}", s.status);
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn launch_request_agent_defaults_to_claude() {
+        let r: LaunchRequest =
+            serde_json::from_str(r#"{"project_id":"p","location":"main_folder"}"#).unwrap();
+        assert_eq!(r.agent, crate::agent::Agent::Claude);
+        let r: LaunchRequest =
+            serde_json::from_str(r#"{"project_id":"p","location":"main_folder","agent":"codex"}"#)
+                .unwrap();
+        assert_eq!(r.agent, crate::agent::Agent::Codex);
     }
 
     #[test]
@@ -945,6 +966,7 @@ mod tests {
             worktree: None,
             prompt: None,
             resume: false,
+            agent: crate::agent::Agent::Claude,
         };
         let s = launcher.launch(&r).unwrap();
         assert_eq!(
@@ -976,6 +998,7 @@ mod tests {
             worktree: None,
             prompt: None,
             resume: false,
+            agent: crate::agent::Agent::Claude,
         };
         let s = launcher.launch(&r).unwrap();
         assert_eq!(

@@ -1663,6 +1663,7 @@ mod tests {
                 worktree: None,
                 prompt: None,
                 resume: false,
+                agent: Default::default(),
             })
         })
         .await
@@ -1749,6 +1750,7 @@ mod tests {
                 worktree: None,
                 prompt: None,
                 resume: false,
+                agent: Default::default(),
             })
         })
         .await
@@ -3419,6 +3421,7 @@ mod tests {
                 resumed_from: None,
                 prompted: true,
                 name: None,
+                agent: Default::default(),
             });
         }
         store.save().unwrap();
