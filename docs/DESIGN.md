@@ -106,7 +106,7 @@ M6.3·M6.9가 쓰는 위치:
 
 ### 4.8 Codex CLI
 - 세션·`POST /api/sessions`·`sessions.json` 기록에 `agent`: `"claude"`(기본, 키 없음) | `"codex"`.
-- owned Codex: `PATH`의 `codex`를 `codex [-- "<첫 지시>"]`, 이전 대화 열기 `codex resume`, [이어서] `codex resume <id>`. Windows npm 심 `codex.cmd`는 옆 `node_modules/@openai/codex/bin/codex.js`를 node로 바로 띄운다. 세션 hook(`--settings`, `PITWALL_SESSION_HOOKS`)은 없고 전역 hook으로 묶는다. Codex는 hook에 `PITWALL_SESSION_TAG`를 넘기지 않아서, tag 없는 Codex hook은 보드에 없는 `session_id`이고 같은 폴더에 안 묶인 owned Codex 세션이 하나뿐이면 그 세션에 붙인다(둘 이상이면 observed). Codex 기록은 대화 파일 검사(5장) 없이 [이어서 하기]에 남긴다.
+- owned Codex: `PATH`의 `codex`를 `codex [-- "<첫 지시>"]`, 이전 대화 열기 `codex resume`, [이어서] `codex resume <id>`. Windows npm 심 `codex.cmd`는 옆 `node_modules/@openai/codex/bin/codex.js`를 node로 바로 띄운다. 세션 hook(`--settings`, `PITWALL_SESSION_HOOKS`)은 없고 전역 hook으로 묶는다. Codex는 hook에 `PITWALL_SESSION_TAG`를 넘기지 않아서, tag 없는 Codex hook은 보드에 없는 `session_id`이고 같은 폴더에 안 묶인 owned Codex 세션이 하나뿐이면 그 세션에 붙인다(둘 이상이면 observed). Codex 기록은 대화 파일 검사(5장) 없이 [이어서 하기]에 남기고, 끝난 Codex 탭의 [이어서](`POST /api/history/:id/resume`)도 대화 파일을 보지 않는다.
 - hook: `--agent codex`면 헤더 `X-Pitwall-Agent: codex`. 서버는 이 헤더나 본문 `turn_id`가 있으면 Codex로 보고, 세션 hook 헤더 없는 owned 이벤트도 버리지 않는다. 본문이 비었는데 tag가 있으면 그 owned 세션에 이벤트만 반영한다(한글 프롬프트에서 Codex가 빈 본문을 보낸 적이 있다). `SessionStart`는 첫 입력 때 오고, `source: fork`는 `resume`처럼 묶는다.
 - 신뢰: Codex는 새 hook을 `/hooks`에서 사람이 승인해야 돌린다. pitwall은 승인하지 않고 `config.toml`의 `hooks.state` 키가 pitwall hook 자리에 있는지만 읽어 `needs_trust`로 알린다.
 

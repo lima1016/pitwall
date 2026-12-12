@@ -831,14 +831,23 @@ impl Restore {
             return Err(ResumeError::InvalidId);
         }
         let board = launcher.board().clone();
-        let scanned = self
-            .transcripts
-            .as_deref()
-            .and_then(|dir| history::find(dir, session_id))
-            .ok_or(ResumeError::NotFound)?;
         let key = paths::compare_key(cwd);
-        if paths::compare_key(&scanned.cwd) != key {
-            return Err(ResumeError::UnknownWorktree(cwd.to_path_buf()));
+        // 보드에 남은 끝난 Codex 세션은 Claude 대화 기록을 보지 않고 `codex resume <id>`로 띄운다 (DESIGN.md 4.8).
+        let codex = board.sessions(None).into_iter().any(|s| {
+            s.id == session_id
+                && s.agent == Agent::Codex
+                && s.status.is_terminal()
+                && paths::compare_key(&s.workspace) == key
+        });
+        if !codex {
+            let scanned = self
+                .transcripts
+                .as_deref()
+                .and_then(|dir| history::find(dir, session_id))
+                .ok_or(ResumeError::NotFound)?;
+            if paths::compare_key(&scanned.cwd) != key {
+                return Err(ResumeError::UnknownWorktree(cwd.to_path_buf()));
+            }
         }
         if live_ids(&board).contains(session_id) {
             return Err(ResumeError::Running);
@@ -876,7 +885,7 @@ impl Restore {
             Some(&project_id),
             cwd,
             session_id,
-            Agent::Claude,
+            if codex { Agent::Codex } else { Agent::Claude },
         );
         drop(guard);
         let session = carry_name(&board, result?, name.as_deref());
