@@ -23,11 +23,11 @@ import '../state/split_layout.dart';
 import '../theme/tokens.dart';
 import 'board_view.dart' show FocusView;
 import 'common.dart';
-import 'context_chip.dart';
 import 'dashboard.dart' show ResumeChip;
 import 'focus_footer.dart';
 import 'new_session_dialog.dart' show pwMenuItemStyle, pwMenuStyle, showNewSessionDialog;
 import 'right_panel.dart';
+import 'agent_logo.dart';
 import 'session_card.dart' show promptSnippet;
 import 'session_rename_dialog.dart';
 import 'slop_draggable.dart';
@@ -379,6 +379,7 @@ class _FocusScreenState extends State<FocusScreen> {
   Widget _pane(int id) {
     final layout = _layout;
     final key = layout.activeTabOf(id);
+    final tab = key == null ? null : c.tabSession(key);
     final project = _projectOf(layout.projectId);
     final active = id == layout.activeId;
     // 창 버튼은 한 칸이면 그 칸, 나눈 화면이면 오른쪽 위 칸. 끌기(창 이동·두 번 눌러 최대화)는 맨 위에 닿는 칸 모두.
@@ -392,9 +393,10 @@ class _FocusScreenState extends State<FocusScreen> {
         for (final k in layout.tabsOf(id)) ?c.tabSession(k),
       ],
       sessionKey: key,
-      session: key == null ? null : c.tabSession(key),
+      session: tab,
       active: active,
       split: layout.isSplit,
+      done: layout.isSplit && tab != null && c.isUnseenDone(tab),
       windowRow: top ? _windowRow : null,
       tabsTrailing: owns ? _tabsTrailing : null,
       bodyInset: _bodyInset,
@@ -405,7 +407,7 @@ class _FocusScreenState extends State<FocusScreen> {
       onSplit: (s, edge) => c.dropTab(id, s, edge),
       onDropEdge: (s, edge) => c.dropTab(id, s, edge),
       onDropTab: (s, index) => c.moveTab(s, id, index: index),
-      onNew: project == null ? null : () => c.quickStartInPane(project, id),
+      onNew: project == null ? null : (agent) => c.quickStartInPane(project, id, agent: agent),
       newMenu: project == null
           ? null
           : (
@@ -481,7 +483,7 @@ class _PaneTabs extends StatefulWidget {
   final void Function(Session s, int index) onDropTab;
 
   /// [+]. 시작할 프로젝트가 없으면(미분류) null.
-  final VoidCallback? onNew;
+  final ValueChanged<Agent>? onNew;
 
   /// [+] 옆 [v] 메뉴 ([NewTabMenu]).
   final NewTabMenu? newMenu;
@@ -641,13 +643,16 @@ class _PaneTabsState extends State<_PaneTabs> {
                                   ),
                                 ),
                               ),
-                            // [+]: 이 프로젝트의 메인 폴더에서 바로 시작하고 이 칸에 연다. 미분류면 없다.
+                            // [+]: 에이전트를 고르면 이 프로젝트의 메인 폴더에서 바로 시작하고 이 칸에 연다. 미분류면 없다.
                             if (widget.onNew case final start?)
-                              PwIconButton(
-                                key: ValueKey('pane-new-${widget.paneId}'),
-                                icon: Icons.add,
-                                tooltip: L.focusNewTab,
-                                onPressed: start,
+                              AgentMenu(
+                                onStart: start,
+                                builder: (context, toggle) => PwIconButton(
+                                  key: ValueKey('pane-new-${widget.paneId}'),
+                                  icon: Icons.add,
+                                  tooltip: L.focusNewTab,
+                                  onPressed: toggle,
+                                ),
                               ),
                             if (widget.newMenu case final m?)
                               NewTabMenuButton(
@@ -1001,6 +1006,8 @@ class _TabState extends State<_Tab> {
                 // 상태 아이콘(움직이지 않음, 색만으로 구분하지 않는다).
                 StatusGlyph(key: ValueKey('focus-tab-status-${s.key}'), s.status, size: 12),
                 const SizedBox(width: S.s1 + 2),
+                AgentLogo(s.agent, key: ValueKey('agent-logo-${s.key}'), size: 12),
+                const SizedBox(width: S.s1 + 1),
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 220),
                   child: Text(
@@ -1017,10 +1024,6 @@ class _TabState extends State<_Tab> {
                 if (widget.unseen) ...[
                   const SizedBox(width: S.s1 + 1),
                   UnseenDot(key: ValueKey('unseen-tab-${s.key}')),
-                ],
-                if (s.contextPercent != null) ...[
-                  const SizedBox(width: S.s1 + 1),
-                  ContextChip(session: s, controller: widget.controller),
                 ],
                 // 대기 상태는 색만으로 구분하지 않게 라벨도 붙인다.
                 if (waiting) ...[
@@ -1065,6 +1068,7 @@ class SplitPaneView extends StatelessWidget {
     required this.session,
     required this.active,
     required this.split,
+    this.done = false,
     required this.isNoOpDrop,
     required this.onActivate,
     required this.onSelect,
@@ -1102,6 +1106,9 @@ class SplitPaneView extends StatelessWidget {
   /// 활성 칸.
   final bool active;
   final bool split;
+
+  /// 이 칸 세션이 끝났는데 아직 안 봤다(분할에서 다른 칸을 보던 중). 칸 테두리로 알린다.
+  final bool done;
   final bool Function(Session s, DropEdge edge) isNoOpDrop;
   final VoidCallback onActivate;
   final ValueChanged<Session> onSelect;
@@ -1115,7 +1122,7 @@ class SplitPaneView extends StatelessWidget {
 
   /// 탭을 이 칸 탭 줄의 자리에 놓았다.
   final void Function(Session s, int index) onDropTab;
-  final VoidCallback? onNew;
+  final ValueChanged<Agent>? onNew;
   final NewTabMenu? newMenu;
   final Widget? afterAnswer;
 
@@ -1143,6 +1150,10 @@ class SplitPaneView extends StatelessWidget {
                 color: split && !active ? p.bg.withValues(alpha: _inactiveDim) : null,
                 border: split ? Border.all(color: p.line) : null,
               ),
+              child: _DoneRing(
+                ringKey: ValueKey('pane-done-$paneId'),
+                on: done,
+                radius: radius,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -1183,10 +1194,83 @@ class SplitPaneView extends StatelessWidget {
                   ),
                 ],
               ),
+              ),
             ),
           ),
         );
       },
+    );
+  }
+}
+
+/// 끝났는데 안 본 칸의 테두리 (2026-12-12). 터미널 위에 겹쳐 그려 크기는 그대로다.
+/// 처음 세 번 숨 쉬듯 밝아졌다 흐려지고, 그 뒤에는 2px 선으로 남는다. 애니메이션은 그동안만 돈다.
+class _DoneRing extends StatefulWidget {
+  const _DoneRing({required this.ringKey, required this.on, required this.radius, required this.child});
+
+  /// 테두리에 붙는 키. 이 위젯에 키를 바꿔 달면 칸 안(터미널)을 통째로 다시 만들어서 테두리 쪽에 단다.
+  final Key ringKey;
+  final bool on;
+  final BorderRadius radius;
+  final Widget child;
+
+  @override
+  State<_DoneRing> createState() => _DoneRingState();
+}
+
+class _DoneRingState extends State<_DoneRing> with SingleTickerProviderStateMixin {
+  late final _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 700));
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.on) _start();
+  }
+
+  @override
+  void didUpdateWidget(_DoneRing old) {
+    super.didUpdateWidget(old);
+    if (widget.on && !old.on) _start();
+    if (!widget.on) _pulse.stop();
+  }
+
+  void _start() {
+    _pulse.value = 0;
+    _pulse.repeat(reverse: true, count: 6).ignore();
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.pal.ready;
+    // 늘 같은 Stack: 테두리만 붙였다 뗀다(칸 안을 다시 만들지 않는다).
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        widget.child,
+        if (widget.on)
+          Positioned.fill(
+            key: widget.ringKey,
+            child: IgnorePointer(
+              child: RepaintBoundary(
+                child: AnimatedBuilder(
+                  animation: _pulse,
+                  builder: (context, _) => DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: widget.radius,
+                      border: Border.all(color: c.withValues(alpha: 1 - 0.65 * _pulse.value), width: 2),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

@@ -12,7 +12,7 @@ use std::time::Duration;
 use pitwall_core::permission::WAIT_TIMEOUT;
 
 use crate::runtime::{self, Runtime};
-use crate::{SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
+use crate::{AGENT_CODEX, AGENT_HEADER, PID_HEADER, SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
 
 /// 일반 이벤트 전송 타임아웃. 서버는 보통 10 ms 안에 답하고, 클라이언트가 먼저 끊어도 이벤트는
 /// 끝까지 처리한다(`api::receive_hook`). 멈춘 서버(접속은 되고 답이 없음)에서 도구 호출마다
@@ -33,7 +33,8 @@ pub const MAX_HOOK_BODY: u64 = 4 * 1024 * 1024;
 const MAX_OUTPUT: u64 = 64 * 1024;
 
 /// `session`: 세션 hook(`claude --settings`, `--session`)으로 실행됐다 (DESIGN.md 4.5 "세션 hook").
-pub fn run(event: &str, session: bool) {
+/// `codex`: Codex hook(`--agent codex`)으로 실행됐다 (DESIGN.md 4.8).
+pub fn run(event: &str, session: bool, codex: bool) {
     let mut body = Vec::new();
     if std::io::stdin()
         .take(MAX_HOOK_BODY + 1)
@@ -47,14 +48,22 @@ pub fn run(event: &str, session: bool) {
     let tag = tag_from(std::env::var(pitwall_core::pty::SESSION_TAG_ENV).ok());
     // stdin은 위에서 다 읽었다: Claude Code가 쓰다가 끊긴 파이프를 만나지 않게.
     let hooks_env = std::env::var(pitwall_core::pty::SESSION_HOOKS_ENV).ok();
-    if skip_global_hook(session, tag.as_deref(), hooks_env.as_deref()) {
+    if skip_global_hook(session, codex, tag.as_deref(), hooks_env.as_deref()) {
         return;
     }
     let Some(rt) = Runtime::read(&runtime::path()) else {
         return;
     };
     let mut stdout = std::io::stdout().lock();
-    let _ = deliver_if_running(&rt, event, &body, tag.as_deref(), session, &mut stdout);
+    let _ = deliver_if_running(
+        &rt,
+        event,
+        &body,
+        tag.as_deref(),
+        session,
+        codex,
+        &mut stdout,
+    );
 }
 
 /// `runtime.json`의 서버가 아니면(강제 종료로 남은 파일, 다른 프로그램이 그 포트를 들음) 접속하지 않고
@@ -66,6 +75,7 @@ fn deliver_if_running(
     body: &[u8],
     tag: Option<&str>,
     session: bool,
+    codex: bool,
     out: &mut impl Write,
 ) -> Result<(), ureq::Error> {
     if !rt.server_trusted() {
@@ -74,7 +84,16 @@ fn deliver_if_running(
     if event == PERMISSION_EVENT && !responds(rt) {
         return Ok(());
     }
-    deliver_with(rt, event, body, tag, session, timeout_for(event), out)
+    deliver_with(
+        rt,
+        event,
+        body,
+        tag,
+        session,
+        codex,
+        timeout_for(event),
+        out,
+    )
 }
 
 /// 서버가 [`PROBE_TIMEOUT`] 안에 `GET /api/health`에 200과 `runtime.json`의 pid로 답하는지.
@@ -105,8 +124,14 @@ fn responds(rt: &Runtime) -> bool {
 
 /// 세션 hook으로 띄운 owned 세션에서 전역 hook으로 실행됐는지. 그러면 서버가 이 이벤트를
 /// 버리므로(세션 hook 쪽이 같은 이벤트를 보낸다) 아무것도 보내지 않는다 (DESIGN.md 4.5 "세션 hook").
-fn skip_global_hook(session: bool, tag: Option<&str>, session_hooks_env: Option<&str>) -> bool {
-    !session && tag.is_some() && session_hooks_env.map(str::trim) == Some("1")
+/// Codex hook은 늘 보낸다: Codex owned 세션에는 세션 hook이 없다 (4.8).
+fn skip_global_hook(
+    session: bool,
+    codex: bool,
+    tag: Option<&str>,
+    session_hooks_env: Option<&str>,
+) -> bool {
+    !session && !codex && tag.is_some() && session_hooks_env.map(str::trim) == Some("1")
 }
 
 fn timeout_for(event: &str) -> Duration {
@@ -134,20 +159,22 @@ pub fn deliver(
     timeout: Duration,
     out: &mut impl Write,
 ) -> Result<(), ureq::Error> {
-    deliver_with(rt, event, body, tag, false, timeout, out)
+    deliver_with(rt, event, body, tag, false, false, timeout, out)
 }
 
-/// [`deliver`]와 같다. `session`이면 세션 hook에서 왔다는 헤더를 붙인다.
+/// [`deliver`]와 같다. `session`이면 세션 hook에서, `codex`면 Codex hook에서 왔다는 헤더를 붙인다.
+#[allow(clippy::too_many_arguments)]
 pub fn deliver_with(
     rt: &Runtime,
     event: &str,
     body: &[u8],
     tag: Option<&str>,
     session: bool,
+    codex: bool,
     timeout: Duration,
     out: &mut impl Write,
 ) -> Result<(), ureq::Error> {
-    let mut resp = send_with(rt, event, body, tag, session, timeout)?;
+    let mut resp = send_with(rt, event, body, tag, session, codex, timeout)?;
     if event != PERMISSION_EVENT {
         return Ok(());
     }
@@ -218,7 +245,7 @@ fn send(
     tag: Option<&str>,
     timeout: Duration,
 ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
-    send_with(rt, event, body, tag, false, timeout)
+    send_with(rt, event, body, tag, false, false, timeout)
 }
 
 fn send_with(
@@ -227,6 +254,7 @@ fn send_with(
     body: &[u8],
     tag: Option<&str>,
     session: bool,
+    codex: bool,
     timeout: Duration,
 ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
     let mut req = agent(timeout, body.len())
@@ -238,6 +266,11 @@ fn send_with(
     }
     if session {
         req = req.header(SOURCE_HEADER, SOURCE_SESSION);
+    }
+    if codex {
+        req = req
+            .header(AGENT_HEADER, AGENT_CODEX)
+            .header(PID_HEADER, std::process::id().to_string());
     }
     req.send(body)
 }
@@ -320,7 +353,16 @@ mod tests {
     #[test]
     fn session_hooks_send_the_source_header() {
         let (port, server) = serve_one(no_content());
-        send_with(&rt(port), "Stop", b"{}", Some("abc"), true, SEND_TIMEOUT).unwrap();
+        send_with(
+            &rt(port),
+            "Stop",
+            b"{}",
+            Some("abc"),
+            true,
+            false,
+            SEND_TIMEOUT,
+        )
+        .unwrap();
         let req = server.join().unwrap().to_ascii_lowercase();
         assert!(req.contains("x-pitwall-hook-source: session\r\n"), "{req}");
 
@@ -328,6 +370,51 @@ mod tests {
         send(&rt(port), "Stop", b"{}", Some("abc"), SEND_TIMEOUT).unwrap();
         let req = server.join().unwrap().to_ascii_lowercase();
         assert!(!req.contains("x-pitwall-hook-source"), "{req}");
+    }
+
+    #[test]
+    fn codex_hook_sends_agent_header() {
+        let mut out = Vec::new();
+        let (port, server) = serve_one(no_content());
+        deliver_with(
+            &rt(port),
+            "Stop",
+            b"{}",
+            None,
+            false,
+            true,
+            SEND_TIMEOUT,
+            &mut out,
+        )
+        .unwrap();
+        let req = server.join().unwrap().to_ascii_lowercase();
+        assert!(req.contains("x-pitwall-agent: codex\r\n"), "{req}");
+        // 서버가 이 pid의 조상에서 pitwall이 띄운 Codex를 찾는다 (DESIGN.md 4.8).
+        let pid = format!("x-pitwall-pid: {}\r\n", std::process::id());
+        assert!(req.contains(&pid), "{req}");
+
+        let (port, server) = serve_one(no_content());
+        deliver_with(
+            &rt(port),
+            "Stop",
+            b"{}",
+            None,
+            false,
+            false,
+            SEND_TIMEOUT,
+            &mut out,
+        )
+        .unwrap();
+        let req = server.join().unwrap().to_ascii_lowercase();
+        assert!(!req.contains("x-pitwall-agent"), "{req}");
+        assert!(!req.contains("x-pitwall-pid"), "{req}");
+    }
+
+    /// Codex owned 세션에는 세션 hook이 없다: 세션 hook 표시가 있어도 전역 hook을 보낸다.
+    #[test]
+    fn codex_hook_is_not_skipped_in_session_hooks_launch() {
+        assert!(!skip_global_hook(false, true, Some("tag"), Some("1")));
+        assert!(skip_global_hook(false, false, Some("tag"), Some("1")));
     }
 
     #[test]
@@ -382,7 +469,7 @@ mod tests {
         };
         let start = std::time::Instant::now();
         let mut out = Vec::new();
-        deliver_if_running(&dead, PERMISSION_EVENT, b"{}", None, false, &mut out).unwrap();
+        deliver_if_running(&dead, PERMISSION_EVENT, b"{}", None, false, false, &mut out).unwrap();
         assert!(start.elapsed() < Duration::from_millis(100));
         assert!(out.is_empty());
         std::thread::sleep(Duration::from_millis(50));
@@ -404,19 +491,19 @@ mod tests {
             pid: std::process::id(),
         };
         let mut out = Vec::new();
-        deliver_if_running(&live, "Stop", b"{}", None, false, &mut out).unwrap();
+        deliver_if_running(&live, "Stop", b"{}", None, false, false, &mut out).unwrap();
         assert!(server.join().unwrap().starts_with("POST /hooks/Stop "));
     }
 
     #[test]
     fn global_hook_in_a_session_hooks_launch_is_skipped() {
-        assert!(skip_global_hook(false, Some("tag"), Some("1")));
+        assert!(skip_global_hook(false, false, Some("tag"), Some("1")));
         // 세션 hook 자신은 보낸다.
-        assert!(!skip_global_hook(true, Some("tag"), Some("1")));
+        assert!(!skip_global_hook(true, false, Some("tag"), Some("1")));
         // 세션 hook 없이 띄웠거나(표시 없음) 바깥 세션(tag 없음)이면 보낸다.
-        assert!(!skip_global_hook(false, Some("tag"), None));
-        assert!(!skip_global_hook(false, Some("tag"), Some("0")));
-        assert!(!skip_global_hook(false, None, Some("1")));
+        assert!(!skip_global_hook(false, false, Some("tag"), None));
+        assert!(!skip_global_hook(false, false, Some("tag"), Some("0")));
+        assert!(!skip_global_hook(false, false, None, Some("1")));
     }
 
     #[test]
@@ -510,11 +597,25 @@ mod tests {
         ] {
             let start = std::time::Instant::now();
             let mut out = Vec::new();
-            let _ = deliver_if_running(&hung, event, b"{}", None, false, &mut out);
+            let _ = deliver_if_running(&hung, event, b"{}", None, false, false, &mut out);
             assert!(start.elapsed() < limit, "{event}: {:?}", start.elapsed());
             assert!(out.is_empty());
         }
         drop(listener);
+    }
+
+    /// 헤더 끝과 `Content-Length`만큼의 본문까지 다 왔는가.
+    fn request_complete(buf: &[u8]) -> bool {
+        let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
+            return false;
+        };
+        let body: usize = String::from_utf8_lossy(&buf[..end])
+            .lines()
+            .filter_map(|l| l.split_once(':'))
+            .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+            .and_then(|(_, v)| v.trim().parse().ok())
+            .unwrap_or(0);
+        buf.len() >= end + 4 + body
     }
 
     /// 요청을 차례로 받아 `responses`로 답하고 요청 첫 줄들을 돌려주는 가짜 서버.
@@ -538,9 +639,16 @@ mod tests {
                 sock.set_nonblocking(false).unwrap();
                 sock.set_read_timeout(Some(Duration::from_millis(500)))
                     .unwrap();
-                let mut buf = [0u8; 4096];
-                let n = sock.read(&mut buf).unwrap_or(0);
-                let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+                // 헤더와 본문이 따로 올 수 있다. 덜 읽고 닫으면 Windows가 연결을 끊어(RST) 클라이언트가 답을 못 읽는다.
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                while !request_complete(&buf) {
+                    match sock.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                let req = String::from_utf8_lossy(&buf).into_owned();
                 lines.push(req.lines().next().unwrap_or("").to_owned());
                 let _ = sock.write_all(response.as_bytes());
             }
@@ -562,14 +670,14 @@ mod tests {
             pid: me,
         };
         let mut out = Vec::new();
-        deliver_if_running(&live, PERMISSION_EVENT, b"{}", None, false, &mut out).unwrap();
+        deliver_if_running(&live, PERMISSION_EVENT, b"{}", None, false, false, &mut out).unwrap();
         assert!(out.is_empty());
         assert_eq!(server.join().unwrap(), vec!["GET /api/health HTTP/1.1"]);
 
         let (port, server) = serve_seq(vec![health(me), ok_json(ALLOW)]);
         let live = Runtime { port, ..live };
         let mut out = Vec::new();
-        deliver_if_running(&live, PERMISSION_EVENT, b"{}", None, false, &mut out).unwrap();
+        deliver_if_running(&live, PERMISSION_EVENT, b"{}", None, false, false, &mut out).unwrap();
         assert_eq!(json(&String::from_utf8(out).unwrap()), json(ALLOW));
         assert_eq!(
             server.join().unwrap(),

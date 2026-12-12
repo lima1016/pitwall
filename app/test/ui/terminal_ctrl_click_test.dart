@@ -29,7 +29,7 @@ void main() {
       looked.add(p);
       return switch (p) {
         r'C:\work\app\src\main.dart' => FileSystemEntityType.file,
-        r'C:\work\app\build\libs' => FileSystemEntityType.directory,
+        r'C:\work\app\build\libs' || r'C:\work\app' => FileSystemEntityType.directory,
         _ => FileSystemEntityType.notFound,
       };
     };
@@ -55,10 +55,10 @@ void main() {
   }
 
   /// 0번 줄 [col]번 칸 가운데의 화면 좌표.
-  Offset cell(WidgetTester tester, int col) {
+  Offset cell(WidgetTester tester, int col, [int row = 0]) {
     final rt = tester.state<TerminalViewState>(find.byType(TerminalView)).renderTerminal;
     final size = rt.cellSize;
-    return rt.localToGlobal(rt.getOffset(CellOffset(col, 0)) + Offset(size.width / 2, size.height / 2));
+    return rt.localToGlobal(rt.getOffset(CellOffset(col, row)) + Offset(size.width / 2, size.height / 2));
   }
 
   List<TerminalUnderline> underlines(WidgetTester tester) =>
@@ -78,6 +78,18 @@ void main() {
     ]);
   });
 
+  for (final os in [TargetPlatform.macOS, TargetPlatform.windows]) {
+    final mac = os == TargetPlatform.macOS;
+    testWidgets('Cmd+클릭은 macOS에서만 경로를 연다 ($os)', variant: TargetPlatformVariant.only(os), (tester) async {
+      await pump(tester, 'see src/main.dart:12 ok');
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.tapAt(cell(tester, 6));
+      await tester.pump();
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      expect(launched, mac ? hasLength(1) : isEmpty);
+    });
+  }
+
   testWidgets('Ctrl+클릭한 폴더는 그 폴더를 연다. 없는 경로·빈 칸은 아무 일 없음', (tester) async {
     await pump(tester, r'out C:\work\app\build\libs and nope.txt');
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
@@ -91,6 +103,36 @@ void main() {
       [r'C:\work\app\build\libs'],
     ]);
   });
+
+  for (final row in [0, 1]) {
+    testWidgets('두 줄로 나뉜 경로는 어느 줄을 눌러도 전체 경로를 열고, 두 줄 모두 밑줄 ($row)', (tester) async {
+      await pump(tester, '');
+      final cols = tester.state<TerminalViewState>(find.byType(TerminalView)).renderTerminal;
+      final width = cols.size.width ~/ cols.cellSize.width;
+      // Claude Code처럼 들여쓰고, 다음 조각이 안 들어가는 자리에서 줄을 바꾼다.
+      final pad = ' ' * (width - r'C:\work\app\'.length - 6);
+      await pump(tester, '${pad}C:\\work\\app\\\r\n  src\\main.dart');
+      final at = cell(tester, row == 0 ? pad.length + 3 : 4, row);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: at);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await mouse.moveTo(at + const Offset(1, 0));
+      await tester.pumpAndSettle();
+      expect(
+        [for (final u in underlines(tester)) (u.range!.begin.y, u.range!.begin.x, u.range!.end.x)],
+        [(0, pad.length, pad.length + 12), (1, 2, 15)],
+      );
+      await tester.tapAt(at);
+      await tester.pump();
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(underlines(tester), isEmpty);
+      expect(launched, [
+        ['/select,', r'C:\work\app\src\main.dart'],
+      ]);
+    });
+  }
 
   testWidgets('Ctrl을 누른 채 경로 위에 올리면 밑줄, Ctrl을 떼면 지운다', (tester) async {
     await pump(tester, 'see src/main.dart:12 ok');

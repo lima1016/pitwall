@@ -9,6 +9,7 @@ import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../theme/tokens.dart';
+import 'agent_logo.dart';
 import 'common.dart';
 import 'dialog_kit.dart' show InlineError;
 import 'focus_screen.dart' show NewTabMenuButton;
@@ -39,11 +40,14 @@ class ProjectHomeHeader extends StatelessWidget {
           ),
         ),
         const SizedBox(width: S.s2),
-        PwIconButton(
-          key: const ValueKey('home-tab-new'),
-          icon: Icons.add,
-          tooltip: L.focusNewTab,
-          onPressed: () => controller.quickStart(project),
+        AgentMenu(
+          onStart: (agent) => controller.quickStart(project, agent: agent),
+          builder: (context, toggle) => PwIconButton(
+            key: const ValueKey('home-tab-new'),
+            icon: Icons.add,
+            tooltip: L.focusNewTab,
+            onPressed: toggle,
+          ),
         ),
         NewTabMenuButton(
           buttonKey: const ValueKey('home-tab-new-menu'),
@@ -81,10 +85,11 @@ class _ProjectHomeState extends State<ProjectHome> {
   }
 
   /// [바로 시작]: 탭 줄 [+]와 같은 요청(메인 폴더, 첫 지시 없음). 누를 때만 보낸다.
-  Future<void> _quickStart() async {
+  Future<void> _quickStart(Agent agent) async {
     setState(() => _error = null);
+    widget.controller.rememberAgent(agent);
     try {
-      await widget.controller.createSession(widget.controller.quickRequest(widget.project.id));
+      await widget.controller.createSession(widget.controller.quickRequest(widget.project.id, agent: agent));
     } on Object catch (e) {
       if (mounted) setState(() => _error = L.newFailed(widget.controller.errorText(e)));
     }
@@ -117,11 +122,14 @@ class _ProjectHomeState extends State<ProjectHome> {
                   Tooltip(
                     message: L.projectHomeQuickStartTip,
                     waitDuration: const Duration(milliseconds: 600),
-                    child: PwButton(
-                      key: const ValueKey('home-quick-start'),
-                      label: L.projectHomeQuickStart,
-                      icon: Icons.play_arrow_rounded,
-                      onPressed: _quickStart,
+                    child: AgentMenu(
+                      onStart: _quickStart,
+                      builder: (context, toggle) => PwButton(
+                        key: const ValueKey('home-quick-start'),
+                        label: L.projectHomeQuickStart,
+                        icon: Icons.play_arrow_rounded,
+                        onPressed: toggle,
+                      ),
                     ),
                   ),
                   Tooltip(

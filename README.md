@@ -3,7 +3,7 @@
 <p align="center"><b>Your pit wall for Claude Code sessions.</b><br>
 Every session, every project, one screen. See who is working, who is done, and who is waiting for you.</p>
 
-<p align="center">Windows · Alpha · English / 한국어 · MIT</p>
+<p align="center">Windows · macOS preview · Alpha · English / 한국어 · MIT</p>
 
 ![pitwall: a session asks for permission, it is approved from the board, another one finishes](docs/images/demo.gif)
 
@@ -28,7 +28,11 @@ Running several Claude Code sessions means tab-hopping to find the one that stop
 
 ## Install
 
-Requires [Claude Code](https://docs.anthropic.com/en/docs/claude-code). In PowerShell:
+Requires [Claude Code](https://docs.anthropic.com/en/docs/claude-code).
+
+### Windows
+
+In PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/lima1016/pitwall/main/install.ps1 | iex
@@ -48,19 +52,33 @@ The installer connects pitwall to Claude Code by adding hooks to `~/.claude/sett
 
 **Uninstall:** Settings → Apps → pitwall → Uninstall.
 
+### macOS (preview)
+
+Apple Silicon, macOS 12 or later. The macOS build is tested automatically but has had little use on real Macs; please [report problems](https://github.com/lima1016/pitwall/issues). In Terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/lima1016/pitwall/main/install.sh | sh
+```
+
+It checks the download's sha256, puts **pitwall** in Applications, and asks before adding the Claude Code hooks, like on Windows. The app is not notarized, so use this command rather than a browser download, which macOS would block.
+
+**Update:** use the in-app **Update** button, or quit pitwall and run the install command again.
+
+**Uninstall:** run `/Applications/pitwall.app/Contents/MacOS/pitwall init --uninstall` to remove the hooks, then delete pitwall from Applications.
+
 ## Privacy & safety
 
 - Runs only on your machine (`127.0.0.1`), protected by a random token. No telemetry.
 - The only outside connections are for updates and for accounts you connect:
   - Updates: at startup and then every 6 hours, the app asks GitHub for the latest release (no token or personal data), and when you click **Update** it downloads that release's zip and `.sha256`. Turn the check off in Settings → General.
-  - Connected accounts (GitHub, Jira): only after you register one in Settings. The server then talks only to the addresses you registered, and tokens stay in Windows Credential Manager.
+  - Connected accounts (GitHub, Jira): only after you register one in Settings. The server then talks only to the addresses you registered, and tokens stay in Windows Credential Manager (the Keychain on macOS).
 - Permission requests are answered only when you click.
 
 ## Code signing
 
 Windows release binaries (`pitwall.exe`, `pitwall_app.exe`) are not code-signed, and there is no plan to sign them. On first run SmartScreen may say "Windows protected your PC": choose **More info** → **Run anyway**. If endpoint security blocks the install command, use `install.cmd` above.
 
-Releases are still verified: the installer and the in-app update check each zip's sha256, and the app also checks its ed25519 signature.
+Releases are still verified: the installers and the in-app update check each zip's sha256, and the app and the macOS installer also check its ed25519 signature.
 
 ## More
 

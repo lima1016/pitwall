@@ -8,15 +8,18 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../api/agent.dart';
 import '../api/jira_types.dart';
 import '../i18n/strings.dart';
 import '../notify/notify_prefs.dart';
 import '../notify/notify_rules.dart' show NotifyPrefs;
+import '../platform.dart';
 import '../settings/app_settings.dart';
 import '../state/board_controller.dart';
 import '../state/notices.dart';
 import '../theme/tokens.dart';
 import '../update/installer.dart';
+import '../update/release.dart' show macInstallCommand;
 import '../update/release_notes.dart';
 import '../update/update_controller.dart';
 import '../update/version.dart';
@@ -391,10 +394,22 @@ class _SettingsDialogState extends State<SettingsDialog> {
     ],
   );
 
-  Widget _claude() => _SettingGroup(
-    key: const ValueKey('settings-group-claude'),
-    title: L.settingsGroupHooks,
-    children: [HooksSettingsSection(controller: widget.controller)],
+  // 에이전트마다 한 묶음. 이름은 제품 이름이라 번역하지 않는다 (DESIGN.md 4.8).
+  Widget _claude() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      _SettingGroup(
+        key: const ValueKey('settings-group-claude'),
+        title: 'Claude Code',
+        children: [HooksSettingsSection(controller: widget.controller)],
+      ),
+      const SizedBox(height: S.s4),
+      _SettingGroup(
+        key: const ValueKey('settings-group-codex'),
+        title: 'Codex',
+        children: [HooksSettingsSection(controller: widget.controller, agent: Agent.codex)],
+      ),
+    ],
   );
 
   /// 목록의 "업데이트" 점. 새 버전을 찾았으면 hot 점(상단 바 알약과 달리 설치할 수 없어도 보인다),
@@ -443,8 +458,12 @@ class _SettingsDialogState extends State<SettingsDialog> {
               UpdatePhase.ready => staged?.version != null ? L.updateReady(staged!.version!.tag) : L.updateReadyZip,
               UpdatePhase.failed => L.updateFailed,
             };
+      // macOS에서 앱이 스스로 바꿀 수 없거나 바꾸다 실패했으면 설치 명령을 보여 준다.
+      final macCommand = isMac && available != null && (!u.canInstall || error != null);
       final String? hint;
-      if (available != null && !u.canInstall) {
+      if (macCommand) {
+        hint = L.updateMacHint;
+      } else if (available != null && !u.canInstall) {
         hint = L.updateNotInstallable;
       } else if (error == UpdateFailReason.download) {
         hint = L.updateFailZipHint;
@@ -469,7 +488,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
               label: L.updateApply,
               onPressed: u.canInstall ? () => confirmApply(context, u, widget.controller) : null,
             )
-          : available != null || preparing
+          : (available != null && (u.canInstall || !isMac)) || preparing
           ? PwButton(
               key: const ValueKey('update-install'),
               label: L.updateInstall,
@@ -544,6 +563,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                             const SizedBox(height: 2),
                             Text(hint, style: F.text(size: 12, color: p.muted, height: 1.45)),
                           ],
+                          if (macCommand) ...[const SizedBox(height: 8), const CommandChip(macInstallCommand)],
                         ],
                       ),
                     ),

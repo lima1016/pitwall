@@ -6,7 +6,10 @@
 
 import 'dart:convert';
 
+import 'agent.dart';
 import 'jira_types.dart';
+
+export 'agent.dart';
 
 T? _as<T>(Object? v) => v is T ? v : null;
 
@@ -118,9 +121,13 @@ class Session {
     this.contextPercent,
     this.customName,
     this.group,
+    this.agent = Agent.claude,
   });
 
   final String id;
+
+  /// 이 세션을 돌리는 에이전트 (서버 `agent`). 옛 서버면 Claude Code.
+  final Agent agent;
 
   /// null이면 미분류
   final String? projectId;
@@ -166,6 +173,7 @@ class Session {
       contextPercent: _as<int>(m['context_percent']),
       customName: custom == null || custom.isEmpty ? null : custom,
       group: _nonEmpty(_as<String>(m['group'])),
+      agent: Agent.parse(m['agent']),
     );
   }
 

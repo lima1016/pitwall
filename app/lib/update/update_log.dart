@@ -8,10 +8,10 @@ import 'dart:io';
 import '../settings/app_dir.dart';
 
 /// 기본 위치 `<앱 폴더>/logs/update.log` ([appDataDir]). 폴더를 모르면 null(기록하지 않는다).
-File? updateLogFile(Map<String, String> env) {
-  final dir = appDataDir(env);
+File? updateLogFile(Map<String, String> env, {bool? macos}) {
+  final dir = appDataDir(env, macos: macos);
   if (dir == null) return null;
-  final sep = appDataSep();
+  final sep = appDataSep(macos: macos);
   return File('$dir${sep}logs${sep}update.log');
 }
 

@@ -30,10 +30,19 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 
 /// 서버가 켜질 때 `sessions.json`을 읽는다. 블로킹. 깨진 파일은 백업하고 경고만 남긴다.
 /// `projects`가 있으면 대화 기록 파일이 있는 세션만 이어서 할 수 있다 (CLAUDE.md 예외 2).
-pub fn open(path: std::path::PathBuf, projects: Option<std::path::PathBuf>) -> Restore {
+/// `codex_sessions`가 있으면 세션 기록에 Codex 대화도 넣는다 (CLAUDE.md 예외 4).
+pub fn open(
+    path: std::path::PathBuf,
+    projects: Option<std::path::PathBuf>,
+    codex_sessions: Option<std::path::PathBuf>,
+) -> Restore {
     let (restore, outcome) = Restore::open(path);
     let restore = match projects {
         Some(dir) => restore.with_transcripts(dir),
+        None => restore,
+    };
+    let restore = match codex_sessions {
+        Some(dir) => restore.with_codex_sessions(dir),
         None => restore,
     };
     match outcome {

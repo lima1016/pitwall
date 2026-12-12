@@ -2,6 +2,8 @@
 // GitSummary.worktrees). 공용 types.dart와 병합 충돌을 줄이려고 따로 둔다.
 // 파싱 원칙은 types.dart와 같다: 모르는 값에 크래시하지 않고, 못 읽는 항목만 건너뛴다.
 
+import 'agent.dart';
+
 T? _as<T>(Object? v) => v is T ? v : null;
 
 /// `GET /api/discover` 항목: 프로젝트로 추가할 수 있는 git 저장소 후보.
@@ -42,8 +44,12 @@ class CreateSessionRequest {
     this.worktree,
     this.prompt,
     this.resume = false,
+    this.agent = Agent.claude,
   });
   final String projectId;
+
+  /// 띄울 에이전트. Claude Code면 보내지 않는다(서버 기본, DESIGN.md 4.8).
+  final Agent agent;
   final LaunchLocation location;
 
   /// 새 worktree 브랜치. null이면 서버가 짓는다 (DESIGN.md 4.6).
@@ -65,6 +71,7 @@ class CreateSessionRequest {
     'worktree': ?worktree,
     'prompt': ?prompt,
     if (resume) 'resume': true,
+    if (agent != Agent.claude) 'agent': agent.wire,
   };
 
   @override
@@ -76,10 +83,11 @@ class CreateSessionRequest {
       other.base == base &&
       other.worktree == worktree &&
       other.prompt == prompt &&
-      other.resume == resume;
+      other.resume == resume &&
+      other.agent == agent;
 
   @override
-  int get hashCode => Object.hash(projectId, location, branch, base, worktree, prompt, resume);
+  int get hashCode => Object.hash(projectId, location, branch, base, worktree, prompt, resume, agent);
 
   @override
   String toString() => 'CreateSessionRequest(${toJson()})';

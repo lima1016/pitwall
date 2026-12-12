@@ -3,14 +3,17 @@
 // 빈 곳(로고, 버튼 사이 여백)을 끌면 창이 움직이고 두 번 누르면 최대화/복원. 맨 위 4px는 위쪽 크기 조절.
 // 창 명령은 `WindowChrome`(런너 채널) 하나로만 보낸다. 실제 창 동작은 수동으로 확인한다.
 
-import 'dart:io' show Platform;
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
 import '../i18n/strings.dart';
 import '../notify/desktop_shell.dart';
 import '../theme/tokens.dart';
+
+/// macOS는 기본 제목 표시줄과 신호등 버튼을 쓴다. 테스트가 바꿀 수 있게 `Platform` 대신 이것을 본다.
+bool get nativeTitleBar => defaultTargetPlatform == TargetPlatform.macOS;
 
 /// [child]의 누를 수 없는 빈 곳을 창 끌기 영역으로 만든다. [chrome]이 없으면(테스트 셸) [child] 그대로.
 class WindowDragArea extends StatelessWidget {
@@ -38,7 +41,7 @@ class WindowDragArea extends StatelessWidget {
           ),
           child,
           // macOS는 기본 제목 표시줄이 있어 이 줄이 창 가장자리가 아니다.
-          if (!chrome.maximized && !Platform.isMacOS)
+          if (!chrome.maximized && !nativeTitleBar)
             Positioned(
               left: 0,
               right: 0,

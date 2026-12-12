@@ -5,6 +5,7 @@ import '../api/accounts_types.dart';
 import '../api/maintenance.dart';
 import '../api/project_types.dart' show CleanBlock;
 import '../api/types.dart';
+import '../platform.dart';
 import 'ko.dart';
 import 'strings.dart';
 
@@ -189,9 +190,9 @@ class EnStrings extends Strings {
   @override
   final rpNoSession = 'No session';
   @override
-  final rpOpenExplorer = 'Open in Explorer';
+  String get rpOpenExplorer => isMac ? 'Open in Finder' : 'Open in Explorer';
   @override
-  String rpExplorerFailed(String e) => "Couldn't open Explorer: $e";
+  String rpExplorerFailed(String e) => "Couldn't open ${isMac ? 'Finder' : 'Explorer'}: $e";
   @override
   final rpCollapse = 'Collapse panel';
   @override
@@ -368,7 +369,7 @@ class EnStrings extends Strings {
   @override
   String hooksFailed(String m) => 'Could not change the Claude Code settings: $m';
   @override
-  final settingsClaude = 'Claude Code';
+  final settingsClaude = 'Agents';
   @override
   final hooksSettingsHint = 'Hooks that report session status and permission requests';
   @override
@@ -388,6 +389,26 @@ class EnStrings extends Strings {
       'This removes only the pitwall hooks from your Claude Code settings. Other hooks and settings stay as they are. Remove them?';
   @override
   final hooksDisconnected = 'Disconnected. Restart any claude sessions that are already open to pick this up.';
+  @override
+  final hooksStateUnavailable = 'Not installed';
+  @override
+  final codexTrustLine = 'Approve in Codex with /hooks';
+  @override
+  final codexPreviewTitle = 'Add hooks to Codex';
+  @override
+  final codexBackupNote = 'The current file is backed up as hooks.json.pitwall-backup-<time>.';
+  @override
+  final codexDone = 'Added. Approve them in Codex with /hooks.';
+  @override
+  String codexFailed(String m) => "Couldn't change the Codex settings: $m";
+  @override
+  final codexDisconnectConfirm = 'This removes only the pitwall hooks from Codex hooks.json. Other hooks stay. Remove them?';
+  @override
+  final codexDisconnected = 'Disconnected.';
+  @override
+  final newAgent = 'Agent';
+  @override
+  final newCodexMissing = 'Codex is not installed';
   @override
   String dismissFailed(String m) => 'Could not remove the session: $m';
   @override
@@ -504,11 +525,13 @@ class EnStrings extends Strings {
   @override
   final projectsOpenPanelMenu = 'View memory / Git';
   @override
-  String quickStartFailed(String name, String m) => 'Could not start Claude in $name: $m';
+  String quickStartFailed(String name, String m) => 'Could not start a session in $name: $m';
 
   // Session restore (M6.3)
   @override
   String resumeFailed(String error) => "Couldn't resume: $error";
+  @override
+  final resumeNoConversation = 'No conversation to resume';
   @override
   final adopt = 'Open in pitwall';
   @override
@@ -666,6 +689,7 @@ class EnStrings extends Strings {
     DiskItemId.claudeCache => 'Claude Code cache',
     DiskItemId.claudeCheckpoints => 'File backups for rewind',
     DiskItemId.claudeTranscripts => 'Past conversations',
+    DiskItemId.codexTranscripts => 'Past Codex conversations',
     DiskItemId.temp => 'Windows temp folder',
     DiskItemId.pitwallBackups => 'Claude Code settings backups',
   };
@@ -675,6 +699,7 @@ class EnStrings extends Strings {
     DiskItemId.claudeCheckpoints =>
       'Originals saved before Claude edits a file. Deleting them ends /rewind for that session',
     DiskItemId.claudeTranscripts => 'Deleting them means that conversation can no longer be resumed',
+    DiskItemId.codexTranscripts => 'Deleting them means that Codex conversation can no longer be resumed',
     DiskItemId.temp => '%TEMP%, shared by every app, not just Claude Code',
     DiskItemId.pitwallBackups => 'settings.json backups pitwall made when connecting hooks. The newest 3 are kept',
   };
@@ -764,7 +789,7 @@ class EnStrings extends Strings {
   @override
   final memoryUnsaved = 'Unsaved changes';
   @override
-  final memorySaveHint = 'Ctrl+S to save';
+  String get memorySaveHint => '$commandKeyName+S to save';
   @override
   String memorySaveFailed(String m) => 'Could not save: $m';
   @override
@@ -1033,7 +1058,9 @@ class EnStrings extends Strings {
   @override
   String accDisconnectTitle(String name) => "Disconnect '$name'";
   @override
-  final accDisconnectBody = 'The saved token is also removed from Credential Manager on this PC.';
+  String get accDisconnectBody => isMac
+      ? 'The saved token is also removed from the keychain on this Mac.'
+      : 'The saved token is also removed from Credential Manager on this PC.';
   @override
   @override
   final accAddJira = 'Connect Jira';
@@ -1059,7 +1086,9 @@ class EnStrings extends Strings {
   @override
   final accJiraServerPat = 'Uses a personal access token (Jira 8.14 or later).';
   @override
-  final accTokenStored = 'The token is stored only in Windows Credential Manager on this PC.';
+  String get accTokenStored => isMac
+      ? 'The token is stored only in the keychain on this Mac.'
+      : 'The token is stored only in Windows Credential Manager on this PC.';
   @override
   String accCheckMessage(AccountCheck c) => switch (c) {
     AccountCheck.ok => 'Connected',
@@ -1301,7 +1330,7 @@ class EnStrings extends Strings {
   @override
   final jiraNoTransitions = 'No status changes available';
   @override
-  final jiraCommentHint = 'Write a comment (@ to mention, Ctrl+Enter to send)';
+  String get jiraCommentHint => 'Write a comment (@ to mention, $commandKeyName+Enter to send)';
   @override
   final jiraCommentSend = 'Comment';
   @override
@@ -1468,9 +1497,7 @@ class EnStrings extends Strings {
   @override
   final settingsUpdateDesc = 'Your pitwall version and new releases';
   @override
-  final settingsClaudeDesc = 'The hooks Claude Code uses to report session status to pitwall';
-  @override
-  final settingsGroupHooks = 'Hook connection';
+  final settingsClaudeDesc = 'The hooks Claude Code and Codex use to report session status to pitwall';
   @override
   String settingsVersionFooter(String version) => 'pitwall v$version';
   @override
@@ -1542,6 +1569,8 @@ class EnStrings extends Strings {
   @override
   final updateNotInstallable = 'In-app updates work only when pitwall was installed with the install script';
   @override
+  final updateMacHint = 'Quit pitwall, then run this in Terminal';
+  @override
   String updatePill(String tag) => 'Update to $tag';
   @override
   final updateConfirmTitle = 'Update';
@@ -1577,11 +1606,14 @@ class EnStrings extends Strings {
   @override
   final updateFailLaunch = 'could not start the update helper';
   @override
+  final updateFailSwap = "couldn't swap in the new version";
+  @override
   final updateFailZipHint = 'If your network blocks it, use "Install from zip" below';
   @override
   final updateZipTitle = 'Install from zip';
   @override
-  final updateZipHint = 'Download pitwall-windows-x64.zip from github.com/lima1016/pitwall/releases and pick it';
+  String get updateZipHint =>
+      'Download ${isMac ? 'pitwall-macos-arm64.zip' : 'pitwall-windows-x64.zip'} from github.com/lima1016/pitwall/releases and pick it';
   @override
   final updateZipPick = 'Choose zip…';
   @override
@@ -1677,6 +1709,8 @@ class EnStrings extends Strings {
   final projectsPastConversationMenu = 'Open past conversation';
   @override
   final unseenDone = 'Newly finished (not opened yet)';
+  @override
+  final unseenChip = 'New';
   @override
   final clearFinished = 'Clear finished';
   @override

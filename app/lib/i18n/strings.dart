@@ -260,6 +260,16 @@ abstract class Strings {
   String get hooksDisconnect;
   String get hooksDisconnectConfirm;
   String get hooksDisconnected;
+  String get hooksStateUnavailable;
+  String get codexTrustLine;
+  String get codexPreviewTitle;
+  String get codexBackupNote;
+  String get codexDone;
+  String codexFailed(String m);
+  String get codexDisconnectConfirm;
+  String get codexDisconnected;
+  String get newAgent;
+  String get newCodexMissing;
   String get notConnected;
   String get errorClose;
 
@@ -326,6 +336,7 @@ abstract class Strings {
 
   // 세션 복원 (M6.3)
   String resumeFailed(String error);
+  String get resumeNoConversation;
 
   /// 끝난 observed 세션을 pitwall 안에서 이어서 열기 (DESIGN.md 6.1 adopt).
   String get adopt;
@@ -810,7 +821,6 @@ abstract class Strings {
   String get settingsUpdate;
   String get settingsUpdateDesc;
   String get settingsClaudeDesc;
-  String get settingsGroupHooks;
   String settingsVersionFooter(String version);
   String get settingsDeveloper;
   String get settingsDeveloperDesc;
@@ -853,6 +863,7 @@ abstract class Strings {
   String get updateCheckNow;
   String get updateInstall;
   String get updateNotInstallable;
+  String get updateMacHint;
   String updatePill(String tag);
   String get updateConfirmTitle;
   String updateConfirmBody(String tag);
@@ -872,6 +883,7 @@ abstract class Strings {
   String get updateFailVersion;
   String get updateFailFiles;
   String get updateFailLaunch;
+  String get updateFailSwap;
   String get updateFailZipHint;
   String get updateZipTitle;
   String get updateZipHint;
@@ -926,6 +938,9 @@ abstract class Strings {
   String get hooksSidebarOutdated;
   String get projectsPastConversationMenu;
   String get unseenDone;
+
+  /// 세션 목록 줄의 안 본 완료 칩. 짧게.
+  String get unseenChip;
   String get clearFinished;
   String get clearFinishedTitle;
   String clearFinishedBody(int n);

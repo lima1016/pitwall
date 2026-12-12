@@ -78,6 +78,7 @@ String updateFailText(UpdateFailReason r) => switch (r) {
   UpdateFailReason.version => L.updateFailVersion,
   UpdateFailReason.files => L.updateFailFiles,
   UpdateFailReason.launch => L.updateFailLaunch,
+  UpdateFailReason.swap => L.updateFailSwap,
 };
 
 /// 지난 업데이트 결과 알림 문구. 알릴 것이 없으면 null.

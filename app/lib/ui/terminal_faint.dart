@@ -71,6 +71,20 @@ class FaintTerminal extends Terminal {
     _pending = null;
   }
 
+  /// 늘 묶음(bracketed paste)으로 보낸다. 묶지 않으면 claude가 탭·줄바꿈을 Tab·Enter 키로 받아 탭이 사라지고 줄마다 제출된다.
+  /// xterm은 `?2004h`를 받았을 때만 묶는데, 그 출력을 놓치면 claude는 다음 입력을 받은 뒤에야 다시 보낸다.
+  /// 이 터미널에는 claude만 돌고 claude는 늘 묶음을 받는다.
+  @override
+  void paste(String text) {
+    final known = bracketedPasteMode;
+    setBracketedPasteMode(true);
+    try {
+      super.paste(text);
+    } finally {
+      setBracketedPasteMode(known);
+    }
+  }
+
   /// ANSI 8(brightBlack).
   static const _dimColor = 8;
 

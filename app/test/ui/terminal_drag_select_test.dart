@@ -11,7 +11,7 @@ import 'package:pitwall_app/ui/terminal_pane.dart';
 import 'package:xterm2/xterm.dart';
 
 void main() {
-  Future<void> pump(WidgetTester tester) async {
+  Future<void> pump(WidgetTester tester, {bool readOnly = true, String before = ''}) async {
     final hub = PtyHub();
     await tester.pumpWidget(
       MaterialApp(
@@ -20,13 +20,13 @@ void main() {
           body: SizedBox(
             width: 600,
             height: 300,
-            child: TerminalPane(hub: hub, tag: 't1', readOnly: true, workspace: r'C:\work\app'),
+            child: TerminalPane(hub: hub, tag: 't1', readOnly: readOnly, workspace: r'C:\work\app'),
           ),
         ),
       ),
     );
     final text = [for (var i = 0; i < 200; i++) 'line ${i.toString().padLeft(3, '0')}'].join('\r\n');
-    hub.handleOutput('t1', base64Encode(utf8.encode(text)));
+    hub.handleOutput('t1', base64Encode(utf8.encode(before + text)));
     await tester.pump();
   }
 
@@ -93,4 +93,21 @@ void main() {
     await g.up();
     await tester.pump(const Duration(milliseconds: 200));
   });
+
+  // Codex가 마우스 입력을 켜면 Windows ConPTY가 터미널에 아무 움직임 추적(?1003) + SGR(?1006)을 켠다.
+  for (final mode in ['1000', '1002', '1003']) {
+    testWidgets('마우스를 잡는 TUI(?$mode)에서도 그냥 드래그가 글자를 고른다', (tester) async {
+      await pump(tester, readOnly: false, before: '\x1b[?${mode}h\x1b[?1006h');
+      expect(tester.widget<TerminalView>(find.byType(TerminalView)).terminal.mouseMode, isNot(MouseMode.none));
+      scroll(tester).jumpTo(0);
+      await tester.pump();
+      final g = await tester.startGesture(at(tester, 0, 1), kind: PointerDeviceKind.mouse, buttons: kPrimaryButton);
+      await g.moveTo(at(tester, 4, 3));
+      await tester.pump();
+      expect((selection(tester)?.begin.y, selection(tester)?.end.y), (1, 3));
+      await g.up();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(selection(tester), isNotNull, reason: '놓은 뒤에도 남는다');
+    });
+  }
 }

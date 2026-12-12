@@ -208,9 +208,152 @@ pub fn output_with_timeout(cmd: &mut Command, timeout: Duration) -> io::Result<O
     })
 }
 
+/// 출력은 버리고 끝날 때까지 기다린다. `timeout`이 지나면 None. Windows는 Job(`KILL_ON_JOB_CLOSE`)에 넣어
+/// 끝나거나 시간이 지나면 그 아래 프로세스까지 끝낸다(node가 띄운 codex.exe 등). Job에 못 넣으면 직접 자식만.
+pub fn status_with_timeout_tree(
+    cmd: &mut Command,
+    timeout: Duration,
+) -> Option<std::process::ExitStatus> {
+    let deadline = Instant::now() + timeout;
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    #[cfg(windows)]
+    let _job = {
+        use std::os::windows::io::AsRawHandle;
+        let mut info = win32job::ExtendedLimitInfo::new();
+        info.limit_kill_on_job_close();
+        win32job::Job::create_with_limit_info(&info)
+            .ok()
+            .filter(|job| job.assign_process(child.as_raw_handle() as isize).is_ok())
+    };
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) => {}
+            Err(_) => break,
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            break;
+        }
+        std::thread::sleep(POLL_EVERY.min(deadline - now));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    None
+}
+
+/// 프로세스 id → 부모 id. 읽지 못하면 빈 표. Windows는 Toolhelp 스냅숏, 그 밖은 `ps -A -o pid=,ppid=`.
+pub fn parent_map() -> std::collections::HashMap<u32, u32> {
+    #[cfg(windows)]
+    {
+        crate::job_tree::parents()
+    }
+    #[cfg(not(windows))]
+    {
+        let mut cmd = command("ps");
+        cmd.args(["-A", "-o", "pid=,ppid="]);
+        let Ok(out) = output_with_timeout(&mut cmd, Duration::from_secs(5)) else {
+            return Default::default();
+        };
+        parse_ps_parents(&String::from_utf8_lossy(&out.stdout))
+    }
+}
+
+/// 프로세스를 만든 시각(비교용 값). Windows는 `GetProcessTimes`의 만든 시각, 열 수 없으면 None.
+/// 그 밖은 부모가 끝나면 init이 새 부모가 되어(ppid가 바뀜) 비교할 필요가 없으므로 늘 `Some(0)`.
+pub fn birth_time(pid: u32) -> Option<u64> {
+    #[cfg(windows)]
+    {
+        use winsafe::{self as w, co};
+        let process =
+            w::HPROCESS::OpenProcess(co::PROCESS::QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let (created, ..) = process.GetProcessTimes().ok()?;
+        Some(((created.dwHighDateTime as u64) << 32) | created.dwLowDateTime as u64)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        Some(0)
+    }
+}
+
+/// `ps -o pid=,ppid=` 출력(줄마다 두 숫자)을 표로. 숫자가 아닌 줄은 건너뛴다.
+#[cfg_attr(windows, allow(dead_code))]
+fn parse_ps_parents(text: &str) -> std::collections::HashMap<u32, u32> {
+    text.lines()
+        .filter_map(|l| {
+            let mut it = l.split_whitespace();
+            Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 시간이 지나면 손자 프로세스까지 끝낸다 (`codex delete`: node → codex.exe).
+    #[cfg(windows)]
+    #[test]
+    fn status_with_timeout_tree_kills_grandchildren() {
+        let mut ok = command("cmd");
+        ok.args(["/c", "exit 0"]);
+        assert!(
+            status_with_timeout_tree(&mut ok, Duration::from_secs(10)).is_some_and(|s| s.success())
+        );
+
+        let mut slow = command("cmd");
+        slow.args(["/c", "ping -n 37 127.0.0.1 > nul"]);
+        let t = Instant::now();
+        assert!(status_with_timeout_tree(&mut slow, Duration::from_millis(800)).is_none());
+        assert!(t.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(500));
+        let out = command("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                "@(Get-CimInstance Win32_Process -Filter \"Name='PING.EXE'\" | Where-Object { $_.CommandLine -like '*-n 37 *' }).Count",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            "0",
+            "ping이 남았다"
+        );
+    }
+
+    #[test]
+    fn ps_parents_skip_bad_lines() {
+        let m = parse_ps_parents(
+            "    1     0
+  412   1
+PID PPID
+ 9
+",
+        );
+        assert_eq!(m.len(), 2);
+        assert_eq!(m[&412], 1);
+    }
+
+    /// 부모는 이 프로세스보다 먼저 태어났다.
+    #[test]
+    fn parent_is_born_before_this_process() {
+        let me = std::process::id();
+        let parent = parent_map()[&me];
+        assert!(birth_time(parent).unwrap() <= birth_time(me).unwrap());
+    }
+
+    /// 이 테스트 프로세스의 부모가 표에 있다(모든 플랫폼에서 읽힌다).
+    #[test]
+    fn parent_map_knows_this_process() {
+        assert!(parent_map().contains_key(&std::process::id()));
+    }
 
     /// 로그인 셸 출력에 다른 글(인사말·프롬프트)이 섞여도 표시 사이 `PATH=` 줄만 읽는다.
     #[test]

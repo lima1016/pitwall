@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart' show SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/types.dart';
@@ -67,7 +68,9 @@ void main() {
         body: jsonEncode({
           'tag_name': tag,
           'assets': [
-            for (final a in [releaseAsset, releaseSumAsset, releaseSigAsset])
+            for (final a in [
+              for (final zip in [releaseAsset, releaseMacAsset]) ...[zip, '$zip.sha256', '$zip.sig'],
+            ])
               {'name': a, 'browser_download_url': 'https://github.com/lima1016/pitwall/releases/download/$tag/$a'},
           ],
         }),
@@ -242,6 +245,43 @@ void main() {
     expect(staged, isEmpty);
     expect(find.byType(UpdateConfirmDialog), findsNothing);
   });
+
+  testWidgets('macOS는 [업데이트] 대신 설치 명령을 보이고 복사한다', (tester) async {
+    String? clip;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (c) async {
+      if (c.method == 'Clipboard.setData') clip = (c.arguments as Map)['text'] as String;
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    final u = make(installable: false);
+    await u.checkNow();
+    await pumpApp(tester, update: u);
+    await openSettings(tester);
+    expect(find.text(ko.updateAvailable('v0.3.0')), findsOneWidget);
+    expect(find.text(ko.updateMacHint), findsOneWidget);
+    expect(find.text(ko.updateNotInstallable), findsNothing);
+    expect(find.byKey(const ValueKey('update-install')), findsNothing);
+    await tester.tap(find.byTooltip(ko.copyCommand));
+    await tester.pumpAndSettle();
+    expect(clip, macInstallCommand);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('macOS도 [업데이트]로 받고, 실패하면 설치 명령도 보인다', (tester) async {
+    final u = make();
+    await u.checkNow();
+    failDownload = true;
+    await pumpApp(tester, update: u);
+    await openSettings(tester);
+    expect(find.text(ko.updateMacHint), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('update-install')));
+    await tester.pumpAndSettle();
+    expect(find.text(ko.updateMacHint), findsOneWidget);
+    failDownload = false;
+    await tester.tap(find.byKey(const ValueKey('update-install')));
+    await tester.pumpAndSettle();
+    expect(staged, ['v0.3.0']);
+    expect(find.byKey(const ValueKey('update-apply')), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('[받기]: 확인창 없이 내려받아 준비만 하고, 말풍선이 [다시 시작해서 업데이트]로 바뀐다', (tester) async {
     final u = make();

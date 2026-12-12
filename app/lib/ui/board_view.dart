@@ -48,13 +48,8 @@ ProjectSummary? homeProjectOf(BoardController c) {
 
 /// 가운데 화면의 머리 줄(보드·대시보드 머리 줄, 크게 보기·분할의 위 칸 탭 줄, Jira 머리 줄)이 창 맨 위 줄을 겸한다:
 /// 셸은 창 버튼 줄을 따로 두지 않는다 (2026-12-05 "맨 위 줄 하나"). [MainArea]가 화면을 고르는 조건과 같다.
-/// 연결 전·프로젝트 빈 화면은 창 버튼 줄을 그대로 둔다. [jiraScreen]: 셸이 Jira 화면 상태를 두었다.
-bool mainOwnsTopRow(BoardController c, {required bool jiraScreen}) {
-  if (!_live(c)) return false;
-  if (jiraScreen && jiraOpen(c)) return true;
-  if (c.view == AppView.dashboard || c.focused != null) return true;
-  return homeProjectOf(c) == null;
-}
+/// 프로젝트 빈 화면도 이름·[+] 줄이 겸한다. 연결 전은 창 버튼 줄을 그대로 둔다.
+bool mainOwnsTopRow(BoardController c) => _live(c);
 
 /// Jira 화면을 열 때 셸이 만든다 ([JiraScreenScope]). 닫으면 버린다.
 JiraScreen newJiraScreen(BoardController c) => JiraScreen(
@@ -131,9 +126,17 @@ class MainArea extends StatelessWidget {
       leading = null;
       body = FocusScreen(controller: controller, session: focused);
     } else if (homeProjectOf(controller) case final pr?) {
-      // 살아 있는 세션이 없는 프로젝트: 터미널 자리에 빈 화면.
-      leading = ProjectHomeHeader(project: pr, controller: controller);
-      body = ProjectHome(key: ValueKey('home-${pr.id}'), controller: controller, project: pr);
+      // 살아 있는 세션이 없는 프로젝트: 터미널 자리에 빈 화면. 이름·[+] 줄이 창 맨 위 줄을 겸한다.
+      leading = null;
+      body = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          WindowTopRow(child: ProjectHomeHeader(project: pr, controller: controller)),
+          Expanded(
+            child: ProjectHome(key: ValueKey('home-${pr.id}'), controller: controller, project: pr),
+          ),
+        ],
+      );
     } else {
       // 머리 줄(제목·요약·필터·보기 전환)이 창 맨 위 줄을 겸하고 창 폭 끝까지 간다 (2026-12-05 "맨 위 줄 하나").
       leading = null;
@@ -310,6 +313,8 @@ class BoardGrid extends StatelessWidget {
               unseen: controller.isUnseenDone(sessions[i]),
               onAdopt: controller.canAdopt(sessions[i]) ? () => controller.adoptSession(sessions[i]) : null,
               adopting: controller.isAdopting(sessions[i].id),
+              onResume: controller.canResumeEnded(sessions[i]) ? () => controller.resumeEnded(sessions[i]) : null,
+              resuming: controller.isResuming(sessions[i].id),
             ),
         ],
       ),
@@ -643,7 +648,7 @@ class FocusView extends StatelessWidget {
 
     // 터미널 위에 겹쳐 뜨는 칸의 그림자. 터미널 글자와 떨어져 보이게.
     const shadow = [BoxShadow(color: Color(0x59000000), blurRadius: 18, offset: Offset(0, 6))];
-    Widget notice(IconData icon, String text, Color color) => Container(
+    Widget notice(IconData icon, String text, Color color, {Widget? action}) => Container(
       margin: const EdgeInsets.only(bottom: S.s2),
       padding: const EdgeInsets.symmetric(horizontal: S.s3, vertical: S.s1 + 2),
       decoration: BoxDecoration(
@@ -658,6 +663,7 @@ class FocusView extends StatelessWidget {
           Icon(icon, size: 14, color: color),
           const SizedBox(width: S.s2),
           Flexible(child: Text(text, style: F.text(size: 12, color: color))),
+          if (action != null) ...[const SizedBox(width: S.s3), action],
         ],
       ),
     );
@@ -691,7 +697,22 @@ class FocusView extends StatelessWidget {
       // 권한 요청·안내는 터미널 오른쪽 위에 겹쳐 띄운다. 터미널을 줄이면 Claude Code가 화면 전체를 다시 그린다(2026-12-08).
       final banners = [
         ?permission,
-        if (finished) notice(Icons.info_outline, L.focusFinished, p.muted),
+        if (finished)
+          notice(
+            Icons.info_outline,
+            L.focusFinished,
+            p.muted,
+            action: controller.canResumeEnded(s)
+                ? PwButton(
+                    key: ValueKey('focus-resume-${s.key}'),
+                    label: L.resumeAction,
+                    icon: Icons.play_arrow,
+                    onPressed: connected && !controller.isResuming(s.id) ? () => controller.resumeEnded(s) : null,
+                  )
+                : null,
+          ),
+        if (finished)
+          if (controller.resumeError(s.id) case final err?) notice(Icons.error_outline, err, p.bad),
         if (!connected) notice(Icons.wifi_off, L.focusDisconnected, p.hot),
       ];
       final terminal = Container(

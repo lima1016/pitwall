@@ -248,16 +248,23 @@ class SidebarSessionRow extends StatelessWidget {
     final nameColor = selected || unseen ? p.fg : (open ? p.fg2 : (finished ? p.muted : p.fg2));
     final nameWeight = selected || unseen ? 590.0 : 400.0;
 
-    // 2026-12-02: 상태 글자는 대기 pill만. 그 밖의 상태는 점·체크로 본다.
+    Widget pill(String text, Color color, Color bg, {Key? key}) => Container(
+      key: key,
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(R.pill),
+        border: Border.all(color: color.withValues(alpha: 0.4)),
+      ),
+      child: Text(text, style: F.text(size: 10.5, weight: 590, color: color)),
+    );
+    // 2026-12-02: 상태 글자는 대기 pill만. 2026-12-12: 안 본 완료도 "새 답변" pill(진한 이름만으로는 안 보였다).
     final Widget? status = waiting
-        ? Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-            decoration: BoxDecoration(
-              color: p.hotBg,
-              borderRadius: BorderRadius.circular(R.pill),
-              border: Border.all(color: p.hot.withValues(alpha: 0.4)),
-            ),
-            child: Text(L.navStatus(s.status), style: F.text(size: 10.5, weight: 590, color: p.hot)),
+        ? pill(L.navStatus(s.status), p.hot, p.hotBg)
+        : unseen
+        ? Tooltip(
+            message: L.unseenDone,
+            child: pill(L.unseenChip, p.ready, p.readyBg, key: ValueKey('unseen-chip-${s.key}')),
           )
         : null;
 

@@ -12,6 +12,7 @@ import '../api/client.dart';
 import '../api/project_types.dart';
 import '../api/types.dart';
 import '../i18n/strings.dart';
+import '../platform.dart';
 import '../state/board_controller.dart';
 import '../state/memory_editor.dart';
 import '../state/memory_revisions.dart';
@@ -659,11 +660,14 @@ class _EditorPane extends StatelessWidget {
       borderRadius: BorderRadius.circular(R.md),
       borderSide: BorderSide(color: p.line),
     );
+    void save() {
+      if (e.canSave) unawaited(e.save());
+    }
+
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyS, control: true): () {
-          if (e.canSave) unawaited(e.save());
-        },
+        const SingleActivator(LogicalKeyboardKey.keyS, control: true): save,
+        if (isMac) const SingleActivator(LogicalKeyboardKey.keyS, meta: true): save,
       },
       child: Padding(
         padding: const EdgeInsets.all(S.s3),

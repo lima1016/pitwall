@@ -283,7 +283,7 @@ class _DiskRow extends StatelessWidget {
   final DiskItem item;
   final MaintenanceLoader loader;
 
-  bool get _showProtected => item.id == DiskItemId.claudeCheckpoints || item.id == DiskItemId.claudeTranscripts;
+  bool get _showProtected => item.id.usesHistory;
 
   @override
   Widget build(BuildContext context) {

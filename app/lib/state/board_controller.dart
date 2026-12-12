@@ -8,9 +8,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show AppLifecycleState;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart' show SchedulerBinding;
 
 import '../api/client.dart';
 import '../api/file_types.dart';
@@ -26,6 +28,7 @@ import '../api/ws_decode.dart';
 import '../diag/diag_recorder.dart';
 import '../i18n/strings.dart';
 import 'board_state.dart';
+import 'default_agent.dart';
 import 'jira_notices.dart';
 import 'jira_workspace.dart' show JiraViewsStore;
 import 'file_tree.dart' show mentionText;
@@ -404,9 +407,14 @@ class BoardController extends ChangeNotifier {
   }
 
   /// 칸을 활성으로 (칸을 누름). 지금 세션은 그 칸의 활성 탭.
+  /// 이미 지금 칸이면(분할이 아니어도) 그 칸의 확인하지 않은 완료만 지운다(창 밖에 있는 사이 끝난 답변).
   void activatePane(int paneId) {
     final layout = split;
-    if (layout == null || layout.activeId == paneId) return;
+    if (layout == null || layout.activeId == paneId) {
+      final key = _focusKey;
+      if (key != null && _unseenDone.remove(key)) notifyListeners();
+      return;
+    }
     layout.activate(paneId);
     _followLayout(layout);
   }
@@ -885,21 +893,29 @@ class BoardController extends ChangeNotifier {
   // 읽기(상태·미리 보기)는 자동으로 해도 되지만, 쓰기(설치·해제)는 사용자가 누른 버튼에서만 부른다.
 
   HookStatus? _hooks;
+  HookStatus? _codexHooks;
 
-  /// 마지막으로 읽은 hook 상태. 아직 모르거나 읽지 못했으면(깨진 설정, 경로 모름, 끊김) null.
+  /// 마지막으로 읽은 Claude Code hook 상태. 아직 모르거나 읽지 못했으면(깨진 설정, 경로 모름, 끊김) null.
   HookStatus? get hooks => _hooks;
+
+  /// 에이전트별 hook 상태 (Codex는 설정 창 연결 칸과 새 세션 창이 본다, DESIGN.md 4.8).
+  HookStatus? hooksFor(Agent agent) => agent == Agent.codex ? _codexHooks : _hooks;
 
   /// 상태를 다시 읽는다. 실패하면 null로 둔다(카드를 그리지 않는다).
   Future<void> refreshHooks() async {
     final api = this.api;
     if (api == null) return;
-    HookStatus? next;
-    try {
-      next = await api.hooksStatus();
-    } on Object {
-      next = null;
+    Future<HookStatus?> read(Agent agent) async {
+      try {
+        return await api.hooksStatus(agent: agent);
+      } on Object {
+        return null;
+      }
     }
-    _setHooks(next);
+
+    final (claude, codex) = await (read(Agent.claude), read(Agent.codex)).wait;
+    _setHooks(claude);
+    _setHooks(codex, agent: Agent.codex);
   }
 
   /// 앱을 켜고 처음 hook이 없거나 낡았다고 알게 되면 연결 창을 한 번 바로 연다
@@ -909,6 +925,7 @@ class BoardController extends ChangeNotifier {
 
   /// 지금 연결 창을 자동으로 열어야 하면 true를 한 번만 돌려준다(이번 실행 동안).
   bool takeHooksPrompt() {
+    // Claude Code만 자동으로 연다. Codex는 설정 창에서 연결한다.
     if (!hooksPromptEnabled || _hooksPrompted) return false;
     if (!(_hooks?.state.needsConnect ?? false)) return false;
     _hooksPrompted = true;
@@ -916,36 +933,58 @@ class BoardController extends ChangeNotifier {
   }
 
   /// 바뀌었을 때만 알린다. 사이드바 연결 줄의 "hook 미연결"도 보므로 사이드바(shell)도 다시 그린다(드물게 바뀐다).
-  void _setHooks(HookStatus? s) {
-    if (_disposed || s == _hooks) return;
-    _hooks = s;
+  void _setHooks(HookStatus? s, {Agent agent = Agent.claude}) {
+    if (_disposed || s == hooksFor(agent)) return;
+    if (agent == Agent.codex) {
+      _codexHooks = s;
+    } else {
+      _hooks = s;
+    }
     _notify();
   }
 
   /// 설치하면 바뀔 내용. 실패면 던진다(대화상자가 문구를 보인다).
-  Future<HookPreview> previewHooks() async {
+  Future<HookPreview> previewHooks({Agent agent = Agent.claude}) async {
     final api = this.api;
     if (api == null) throw const NotConnectedException();
-    return api.hooksPreview();
+    return api.hooksPreview(agent: agent);
   }
 
   /// 미리 보기의 [추가]에서만 부른다. 성공하면 상태를 바꾼다. 실패면 던진다.
-  Future<HookApplied> installHooks() => _applyHooks((api) => api.hooksInstall());
+  Future<HookApplied> installHooks({Agent agent = Agent.claude}) =>
+      _applyHooks(agent, (api) => api.hooksInstall(agent: agent));
 
   /// 확인한 [연결 해제]에서만 부른다.
-  Future<HookApplied> uninstallHooks() => _applyHooks((api) => api.hooksUninstall());
+  Future<HookApplied> uninstallHooks({Agent agent = Agent.claude}) =>
+      _applyHooks(agent, (api) => api.hooksUninstall(agent: agent));
 
-  Future<HookApplied> _applyHooks(Future<HookApplied> Function(PitwallApi api) call) async {
+  Future<HookApplied> _applyHooks(Agent agent, Future<HookApplied> Function(PitwallApi api) call) async {
     final api = this.api;
     if (api == null) throw const NotConnectedException();
     final done = await call(api);
-    _setHooks(done.status);
+    _setHooks(done.status, agent: agent);
     return done;
   }
 
   /// 위젯 테스트용: hook 상태를 넣는다.
   @visibleForTesting
-  void debugSetHooks(HookStatus? s) => _setHooks(s);
+  void debugSetHooks(HookStatus? s, {Agent agent = Agent.claude}) => _setHooks(s, agent: agent);
+
+  // ---- 마지막에 고른 에이전트 (`last_agent`, DESIGN.md 4.8) ----
+
+  /// 없으면(테스트) 저장하지 않는다.
+  AgentStore? agentStore;
+  Agent? _lastAgent;
+
+  /// 새 세션 창의 처음 값, [⋯] 이전 대화 열기의 에이전트. 세션은 늘 사용자가 고른 에이전트로 띄운다.
+  Agent get lastAgent => _lastAgent ??= agentStore?.loadLastAgent() ?? Agent.claude;
+
+  /// 세션을 띄울 때 부른다. 화면을 다시 그리지 않는다(다음에 여는 창이 읽는다).
+  void rememberAgent(Agent agent) {
+    if (agent == lastAgent) return;
+    _lastAgent = agent;
+    unawaited(agentStore?.saveLastAgent(agent));
+  }
 
   // ---- 확인하지 않은 완료 (DESIGN.md 2026-12-01). 앱 메모리에만 둔다. ----
 
@@ -954,20 +993,31 @@ class BoardController extends ChangeNotifier {
   /// 작업 중·대기에서 완료(`idle`/`ended`)나 실패로 바뀌었는데 그 뒤로 열어 보지 않은 세션.
   bool isUnseenDone(Session s) => _unseenDone.contains(s.key);
 
-  /// 지금 크게 보기(분할이면 어느 칸이든)로 보고 있는 세션.
-  bool _visibleNow(String key) {
-    if (_focusKey == null || _view != AppView.board) return false;
-    final layout = split;
-    if (key == _focusKey) return true;
-    final pane = layout?.paneOf(key);
-    return pane != null && layout!.activeTabOf(pane) == key;
+  /// 지금 크게 보기의 지금 칸에서 보고 있는 세션. 분할의 다른 칸은 보이더라도 안 본 것으로 친다(끝나면 칸 테두리).
+  /// pitwall 창이 앞에 없으면(다른 창을 보는 중) 지금 칸도 안 본 것으로 친다.
+  bool _lookingAt(String key) => _view == AppView.board && key == _focusKey && _windowFocused();
+
+  bool Function() _windowFocused = _lifecycleFocused;
+
+  /// 테스트용: 창이 앞에 있는지 정한다.
+  @visibleForTesting
+  set debugWindowFocused(bool Function() f) => _windowFocused = f;
+
+  /// 데스크톱에서 창이 포커스를 잃으면 `inactive`, 최소화하면 `hidden`이다.
+  static bool _lifecycleFocused() {
+    try {
+      final s = SchedulerBinding.instance.lifecycleState;
+      return s == null || s == AppLifecycleState.resumed;
+    } catch (_) {
+      return true; // 바인딩이 없는 단위 테스트
+    }
   }
 
   void _trackDone(Status? before, Session after) {
     if (before == null) return;
     final wasBusy = before == Status.working || before == Status.starting || before.isWaiting;
     final done = after.status == Status.idle || after.status == Status.ended || after.status == Status.failed;
-    if (wasBusy && done && !_visibleNow(after.key)) {
+    if (wasBusy && done && !_lookingAt(after.key)) {
       _unseenDone.removeWhere((k) => board.byKey(k) == null);
       _unseenDone.add(after.key);
     } else if (!done) {
@@ -1511,7 +1561,7 @@ class BoardController extends ChangeNotifier {
     _notify();
     String? error;
     try {
-      final s = await _requireApi().resumeSession(r.sessionId);
+      final s = await _launched(() => _requireApi().resumeSession(r.sessionId));
       _resumable = [
         for (final x in _resumable)
           if (x.sessionId != r.sessionId) x,
@@ -1525,6 +1575,47 @@ class BoardController extends ChangeNotifier {
     }
     unawaited(_loadResumable());
     return error;
+  }
+
+  final _resumeErrors = <String, String>{};
+
+  /// 끝난 owned 세션을 크게 보기에서 이어서 열 수 있는가. Claude 세션 id가 묶이기 전(id = tag)이면 대화가 없다.
+  bool canResumeEnded(Session s) =>
+      s.isOwned && s.status.isFinished && s.id != s.key && s.projectId != null && board.projectName(s.projectId) != null;
+
+  /// 마지막 [resumeEnded] 실패 문구. 다시 누르면 지운다.
+  String? resumeError(String sessionId) => _resumeErrors[sessionId];
+
+  /// 끝난 owned 세션 [이어서]: 같은 폴더에서 `claude --resume <id>`를 띄워 있던 칸에 연다.
+  /// 옛 탭은 새 세션이 뜬 뒤 서버가 뺀다. 실패하면 [resumeError], 크게 보고 있지 않으면 [actionError]. 던지지 않는다.
+  Future<void> resumeEnded(Session s) async {
+    final id = s.id;
+    if (!_resuming.add(id)) return;
+    _resumeErrors.remove(id);
+    actionError = null;
+    _notify();
+    try {
+      final created = await _launched(() => _requireApi().resumeHistory(id, s.workspace));
+      _sessionCreated(created, split?.paneOf(s.key));
+    } on ApiException catch (e) {
+      final text = e.statusCode == HttpStatus.notFound ? L.resumeNoConversation : L.resumeFailed(_failure(e));
+      _reportFor(s, _resumeErrors, text);
+    } on Object catch (e) {
+      _reportFor(s, _resumeErrors, L.resumeFailed(_failure(e)));
+    } finally {
+      _resuming.remove(id);
+      _notify();
+    }
+    unawaited(_loadResumable());
+  }
+
+  /// 그 세션을 크게 보고 있으면 [errors](그 화면)에, 보드 목록에서 눌렀으면 화면 위 배너에 알린다.
+  void _reportFor(Session s, Map<String, String> errors, String text) {
+    if (_focusKey == s.key) {
+      errors[s.id] = text;
+    } else {
+      actionError = text;
+    }
   }
 
   final _adopting = <String>{};
@@ -1551,7 +1642,7 @@ class BoardController extends ChangeNotifier {
   /// 실패하면 한 줄 오류 문구. 던지지 않는다.
   Future<String?> resumeFromHistory(HistoryEntry e) async {
     try {
-      final s = await _requireApi().resumeHistory(e.sessionId, e.cwd);
+      final s = await _launched(() => _requireApi().resumeHistory(e.sessionId, e.cwd));
       _sessionCreated(s, null);
       return null;
     } on Object catch (err) {
@@ -1559,18 +1650,19 @@ class BoardController extends ChangeNotifier {
     }
   }
 
-  /// [pitwall로 가져오기]: 성공하면 받은 세션 크게 보기, 실패하면 [adoptError]. 던지지 않는다.
+  /// [pitwall로 가져오기]: 성공하면 받은 세션 크게 보기, 실패하면 [adoptError], 크게 보고 있지 않으면 [actionError]. 던지지 않는다.
   Future<void> adoptSession(Session s) async {
     final id = s.id;
     if (_adopting.contains(id)) return;
     _adopting.add(id);
     _adoptErrors.remove(id);
+    actionError = null;
     _notify();
     try {
-      final created = await _requireApi().adoptSession(id);
+      final created = await _launched(() => _requireApi().adoptSession(id));
       _sessionCreated(created, null);
     } on Object catch (e) {
-      _adoptErrors[id] = L.adoptFailed(_failure(e));
+      _reportFor(s, _adoptErrors, L.adoptFailed(_failure(e)));
     } finally {
       _adopting.remove(id);
       _notify();
@@ -1602,34 +1694,53 @@ class BoardController extends ChangeNotifier {
   /// 새 세션. 성공하면 보드에 넣고 크게 보기를 연다. 실패하면 던진다 (새 세션 창이 오류를 보여 준다).
   /// [intoPane]: 분할 새 칸에서 시작했으면 그 칸 id. 만든 세션이 그 칸에 열린다 ([openInPane]).
   Future<Session> createSession(CreateSessionRequest req, {int? intoPane}) async {
-    final s = await _requireApi().createSession(req);
+    final s = await _launched(() => _requireApi().createSession(req));
     _sessionCreated(s, intoPane);
+    return s;
+  }
+
+  /// 세션을 띄우는 요청(새 세션, 이어서, 가져오기). 진단 기록 중이면 응답·첫 출력·첫 hook까지 잰다
+  /// ([DiagRecorder.launchBegin]).
+  Future<Session> _launched(Future<Session> Function() call) async {
+    final launch = diag.launchBegin();
+    final Session s;
+    try {
+      s = await call();
+    } on Object {
+      diag.launchEnd(launch, null);
+      rethrow;
+    }
+    final origin = s.origin;
+    diag.launchEnd(launch, origin is OwnedOrigin ? origin.tag : null);
     return s;
   }
 
   /// 한 번 누르기 시작(탭 줄 [+], 프로젝트 빈 화면 [바로 시작])의 요청 (DESIGN.md 2026-12-08):
   /// 메인 폴더, 첫 지시 없음: 세션 이름은 서버가 서킷 이름으로 짓는다. 새 worktree는 새 세션 창에서 고른다.
-  CreateSessionRequest quickRequest(String projectId) =>
-      CreateSessionRequest(projectId: projectId, location: LaunchLocation.mainFolder);
+  /// [agent]는 [+] 목록에서 고른 것 (DESIGN.md 4.8).
+  CreateSessionRequest quickRequest(String projectId, {Agent agent = Agent.claude}) =>
+      CreateSessionRequest(projectId: projectId, location: LaunchLocation.mainFolder, agent: agent);
 
   /// [바로 시작]. 누를 때마다 하나씩 보낸다(앞 세션을 기다리지 않는다). 실패는 [sidebarError].
-  Future<void> quickStart(ProjectSummary p) => _quickStart(p, () => quickRequest(p.id));
+  Future<void> quickStart(ProjectSummary p, {Agent agent = Agent.claude}) =>
+      _quickStart(p, () => quickRequest(p.id, agent: agent));
 
   /// 분할 칸 [+]: [quickStart]와 같고, 만든 세션은 그 칸에 들어간다.
-  Future<void> quickStartInPane(ProjectSummary p, int paneId) =>
-      _quickStart(p, () => quickRequest(p.id), intoPane: paneId);
+  Future<void> quickStartInPane(ProjectSummary p, int paneId, {Agent agent = Agent.claude}) =>
+      _quickStart(p, () => quickRequest(p.id, agent: agent), intoPane: paneId);
 
   /// [⋯] "이전 대화 열기": 메인 폴더에서 `claude --resume`(대화 고르기). orca·herdr 등에서 쓰던 대화를 연다
   /// (DESIGN.md M6.3 "이전 대화 열기").
   /// [intoPane]: 탭 줄 [v]에서 골랐으면 그 칸에 연다.
   Future<void> openPastConversation(ProjectSummary p, {int? intoPane}) => _quickStart(
     p,
-    () => CreateSessionRequest(projectId: p.id, location: LaunchLocation.mainFolder, resume: true),
+    () => CreateSessionRequest(projectId: p.id, location: LaunchLocation.mainFolder, resume: true, agent: lastAgent),
     intoPane: intoPane,
   );
 
   Future<void> _quickStart(ProjectSummary p, CreateSessionRequest Function() request, {int? intoPane}) async {
     _quickStarting.update(p.id, (n) => n + 1, ifAbsent: () => 1);
+    rememberAgent(request().agent);
     sidebarError = null;
     _notify();
     try {

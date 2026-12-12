@@ -33,7 +33,7 @@ const FLUSH_EVERY: Duration = Duration::from_millis(250);
 const STALE_CHECK_EVERY: Duration = Duration::from_secs(60);
 
 /// `pitwall hook`이 보내는 헤더: owned 세션 tag, 세션 hook 표시 (DESIGN.md 4.5). 값은 hook과 같은 것 하나.
-pub use pitwall_hook::{SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
+pub use pitwall_hook::{AGENT_HEADER, PID_HEADER, SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
 
 /// 세션 hook 설정 파일 이름. `runtime.json`과 같은 폴더에 둔다.
 const SESSION_HOOKS_FILE: &str = "session-hooks.json";
@@ -78,6 +78,9 @@ pub struct AppState {
     /// hook을 설치할 Claude Code 사용자 설정 파일.
     /// 테스트 빌드의 기본값은 None이라 실제 `~/.claude/settings.json`을 건드릴 수 없다. 테스트는 임시 경로를 넣는다.
     pub claude_settings: Option<PathBuf>,
+    /// Codex 사용자 폴더(`CODEX_HOME`, `~/.codex`). 폴더가 없으면 Codex hook API는 "없음" (DESIGN.md 4.8).
+    /// 테스트 빌드의 기본값은 None이라 실제 `~/.codex`를 건드릴 수 없다.
+    pub codex_home: Option<PathBuf>,
     /// hook 명령에 넣는 pitwall 실행 파일. 기본은 지금 서버 실행 파일. 테스트 빌드 기본값은 None.
     pub hook_exe: Option<PathBuf>,
     /// 디스크 정리 대상 `~/.claude` (M6.9). 테스트 빌드 기본값은 None이라 실제 폴더를 건드릴 수 없다.
@@ -123,6 +126,11 @@ impl AppState {
                 None
             } else {
                 pitwall_core::paths::claude_user_settings()
+            },
+            codex_home: if cfg!(test) {
+                None
+            } else {
+                pitwall_core::paths::codex_home()
             },
             hook_exe: if cfg!(test) {
                 None
@@ -435,8 +443,10 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
     // 세션 복원 (M6.3): 켜질 때 sessions.json을 읽고, 보드 이벤트를 따라 기록한다.
     let path = pitwall_core::restore::default_path();
     let projects = state.claude_projects_dir.clone();
-    let restore =
-        Arc::new(tokio::task::spawn_blocking(move || restore::open(path, projects)).await?);
+    let codex_sessions = state.codex_home.as_ref().map(|h| h.join("sessions"));
+    let restore = Arc::new(
+        tokio::task::spawn_blocking(move || restore::open(path, projects, codex_sessions)).await?,
+    );
     restore::spawn_recorder(board.clone(), restore.clone());
     state.restore = Some(restore);
     state.jira.clone().spawn(state.clone());
@@ -1663,6 +1673,7 @@ mod tests {
                 worktree: None,
                 prompt: None,
                 resume: false,
+                agent: Default::default(),
             })
         })
         .await
@@ -1749,6 +1760,7 @@ mod tests {
                 worktree: None,
                 prompt: None,
                 resume: false,
+                agent: Default::default(),
             })
         })
         .await
@@ -2350,6 +2362,260 @@ mod tests {
         assert_eq!(hook_stdout(port, "s1", dir.path()).await, "");
     }
 
+    // ---- Codex hook 받기 (DESIGN.md 4.8) ----
+
+    async fn sessions_json(st: &AppState) -> serde_json::Value {
+        let (_, _, body) = send(
+            st,
+            authed("GET", "/api/sessions").body(Body::empty()).unwrap(),
+        )
+        .await;
+        serde_json::from_str(&body).unwrap()
+    }
+
+    /// 세션 hook을 켠 서버에서도 owned Codex 세션 이벤트(세션 hook 헤더 없음)는 버리지 않는다.
+    #[tokio::test]
+    async fn codex_owned_hook_is_not_dropped_with_session_hooks() {
+        let dir = tempfile::tempdir().unwrap();
+        let board = Arc::new(Board::load(dir.path().join("config.toml")).unwrap());
+        let launcher = session_hooked(
+            Launcher::with_program(board.clone(), TEST_PROGRAM),
+            Some(dir.path()),
+            Some(std::path::Path::new(r"C:\tools\pitwall.exe")),
+        );
+        assert!(launcher.uses_session_hooks());
+        let st = AppState::new(board, launcher, TOKEN.into(), 7311);
+        let tag = uuid::Uuid::new_v4();
+        st.board.register_owned_as(
+            tag,
+            dir.path().to_owned(),
+            None,
+            pitwall_core::agent::Agent::Codex,
+            chrono::Utc::now(),
+        );
+        let r = authed("POST", "/hooks/UserPromptSubmit")
+            .header(TAG_HEADER, tag.to_string())
+            .header(AGENT_HEADER, "codex")
+            .body(json_body(
+                json!({"session_id": "c1", "turn_id": "t1", "cwd": dir.path(), "prompt": "hi"}),
+            ))
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
+        let v = sessions_json(&st).await;
+        assert_eq!(v[0]["id"], "c1");
+        assert_eq!(v[0]["status"], "working");
+        assert_eq!(v[0]["agent"], "codex");
+    }
+
+    /// 같은 폴더에 새 owned Codex 탭이 둘이어도 hook pid의 조상으로 그 탭에 붙인다 (DESIGN.md 4.8).
+    #[tokio::test]
+    async fn untagged_codex_hook_binds_by_process_ancestry() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (_, project_id) = repo_project(&st, dir.path());
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            let launcher = st.launcher.clone();
+            let project_id = project_id.clone();
+            let s = tokio::task::spawn_blocking(move || {
+                launcher.launch(&pitwall_core::launch::LaunchRequest {
+                    project_id,
+                    location: pitwall_core::launch::Location::MainFolder,
+                    branch: None,
+                    base: None,
+                    worktree: None,
+                    prompt: None,
+                    resume: false,
+                    agent: pitwall_core::agent::Agent::Codex,
+                })
+            })
+            .await
+            .unwrap()
+            .unwrap();
+            ids.push(s.id);
+        }
+        let pid = st.launcher.pid(&ids[1]).expect("pid");
+        let workspace = sessions_json(&st).await[0]["workspace"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        // 폴더가 탭과 다르면 묶지 않는다(끝난 부모의 pid가 다시 쓰인 경우 대비).
+        let r = authed("POST", "/hooks/SessionStart")
+            .header(AGENT_HEADER, "codex")
+            .header(PID_HEADER, pid.to_string())
+            .body(json_body(
+                json!({"session_id": "elsewhere", "cwd": dir.path().join("other"), "source": "startup"}),
+            ))
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
+        let v = sessions_json(&st).await;
+        assert!(
+            v.as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["id"] == "elsewhere" && r["origin"]["kind"] == "observed"),
+            "{v}"
+        );
+        let r = authed("POST", "/hooks/SessionStart")
+            .header(AGENT_HEADER, "codex")
+            .header(PID_HEADER, pid.to_string())
+            .body(json_body(
+                json!({"session_id": "cx2", "cwd": workspace, "source": "startup"}),
+            ))
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
+        let v = sessions_json(&st).await;
+        let rows: Vec<_> = v
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["id"] != "elsewhere")
+            .collect();
+        assert_eq!(rows.len(), 2, "observed 세션이 새로 생기지 않는다: {v}");
+        assert!(rows.iter().any(|r| r["id"] == "cx2"), "{v}");
+        assert!(
+            rows.iter().any(|r| r["id"] == ids[0].as_str()),
+            "다른 탭은 그대로: {v}"
+        );
+        st.launcher.end_all();
+    }
+
+    #[tokio::test]
+    async fn observed_codex_hook_creates_codex_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let r = authed("POST", "/hooks/SessionStart")
+            .header(AGENT_HEADER, "codex")
+            .body(json_body(
+                json!({"session_id": "o1", "cwd": dir.path(), "source": "startup"}),
+            ))
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(sessions_json(&st).await[0]["agent"], "codex");
+    }
+
+    /// 표시 없이 복사된 옛 hook으로 와도 `turn_id`가 있으면 Codex다.
+    #[tokio::test]
+    async fn turn_id_without_header_is_codex() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let r = authed("POST", "/hooks/UserPromptSubmit")
+            .body(json_body(
+                json!({"session_id": "o2", "turn_id": "t", "cwd": dir.path(), "prompt": "x"}),
+            ))
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
+        let r = authed("POST", "/hooks/UserPromptSubmit")
+            .body(json_body(
+                json!({"session_id": "c9", "cwd": dir.path(), "prompt": "x"}),
+            ))
+            .unwrap();
+        send(&st, r).await;
+        let v = sessions_json(&st).await;
+        let agent_of = |id: &str| {
+            v.as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["id"] == id)
+                .unwrap()["agent"]
+                .clone()
+        };
+        assert_eq!(agent_of("o2"), "codex");
+        assert_eq!(agent_of("c9"), "claude");
+    }
+
+    #[tokio::test]
+    async fn empty_tagged_hook_body_updates_owned_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let tag = uuid::Uuid::new_v4();
+        st.board.register_owned_as(
+            tag,
+            dir.path().to_owned(),
+            None,
+            pitwall_core::agent::Agent::Codex,
+            chrono::Utc::now(),
+        );
+        let r = authed("POST", "/hooks/UserPromptSubmit")
+            .header(TAG_HEADER, tag.to_string())
+            .header(AGENT_HEADER, "codex")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(sessions_json(&st).await[0]["status"], "working");
+        let r = authed("POST", "/hooks/UserPromptSubmit")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::BAD_REQUEST);
+    }
+
+    /// tag가 있는데 본문이 깨져 왔다(한글 프롬프트·답에서 인코딩이 깨질 수 있다): 400 대신 그 owned 세션에 이벤트만 반영한다.
+    #[tokio::test]
+    async fn broken_tagged_hook_body_still_updates_owned_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let tag = uuid::Uuid::new_v4();
+        st.board.register_owned_as(
+            tag,
+            dir.path().to_owned(),
+            None,
+            pitwall_core::agent::Agent::Codex,
+            chrono::Utc::now(),
+        );
+        let r = authed("POST", "/hooks/UserPromptSubmit")
+            .header(TAG_HEADER, tag.to_string())
+            .header(AGENT_HEADER, "codex")
+            .body(Body::from(vec![b'{', b'"', 0xff, 0xfe, b'x']))
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(sessions_json(&st).await[0]["status"], "working");
+    }
+
+    /// 끝-끝: Codex hook(`--agent codex`)도 보드 결정을 Claude Code와 같은 모양으로 출력한다.
+    #[tokio::test]
+    async fn codex_permission_request_returns_claude_shaped_decision() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, port) = serve_on_random_port(dir.path()).await;
+        let st = with_app(st);
+        let cwd = dir.path().to_owned();
+        let hook = tokio::task::spawn_blocking(move || {
+            let rt = crate::runtime::Runtime {
+                port,
+                token: TOKEN.into(),
+                pid: 0,
+            };
+            let body = json!({"session_id": "cx", "turn_id": "t", "cwd": cwd, "tool_name": "Bash",
+                "tool_input": {"command": "curl example.com"}})
+            .to_string();
+            let mut out = Vec::new();
+            let _ = crate::hook::deliver_with(
+                &rt,
+                "PermissionRequest",
+                body.as_bytes(),
+                None,
+                false,
+                true,
+                Duration::from_secs(10),
+                &mut out,
+            );
+            String::from_utf8(out).unwrap()
+        });
+        let mut local = st.clone();
+        local.port = 7311;
+        let id = pending_request_id(&local, "cx").await;
+        let (s, _, _) = send(
+            &local,
+            answer("cx", json!({"request_id": id, "decision": "allow"})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        assert_eq!(
+            parse(&hook.await.unwrap()),
+            json!({"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}})
+        );
+        assert_eq!(sessions_json(&local).await[0]["agent"], "codex");
+    }
+
     // ---- Claude Code hook 설치 (#40) ----
 
     /// 임시 설정 파일과 가짜 실행 파일 경로를 넣은 상태. 실제 `~/.claude/settings.json`은 쓰지 않는다.
@@ -2400,6 +2666,87 @@ mod tests {
             );
         }
         assert!(!settings.exists(), "거절된 요청은 아무것도 쓰지 않는다");
+    }
+
+    // ---- Codex hook 설치 (DESIGN.md 4.1, 4.8) ----
+
+    #[tokio::test]
+    async fn codex_hooks_api_reports_unavailable_without_codex_home() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, _) = hooks_state(dir.path());
+        // 테스트 빌드 기본값(None)도, 없는 폴더도 "없음"이다.
+        for home in [None, Some(dir.path().join("no-codex"))] {
+            st.codex_home = home;
+            let (s, _, body) = send(&st, get("/api/hooks/status?agent=codex")).await;
+            assert_eq!(s, StatusCode::OK, "{body}");
+            assert_eq!(parse(&body)["state"], "unavailable");
+            for path in [
+                "/api/hooks/install?agent=codex",
+                "/api/hooks/uninstall?agent=codex",
+            ] {
+                assert_eq!(
+                    send(&st, post(path)).await.0,
+                    StatusCode::CONFLICT,
+                    "{path}"
+                );
+            }
+            let (s, _, _) = send(&st, get("/api/hooks/preview?agent=codex")).await;
+            assert_eq!(s, StatusCode::CONFLICT);
+        }
+        assert!(!dir.path().join("no-codex").exists());
+    }
+
+    #[tokio::test]
+    async fn codex_hooks_api_installs_and_reports_trust() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, settings) = hooks_state(dir.path());
+        let home = dir.path().join(".codex");
+        std::fs::create_dir_all(&home).unwrap();
+        st.codex_home = Some(home.clone());
+
+        let (s, _, body) = send(&st, get("/api/hooks/status?agent=codex")).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body)["state"], "missing");
+
+        let (s, _, body) = send(&st, post("/api/hooks/install?agent=codex")).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let v = parse(&body);
+        assert_eq!(v["state"], "installed");
+        assert_eq!(v["needs_trust"], true);
+        let hooks: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(home.join("hooks.json")).unwrap())
+                .unwrap();
+        assert_eq!(hooks["hooks"].as_object().unwrap().len(), 7);
+        assert!(!settings.exists(), "Claude Code 설정은 건드리지 않는다");
+
+        // Codex에서 승인하면 config.toml에 자리마다 키가 생긴다.
+        let file = home.join("hooks.json");
+        let keys: String = [
+            "session_start",
+            "session_end",
+            "user_prompt_submit",
+            "pre_tool_use",
+            "post_tool_use",
+            "permission_request",
+            "stop",
+        ]
+        .iter()
+        .map(|e| {
+            format!(
+                "[hooks.state.'{}:{e}:0:0']
+trusted_hash = \"sha256:x\"
+",
+                file.display()
+            )
+        })
+        .collect();
+        std::fs::write(home.join("config.toml"), keys).unwrap();
+        let (_, _, body) = send(&st, get("/api/hooks/status?agent=codex")).await;
+        assert_eq!(parse(&body)["needs_trust"], false, "{body}");
+
+        let (s, _, body) = send(&st, post("/api/hooks/uninstall?agent=codex")).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body)["state"], "missing");
     }
 
     #[tokio::test]
@@ -3419,6 +3766,7 @@ mod tests {
                 resumed_from: None,
                 prompted: true,
                 name: None,
+                agent: Default::default(),
             });
         }
         store.save().unwrap();
@@ -3454,7 +3802,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn disk_scan_returns_five_rows() {
+    async fn disk_scan_returns_every_row() {
         let dir = tempfile::tempdir().unwrap();
         let (st, _, temp) = maint_state(dir.path());
         old_file(&temp.join("a.tmp"));
@@ -3466,7 +3814,8 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(v["days"], 1);
         let items = v["items"].as_array().unwrap();
-        assert_eq!(items.len(), 5);
+        assert_eq!(items.len(), 6);
+        assert!(items.iter().any(|i| i["id"] == "codex_transcripts"));
         let t = items.iter().find(|i| i["id"] == "temp").unwrap();
         assert_eq!(t["removable_files"], 1);
         // 한 번 재서 1/3/5일을 모두 담는다. 앱은 기간을 바꿀 때 다시 부르지 않는다.

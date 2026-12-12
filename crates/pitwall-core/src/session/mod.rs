@@ -9,6 +9,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::agent::Agent;
 use crate::project::ProjectId;
 
 pub use state::Status;
@@ -75,6 +76,8 @@ pub struct Session {
     pub name: Option<String>,
     /// 세션 그룹 id. 그 세션 프로젝트의 그룹만. None이면 "그룹 없음". 표시용 값이다.
     pub group: Option<String>,
+    /// 세션을 돌리는 에이전트 CLI (DESIGN.md 4.8).
+    pub agent: Agent,
     pub started_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     /// 늦게 온 도구 이벤트를 무시하기 시작한 시각(권한 요청·Stop). 서버 안에서만 쓴다 (state.rs `LATE_TOOL_EVENT`).
@@ -98,6 +101,7 @@ impl Session {
             context_percent: None,
             name: None,
             group: None,
+            agent: Agent::Claude,
             started_at: now,
             updated_at: now,
             late_guard_at: None,

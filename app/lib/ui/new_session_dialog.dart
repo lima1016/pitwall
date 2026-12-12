@@ -5,6 +5,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../api/hooks_types.dart';
 import '../api/launch_types.dart';
 import '../api/types.dart';
 import '../i18n/strings.dart';
@@ -83,6 +84,13 @@ class _TreesFailed extends _Trees {
 class _NewSessionDialogState extends State<NewSessionDialog> {
   late String _projectId;
   late LaunchLocation _location = widget.initialLocation;
+  late Agent _agent = _codexMissing ? Agent.claude : widget.controller.lastAgent;
+
+  /// Codex 칸을 눌렀는데 Codex가 없다: 한 줄 안내.
+  bool _codexMissingShown = false;
+
+  /// 서버가 Codex 없음(`unavailable`)이라고 알려 줬다. 모르면 고를 수 있게 둔다.
+  bool get _codexMissing => widget.controller.hooksFor(Agent.codex)?.state == HookState.unavailable;
   late final TextEditingController _branch;
   final _base = TextEditingController();
   final _worktreeText = TextEditingController();
@@ -143,6 +151,7 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
     base: _base.text,
     worktree: _worktreeValue,
     prompt: _prompt.text,
+    agent: _agent,
   );
 
   void _changed() => setState(() => _error = null);
@@ -185,6 +194,14 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
         if (mounted) setState(() => _trees[p.id] = _TreesFailed(widget.controller.errorText(e)));
       },
     );
+  }
+
+  void _chooseAgent(Agent a) {
+    setState(() {
+      _codexMissingShown = a == Agent.codex && _codexMissing;
+      if (!_codexMissingShown) _agent = a;
+      _error = null;
+    });
   }
 
   void _chooseLocation(LaunchLocation loc) {
@@ -231,6 +248,17 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
         : Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              FieldLabel(L.newAgent),
+              _AgentSegments(value: _agent, codexMissing: _codexMissing, onChanged: _chooseAgent),
+              if (_codexMissingShown) ...[
+                const SizedBox(height: S.s1),
+                Text(
+                  L.newCodexMissing,
+                  key: const ValueKey('new-codex-missing'),
+                  style: F.text(size: 11.5, color: p.muted),
+                ),
+              ],
+              gap,
               FieldLabel(L.newProject),
               _ProjectPicker(projects: _projects, selected: project, onSelect: _chooseProject),
               gap,
@@ -502,6 +530,57 @@ class _LocationSegments extends StatelessWidget {
           option(LaunchLocation.mainFolder, L.newLocMain, Icons.folder_outlined),
         ],
       ),
+    );
+  }
+}
+
+/// 에이전트 고르기 (DESIGN.md 4.8). Codex가 없으면 Codex 칸을 흐리게 그린다(눌러도 바뀌지 않는다).
+class _AgentSegments extends StatelessWidget {
+  const _AgentSegments({required this.value, required this.codexMissing, required this.onChanged});
+  final Agent value;
+  final bool codexMissing;
+  final ValueChanged<Agent> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    Widget option(Agent a, String label) {
+      final selected = value == a;
+      final dim = a == Agent.codex && codexMissing;
+      return Expanded(
+        child: PwPressable(
+          key: ValueKey('new-agent-${a.wire}'),
+          onPressed: () => onChanged(a),
+          selected: selected,
+          semanticLabel: '${L.newAgent}: $label',
+          color: selected ? p.surface : const Color(0x00000000),
+          borderColor: selected ? p.line : null,
+          hoverColor: selected ? const Color(0x00000000) : p.fillHover,
+          padding: const EdgeInsets.symmetric(horizontal: S.s2, vertical: 6),
+          child: Center(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: F.text(
+                size: 12,
+                weight: selected ? 590 : 400,
+                color: dim ? p.muted.withValues(alpha: 0.5) : (selected ? p.fg : p.muted),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: p.fillHover,
+        borderRadius: BorderRadius.circular(R.sm + 2),
+        border: Border.all(color: p.line),
+      ),
+      child: Row(children: [option(Agent.claude, 'Claude Code'), option(Agent.codex, 'Codex')]),
     );
   }
 }

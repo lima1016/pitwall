@@ -19,10 +19,11 @@ void main() {
   tearDown(() => dir.deleteSync(recursive: true));
 
   test('설정 파일 위치는 %APPDATA%\\pitwall\\app_settings.json, APPDATA가 없으면 null', () {
-    expect(settingsFile({'APPDATA': r'C:\Users\u\AppData\Roaming'})!.path,
-        r'C:\Users\u\AppData\Roaming\pitwall\app_settings.json');
-    expect(settingsFile({}), isNull);
-    expect(settingsFile({'APPDATA': ''}), isNull);
+    final s = Platform.pathSeparator;
+    expect(settingsFile({'APPDATA': r'C:\Users\u\AppData\Roaming'}, macos: false)!.path,
+        'C:\\Users\\u\\AppData\\Roaming${s}pitwall${s}app_settings.json');
+    expect(settingsFile({}, macos: false), isNull);
+    expect(settingsFile({'APPDATA': ''}, macos: false), isNull);
   });
 
   test('macOS는 ~/Library/Application Support/pitwall, HOME이 없으면 null', () {

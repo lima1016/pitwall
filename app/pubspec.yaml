@@ -2,7 +2,7 @@ name: pitwall_app
 description: "pitwall 데스크톱 앱 (Windows). pitwall 서버 REST/WebSocket API의 클라이언트."
 publish_to: 'none'
 
-version: 0.8.1+15
+version: 0.9.0+16
 
 environment:
   sdk: ^3.14.0
@@ -28,6 +28,9 @@ flutter:
     # 테마 바탕 그림 (출처는 같은 폴더 SOURCES.md)
     - assets/theme/mugunghwa.png
     - assets/release_notes.json
+    # 에이전트 로고 (출처는 같은 폴더 SOURCES.md)
+    - assets/agents/claude.svg
+    - assets/agents/codex.svg
     - assets/pets/default.svg
     - assets/pets/default-working.svg
     - assets/pets/default-waiting.svg
