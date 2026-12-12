@@ -464,6 +464,14 @@ void main() {
     expect(c.teams.draft('t1'), '');
   });
 
+  testWidgets('member_can_be_added_from_the_channel_head', (tester) async {
+    await pumpChat(tester);
+    expect(find.byKey(const ValueKey('team-chat-add')), findsNothing, reason: '팀원이 있다');
+    await tester.tap(find.byKey(const ValueKey('team-head-add')));
+    await tester.pumpAndSettle();
+    expect(find.text('${ko.teamMemberTitle} · 결제 개편'), findsOneWidget);
+  });
+
   testWidgets('member_row_tap_peeks', (tester) async {
     final c = await pumpChat(tester);
     final row = find.byKey(const ValueKey('tree-session-s1'));

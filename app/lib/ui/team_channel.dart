@@ -157,6 +157,13 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
     return null;
   }
 
+  void _addMember() => showNewSessionDialog(
+    context,
+    c,
+    projectId: teams.team(widget.teamId)?.projectId,
+    team: widget.teamId,
+  );
+
   Future<void> _pickFace(Session s) async {
     final now = _faceOf(s.id);
     final face = await showDialog<int>(
@@ -335,6 +342,13 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
                     ),
                   ),
                 ),
+                const SizedBox(width: S.s1),
+                PwIconButton(
+                  key: const ValueKey('team-head-add'),
+                  icon: Icons.add_rounded,
+                  tooltip: L.teamAddMember,
+                  onPressed: _addMember,
+                ),
                 const SizedBox(width: S.s2),
               ],
             ),
@@ -366,12 +380,7 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
                             key: const ValueKey('team-chat-add'),
                             label: L.teamAddMember,
                             icon: Icons.add_rounded,
-                            onPressed: () => showNewSessionDialog(
-                              context,
-                              c,
-                              projectId: teams.team(widget.teamId)?.projectId,
-                              team: widget.teamId,
-                            ),
+                            onPressed: _addMember,
                           ),
                         ),
                     ],
