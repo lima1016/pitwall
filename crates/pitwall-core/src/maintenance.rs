@@ -21,6 +21,8 @@ pub enum DiskItemId {
     ClaudeCache,
     ClaudeCheckpoints,
     ClaudeTranscripts,
+    /// Codex 대화 기록 (사용자 결정 2026-12-12).
+    CodexTranscripts,
     Temp,
     PitwallBackups,
 }
@@ -30,15 +32,18 @@ impl DiskItemId {
     pub fn is_history(self) -> bool {
         matches!(
             self,
-            DiskItemId::ClaudeCheckpoints | DiskItemId::ClaudeTranscripts
+            DiskItemId::ClaudeCheckpoints
+                | DiskItemId::ClaudeTranscripts
+                | DiskItemId::CodexTranscripts
         )
     }
 
     /// 응답·화면 순서.
-    pub const ALL: [DiskItemId; 5] = [
+    pub const ALL: [DiskItemId; 6] = [
         DiskItemId::ClaudeCache,
         DiskItemId::ClaudeCheckpoints,
         DiskItemId::ClaudeTranscripts,
+        DiskItemId::CodexTranscripts,
         DiskItemId::Temp,
         DiskItemId::PitwallBackups,
     ];
@@ -84,6 +89,8 @@ const MAX_DEPTH: usize = 32;
 pub struct DiskRoots {
     pub claude_home: Option<PathBuf>,
     pub temp: PathBuf,
+    /// `$CODEX_HOME`(`paths::codex_home()`). 없으면 Codex 항목은 루트 없음.
+    pub codex_home: Option<PathBuf>,
 }
 
 /// 항목 하나를 잰 결과 (`GET /api/maintenance/disk`의 `items` 한 줄).
@@ -121,7 +128,7 @@ pub struct CleanReport {
     pub skipped_protected: u64,
 }
 
-/// 다섯 항목을 잰다. `DiskItemId::ALL` 순서로 한 줄씩 돌려준다. 루트가 없으면 0으로 채운 줄이다.
+/// 모든 항목을 잰다. `DiskItemId::ALL` 순서로 한 줄씩 돌려준다. 루트가 없으면 0으로 채운 줄이다.
 /// 수정 시각이 `days`일보다 오래된 파일이 지울 수 있는 것이고, `protected`의 세션 id는
 /// 기간과 상관없이 남긴다(체크포인트·대화 기록). 폴더는 항목마다 한 번만 돈다.
 /// 파일 목록을 메모리에 모으지 않고 수·크기만 더한다. 항목마다 `SCAN_FILE_LIMIT`개에서 멈추고
@@ -497,6 +504,7 @@ fn visit(roots: &DiskRoots, id: DiskItemId, ctx: &Ctx, sink: &mut dyn Sink) -> O
         DiskItemId::ClaudeCache => cache(home, sink),
         DiskItemId::ClaudeCheckpoints => checkpoints(home, ctx, sink),
         DiskItemId::ClaudeTranscripts => transcripts(home, ctx, sink),
+        DiskItemId::CodexTranscripts => codex_transcripts(roots.codex_home.as_deref(), ctx, sink),
         DiskItemId::Temp if is_safe_temp_root(&roots.temp, paths::home_dir().as_deref()) => {
             walk(&roots.temp, &roots.temp, Rule::Age, true, sink);
             Some(roots.temp.clone())
@@ -554,6 +562,52 @@ fn transcripts(home: Option<&Path>, ctx: &Ctx, sink: &mut dyn Sink) -> Option<Pa
         }
     }
     Some(root)
+}
+
+/// `codex_transcripts`: `sessions/YYYY/MM/DD/rollout-*-<세션 id>.jsonl`. 파일 하나가 한 세션이라 덩어리
+/// 시각은 그 파일의 수정 시각이다. 이름이 이 모양이 아니거나 링크면 세지도 지우지도 않는다.
+fn codex_transcripts(home: Option<&Path>, ctx: &Ctx, sink: &mut dyn Sink) -> Option<PathBuf> {
+    let root = home?.join("sessions");
+    if !is_plain_dir(&root) {
+        return Some(root);
+    }
+    for (_, year) in sub_dirs(&root) {
+        for (_, month) in sub_dirs(&year) {
+            for (_, day) in sub_dirs(&month) {
+                let Ok(entries) = fs::read_dir(&day) else {
+                    continue;
+                };
+                for entry in entries.flatten() {
+                    if sink.full() {
+                        return Some(root);
+                    }
+                    let Ok(md) = entry.metadata() else {
+                        continue;
+                    };
+                    if is_link(&md) || !md.is_file() {
+                        continue;
+                    }
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    let Some(sid) = codex_session_id(&name) else {
+                        continue;
+                    };
+                    let rule = Rule::Session {
+                        kept: ctx.protected.contains(sid),
+                        newest: md.modified().ok(),
+                    };
+                    sink.file(Found::new(entry.path(), &md), &root, rule);
+                }
+            }
+        }
+    }
+    Some(root)
+}
+
+/// `rollout-<시각>-<세션 id>.jsonl`의 세션 id.
+fn codex_session_id(name: &str) -> Option<&str> {
+    let stem = name.strip_prefix("rollout-")?.strip_suffix(".jsonl")?;
+    let sid = stem.get(stem.len().checked_sub(36)?..)?;
+    is_session_id(sid).then_some(sid)
 }
 
 /// 프로젝트 폴더 바로 아래의 세션 항목: `<id>.jsonl` 파일과 `<id>/` 폴더(링크 제외, id는 세션 id 모양).
@@ -858,6 +912,7 @@ mod tests {
         base: tempfile::TempDir,
         home: PathBuf,
         temp: PathBuf,
+        codex: PathBuf,
     }
 
     impl Fixture {
@@ -865,15 +920,23 @@ mod tests {
             let base = tempfile::tempdir().unwrap();
             let home = base.path().join("claude");
             let temp = base.path().join("tmp");
+            let codex = base.path().join("codex");
             fs::create_dir_all(&home).unwrap();
             fs::create_dir_all(&temp).unwrap();
-            Fixture { base, home, temp }
+            fs::create_dir_all(&codex).unwrap();
+            Fixture {
+                base,
+                home,
+                temp,
+                codex,
+            }
         }
 
         fn roots(&self) -> DiskRoots {
             DiskRoots {
                 claude_home: Some(self.home.clone()),
                 temp: self.temp.clone(),
+                codex_home: Some(self.codex.clone()),
             }
         }
     }
@@ -943,6 +1006,40 @@ mod tests {
 
     fn row(items: &[DiskItem], id: DiskItemId) -> &DiskItem {
         items.iter().find(|i| i.id == id).unwrap()
+    }
+
+    /// Codex 대화 기록(사용자 결정 2026-12-12): `sessions/YYYY/MM/DD/rollout-*-<id>.jsonl` 하나가 한 세션.
+    /// 기간·보호는 Claude 대화 기록과 같고, 다른 파일과 폴더는 건드리지 않는다.
+    #[test]
+    fn codex_transcripts_follow_history_days_and_protection() {
+        let fx = Fixture::new();
+        let day = fx.codex.join("sessions").join("2026").join("11").join("01");
+        let old_id = "01a268ce-d0ec-7112-8ce0-6e120d8a89b0";
+        let kept_id = "01a268dd-1213-7010-9dc2-7b1710f7eeee";
+        let new_id = "01a268de-d25a-7591-95cc-478a58715440";
+        let old_file = day.join(format!("rollout-2026-11-01T10-00-00-{old_id}.jsonl"));
+        let kept_file = day.join(format!("rollout-2026-11-01T11-00-00-{kept_id}.jsonl"));
+        let new_file = day.join(format!("rollout-2026-11-01T12-00-00-{new_id}.jsonl"));
+        put(&old_file, old());
+        put(&kept_file, old());
+        put(&new_file, SystemTime::now());
+        let other = day.join("notes.jsonl");
+        put(&other, old());
+        let db = fx.codex.join("state_5.sqlite");
+        put(&db, old());
+        let keep: HashSet<String> = [kept_id.to_owned()].into();
+
+        let items = scan_now(&fx, &keep);
+        let r = row(&items, DiskItemId::CodexTranscripts);
+        assert_eq!(r.removable_files, 1);
+        assert_eq!(r.protected_files, 2, "보호 id·최근 파일");
+        assert!(DiskItemId::CodexTranscripts.is_history());
+
+        let report = clean_now(&fx, &[DiskItemId::CodexTranscripts], &keep);
+        assert_eq!(report.removed_files, 1);
+        assert!(!old_file.exists());
+        assert!(kept_file.exists() && new_file.exists() && other.exists() && db.exists());
+        assert!(day.is_dir(), "폴더는 지우지 않는다");
     }
 
     #[test]
@@ -1208,6 +1305,7 @@ mod tests {
         let roots = DiskRoots {
             claude_home: None,
             temp: docs.clone(),
+            codex_home: None,
         };
         let items = scan(&roots, 7, 7, &none(), SystemTime::now());
         let t = row(&items, DiskItemId::Temp);
@@ -1231,6 +1329,7 @@ mod tests {
         let roots = DiskRoots {
             claude_home: None,
             temp: base.path().join("missing"),
+            codex_home: None,
         };
         let items = scan(&roots, 7, 7, &none(), SystemTime::now());
         let ids: Vec<DiskItemId> = items.iter().map(|i| i.id).collect();

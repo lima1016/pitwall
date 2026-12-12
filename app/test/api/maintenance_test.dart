@@ -122,6 +122,8 @@ void main() {
         expect(DiskItemId.parse(id.wire), id);
       }
       expect(DiskItemId.claudeTranscripts.wire, 'claude_transcripts');
+      expect(DiskItemId.parse('codex_transcripts'), DiskItemId.codexTranscripts);
+      expect(DiskItemId.codexTranscripts.usesHistory, isTrue, reason: '대화·되돌리기 묶음, 기간은 history_days');
     });
 
     test('정리 결과', () {

@@ -203,10 +203,10 @@ void main() {
     for (final word in ['토큰', '비용', 'token', 'Token', 'cost', 'Cost', r'$', 'worktree']) {
       expect(find.textContaining(word), findsNothing, reason: word);
     }
-    // 기본 체크 세 항목 × 2 KB = 6 KB, 다섯 항목 전체 × 4 KB = 20 KB.
+    // 기본 체크 세 항목 × 2 KB = 6 KB, 여섯 항목 전체(Codex 대화 기록 포함) × 4 KB = 24 KB.
     expect(textOf(tester, 'tile-removable'), '6.0 KB');
     expect(find.text(ko.tileRemovableSub(6)), findsOneWidget);
-    expect(textOf(tester, 'tile-disk'), '20.0 KB');
+    expect(textOf(tester, 'tile-disk'), '24.0 KB');
     expect(textOf(tester, 'tile-memory'), '150.0 MB');
     expect(find.text(ko.tileMemorySub('100.0 MB', '50.0 MB')), findsOneWidget);
     expect(textOf(tester, 'tile-terminals'), '1');

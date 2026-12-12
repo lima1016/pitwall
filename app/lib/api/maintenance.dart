@@ -5,6 +5,7 @@ enum DiskItemId {
   claudeCache('claude_cache'),
   claudeCheckpoints('claude_checkpoints'),
   claudeTranscripts('claude_transcripts'),
+  codexTranscripts('codex_transcripts'),
   temp('temp'),
   pitwallBackups('pitwall_backups');
 
@@ -14,7 +15,7 @@ enum DiskItemId {
   final String wire;
 
   /// 체크포인트·대화 기록: 기간을 `history_days`(1/3/5/7)로 따로 센다.
-  bool get usesHistory => this == claudeCheckpoints || this == claudeTranscripts;
+  bool get usesHistory => this == claudeCheckpoints || this == claudeTranscripts || this == codexTranscripts;
 
   /// 모르는 값이면 null.
   static DiskItemId? parse(Object? v) {
