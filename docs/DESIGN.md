@@ -8,7 +8,7 @@ pitwall은 Claude Code 세션 여러 개를 한 화면에서 관리하는 로컬
 
 ## 1. 배경과 목표
 - 여러 프로젝트의 Claude Code 세션 상태를 한 화면에서 보고, 나를 기다리는 세션(권한 요청·질문)에 그 자리에서 답하고, 프로젝트·worktree를 골라 새 세션을 띄운다. 로컬 전용, Windows 우선.
-- 하지 않는 것: 코드 편집·diff 리뷰·머지, 다른 에이전트 CLI, 원격·팀·클라우드, Claude Code 내부 파일(`~/.claude/projects/**/*.jsonl`) 형식 의존(예외는 CLAUDE.md에 적은 것뿐, 내용은 세션 기록만 읽는다). `--dangerously-skip-permissions`를 기본으로 켜지 않는다.
+- 하지 않는 것: 코드 편집·diff 리뷰·머지, Claude Code·Codex CLI 밖의 에이전트, 원격·팀·클라우드, Claude Code 내부 파일(`~/.claude/projects/**/*.jsonl`) 형식 의존(예외는 CLAUDE.md에 적은 것뿐, 내용은 세션 기록만 읽는다). `--dangerously-skip-permissions`를 기본으로 켜지 않는다.
 
 ## 2. 핵심 개념
 - Project = 등록한 폴더(git 저장소가 아니어도 됨: 파일은 폴더를 훑고, git 칸은 비움). Workspace = 세션이 도는 폴더(메인 폴더 또는 그 worktree). Session = Claude Code 프로세스 하나(`session_id`).
@@ -50,6 +50,7 @@ M6.3·M6.9가 쓰는 위치:
 - 이벤트 9개, matcher 없음: `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `StopFailure`, `PermissionRequest`. 명령 `"<hook exe 절대 경로>" hook <EventName>`(PATH 의존 없음).
 - `--uninstall`: 명령에 `pitwall`/`pitwall.exe`/`pitwall-hook`/`pitwall-hook.exe`와 ` hook `이 함께 든 항목만 지운다(`is_pitwall_command`).
 - hook exe는 pitwall 홈의 사본 `bin/pitwall-hook.exe`(Windows 밖 `pitwall-hook`). 원본은 서버 exe 옆 `pitwall-hook.exe`(릴리스 zip에 함께)가 같은 빌드 표시(`BUILD_MARKER`, 소스 해시)를 가질 때, 아니면 서버 exe. 서버 시작·`init` 때 다르면 `.new`를 쓰고 이름 바꾸기 한 번으로 덮는다(빈 순간 없음). 사본이 실행 중이라 0.3초 안에 안 되면 실행 중인 사본을 `.old`로 옮기고 놓는다(`.old`는 다음 시작 때 지움). 못 만들면 서버 exe 경로.
+- **Codex**(4.8)는 `$CODEX_HOME/hooks.json`(없으면 `~/.codex/`)에 같은 병합·백업으로 7개(`Notification`·`StopFailure` 빼고). 명령은 Windows `& "<hook exe>" hook <Event> --agent codex`(Codex가 PowerShell로 돌려 따옴표로 시작하면 실행되지 않는다), 그 밖 `"<hook exe>" hook <Event> --agent codex`. 같은 이벤트의 pitwall 명령(옛 형태 포함)은 이것 하나로 바꾼다. `config.toml`은 쓰지 않는다.
 - `/api/hooks/*`도 `init.rs`를 쓴다. 테스트 빌드는 대상이 없어 503. 앱은 미리 보기의 [추가]를 눌러야만 쓴다. `installed` = 9개 모두 지금 경로, `missing` = pitwall 명령 없음, `outdated` = 일부 빠짐·경로 다름. JSON이 아니면 쓰지 않고 422 `{ error }`.
 
 ### 4.2 `pitwall hook <event>`
@@ -102,6 +103,12 @@ M6.3·M6.9가 쓰는 위치:
   - 지운 tag·옛 id는 최근 64개 기억하고 그 hook은 버린다. `pty.*`는 id와 tag를 둘 다 받는다.
 - **세션 hook**: `--session` hook은 `X-Pitwall-Hook-Source: session`을 붙이고, owned tag가 있는데 이 헤더가 없는 hook은 204로 버린다. `PITWALL_SESSION_HOOKS=1` + tag면 `--session` 없는 `pitwall hook`은 접속 없이 exit 0. 파일을 못 쓰면 세션 hook을 끄고 전역 hook에 기댄다. 세션 hook의 `PreToolUse`·`PostToolUse`는 `"async": true`(Claude Code가 끝나기를 기다리지 않는다, 출력도 없다).
 - **컨텍스트**: `pitwall statusline`이 stdin(최대 1 MB)에서 `session_id`, `context_window.used_percentage`만 꺼내 `POST /statusline`(300 ms, 실패 무시). 사용자 원래 statusLine을 같은 stdin으로 이어 실행한다(5초). 서버 `Session.context_percent`(0~100, owned만, 모르면 `null`), 바뀔 때만 upsert, 상태 전환 아님.
+
+### 4.8 Codex CLI
+- 세션·`POST /api/sessions`·`sessions.json` 기록에 `agent`: `"claude"`(기본, 키 없음) | `"codex"`.
+- owned Codex: `PATH`의 `codex`를 `codex [-- "<첫 지시>"]`, 이전 대화 열기 `codex resume`, [이어서] `codex resume <id>`. Windows npm 심 `codex.cmd`는 옆 `node_modules/@openai/codex/bin/codex.js`를 node로 바로 띄운다. 세션 hook(`--settings`, `PITWALL_SESSION_HOOKS`)은 없고 전역 hook + `PITWALL_SESSION_TAG`로 묶는다. Codex 기록은 대화 파일 검사(5장) 없이 [이어서 하기]에 남긴다.
+- hook: `--agent codex`면 헤더 `X-Pitwall-Agent: codex`. 서버는 이 헤더나 본문 `turn_id`가 있으면 Codex로 보고, 세션 hook 헤더 없는 owned 이벤트도 버리지 않는다. 본문이 비었는데 tag가 있으면 그 owned 세션에 이벤트만 반영한다(한글 프롬프트에서 Codex가 빈 본문을 보낸 적이 있다). `SessionStart`는 첫 입력 때 오고, `source: fork`는 `resume`처럼 묶는다.
+- 신뢰: Codex는 새 hook을 `/hooks`에서 사람이 승인해야 돌린다. pitwall은 승인하지 않고 `config.toml`의 `hooks.state` 키가 pitwall hook 자리에 있는지만 읽어 `needs_trust`로 알린다.
 
 ### 4.6 새 세션 만들기
 - 위치: 새 worktree = `git -C <project> worktree add -b <branch> -- <dir> [<base>]`, `<dir>` = `<project>-<branch 마지막 조각>`(있으면 오류). 기존 worktree = `git worktree list`에 있는 경로만. 메인 폴더 = 프로젝트 루트, 세션 이름은 서킷. 프로젝트가 git 맨 위 폴더가 아니면(저장소 아님, 더 큰 저장소의 하위 폴더) 새 worktree도 메인 폴더로 띄운다.
@@ -202,7 +209,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | GET·PUT | `/api/diag/launch-timing` | `{ on }`. 세션 시작 시간 로그 켜기(기본 꺼짐, 메모리만) |
 | POST | `/hooks/:event` | `pitwall hook` 전용(4.4) |
 | POST | `/statusline` | `{ session_id, used_percentage }` → 204 |
-| GET | `/api/hooks/status` | `{ state: "installed"\|"missing"\|"outdated", settings_path }` |
+| GET | `/api/hooks/status` | `{ state: "installed"\|"missing"\|"outdated", settings_path }`. `?agent=codex`(네 API 모두): Codex 홈이 없으면 `{ state: "unavailable" }`(나머지 409), 상태에 `needs_trust` |
 | GET | `/api/hooks/preview` | `{ settings_path, changes: [{ event, command, action: "add"\|"update" }], diff, backup }` |
 | POST | `/api/hooks/install` | `{ state, settings_path, changed, backup_path }`(백업 없으면 null) |
 | POST | `/api/hooks/uninstall` | install과 같은 모양 |
@@ -248,7 +255,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 
 클라이언트 → 서버: `pty.input` `{ session_id, data }`, `pty.resize` `{ session_id, cols, rows }`(1000×500까지로 자름), `pty.attach` `{ session_id }`, `pty.detach` `{ session_id }`(그 연결 출력 멈춤). 메시지 최대 8 MiB, 넘으면 연결을 닫는다. 서버는 15초마다 Ping을 보내고, Ping 뒤 30초 동안 아무것도(Pong 포함) 안 오거나(절전 등으로 틱이 크게 벌어지면 다시 잰다) 보내기 하나가 10초를 넘으면 연결을 닫는다.
 
-세션 객체(`Session`): `id`, `project_id`(null = 미분류), `workspace`, `branch`, `origin`(observed | owned `{ tag }`), `status`, `current_activity`, `last_prompt`, `pending`(Permission `{ request_id?, tool_name, summary }` | Input `{ message }`), `name`, `group`, `context_percent`, `started_at`, `updated_at`. 모르는 필드·상태값에 크래시하지 않는다.
+세션 객체(`Session`): `id`, `project_id`(null = 미분류), `workspace`, `branch`, `origin`(observed | owned `{ tag }`), `status`, `current_activity`, `last_prompt`, `pending`(Permission `{ request_id?, tool_name, summary }` | Input `{ message }`), `name`, `group`, `context_percent`, `agent`("claude"\|"codex"), `started_at`, `updated_at`. 모르는 필드·상태값에 크래시하지 않는다.
 
 ---
 
@@ -393,6 +400,8 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-11-10 | Origin 없는 요청은 토큰만 검사 | 비브라우저 클라이언트, 브라우저는 Origin으로 막힘 |
 | 2026-11-14 | 첫 지시는 `claude "<prompt>"` 인자 | PTY 입력 타이밍이 깨지기 쉽다 |
 | 2026-12-04 | 첫 지시 앞에 `--` | `-`로 시작하는 지시가 옵션으로 읽혔다 |
+| 2026-12-12 | Codex CLI도 hook으로 붙인다 | 상태·권한을 Claude Code와 같은 구조로 받는다 |
+| 2026-12-12 | Codex hook 명령은 Windows에서 `& "…"`로 시작 | Codex가 PowerShell로 돌려 따옴표로 시작하면 실행되지 않는다 |
 | 2026-12-07 | npm `claude.cmd`는 안의 exe를 바로 띄운다 | cmd를 거치면 첫 지시에 흔한 문자(괄호·따옴표·줄바꿈)를 못 쓴다 |
 | 2026-12-08 | 새 worktree 준비 명령은 두지 않는다(#306 되돌림) | claude를 바로 띄우려면 따로 돌릴 칸이 필요하고, 없어도 Claude가 스스로 설치한다(사용자 결정) |
 | 2026-11-14 | 살아 있는 tag에 다른 id면 observed | 하위 claude가 카드를 가로채지 않게 |
