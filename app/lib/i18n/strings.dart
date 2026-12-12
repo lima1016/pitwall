@@ -937,6 +937,9 @@ abstract class Strings {
   String get hooksSidebarOutdated;
   String get projectsPastConversationMenu;
   String get unseenDone;
+
+  /// 세션 목록 줄의 안 본 완료 칩. 짧게.
+  String get unseenChip;
   String get clearFinished;
   String get clearFinishedTitle;
   String clearFinishedBody(int n);

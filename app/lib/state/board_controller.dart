@@ -986,20 +986,14 @@ class BoardController extends ChangeNotifier {
   /// 작업 중·대기에서 완료(`idle`/`ended`)나 실패로 바뀌었는데 그 뒤로 열어 보지 않은 세션.
   bool isUnseenDone(Session s) => _unseenDone.contains(s.key);
 
-  /// 지금 크게 보기(분할이면 어느 칸이든)로 보고 있는 세션.
-  bool _visibleNow(String key) {
-    if (_focusKey == null || _view != AppView.board) return false;
-    final layout = split;
-    if (key == _focusKey) return true;
-    final pane = layout?.paneOf(key);
-    return pane != null && layout!.activeTabOf(pane) == key;
-  }
+  /// 지금 크게 보기의 지금 칸에서 보고 있는 세션. 분할의 다른 칸은 보이더라도 안 본 것으로 친다(끝나면 칸 테두리).
+  bool _lookingAt(String key) => _view == AppView.board && key == _focusKey;
 
   void _trackDone(Status? before, Session after) {
     if (before == null) return;
     final wasBusy = before == Status.working || before == Status.starting || before.isWaiting;
     final done = after.status == Status.idle || after.status == Status.ended || after.status == Status.failed;
-    if (wasBusy && done && !_visibleNow(after.key)) {
+    if (wasBusy && done && !_lookingAt(after.key)) {
       _unseenDone.removeWhere((k) => board.byKey(k) == null);
       _unseenDone.add(after.key);
     } else if (!done) {

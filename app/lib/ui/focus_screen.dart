@@ -379,6 +379,7 @@ class _FocusScreenState extends State<FocusScreen> {
   Widget _pane(int id) {
     final layout = _layout;
     final key = layout.activeTabOf(id);
+    final tab = key == null ? null : c.tabSession(key);
     final project = _projectOf(layout.projectId);
     final active = id == layout.activeId;
     // 창 버튼은 한 칸이면 그 칸, 나눈 화면이면 오른쪽 위 칸. 끌기(창 이동·두 번 눌러 최대화)는 맨 위에 닿는 칸 모두.
@@ -392,9 +393,10 @@ class _FocusScreenState extends State<FocusScreen> {
         for (final k in layout.tabsOf(id)) ?c.tabSession(k),
       ],
       sessionKey: key,
-      session: key == null ? null : c.tabSession(key),
+      session: tab,
       active: active,
       split: layout.isSplit,
+      done: layout.isSplit && tab != null && c.isUnseenDone(tab),
       windowRow: top ? _windowRow : null,
       tabsTrailing: owns ? _tabsTrailing : null,
       bodyInset: _bodyInset,
@@ -1066,6 +1068,7 @@ class SplitPaneView extends StatelessWidget {
     required this.session,
     required this.active,
     required this.split,
+    this.done = false,
     required this.isNoOpDrop,
     required this.onActivate,
     required this.onSelect,
@@ -1103,6 +1106,9 @@ class SplitPaneView extends StatelessWidget {
   /// 활성 칸.
   final bool active;
   final bool split;
+
+  /// 이 칸 세션이 끝났는데 아직 안 봤다(분할에서 다른 칸을 보던 중). 칸 테두리로 알린다.
+  final bool done;
   final bool Function(Session s, DropEdge edge) isNoOpDrop;
   final VoidCallback onActivate;
   final ValueChanged<Session> onSelect;
@@ -1144,6 +1150,10 @@ class SplitPaneView extends StatelessWidget {
                 color: split && !active ? p.bg.withValues(alpha: _inactiveDim) : null,
                 border: split ? Border.all(color: p.line) : null,
               ),
+              child: _DoneRing(
+                key: done ? ValueKey('pane-done-$paneId') : null,
+                on: done,
+                radius: radius,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -1184,10 +1194,79 @@ class SplitPaneView extends StatelessWidget {
                   ),
                 ],
               ),
+              ),
             ),
           ),
         );
       },
+    );
+  }
+}
+
+/// 끝났는데 안 본 칸의 테두리 (2026-12-12). 터미널 위에 겹쳐 그려 크기는 그대로다.
+/// 처음 세 번 숨 쉬듯 밝아졌다 흐려지고, 그 뒤에는 2px 선으로 남는다. 애니메이션은 그동안만 돈다.
+class _DoneRing extends StatefulWidget {
+  const _DoneRing({super.key, required this.on, required this.radius, required this.child});
+
+  final bool on;
+  final BorderRadius radius;
+  final Widget child;
+
+  @override
+  State<_DoneRing> createState() => _DoneRingState();
+}
+
+class _DoneRingState extends State<_DoneRing> with SingleTickerProviderStateMixin {
+  late final _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 700));
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.on) _start();
+  }
+
+  @override
+  void didUpdateWidget(_DoneRing old) {
+    super.didUpdateWidget(old);
+    if (widget.on && !old.on) _start();
+    if (!widget.on) _pulse.stop();
+  }
+
+  void _start() {
+    _pulse.value = 0;
+    _pulse.repeat(reverse: true, count: 6).ignore();
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.on) return widget.child;
+    final c = context.pal.ready;
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        widget.child,
+        Positioned.fill(
+          child: IgnorePointer(
+            child: RepaintBoundary(
+              child: AnimatedBuilder(
+                animation: _pulse,
+                builder: (context, _) => DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: widget.radius,
+                    border: Border.all(color: c.withValues(alpha: 1 - 0.65 * _pulse.value), width: 2),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

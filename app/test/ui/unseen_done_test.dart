@@ -3,7 +3,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/types.dart';
+import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
+import 'package:pitwall_app/state/split_layout.dart' show DropEdge;
 import 'package:pitwall_app/ui/common.dart' show StatusGlyph;
 
 import '../state/open_project_test.dart' show controller, s;
@@ -38,6 +40,20 @@ void main() {
       expect(c.isUnseenDone(c.board.byKey('b')!), isFalse);
     });
 
+    test('분할: 보이지만 지금 칸이 아닌 세션이 끝나면 표시하고, 그 칸을 누르면 지운다', () {
+      final c = controller([s('a'), s('b')]);
+      c.openSession(c.board.byKey('a')!);
+      c.openSession(c.board.byKey('b')!);
+      final paneA = c.split!.paneOf('a')!;
+      c.dropTab(paneA, c.board.byKey('b')!, DropEdge.right);
+      expect(c.split!.paneOf('a'), isNot(c.split!.paneOf('b')), reason: '두 칸');
+      expect(c.focusKey, 'b');
+      c.debugApplyLive(SessionUpserted(s('a', status: Status.idle)));
+      expect(c.isUnseenDone(c.board.byKey('a')!), isTrue);
+      c.activatePane(c.split!.paneOf('a')!);
+      expect(c.isUnseenDone(c.board.byKey('a')!), isFalse);
+    });
+
     test('대시보드에 있으면 크게 보던 세션도 보이지 않는 것으로 본다', () {
       final c = controller([s('a')]);
       c.openSession(c.board.byKey('a')!);
@@ -68,6 +84,12 @@ void main() {
     );
     expect(find.byKey(const ValueKey('unseen-tree-obsb2222')), findsNothing);
     expect(treeName('obsb2222').style!.fontWeight, FontWeight.w600, reason: '안 본 완료');
+    // 2026-12-12: 진한 이름에 더해 오른쪽에 "새 답변" 칩.
+    expect(
+      find.descendant(of: find.byKey(const ValueKey('unseen-chip-obsb2222')), matching: find.text(L.unseenChip)),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('unseen-chip-obsa1111')), findsNothing);
     final glyphs = tester.widgetList<StatusGlyph>(find.byType(StatusGlyph)).map((g) => g.status).toSet();
     expect(glyphs, containsAll([Status.idle, Status.failed]));
     expect(
@@ -82,5 +104,25 @@ void main() {
     c.openSession(c.board.byKey('obsa1111')!);
     await tester.pump();
     expect(treeName('obsb2222').style!.fontWeight, isNot(FontWeight.w600), reason: '열어 봤으니 보통 굵기');
+    expect(find.byKey(const ValueKey('unseen-chip-obsb2222')), findsNothing);
+  });
+
+  testWidgets('분할: 지금 칸이 아닌 칸의 세션이 끝나면 칸 테두리, 그 칸을 누르면 사라진다', (tester) async {
+    final c = await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
+    c.openSession(c.board.byKey('obsa1111')!);
+    c.openSession(c.board.byKey('obsb2222')!);
+    c.dropTab(c.split!.paneOf('obsa1111')!, c.board.byKey('obsb2222')!, DropEdge.right);
+    await tester.pump();
+    final paneA = c.split!.paneOf('obsa1111')!;
+    expect(find.byKey(ValueKey('pane-done-$paneA')), findsNothing);
+
+    c.debugApplyLive(SessionUpserted(session('obsa1111', status: Status.idle)));
+    await tester.pump();
+    expect(find.byKey(ValueKey('pane-done-$paneA')), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+
+    c.activatePane(paneA);
+    await tester.pump();
+    expect(find.byKey(ValueKey('pane-done-$paneA')), findsNothing);
   });
 }
