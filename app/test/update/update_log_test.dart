@@ -18,8 +18,14 @@ void main() {
   tearDown(() => dir.deleteSync(recursive: true));
 
   test('위치는 %APPDATA%\\pitwall\\logs\\update.log, APPDATA가 없으면 null', () {
-    expect(updateLogFile({'APPDATA': r'C:\Users\u\AppData\Roaming'})!.path, endsWith('pitwall${sep}logs${sep}update.log'));
-    expect(updateLogFile({}), isNull);
+    expect(updateLogFile({'APPDATA': r'C:\Users\u\AppData\Roaming'}, macos: false)!.path,
+        endsWith('pitwall${sep}logs${sep}update.log'));
+    expect(updateLogFile({}, macos: false), isNull);
+  });
+
+  test('macOS는 ~/Library/Application Support/pitwall/logs', () {
+    expect(updateLogFile({'HOME': '/Users/u'}, macos: true)!.path,
+        '/Users/u/Library/Application Support/pitwall/logs/update.log');
   });
 
   test('줄마다 UTC 시각을 붙여 더하고, 폴더가 없으면 만든다', () {

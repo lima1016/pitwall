@@ -101,6 +101,16 @@ void main() {
     expect(calls, contains('resizeTop'));
   });
 
+  testWidgets('macOS는 기본 제목 표시줄을 쓴다: 창 버튼과 위쪽 크기 조절이 없다', (tester) async {
+    final (calls, _) = await pump(tester);
+    expect(find.byKey(const ValueKey('window-close')), findsNothing);
+    expect(find.byKey(const ValueKey('titlebar-resize-top')), findsNothing);
+    await tester.dragFrom(const Offset(700, 1), const Offset(0, -30));
+    await tester.pump();
+    expect(calls, isNot(contains('resizeTop')));
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   // 사용자 보고: 4K(3840px)에서 최대화하면 창 버튼이 x≈2930에 머물렀다.
   for (final w in const [1280.0, 1920.0, 3840.0]) {
     testWidgets('폭 ${w.toInt()}: 닫기 버튼이 창 오른쪽 끝에 붙는다', (tester) async {
