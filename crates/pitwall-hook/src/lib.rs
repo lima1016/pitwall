@@ -15,6 +15,8 @@ pub const SOURCE_SESSION: &str = "session";
 /// Codex hook에서 왔다는 헤더와 값, 그 명령 인자 (DESIGN.md 4.8).
 pub const AGENT_HEADER: &str = "x-pitwall-agent";
 pub const AGENT_CODEX: &str = "codex";
+/// Codex hook 자신의 pid. Codex는 tag를 넘기지 않아 서버가 이 pid의 조상으로 세션을 찾는다 (DESIGN.md 4.8).
+pub const PID_HEADER: &str = "x-pitwall-pid";
 pub const AGENT_FLAG: &str = "--agent";
 
 /// 빌드 표시(이 crate 소스 해시, `build.rs`). 서버는 옆의 `pitwall-hook.exe`에 같은 표시가 있을 때만
