@@ -902,7 +902,9 @@ fn launch_resume(
     if args.iter().any(|a| a.chars().any(is_cmd_special)) {
         return Err(ResumeError::InvalidId);
     }
-    // 같은 id의 끝난 세션이 보드에 있으면 먼저 지워야 새 tag의 첫 hook이 그 id로 묶인다.
+    let session = launcher.launch_in(workspace, args)?;
+    // 같은 id의 끝난 세션은 띄운 뒤에 지운다. 먼저 지우면 띄우기가 실패하거나 느릴 때 마지막 화면과 탭이 사라진다.
+    // 첫 hook이 이보다 먼저 와도 된다: `resume` SessionStart가 끝난 세션을 빼고 묶이며, 그때 아래는 할 일이 없다.
     if board
         .sessions(None)
         .iter()
@@ -910,7 +912,7 @@ fn launch_resume(
     {
         let _ = board.dismiss(session_id);
     }
-    Ok(launcher.launch_in(workspace, args)?)
+    Ok(session)
 }
 
 /// 프로젝트 루트와 그 worktree들.

@@ -310,6 +310,8 @@ class BoardGrid extends StatelessWidget {
               unseen: controller.isUnseenDone(sessions[i]),
               onAdopt: controller.canAdopt(sessions[i]) ? () => controller.adoptSession(sessions[i]) : null,
               adopting: controller.isAdopting(sessions[i].id),
+              onResume: controller.canResumeEnded(sessions[i]) ? () => controller.resumeEnded(sessions[i]) : null,
+              resuming: controller.isResuming(sessions[i].id),
             ),
         ],
       ),

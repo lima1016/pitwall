@@ -332,6 +332,25 @@ void main() {
     expect(c.focused, isNull);
   });
 
+  testWidgets('끝난 owned 세션 줄에 [이어서]. 대화가 묶이기 전에 끝났거나 돌고 있으면 없다', (tester) async {
+    final c = await pumpApp(
+      tester,
+      sessions: [
+        s('done1111', status: Status.ended, tag: 'tag-done'),
+        s('tag-none', status: Status.failed, tag: 'tag-none'),
+        s('work1111', tag: 'tag-work'),
+        s('obsv1111', status: Status.ended),
+      ],
+    );
+    expect(find.byKey(const ValueKey('resume-tag-none')), findsNothing);
+    expect(find.byKey(const ValueKey('resume-tag-work')), findsNothing);
+    expect(find.byKey(const ValueKey('resume-obsv1111')), findsNothing, reason: 'observed는 [가져오기]');
+    await tester.tap(find.byKey(const ValueKey('resume-tag-done')));
+    await tester.pump();
+    expect(c.resumes, ['done1111']);
+    expect(c.focused, isNull, reason: '줄 열기로 새지 않는다');
+  });
+
   testWidgets('끝난 observed 세션 크게 보기에 [pitwall로 가져오기], 돌고 있으면 없다', (tester) async {
     final c = await pumpApp(tester, sessions: [s('done1111', status: Status.ended), s('work1111')]);
     c.openSession(c.board.sessions.firstWhere((x) => x.id == 'work1111'));
