@@ -11,6 +11,7 @@
       { "ko": "macOS 설치와 앱 안 업데이트", "en": "macOS install and in-app update" }
     ],
     "fixes": [
+      { "ko": "두 줄로 나뉜 경로도 Ctrl+클릭으로 열림", "en": "Ctrl+click opens paths that wrap onto two lines" },
       { "ko": "표를 붙여넣으면 탭이 사라지고 줄마다 전송되던 것", "en": "Pasting a table no longer drops tabs or sends each line" },
       { "ko": "Windows 10에서 커서가 숨겨지지 않던 것", "en": "Cursor hiding on Windows 10" },
       { "ko": "프로젝트 빈 화면 위 빈 줄", "en": "Empty row above the project home" },
