@@ -79,5 +79,17 @@ void main() {
     await c.resumeEnded(s);
     expect(c.resumeError('done1'), isNot(contains('no resumable')));
     expect(c.resumeError('done1'), isNotNull);
+    expect(c.actionError, isNull, reason: '그 세션 화면에 보인다');
+  });
+
+  test('크게 보고 있지 않은 세션(보드 목록)에서 실패하면 화면 위 배너로 알린다', () async {
+    final c = await connected();
+    server.onWrite = (m, p, b) => (status: 409, body: {'error': 'already running'});
+    await c.resumeEnded(byId(c, 'done1'));
+    expect(c.actionError, contains('already running'));
+    expect(c.resumeError('done1'), isNull, reason: '한 곳에만');
+    server.onWrite = (m, p, b) => (status: 201, body: owned('tag-new', 'tag-new'));
+    await c.resumeEnded(byId(c, 'done1'));
+    expect(c.actionError, isNull, reason: '다시 누르면 지운다');
   });
 }

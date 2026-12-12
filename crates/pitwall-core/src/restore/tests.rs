@@ -1258,6 +1258,26 @@ fn resume_history_keeps_the_name_of_the_ended_session() {
 }
 
 #[test]
+fn failed_resume_keeps_the_ended_session_on_the_board() {
+    let f = fixture();
+    let projects = f.root.join("claude-projects");
+    transcript(&projects, SID, &f.repo, "a");
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let r = r.with_transcripts(projects);
+    let launcher = Launcher::with_program(f.board.clone(), "pitwall-no-such-claude");
+    let (old, _) = owned(&f, SID);
+    f.board.process_exited(old, true, Utc::now());
+
+    assert!(matches!(
+        r.resume_history(&launcher, SID, &f.repo),
+        Err(ResumeError::Launch(_))
+    ));
+    let left = f.board.sessions(None);
+    assert_eq!(left.len(), 1, "마지막 화면과 탭이 남아야 다시 누를 수 있다");
+    assert_eq!(left[0].origin.tag(), Some(old));
+}
+
+#[test]
 fn resume_history_opens_a_subfolder_conversation_in_that_subfolder() {
     let f = fixture();
     let sub = f.repo.join("app");

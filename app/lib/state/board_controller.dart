@@ -1537,24 +1537,35 @@ class BoardController extends ChangeNotifier {
   String? resumeError(String sessionId) => _resumeErrors[sessionId];
 
   /// 끝난 owned 세션 [이어서]: 같은 폴더에서 `claude --resume <id>`를 띄워 있던 칸에 연다.
-  /// 옛 탭은 새 세션이 그 id로 묶일 때 서버가 뺀다. 실패하면 [resumeError]. 던지지 않는다.
+  /// 옛 탭은 새 세션이 뜬 뒤 서버가 뺀다. 실패하면 [resumeError], 크게 보고 있지 않으면 [actionError]. 던지지 않는다.
   Future<void> resumeEnded(Session s) async {
     final id = s.id;
     if (!_resuming.add(id)) return;
     _resumeErrors.remove(id);
+    actionError = null;
     _notify();
     try {
       final created = await _requireApi().resumeHistory(id, s.workspace);
       _sessionCreated(created, split?.paneOf(s.key));
     } on ApiException catch (e) {
-      _resumeErrors[id] = e.statusCode == HttpStatus.notFound ? L.resumeNoConversation : L.resumeFailed(_failure(e));
+      final text = e.statusCode == HttpStatus.notFound ? L.resumeNoConversation : L.resumeFailed(_failure(e));
+      _reportFor(s, _resumeErrors, text);
     } on Object catch (e) {
-      _resumeErrors[id] = L.resumeFailed(_failure(e));
+      _reportFor(s, _resumeErrors, L.resumeFailed(_failure(e)));
     } finally {
       _resuming.remove(id);
       _notify();
     }
     unawaited(_loadResumable());
+  }
+
+  /// 그 세션을 크게 보고 있으면 [errors](그 화면)에, 보드 목록에서 눌렀으면 화면 위 배너에 알린다.
+  void _reportFor(Session s, Map<String, String> errors, String text) {
+    if (_focusKey == s.key) {
+      errors[s.id] = text;
+    } else {
+      actionError = text;
+    }
   }
 
   final _adopting = <String>{};
@@ -1589,18 +1600,19 @@ class BoardController extends ChangeNotifier {
     }
   }
 
-  /// [pitwall로 가져오기]: 성공하면 받은 세션 크게 보기, 실패하면 [adoptError]. 던지지 않는다.
+  /// [pitwall로 가져오기]: 성공하면 받은 세션 크게 보기, 실패하면 [adoptError], 크게 보고 있지 않으면 [actionError]. 던지지 않는다.
   Future<void> adoptSession(Session s) async {
     final id = s.id;
     if (_adopting.contains(id)) return;
     _adopting.add(id);
     _adoptErrors.remove(id);
+    actionError = null;
     _notify();
     try {
       final created = await _requireApi().adoptSession(id);
       _sessionCreated(created, null);
     } on Object catch (e) {
-      _adoptErrors[id] = L.adoptFailed(_failure(e));
+      _reportFor(s, _adoptErrors, L.adoptFailed(_failure(e)));
     } finally {
       _adopting.remove(id);
       _notify();
