@@ -1665,6 +1665,8 @@ class KoStrings extends Strings {
   @override
   final unseenDone = '새로 끝남 (아직 열어 보지 않음)';
   @override
+  final unseenChip = '새 답변';
+  @override
   final clearFinished = '끝난 세션 지우기';
   @override
   final clearFinishedTitle = '끝난 세션을 지울까요?';

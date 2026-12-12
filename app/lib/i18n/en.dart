@@ -1700,6 +1700,8 @@ class EnStrings extends Strings {
   @override
   final unseenDone = 'Newly finished (not opened yet)';
   @override
+  final unseenChip = 'New';
+  @override
   final clearFinished = 'Clear finished';
   @override
   final clearFinishedTitle = 'Clear finished sessions?';
