@@ -518,7 +518,8 @@ impl PtyManager {
 }
 
 /// 직접 자식을 끝내고, Windows는 Job 안의 창 없는 프로세스도 끝낸다. `windowed`: 보이는 창을 가진 pid인지.
-fn kill_pty(pty: &Pty, #[cfg(windows)] desk: &crate::job_tree::Desktop) {
+/// unix는 SIGHUP을 보내고(portable-pty), [`KILL_GRACE`] 뒤에도 살아 있으면 SIGKILL로 끝낸다.
+fn kill_pty(pty: &Arc<Pty>, #[cfg(windows)] desk: &crate::job_tree::Desktop) {
     // Job을 먼저 꺼낸다: 직접 자식이 먼저 끝나면 종료 처리(`close`)가 Job을 닫아 버린다.
     #[cfg(windows)]
     let tree = lock(&pty.tree).take();
@@ -528,6 +529,38 @@ fn kill_pty(pty: &Pty, #[cfg(windows)] desk: &crate::job_tree::Desktop) {
     if let Some(job) = tree {
         crate::job_tree::end_windowless(&job, pty.pid, desk);
     }
+    #[cfg(not(windows))]
+    kill_after_grace(pty.clone());
+}
+
+/// unix: SIGHUP 뒤 이만큼 기다려도 끝나지 않으면 SIGKILL.
+#[cfg(not(windows))]
+const KILL_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// SIGHUP은 무시하거나 처리기에서 멈출 수 있다(셸, Node 프로그램). Windows처럼 끝내기는 끝까지 끝낸다.
+/// 기다리는 동안 자식은 아직 거둬지지 않았으므로(`exited`가 거짓) pid가 다른 프로세스로 재사용되지 않는다.
+#[cfg(not(windows))]
+fn kill_after_grace(pty: Arc<Pty>) {
+    let Some(pid) = pty.pid else { return };
+    std::thread::spawn(move || {
+        let step = std::time::Duration::from_millis(50);
+        let mut waited = std::time::Duration::ZERO;
+        while waited < KILL_GRACE {
+            if pty.exited() {
+                return;
+            }
+            std::thread::sleep(step);
+            waited += step;
+        }
+        if !pty.exited() {
+            let _ = std::process::Command::new("kill")
+                .args(["-KILL", &pid.to_string()])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
+    });
 }
 
 /// Windows ConPTY는 시작할 때 커서 위치를 묻고(DSR) 답이 올 때까지 프로세스를 멈춘다.
@@ -1561,6 +1594,41 @@ mod tests {
         assert!(matches!(late.live.try_recv(), Err(TryRecvError::Closed)));
     }
 
+    /// 테스트용: 그 pid가 살아 있는지(진단 메시지용).
+    fn alive_pid(pid: u32) -> bool {
+        if cfg!(windows) {
+            let out = crate::process::command("tasklist")
+                .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+                .output();
+            out.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains(&format!("\"{pid}\"")))
+        } else {
+            std::process::Command::new("kill")
+                .args(["-0", &pid.to_string()])
+                .status()
+                .is_ok_and(|s| s.success())
+        }
+    }
+
+    /// SIGHUP을 무시하는 프로세스도 끝내기로 끝난다(유예 뒤 SIGKILL).
+    #[cfg(not(windows))]
+    #[test]
+    fn kill_ends_a_process_that_ignores_sighup() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = PtyManager::default();
+        let (program, args) =
+            shell("trap '' HUP; echo hup-ignored-5512; while :; do sleep 1; done");
+        let (tag, exit) = spawn(&m, spec(program, args, dir.path()));
+        let mut att = m.attach(tag).unwrap();
+        wait_for_output(&mut att, "hup-ignored-5512");
+        let started = Instant::now();
+        m.kill(tag).unwrap();
+        assert!(!exit.recv_timeout(WAIT).unwrap());
+        assert!(
+            started.elapsed() >= KILL_GRACE,
+            "SIGHUP만으로는 끝나지 않는다"
+        );
+    }
+
     #[test]
     fn remove_drops_only_exited_ptys() {
         let dir = tempfile::tempdir().unwrap();
@@ -1577,8 +1645,17 @@ mod tests {
         assert!(!m.remove(done), "두 번째는 없다");
         assert!(matches!(m.attach(done), Err(PtyError::NotFound)));
 
+        let live_pid = m.pid(live);
         m.kill(live).unwrap();
-        assert!(!live_exit.recv_timeout(WAIT).unwrap());
+        // macOS CI에서 가끔 끝나지 않았다(Timeout): 다시 나면 프로세스가 살아 있었는지(SIGHUP을 견뎠는지,
+        // 끝났는데 알림이 안 왔는지) 같이 남긴다.
+        let exit = live_exit.recv_timeout(WAIT);
+        assert!(
+            matches!(exit, Ok(false)),
+            "{exit:?}, pid {live_pid:?} alive {:?}, {:?}",
+            live_pid.map(alive_pid),
+            m.stats()
+        );
         assert!(m.remove(live), "끝난 뒤에는 지울 수 있다");
         assert_eq!(m.terminal_count(), 0);
     }
