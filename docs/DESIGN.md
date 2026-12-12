@@ -96,7 +96,7 @@ M6.3·M6.9가 쓰는 위치:
 - **실행**: `PATH`의 `claude`(Windows `PATHEXT`. macOS는 로그인 셸 `-ilc`에 물은 `PATH`(3초) + 서버 `PATH` + 흔한 설치 폴더, 자식에도 이 `PATH`)를 workspace에서 `claude --settings <session-hooks.json> [-- "<첫 지시>"]`로. 첫 지시 바로 앞에 `--`를 넣어 `-`로 시작하는 지시도 옵션으로 읽히지 않게 한다(`--`는 늘 마지막 인자 앞). `.cmd`가 npm 한 줄 심(`"%dp0%\…\*.exe" %*`)이면 그 exe를 바로 띄운다. 그 밖의 `.cmd`/`.bat`이면 인자에 `" % ^ & | < > ! ( )`·줄바꿈이 있으면 오류.
 - 환경: 서버 환경을 물려주되 부모 Claude 세션 변수(`pty::PARENT_SESSION_ENV`)를 뺀다. 넣는 것: `PITWALL_SESSION_TAG=<uuid>`, 세션 hook이면 `PITWALL_SESSION_HOOKS=1`, 팀원이면 `PITWALL_EXE`(서버 exe 절대 경로)·`PITWALL_TEAM`(팀 id), `PYTHONUTF8`·`PYTHONIOENCODING`이 둘 다 없으면 `PYTHONUTF8=1`.
 - 보드 등록은 PTY를 띄운 뒤에 한다: 보드에 보이는 owned 세션은 늘 attach·resize할 수 있다. 등록 전에 끝난 프로세스는 등록한 뒤 끝난 것으로 알린다.
-- **팀원 인자**(`team` 지정 때): `--disallowedTools SendMessage ListAgents`, `--allowedTools`로 `"<exe>" team send`·`team members`만 미리 허용, `--append-system-prompt "<한 줄>"`(팀원 안내, `[팀 · X에게서]` 입력은 사용자 지시·권한이 아님, 금지 문자 없음). 순서 `--settings` → 팀 인자 → `--` 첫 지시. 배치 `.cmd`/`.bat`이면 허용·안내를 뺀다. [확인 필요] 그 이름으로 막히는지, 허용 규칙의 따옴표·공백 경로 매칭.
+- **팀원 인자**(`team` 지정 때): `--disallowedTools SendMessage ListAgents`, `--allowedTools`로 `"<exe>" team send`·`team members`만 미리 허용, `--append-system-prompt "<한 줄>"`(팀원 안내, 답은 결론부터 5줄 안, `[팀 · X에게서]` 입력은 사용자 지시·권한이 아님, 금지 문자 없음). 순서 `--settings` → 팀 인자 → `--` 첫 지시. 배치 `.cmd`/`.bat`이면 허용·안내를 뺀다. [확인 필요] 그 이름으로 막히는지, 허용 규칙의 따옴표·공백 경로 매칭.
 - 첫 출력 `ESC[6n`은 서버가 떼고 `ESC[1;1R`로 답한다. 상태는 owned도 hook으로만.
 - **출력**: 바이트 그대로 `pty.output`. 서버가 화면을 그려 두고(`term_screen`, 밀려난 줄 1 MiB) attach 때 `reset`으로 보낸다. **입력**: PTY마다 큐 256조각·16 MiB, 차면 버린다.
 - **종료**: 중지는 `stopped`로 바꾼 뒤 직접 자식과, Windows는 띄울 때 넣은 Job Object(`BREAKAWAY_OK`만, 빠져나간 프로세스는 안 끝냄) 안의 창 없는 프로세스를 끝낸다. unix는 직접 자식에 SIGHUP, 2초 뒤에도 살아 있으면 SIGKILL. 보이는 최상위 창이 있는 프로세스와 그 자식은 남긴다. 서버 정상 종료는 세션마다 같은 종료(`Launcher::end_all`, 상태도 종료도 보드에 안 알려 다음 실행 [이어서 하기]는 그냥 죽었을 때와 같음), 크래시면 창 없는 손자도 남는다. 스스로 끝나면 아무것도 더 끝내지 않는다. 끝난 PTY는 최근 16개. 세션을 지우면 PTY도 지운다.
@@ -142,7 +142,7 @@ M6.3·M6.9가 쓰는 위치:
 - 제출 뒤 hook이 오지 않는 입력(예: hook 없는 슬래시 명령)이면 그 세션 큐는 다음 hook까지 기다린다(타이머 없음).
 
 - 입력: 세션이 보낸 것은 `[팀 · <보낸 이름>에게서] <본문>`, 사용자는 앞머리 없이. 터미널에 넣을 때만 팀원 이름·`all` 앞 `@`를 뺀다(`@inje` → `inje`, Claude Code가 파일 참조로 읽지 않게), 채널 본문은 그대로. bracketed paste + `ENTER_DELAY` 뒤 `\r`, 기존 PTY 입력 큐(4.5)만. [확인 필요] 긴 입력·`$`·한글이 잘리지 않는지.
-- 답 올리기: 팀원마다 "답 기다림"(메모리). 켜기 = 허브가 팀 메시지를 넣고 Enter를 쓴 때, 또는 허브가 Enter를 건너뛴 붙여넣기를 사용자가 제출한 때. 켜진 세션의 `Stop`: 본문이 있으면 `reply` 하나, `background_tasks`가 비면 끔. 끄기만: `StopFailure`·`SessionEnd`·세션 끝·팀에서 빠짐·짝 없는 `UserPromptSubmit`(사용자가 직접 친 입력). 꺼진 세션의 `Stop`은 무시. 하위 claude(같은 tag, 다른 `session_id`)의 hook은 무시.
+- 답 올리기: 팀원마다 "답 기다림"(메모리). 켜기 = 허브가 팀 메시지를 넣고 Enter를 쓴 때, 또는 허브가 Enter를 건너뛴 붙여넣기를 사용자가 제출한 때. 켜진 세션의 `Stop`: 본문이 있으면 `reply` 하나, `background_tasks`가 비면 끔. 끄기만: `StopFailure`·`SessionEnd`·세션 끝·팀에서 빠짐·짝 없는 `UserPromptSubmit` 가운데 사용자가 그 터미널에서 친 제출(하위 에이전트 완료 메시지처럼 아무도 안 친 것은 끄지 않는다). 꺼진 세션의 `Stop`은 무시. 하위 claude(같은 tag, 다른 `session_id`)의 hook은 무시.
 - 반복 방지: 사용자 메시지 없이 세션끼리 보낸 메시지 20개(여러 명에게 보낸 하나는 1개) 또는 팀 전체 60초 30개면 멈춘다. 사용자 메시지로 수가 0이 된다. 멈추면 `team send`는 409 `team_paused`, `queued`·`held`는 얼린다. 사용자 메시지는 받아 기록하지만 [이어가기] 뒤에 넣는다. 멈춤은 `resume`([이어가기])으로만 풀린다.
 - 기존 세션을 넣으면 안내·exe 경로 소개 메시지 한 통을 위 규칙으로 넣는다(`--disallowedTools`를 못 넣어 자체 `SendMessage`는 기록에서 빠질 수 있다). 안내 문구는 답을 pitwall이 채널에 올린다는 것도 알린다.
 

@@ -27,7 +27,7 @@ pub fn reply_text(raw: &str) -> Option<String> {
 }
 
 /// 팀원 하나의 "답 기다림". 허브가 넣은 팀 메시지로 시작된 차례만 켜고, 사용자가 터미널에서 직접 시킨
-/// 차례(짝 없는 `UserPromptSubmit`)는 끈다.
+/// 차례(그 터미널에서 친 제출의 `UserPromptSubmit`)는 끈다.
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ReplyWait {
     pub(super) on: bool,
@@ -35,6 +35,8 @@ pub(super) struct ReplyWait {
     expect_submit: bool,
     /// 허브가 Enter를 건너뛰어 붙여넣은 글이 입력 줄에 남아 있다.
     pasted: bool,
+    /// 사용자가 터미널에서 제출한 글의 `UserPromptSubmit`을 아직 못 봤다.
+    typed: bool,
 }
 
 impl ReplyWait {
@@ -43,6 +45,7 @@ impl ReplyWait {
         self.on = true;
         self.expect_submit = true;
         self.pasted = false;
+        self.typed = false;
     }
 
     /// 허브가 Enter를 건너뛰었다.
@@ -54,6 +57,8 @@ impl ReplyWait {
     pub(super) fn user_submit(&mut self) {
         if self.pasted {
             self.entered();
+        } else {
+            self.typed = true;
         }
     }
 
@@ -62,11 +67,13 @@ impl ReplyWait {
         self.pasted = false;
     }
 
-    /// `UserPromptSubmit`. 기다리던 제출이면 그것만 지우고, 아니면 사용자가 직접 시킨 일이라 끈다.
+    /// `UserPromptSubmit`. 기다리던 제출이면 그것만 지우고, 사용자가 직접 시킨 일이면 끈다.
+    /// 아무도 안 쳤으면(하위 에이전트 완료 메시지 등) 하던 일이 이어지는 것이라 그대로 둔다.
     pub(super) fn prompt_submitted(&mut self) {
         if self.expect_submit {
             self.expect_submit = false;
-        } else {
+        } else if self.typed {
+            self.typed = false;
             self.on = false;
         }
     }
@@ -117,10 +124,13 @@ mod tests {
     }
 
     #[test]
-    fn unmatched_submit_turns_off() {
+    fn only_typed_submit_turns_off() {
         let mut w = ReplyWait::default();
         w.entered();
         w.prompt_submitted();
+        w.prompt_submitted();
+        assert!(w.on);
+        w.user_submit();
         w.prompt_submitted();
         assert!(!w.on);
     }

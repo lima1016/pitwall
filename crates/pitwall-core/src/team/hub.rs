@@ -1846,9 +1846,23 @@ mod tests {
         let e = Env::new();
         let b = e.member("sb", "spa");
         e.channel_task(b).await;
+        e.hub.on_user_input("sb", "내 일\r".as_bytes());
         e.prompt("sb", b);
         e.stop("sb", b, Some("x"), 0);
         assert!(e.replies().is_empty());
+    }
+
+    /// 하위 에이전트의 완료 메시지도 `UserPromptSubmit`으로 온다. 사용자가 친 것이 아니면 답을 올린다.
+    #[tokio::test(start_paused = true)]
+    async fn prompt_nobody_typed_keeps_wait() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.channel_task(b).await;
+        e.prompt("sb", b);
+        e.stop("sb", b, Some("중간"), 1);
+        e.prompt("sb", b);
+        e.stop("sb", b, Some("끝"), 0);
+        assert_eq!(e.reply_texts(), vec!["중간".to_string(), "끝".into()]);
     }
 
     #[tokio::test(start_paused = true)]
