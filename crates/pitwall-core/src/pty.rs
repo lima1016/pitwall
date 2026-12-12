@@ -197,6 +197,9 @@ pub enum PtyError {
 /// 프로세스가 끝나면 한 번 불린다. 인자는 exit code 0 여부.
 pub type ExitCallback = Box<dyn FnOnce(bool) + Send>;
 
+/// 터미널 제목으로 컨텍스트 사용률(%)이 오고 직전과 다르면 불린다. 출력 펌프 스레드에서, 잠금 없이.
+pub type ContextCallback = Box<dyn Fn(u8) + Send>;
+
 /// attach 결과: 지금까지 그려 둔 화면과, 그 뒤 출력을 받을 구독. 둘 사이에 빠지거나 겹치는 출력이 없다.
 pub struct Attachment {
     /// 새 터미널에 그리면 지금 화면이 되는 바이트 ([`TermScreen::snapshot`]).
@@ -311,6 +314,17 @@ impl PtyManager {
     /// 프로세스를 띄운다. `SESSION_TAG_ENV=<tag>`를 넣고 부모 Claude 세션 표시([`PARENT_SESSION_ENV`])는 뺀다.
     /// 그 밖의 환경은 서버 것을 물려준다.
     pub fn spawn(&self, tag: Uuid, spec: SpawnSpec, on_exit: ExitCallback) -> Result<(), PtyError> {
+        self.spawn_with_context(tag, spec, on_exit, None)
+    }
+
+    /// [`spawn`](Self::spawn)과 같고, `on_context`가 있으면 제목의 컨텍스트 사용률을 알린다 (DESIGN.md 4.8).
+    pub fn spawn_with_context(
+        &self,
+        tag: Uuid,
+        spec: SpawnSpec,
+        on_exit: ExitCallback,
+        on_context: Option<ContextCallback>,
+    ) -> Result<(), PtyError> {
         let spawn_err = |e: &dyn std::fmt::Display| PtyError::Spawn(e.to_string());
         let (cols, rows) = capped(spec.cols, spec.rows);
         let pair = native_pty_system()
@@ -359,7 +373,7 @@ impl PtyManager {
 
         let out = pty.clone();
         let shared = self.shared.clone();
-        std::thread::spawn(move || pump_output(reader, &out));
+        std::thread::spawn(move || pump_output(reader, &out, on_context));
         std::thread::spawn(move || {
             let success = child.wait().map(|s| s.success()).unwrap_or(false);
             pty.close();
@@ -572,7 +586,8 @@ fn strip_startup_dsr(chunk: &[u8]) -> Option<&[u8]> {
     chunk.strip_prefix(CONPTY_DSR)
 }
 
-fn pump_output(mut reader: Box<dyn Read + Send>, pty: &Pty) {
+fn pump_output(mut reader: Box<dyn Read + Send>, pty: &Pty, on_context: Option<ContextCallback>) {
+    let mut last_context = None;
     let mut buf = vec![0u8; READ_CHUNK];
     let mut first = cfg!(windows);
     loop {
@@ -600,13 +615,24 @@ fn pump_output(mut reader: Box<dyn Read + Send>, pty: &Pty) {
         if chunk.is_empty() {
             continue;
         }
+        let mut context = None;
         let mut out = lock(&pty.output);
         if let Screen::Live(screen) = &mut out.screen {
             screen.feed(chunk);
+            if on_context.is_some() {
+                context = screen.take_context();
+            }
         }
         // 구독자가 없어도 오류가 아니다.
         if let Some(tx) = &out.tx {
             let _ = tx.send(Arc::from(chunk));
+        }
+        drop(out);
+        if let (Some(percent), Some(notify)) = (context, &on_context)
+            && last_context != context
+        {
+            last_context = context;
+            notify(percent);
         }
     }
 }
@@ -901,6 +927,48 @@ mod tests {
                 Err(_) => std::thread::sleep(Duration::from_millis(20)),
             }
         }
+    }
+
+    /// 같은 값이 다시 와도 한 번만 알린다.
+    #[test]
+    fn context_titles_reach_the_callback_once_per_value() {
+        struct Chunks(VecDeque<&'static [u8]>);
+        impl Read for Chunks {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let Some(c) = self.0.pop_front() else {
+                    return Ok(0);
+                };
+                buf[..c.len()].copy_from_slice(c);
+                Ok(c.len())
+            }
+        }
+        let chunks = Chunks(VecDeque::from([
+            &b"\x1b]0;Context 0% used\x07"[..],
+            b"text",
+            b"\x1b]0;Context 0% used\x07",
+            b"\x1b]0;Context 8% u",
+            b"sed\x07",
+        ]));
+        let dir = tempfile::tempdir().unwrap();
+        let m = PtyManager::default();
+        let (program, args) = shell("echo hi");
+        let (tag, exited) = spawn(&m, spec(program, args, dir.path()));
+        let pty = m.get(tag).unwrap();
+        assert!(exited.recv_timeout(WAIT).unwrap());
+        // 실제 프로세스의 출력이 끝난 뒤, 살아 있는 화면으로 바꿔 정해진 조각만 넣는다.
+        let start = Instant::now();
+        while lock(&pty.output).tx.is_some() {
+            assert!(start.elapsed() < WAIT);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        lock(&pty.output).screen = Screen::Live(Box::new(TermScreen::new(80, 24)));
+        let (tx, rx) = mpsc::channel();
+        pump_output(
+            Box::new(chunks),
+            &pty,
+            Some(Box::new(move |p| tx.send(p).unwrap())),
+        );
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), vec![0, 8]);
     }
 
     /// Claude Code는 기본 렌더러로 띄운다 (2026-12-02 결정 기록). pitwall은 fullscreen 변수를 넣지 않는다.

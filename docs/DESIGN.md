@@ -108,6 +108,7 @@ M6.3·M6.9가 쓰는 위치:
 - 세션·`POST /api/sessions`·`sessions.json` 기록에 `agent`: `"claude"`(기본, 키 없음) | `"codex"`.
 - owned Codex: `PATH`의 `codex`를 `codex [-- "<첫 지시>"]`, 이전 대화 열기 `codex resume`, [이어서] `codex resume <id>`. Windows npm 심 `codex.cmd`는 옆 `node_modules/@openai/codex/bin/codex.js`를 node로 바로 띄운다. 세션 hook(`--settings`, `PITWALL_SESSION_HOOKS`)은 없고 전역 hook으로 묶는다. Codex는 hook에 `PITWALL_SESSION_TAG`를 넘기지 않아서, tag 없는 Codex hook은 보드에 없는 `session_id`이고 같은 폴더에 안 묶인 owned Codex 세션이 하나뿐이면 그 세션에 붙인다(둘 이상이면 observed). Codex 기록은 대화 파일 검사(5장) 없이 [이어서 하기]에 남긴다.
 - hook: `--agent codex`면 헤더 `X-Pitwall-Agent: codex`. 서버는 이 헤더나 본문 `turn_id`가 있으면 Codex로 보고, 세션 hook 헤더 없는 owned 이벤트도 버리지 않는다. 본문이 비었는데 tag가 있으면 그 owned 세션에 이벤트만 반영한다(한글 프롬프트에서 Codex가 빈 본문을 보낸 적이 있다). `SessionStart`는 첫 입력 때 오고, `source: fork`는 `resume`처럼 묶는다.
+- 컨텍스트: owned Codex를 `-c 'tui.terminal_title=["context-used"]'`로 띄우고, 서버 화면 해석기가 받은 터미널 제목 `Context N% used`를 `context_percent`로 넣는다(값이 바뀔 때만). 서버가 켜진 뒤 첫 Codex 세션에서 `codex -c … --version`으로 옵션을 받는지 보고, 안 받거나 `.cmd` 심 그대로 띄우면 옵션 없이 띄운다. 바깥에서 띄운 Codex는 값이 없다.
 - 신뢰: Codex는 새 hook을 `/hooks`에서 사람이 승인해야 돌린다. pitwall은 승인하지 않고 `config.toml`의 `hooks.state` 키가 pitwall hook 자리에 있는지만 읽어 `needs_trust`로 알린다.
 
 ### 4.6 새 세션 만들기
@@ -401,6 +402,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-11-14 | 첫 지시는 `claude "<prompt>"` 인자 | PTY 입력 타이밍이 깨지기 쉽다 |
 | 2026-12-04 | 첫 지시 앞에 `--` | `-`로 시작하는 지시가 옵션으로 읽혔다 |
 | 2026-12-12 | Codex CLI도 hook으로 붙인다 | 상태·권한을 Claude Code와 같은 구조로 받는다 |
+| 2026-12-12 | Codex 컨텍스트는 터미널 제목으로 | hook에 없고, 대화 기록 파일을 읽지 않으려고 |
 | 2026-12-12 | Codex hook 명령은 Windows에서 `& "…"`로 시작 | Codex가 PowerShell로 돌려 따옴표로 시작하면 실행되지 않는다 |
 | 2026-12-07 | npm `claude.cmd`는 안의 exe를 바로 띄운다 | cmd를 거치면 첫 지시에 흔한 문자(괄호·따옴표·줄바꿈)를 못 쓴다 |
 | 2026-12-08 | 새 worktree 준비 명령은 두지 않는다(#306 되돌림) | claude를 바로 띄우려면 따로 돌릴 칸이 필요하고, 없어도 Claude가 스스로 설치한다(사용자 결정) |
