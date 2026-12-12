@@ -341,6 +341,20 @@ void main() {
     expect(api.count('comment:PW-1'), 1);
   });
 
+  testWidgets('댓글: macOS는 Cmd+Enter로 보낸다', variant: TargetPlatformVariant.only(TargetPlatform.macOS), (tester) async {
+    final (api, _) = await pumpJira(tester);
+    await tester.tap(find.byKey(const ValueKey('jira-row-PW-1')));
+    await tester.pumpAndSettle();
+    final box = find.byKey(const ValueKey('jira-comment'));
+    await tester.enterText(box, '확인');
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pumpAndSettle();
+    expect(api.count('comment:PW-1'), 1);
+  });
+
   testWidgets('댓글: 사람 목록이 줄어든 뒤 Enter를 눌러도 깨지지 않는다', (tester) async {
     final (api, _) = await pumpJira(tester);
     await tester.tap(find.byKey(const ValueKey('jira-row-PW-1')));

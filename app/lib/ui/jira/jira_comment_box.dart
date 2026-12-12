@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../api/jira_types.dart';
 import '../../i18n/strings.dart';
+import '../../platform.dart';
 import '../../state/jira_workspace.dart';
 import '../../theme/tokens.dart';
 import '../common.dart';
@@ -234,8 +235,7 @@ class _JiraCommentBoxState extends State<JiraCommentBox> {
 
   KeyEventResult _key(FocusNode _, KeyEvent e) {
     if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
-    final ctrl = HardwareKeyboard.instance.isControlPressed;
-    if (ctrl && e.logicalKey == LogicalKeyboardKey.enter) {
+    if (commandPressed && e.logicalKey == LogicalKeyboardKey.enter) {
       _send();
       return KeyEventResult.handled;
     }

@@ -78,6 +78,18 @@ void main() {
     ]);
   });
 
+  for (final os in [TargetPlatform.macOS, TargetPlatform.windows]) {
+    final mac = os == TargetPlatform.macOS;
+    testWidgets('Cmd+클릭은 macOS에서만 경로를 연다 ($os)', variant: TargetPlatformVariant.only(os), (tester) async {
+      await pump(tester, 'see src/main.dart:12 ok');
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.tapAt(cell(tester, 6));
+      await tester.pump();
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      expect(launched, mac ? hasLength(1) : isEmpty);
+    });
+  }
+
   testWidgets('Ctrl+클릭한 폴더는 그 폴더를 연다. 없는 경로·빈 칸은 아무 일 없음', (tester) async {
     await pump(tester, r'out C:\work\app\build\libs and nope.txt');
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);

@@ -18,6 +18,7 @@ import 'package:xterm2/xterm.dart';
 import '../api/pty.dart';
 import '../diag/diag_recorder.dart';
 import '../diag/terminal_trace.dart';
+import '../platform.dart';
 import '../settings/app_settings.dart';
 import '../theme/tokens.dart';
 import 'conpty_cursor.dart';
@@ -912,7 +913,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   @override
   void performPrivateCommand(String action, Map<String, dynamic> data) {}
 
-  // ---- 경로 Ctrl+클릭 ----
+  // ---- 경로 Ctrl+클릭 (macOS는 Cmd+클릭도) ----
 
   /// 마우스가 마지막으로 있던 화면 좌표. 벗어나면 null.
   Offset? _hoverAt;
@@ -927,12 +928,16 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   /// 누름과 뗌 사이 이보다 멀리 움직이면 끌기(선택)다.
   static const _clickSlop = 4.0;
 
-  bool get _ctrl => HardwareKeyboard.instance.isControlPressed;
+  bool get _ctrl => commandPressed;
 
-  /// Ctrl을 누르거나 떼면 마우스 아래 밑줄을 다시 본다. 키는 그대로 흘려보낸다.
+  /// Ctrl(macOS는 Cmd도)을 누르거나 떼면 마우스 아래 밑줄을 다시 본다. 키는 그대로 흘려보낸다.
   bool _onModifier(KeyEvent e) {
     final k = e.logicalKey;
-    if (k == LogicalKeyboardKey.controlLeft || k == LogicalKeyboardKey.controlRight) _refreshLink();
+    if (k == LogicalKeyboardKey.controlLeft ||
+        k == LogicalKeyboardKey.controlRight ||
+        (isMac && (k == LogicalKeyboardKey.metaLeft || k == LogicalKeyboardKey.metaRight))) {
+      _refreshLink();
+    }
     return false;
   }
 
