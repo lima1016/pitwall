@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use serde::Deserialize;
@@ -108,6 +108,8 @@ pub struct Launcher {
     program: String,
     /// Codex 세션에 띄울 프로그램. 기본 `codex` (DESIGN.md 4.8).
     codex_program: String,
+    /// codex가 [`CODEX_CONTEXT_TITLE`]을 받는지. 첫 Codex 세션에서 한 번 물어보고 기억한다.
+    codex_context: Arc<Mutex<Option<bool>>>,
     /// 세션 hook 설정 파일 (DESIGN.md 4.5 "세션 hook"). 있으면 `claude --settings <이 파일>`로 띄운다.
     session_settings: Option<PathBuf>,
     /// 고른 뒤 아직 보드에 등록하지 않은 서킷 이름(소문자). 이름 고르기만 이 잠금 안에서 하고
@@ -141,6 +143,7 @@ impl Launcher {
             ptys: PtyManager::default(),
             program: claude.into(),
             codex_program: codex.into(),
+            codex_context: Arc::default(),
             session_settings: None,
             reserved: Mutex::new(HashSet::new()),
             worktree_add: Mutex::new(()),
@@ -177,6 +180,24 @@ impl Launcher {
             Agent::Codex => {
                 pty::unwrap_node_shim(&found, pty::CODEX_NPM_SCRIPT).unwrap_or((found, Vec::new()))
             }
+        })
+    }
+
+    /// codex가 컨텍스트 제목 옵션을 받는지 (DESIGN.md 4.8). 모르는 옵션이면 codex가 바로 끝나므로 먼저 본다.
+    fn codex_takes_context_title(&self, program: &Path, pre: &[String]) -> bool {
+        // 배치 파일은 cmd가 인자의 따옴표를 다시 읽는다.
+        if is_batch(program) {
+            return false;
+        }
+        let mut known = self.codex_context.lock().unwrap_or_else(|e| e.into_inner());
+        *known.get_or_insert_with(|| {
+            let mut cmd = crate::process::command(program);
+            cmd.args(pre)
+                .args(CODEX_CONTEXT_TITLE)
+                .arg("--version")
+                .stdin(std::process::Stdio::null());
+            crate::process::output_with_timeout(&mut cmd, CODEX_CHECK_TIMEOUT)
+                .is_ok_and(|o| o.status.success() && o.stdout.starts_with(b"codex"))
         })
     }
 
@@ -310,6 +331,19 @@ impl Launcher {
         let gate = Arc::new(ExitGate::default());
         let board = self.board.clone();
         let shutting_down = self.shutting_down.clone();
+        let mut pre = pre;
+        let mut on_context: Option<pty::ContextCallback> = None;
+        let mut codex_context = None;
+        if agent == Agent::Codex && self.codex_takes_context_title(&program, &pre) {
+            pre.extend(CODEX_CONTEXT_TITLE.map(str::to_owned));
+            let board = self.board.clone();
+            let id = tag.to_string();
+            on_context = Some(Box::new(move |percent| {
+                board.set_context(&id, Some(tag), Some(f64::from(percent)));
+            }));
+            codex_context = Some(self.codex_context.clone());
+        }
+        let started = Instant::now();
         let spec = agent_spec(
             agent,
             program,
@@ -320,14 +354,22 @@ impl Launcher {
         );
         let exit_gate = gate.clone();
         self.ptys
-            .spawn(
+            .spawn_with_context(
                 tag,
                 spec,
                 Box::new(move |success| {
+                    // 바로 실패했으면 그사이 codex가 바뀌었을 수 있다. 다음 세션에서 다시 물어본다.
+                    if let Some(known) = codex_context
+                        && !success
+                        && started.elapsed() < CODEX_CHECK_TIMEOUT
+                    {
+                        *known.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    }
                     if exit_gate.exited(success) {
                         report_exit(&board, &shutting_down, tag, success);
                     }
                 }),
+                on_context,
             )
             .map_err(LaunchError::Spawn)?;
         let now = Utc::now();
@@ -458,6 +500,12 @@ fn claude_args(prompt: Option<&str>, resume: bool) -> Vec<String> {
         None => Vec::new(),
     }
 }
+
+/// Codex가 터미널 제목에 컨텍스트 사용률(`Context N% used`)만 쓰게 하는 인자 (DESIGN.md 4.8).
+/// 이 세션에만 적용되고 사용자의 `config.toml`은 바뀌지 않는다. 다른 인자(`resume`, `--`)보다 앞에 둔다.
+const CODEX_CONTEXT_TITLE: [&str; 2] = ["-c", r#"tui.terminal_title=["context-used"]"#];
+/// 옵션을 받는지 묻는 실행의 제한 시간(보통 0.1초).
+const CODEX_CHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// 새 세션의 codex 인자. 첫 지시는 `--` 뒤 한 인자, 이전 대화 열기는 `resume`(고르기 화면) (DESIGN.md 4.8).
 fn codex_args(prompt: Option<&str>, resume: bool) -> Vec<String> {
@@ -817,6 +865,63 @@ mod tests {
             .find(|x| x.origin.tag() == Some(tag))
             .unwrap();
         assert_eq!(on_board.agent, crate::agent::Agent::Codex);
+        f.launcher.end_all();
+    }
+
+    fn fake_codex() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir
+            .path()
+            .join(format!("codex{}", std::env::consts::EXE_SUFFIX));
+        std::fs::copy(example_exe("fake_codex"), &exe).unwrap();
+        (dir, exe)
+    }
+
+    /// Codex가 제목으로 보낸 컨텍스트 사용률이 보드까지 간다. 옵션 확인은 세션이 여럿이어도 한 번.
+    #[test]
+    fn codex_context_reaches_the_board() {
+        let (bin, exe) = fake_codex();
+        let f = fixture(&exe.to_string_lossy());
+        let mut r = req(&f, Location::MainFolder);
+        r.agent = crate::agent::Agent::Codex;
+        f.launcher.launch(&r).unwrap();
+        f.launcher.launch(&r).unwrap();
+        let start = Instant::now();
+        while !f
+            .launcher
+            .board()
+            .sessions(None)
+            .iter()
+            .all(|s| s.context_percent == Some(37))
+        {
+            assert!(start.elapsed() < Duration::from_secs(20), "no context");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(std::fs::read(bin.path().join("checks")).unwrap(), b"x");
+        f.launcher.end_all();
+    }
+
+    /// 옵션을 모르는 codex는 옵션 없이 띄운다: 세션은 그대로 뜨고 사용률만 없다.
+    #[test]
+    fn codex_without_the_title_option_still_starts() {
+        let (bin, exe) = fake_codex();
+        std::fs::write(bin.path().join("FAKE_CODEX_OLD"), "").unwrap();
+        let f = fixture(&exe.to_string_lossy());
+        let mut r = req(&f, Location::MainFolder);
+        r.agent = crate::agent::Agent::Codex;
+        let s = f.launcher.launch(&r).unwrap();
+        let start = Instant::now();
+        loop {
+            let (_, att) = f.launcher.attach(&s.id).unwrap();
+            if String::from_utf8_lossy(&att.backlog).contains("no-title") {
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "not started");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let on_board = f.launcher.board().sessions(None);
+        assert_eq!(on_board[0].context_percent, None);
+        assert_eq!(on_board[0].status, Status::Starting);
         f.launcher.end_all();
     }
 
@@ -1415,10 +1520,14 @@ mod tests {
     /// cargo에 빌드를 맡기고 경로를 받는다(이미 빌드돼 있으면 바로 끝난다).
     #[cfg(windows)]
     fn argv_echo_exe() -> PathBuf {
+        example_exe("argv_echo")
+    }
+
+    fn example_exe(name: &str) -> PathBuf {
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
         let out = crate::process::command(cargo)
             .current_dir(env!("CARGO_MANIFEST_DIR"))
-            .args(["build", "-q", "--example", "argv_echo"])
+            .args(["build", "-q", "--example", name])
             .arg("--message-format=json")
             .output()
             .unwrap();
@@ -1430,9 +1539,9 @@ mod tests {
         String::from_utf8_lossy(&out.stdout)
             .lines()
             .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-            .filter(|m| m["target"]["name"] == "argv_echo")
+            .filter(|m| m["target"]["name"] == name)
             .find_map(|m| m["executable"].as_str().map(PathBuf::from))
-            .expect("argv_echo exe")
+            .expect("example exe")
     }
 
     /// 화면 출력에서 argv_echo가 찍은 인자들을 되살린다. `ARGS-END`가 나올 때까지 기다린다.
