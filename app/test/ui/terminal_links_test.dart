@@ -45,6 +45,41 @@ void main() {
     });
   });
 
+  group('pathCandidatesAt', () {
+    List<String> at(List<String> rows, int row, int index, {int cols = 40, Set<int> wrapped = const {}}) => [
+      for (final c in pathCandidatesAt(
+        row: row,
+        index: index,
+        cols: cols,
+        rowText: (r) => r < 0 || r >= rows.length ? null : rows[r],
+        isWrapped: wrapped.contains,
+      ))
+        c.path,
+    ];
+
+    test('다음 조각이 안 들어가서 나뉜 줄은 합친 경로를 먼저 본다', () {
+      final rows = [r'  C:\Users\kimyo\AppData\Local\Temp\', r'  scratchpad\me\a.png'];
+      const all = r'C:\Users\kimyo\AppData\Local\Temp\scratchpad\me\a.png';
+      expect(at(rows, 0, 5), [all, r'C:\Users\kimyo\AppData\Local\Temp\']);
+      expect(at(rows, 1, 5), [all, r'scratchpad\me\a.png']);
+    });
+
+    test('세 줄로 나뉜 경로', () {
+      final rows = [r'C:\aaaaaaaaaaaaa\', r'bbbbbbbbbbbbbbbb\', 'c.txt:12.'];
+      expect(at(rows, 1, 2, cols: 18).first, r'C:\aaaaaaaaaaaaa\bbbbbbbbbbbbbbbb\c.txt');
+    });
+
+    test('터미널 폭에서 그대로 넘어간 줄', () {
+      expect(at([r'see C:\work\a', r'pp\b.txt ok'], 1, 0, cols: 13, wrapped: {1}).first, r'C:\work\app\b.txt');
+    });
+
+    test('자리가 남는데 바뀐 줄, 줄 가운데 조각, 경로가 아닌 낱말은 합치지 않는다', () {
+      expect(at([r'C:\git\', 'app'], 0, 2), [r'C:\git\']);
+      expect(at([r'C:\git\aaaaaaaaaaaaaaaaaaaaaaaa ok yes', 'bbbbbbbbbb'], 0, 2), hasLength(1));
+      expect(at(['${'a' * 38} ', 'bbbbbbbbbb'], 0, 2), hasLength(1));
+    });
+  });
+
   group('resolveTerminalPath', () {
     FileSystemEntityType Function(String) fs(Map<String, FileSystemEntityType> known) =>
         (p) => known[p] ?? FileSystemEntityType.notFound;

@@ -9,7 +9,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, listEquals;
 import 'package:flutter/gestures.dart' show GestureBinding, PointerScrollEvent, PointerSignalEvent, kPrimaryButton;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -921,9 +921,9 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   /// 왼쪽 버튼을 누른 화면 좌표. 떼는 자리가 가까우면 클릭으로 본다.
   Offset? _downAt;
 
-  /// 지금 밑줄을 친 경로와 그 칸(0번부터, 끝은 제외).
-  TerminalUnderline? _underline;
-  ({int y, int x1, int x2})? _linkCells;
+  /// 지금 밑줄을 친 경로와 그 칸(0번부터, 끝은 제외). 여러 줄로 나뉜 경로면 줄마다 하나.
+  final _underlines = <TerminalUnderline>[];
+  List<_LinkCells>? _linkCells;
 
   /// 누름과 뗌 사이 이보다 멀리 움직이면 끌기(선택)다.
   static const _clickSlop = 4.0;
@@ -958,12 +958,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     return (x: c.x, y: c.y);
   }
 
-  /// [cell] 글자의 경로 후보(절대 경로, 디스크는 보지 않는다)와 그 칸. 경로가 아니면 null.
-  (String, ({int y, int x1, int x2}))? _candidateAt(({int x, int y}) cell) {
-    final lines = _terminal.buffer.lines;
-    if (cell.y < 0 || cell.y >= lines.length) return null;
-    final line = lines[cell.y];
-    // 칸 ↔ 글자 위치. 넓은 글자(한글)의 둘째 칸은 앞 글자와 같은 위치다.
+  /// 한 줄의 글자와 칸 ↔ 글자 위치. 넓은 글자(한글)의 둘째 칸은 앞 글자와 같은 위치다.
+  ({String text, List<int> cellOfIndex, List<int> indexOfCell}) _rowText(BufferLine line) {
     final text = StringBuffer();
     final cellOfIndex = <int>[];
     final indexOfCell = List<int>.filled(line.length, 0);
@@ -980,14 +976,41 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
         cellOfIndex.add(i);
       }
     }
-    if (cell.x >= line.length) return null;
-    final found = pathCandidateAt(text.toString(), indexOfCell[cell.x]);
-    if (found == null) return null;
-    final path = terminalAbsolutePath(found.path, widget.workspace);
-    if (path == null) return null;
-    final last = cellOfIndex[found.end - 1];
-    final x2 = last + (line.getWidth(last) == 2 ? 2 : 1);
-    return (path, (y: cell.y, x1: cellOfIndex[found.start], x2: x2));
+    return (text: text.toString(), cellOfIndex: cellOfIndex, indexOfCell: indexOfCell);
+  }
+
+  /// [cell] 글자의 경로 후보들(절대 경로, 긴 것부터, 디스크는 보지 않는다)과 그 칸. 나뉜 줄은 이어 본다.
+  List<(String, List<_LinkCells>)> _candidatesAt(({int x, int y}) cell) {
+    final lines = _terminal.buffer.lines;
+    if (cell.y < 0 || cell.y >= lines.length || cell.x >= lines[cell.y].length) return const [];
+    final rows = <int, ({String text, List<int> cellOfIndex, List<int> indexOfCell})>{};
+    ({String text, List<int> cellOfIndex, List<int> indexOfCell})? row(int y) =>
+        y < 0 || y >= lines.length ? null : rows[y] ??= _rowText(lines[y]);
+    final found = pathCandidatesAt(
+      row: cell.y,
+      index: row(cell.y)!.indexOfCell[cell.x],
+      cols: lines[cell.y].length,
+      rowText: (y) => row(y)?.text,
+      isWrapped: (y) => lines[y].isWrapped,
+    );
+    return [
+      for (final f in found)
+        if (terminalAbsolutePath(f.path, widget.workspace) case final path?)
+          (
+            path,
+            [
+              for (final q in f.parts)
+                () {
+                  final last = row(q.row)!.cellOfIndex[q.end - 1];
+                  return (
+                    y: q.row,
+                    x1: row(q.row)!.cellOfIndex[q.start],
+                    x2: last + (lines[q.row].getWidth(last) == 2 ? 2 : 1),
+                  );
+                }(),
+            ],
+          ),
+    ];
   }
 
   /// [force]가 아니면 같은 칸에서는 다시 찾지 않는다. 모르는 경로는 디스크를 비동기로 보고 끝나면 다시 부른다.
@@ -1002,44 +1025,55 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     }
     if (!force && cell == _hoverCell) return;
     _hoverCell = cell;
-    final found = _candidateAt(cell);
-    if (found == null) {
-      _clearLink();
+    for (final (path, cells) in _candidatesAt(cell)) {
+      final type = _paths.known(path);
+      if (type == null) {
+        unawaited(
+          _paths.lookup(path).then((_) {
+            if (mounted && _hoverCell == cell) _refreshLink(force: true);
+          }),
+        );
+        if (!listEquals(cells, _linkCells)) _clearLink();
+        return;
+      }
+      if (terminalPathOf(path, type) == null) continue;
+      if (listEquals(cells, _linkCells)) return;
+      _clearLink(rebuild: false);
+      for (final q in cells) {
+        _underlines.add(
+          _controller.underline(
+            p1: _terminal.buffer.createAnchor(q.x1, q.y),
+            p2: _terminal.buffer.createAnchor(q.x2, q.y),
+            color: context.pal.accent,
+          ),
+        );
+      }
+      setState(() => _linkCells = cells);
       return;
     }
-    final (path, cells) = found;
-    final type = _paths.known(path);
-    if (type == null) {
-      unawaited(
-        _paths.lookup(path).then((_) {
-          if (mounted && _hoverCell == cell) _refreshLink(force: true);
-        }),
-      );
-      if (cells != _linkCells) _clearLink();
-      return;
-    }
-    if (terminalPathOf(path, type) == null) {
-      _clearLink();
-      return;
-    }
-    if (cells == _linkCells) return;
-    _underline?.dispose();
-    _underline = _controller.underline(
-      p1: _terminal.buffer.createAnchor(cells.x1, cells.y),
-      p2: _terminal.buffer.createAnchor(cells.x2, cells.y),
-      color: context.pal.accent,
-    );
-    setState(() => _linkCells = cells);
+    _clearLink();
   }
 
   void _clearLink({bool rebuild = true}) {
-    if (_underline == null && _linkCells == null) return;
-    _underline?.dispose();
-    _underline = null;
+    if (_underlines.isEmpty && _linkCells == null) return;
+    for (final u in _underlines) {
+      u.dispose();
+    }
+    _underlines.clear();
     if (rebuild && mounted) {
       setState(() => _linkCells = null);
     } else {
       _linkCells = null;
+    }
+  }
+
+  /// 후보 가운데 처음으로 있는 경로를 연다.
+  Future<void> _openFirst(List<(String, List<_LinkCells>)> found) async {
+    for (final (path, _) in found) {
+      if (terminalPathOf(path, await _paths.lookup(path)) case final target?) {
+        explorerLauncher(explorerArgs(target));
+        return;
+      }
     }
   }
 
@@ -1048,14 +1082,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     _downAt = null;
     if (down == null || !_ctrl || (e.position - down).distance > _clickSlop) return;
     final cell = _cellAt(e.position);
-    final found = cell == null ? null : _candidateAt(cell);
-    if (found == null) return;
-    final path = found.$1;
-    unawaited(
-      _paths.lookup(path).then((type) {
-        if (terminalPathOf(path, type) case final target?) explorerLauncher(explorerArgs(target));
-      }),
-    );
+    if (cell != null) unawaited(_openFirst(_candidatesAt(cell)));
   }
 
   // 감싼 스크롤 동작은 바깥 설정이 바뀔 때만 새로 만든다. 빌드마다 새로 만들면 ScrollConfiguration이
@@ -1159,3 +1186,6 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     );
   }
 }
+
+/// 밑줄 친 경로의 한 줄 몫.
+typedef _LinkCells = ({int y, int x1, int x2});

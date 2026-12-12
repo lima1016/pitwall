@@ -24,15 +24,10 @@ bool _isBreak(int code) =>
 /// [line]의 [index] 글자를 덮는 경로 후보. [start]..[end]는 밑줄 칠 자리(`:줄`까지, 문장 부호 제외),
 /// [path]는 `:줄`·`:줄:칸`을 뗀 경로. 없으면 null.
 ({int start, int end, String path})? pathCandidateAt(String line, int index) {
-  if (index < 0 || index >= line.length || _isBreak(line.codeUnitAt(index))) return null;
-  var start = index;
-  while (start > 0 && !_isBreak(line.codeUnitAt(start - 1))) {
-    start--;
-  }
-  var end = index + 1;
-  while (end < line.length && !_isBreak(line.codeUnitAt(end))) {
-    end++;
-  }
+  final chunk = _chunkAt(line, index);
+  if (chunk == null) return null;
+  final start = chunk.start;
+  var end = chunk.end;
   // 끝의 문장 부호를 뗀다. 드라이브 콜론(`C:`)은 남긴다.
   while (end - start > 2 && _trailing.contains(line[end - 1])) {
     end--;
@@ -48,6 +43,99 @@ bool _isBreak(int code) =>
   }
   if (path.isEmpty) return null;
   return (start: start, end: end, path: path);
+}
+
+/// 경로 후보 하나. [parts]는 줄마다 밑줄 칠 자리(글자 위치, 끝은 제외).
+typedef PathCandidate = ({List<({int row, int start, int end})> parts, String path});
+
+/// 나뉜 경로를 위아래로 이만큼까지 잇는다.
+const _maxJoin = 3;
+
+/// Claude Code는 터미널 폭보다 조금 좁게 줄을 바꾼다. 그 여유 칸 수.
+const _wrapSlack = 8;
+
+/// [line]에서 [index]를 덮는, 끊는 글자 사이의 조각.
+({int start, int end})? _chunkAt(String line, int index) {
+  if (index < 0 || index >= line.length || _isBreak(line.codeUnitAt(index))) return null;
+  var start = index;
+  while (start > 0 && !_isBreak(line.codeUnitAt(start - 1))) {
+    start--;
+  }
+  var end = index + 1;
+  while (end < line.length && !_isBreak(line.codeUnitAt(end))) {
+    end++;
+  }
+  return (start: start, end: end);
+}
+
+/// 차지하는 칸 수(한글 같은 넓은 글자는 둘).
+int _cells(String s) => s.runes.fold(0, (n, r) => n + (r >= 0x1100 ? 2 : 1));
+
+/// [row]줄 [index] 글자의 경로 후보들, 긴 것부터. 화면 폭 때문에 여러 줄로 나뉜 경로를 이어 본다: 윗줄이 조각으로
+/// 끝나고 아랫줄이 조각으로 시작하며, 그 조각이 윗줄에 안 들어갈 때만. 잘못 이은 것은 부르는 쪽이 있는 경로인지 보고 거른다.
+/// [isWrapped]는 터미널이 윗줄에서 그대로 넘긴 줄인지.
+List<PathCandidate> pathCandidatesAt({
+  required int row,
+  required int index,
+  required int cols,
+  required String? Function(int row) rowText,
+  required bool Function(int row) isWrapped,
+}) {
+  final line = rowText(row);
+  final here = line == null ? null : _chunkAt(line, index);
+  if (line == null || here == null) return const [];
+
+  /// [upper]줄 끝 조각과 다음 줄 첫 조각이 이어지면 그 두 조각.
+  (({int start, int end}), ({int start, int end}))? joint(int upper) {
+    final a = rowText(upper)?.trimRight();
+    final b = rowText(upper + 1);
+    if (a == null || b == null || a.isEmpty || b.trim().isEmpty) return null;
+    final tail = _chunkAt(a, a.length - 1);
+    final head = _chunkAt(b, b.length - b.trimLeft().length);
+    if (tail == null || head == null) return null;
+    final fits = _cells(a) + _cells(b.substring(head.start, head.end)) <= cols - _wrapSlack;
+    return fits && !isWrapped(upper + 1) ? null : (tail, head);
+  }
+
+  final up = [(row: row, start: here.start, end: here.end)];
+  while (up.length <= _maxJoin) {
+    final j = joint(up.first.row - 1);
+    if (j == null || j.$2.start != up.first.start) break;
+    up.insert(0, (row: up.first.row - 1, start: j.$1.start, end: j.$1.end));
+  }
+  final parts = [...up];
+  while (parts.length - up.length < _maxJoin) {
+    final j = joint(parts.last.row);
+    if (j == null || j.$1.end != parts.last.end) break;
+    parts.add((row: parts.last.row + 1, start: j.$2.start, end: j.$2.end));
+  }
+
+  final out = <PathCandidate>[];
+  final at = up.length - 1;
+  for (var from = 0; from <= at; from++) {
+    for (var to = parts.length - 1; to >= at; to--) {
+      final used = parts.sublist(from, to + 1);
+      final text = [for (final q in used) rowText(q.row)!.substring(q.start, q.end)].join();
+      if (used.length > 1 && !text.contains(RegExp(r'[\\/]'))) continue;
+      var offset = index - here.start;
+      for (final q in used.takeWhile((q) => q.row < row)) {
+        offset += q.end - q.start;
+      }
+      final found = pathCandidateAt(text, offset);
+      if (found == null) continue;
+      var left = found.end;
+      final cut = <({int row, int start, int end})>[];
+      for (final q in used) {
+        if (left <= 0) break;
+        final n = left < q.end - q.start ? left : q.end - q.start;
+        cut.add((row: q.row, start: q.start, end: q.start + n));
+        left -= n;
+      }
+      out.add((parts: cut, path: found.path));
+    }
+  }
+  out.sort((a, b) => b.path.length.compareTo(a.path.length));
+  return out;
 }
 
 enum TerminalPathKind { file, directory }
