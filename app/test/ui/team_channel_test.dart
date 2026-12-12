@@ -601,6 +601,20 @@ void main() {
     expect(c.sends, isEmpty);
   });
 
+  testWidgets('list_sits_right_above_input', (tester) async {
+    for (final size in const [Size(1400, 900), Size(820, 500)]) {
+      await pumpChat(tester, size: size);
+      await tester.enterText(input, '@');
+      await tester.pumpAndSettle();
+      final list = tester.getRect(mentionList), field = tester.getRect(input);
+      expect(field.top - list.bottom, inInclusiveRange(0, 8), reason: '$size');
+      expect(list.left, moreOrLessEquals(field.left, epsilon: 1));
+      expect(list.width, moreOrLessEquals(field.width, epsilon: 1));
+      expect(list.top, greaterThanOrEqualTo(0));
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   testWidgets('escape_closes_list_keeps_text', (tester) async {
     await pumpChat(tester);
     await tester.enterText(input, '@b');

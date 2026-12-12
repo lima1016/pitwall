@@ -170,7 +170,8 @@ class _TeamComposerState extends State<TeamComposer> {
       followerAnchor: Alignment.bottomLeft,
       offset: const Offset(0, -4),
       child: Align(
-        alignment: Alignment.topLeft,
+        // 따라가는 상자는 화면 크기다. 그 아래쪽이 입력칸 위에 붙으므로 목록도 아래에 둔다.
+        alignment: Alignment.bottomLeft,
         // 목록을 눌러도 입력칸의 포커스가 풀리지 않게 한다.
         child: TextFieldTapRegion(
           child: Container(
