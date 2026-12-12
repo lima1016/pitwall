@@ -19,6 +19,7 @@ import '../diag/diag_recorder.dart';
 import '../diag/terminal_trace.dart';
 import '../settings/app_settings.dart';
 import '../theme/tokens.dart';
+import 'conpty_cursor.dart';
 import 'terminal_copy.dart';
 import 'terminal_drag_select.dart';
 import 'file_drop.dart';
@@ -76,14 +77,17 @@ final imagePasteKey = Platform.isMacOS ? '\x16' : '\x1bv';
 const newlineKey = '\n';
 
 /// 디코딩된 조각을 받는 즉시 터미널에 쓴다. close는 할 일이 없다.
+/// Windows 10 ConPTY의 잘못된 커서 숨기기는 고쳐 쓴다([ConptyCursorFix]).
 class _TerminalSink implements Sink<String> {
   _TerminalSink(this._terminal);
 
   final Terminal _terminal;
+  final _cursorFix = ConptyCursorFix();
 
   @override
   void add(String data) {
-    if (data.isNotEmpty) _terminal.write(data);
+    final s = _cursorFix.apply(data);
+    if (s.isNotEmpty) _terminal.write(s);
   }
 
   @override
