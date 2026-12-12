@@ -211,7 +211,7 @@ class KoStrings extends Strings {
   @override
   final teamMe = '나';
   @override
-  final teamSendHint = '팀에게 보내기';
+  final teamSendHint = '모두에게 보내기 (한 명만: @이름)';
   @override
   final teamSend = '보내기';
   @override
@@ -250,8 +250,6 @@ class KoStrings extends Strings {
   String teamResumeFailed(String m) => '이어가지 못함: $m';
   @override
   String teamTooLong(int bytes) => '$bytes / 8192바이트';
-  @override
-  String teamAllCount(int n) => '$n명';
   @override
   final rpNewWorktree = '새 세션';
   @override

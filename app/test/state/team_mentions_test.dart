@@ -10,7 +10,7 @@ Session sess(String id, String name) =>
 void main() {
   final members = [sess('s1', 'inje'), sess('s2', 'okayama'), sess('s3', 'oka')];
 
-  test('no_mention_is_empty_list', () => expect(mentionTargets('그냥 메모', members), isEmpty));
+  test('no_mention_goes_to_everyone', () => expect(mentionTargets('다들 결제 쪽부터', members), isNull));
   test('all_wins', () => expect(mentionTargets('@inje 하고 @all', members), isNull));
   test(
     'names_in_order_without_duplicates',
@@ -18,11 +18,11 @@ void main() {
   );
   test('longest_name_wins_over_prefix', () => expect(mentionTargets('@okayama 봐줘', members), ['s2']));
   test('prefix_name_alone_matches_short_member', () => expect(mentionTargets('@oka 봐줘', members), ['s3']));
-  test('email_like_is_not_a_mention', () => expect(mentionTargets('a@inje', members), isEmpty));
-  test('unknown_name_is_text', () => expect(mentionTargets('@nobody 안녕', members), isEmpty));
-  test('name_followed_by_word_char_is_not_a_mention', () => expect(mentionTargets('@injex', members), isEmpty));
+  test('email_like_is_not_a_mention', () => expect(mentionTargets('a@inje', members), isNull));
+  test('unknown_name_is_text', () => expect(mentionTargets('@nobody 안녕', members), isNull));
+  test('name_followed_by_word_char_is_not_a_mention', () => expect(mentionTargets('@injex', members), isNull));
   test('closing_bracket_and_end_ok', () {
-    expect(mentionTargets('(@inje)', members), isEmpty, reason: '@ 앞이 공백이 아니다');
+    expect(mentionTargets('(@inje)', members), isNull, reason: '@ 앞이 공백이 아니다');
     expect(mentionTargets('( @inje)', members), ['s1']);
     expect(mentionTargets('끝 @inje', members), ['s1']);
   });

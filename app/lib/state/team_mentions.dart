@@ -47,7 +47,7 @@ List<String> _sorted(Iterable<String> names) => [
   ...{...names, 'all'},
 ]..sort((a, b) => b.length.compareTo(a.length));
 
-/// 받는 사람: `@all`이 있으면 null(전체), 아니면 팀원 세션 id(본문 순서, 중복 없음), 아무도 없으면 빈 목록(채널에만).
+/// 받는 사람: 멘션한 팀원 세션 id(본문 순서, 중복 없음). 멘션이 없거나 `@all`이 있으면 null(전체).
 List<String>? mentionTargets(String text, List<Session> members) {
   final ids = <String, List<String>>{};
   for (final s in members) {
@@ -60,7 +60,7 @@ List<String>? mentionTargets(String text, List<Session> members) {
       if (!out.contains(id)) out.add(id);
     }
   }
-  return out;
+  return out.isEmpty ? null : out;
 }
 
 /// 강조할 범위 (`@all` 포함).

@@ -217,7 +217,7 @@ class EnStrings extends Strings {
   @override
   final teamMe = 'You';
   @override
-  final teamSendHint = 'Message the team';
+  final teamSendHint = 'Message everyone (one member: @name)';
   @override
   final teamSend = 'Send';
   @override
@@ -256,8 +256,6 @@ class EnStrings extends Strings {
   String teamResumeFailed(String m) => 'Could not resume: $m';
   @override
   String teamTooLong(int bytes) => '$bytes / 8192 bytes';
-  @override
-  String teamAllCount(int n) => '$n';
   @override
   final rpNewWorktree = 'New session';
   @override

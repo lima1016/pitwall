@@ -72,7 +72,7 @@ class _TeamComposerState extends State<TeamComposer> {
     return mentionQuery(_text.text, sel.baseOffset);
   }
 
-  /// 열린 목록의 항목 (팀원, 그다음 @all). 닫혀 있으면 빈 목록.
+  /// 열린 목록의 항목 (팀원). 닫혀 있으면 빈 목록.
   List<_Item> get _items {
     final q = _query;
     if (q == null || q.start == _dismissed) return const [];
@@ -81,8 +81,6 @@ class _TeamComposerState extends State<TeamComposer> {
       for (final s in widget.members)
         if (s.name.toLowerCase().startsWith(lower))
           _Item(key: 'team-mention-${s.key}', name: s.name, detail: L.status(s.status)),
-      if ('all'.startsWith(lower))
-        _Item(key: 'team-mention-all', name: 'all', detail: L.teamAllCount(widget.members.length)),
     ];
   }
 

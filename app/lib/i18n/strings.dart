@@ -181,7 +181,6 @@ abstract class Strings {
   String teamSendFailed(String m);
   String teamResumeFailed(String m);
   String teamTooLong(int bytes);
-  String teamAllCount(int n);
 
   /// 크게 보기 오른쪽 worktree 패널.
   String get rpNewWorktree;

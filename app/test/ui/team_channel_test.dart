@@ -160,10 +160,10 @@ void main() {
     expect(c.sends.last.$2, ['s2']);
     expect((c.sends.last.$1, c.sends.last.$3), ('t1', '@b-s2 hi'));
     expect(tester.widget<TextField>(input).controller!.text, '');
-    await tester.enterText(input, '그냥 메모');
+    await tester.enterText(input, '멘션 없는 지시');
     await pressEnter(tester);
-    expect(c.sends.last.$2, isEmpty);
-    expect(c.sends.last.$3, '그냥 메모');
+    expect(c.sends.last.$2, isNull, reason: '멘션이 없으면 모두에게');
+    expect(c.sends.last.$3, '멘션 없는 지시');
     await tester.enterText(input, '@all 다들 결제 쪽부터');
     await pressEnter(tester);
     expect(c.sends.last.$2, isNull);
@@ -576,13 +576,11 @@ void main() {
     for (final id in ['s1', 's2', 's3']) {
       expect(mentionItem(id), findsOneWidget);
     }
-    expect(mentionItem('all'), findsOneWidget);
-    expect(find.text(ko.teamAllCount(3)), findsOneWidget);
+    expect(mentionItem('all'), findsNothing, reason: '모두에게는 멘션 없이 보낸다');
     await tester.enterText(input, '좋아 @b-s2');
     await tester.pump();
     expect(mentionItem('s2'), findsOneWidget);
     expect(mentionItem('s1'), findsNothing);
-    expect(mentionItem('all'), findsNothing);
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pumpAndSettle();
     expect(inputText(tester), '좋아 @b-s2 ');
