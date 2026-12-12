@@ -1,6 +1,7 @@
 // M6.3 세션 복원이 쓰는 API 타입.
 // 파싱 원칙은 types.dart와 같다: 모르는 값에 크래시하지 않고, 못 읽는 항목만 건너뛴다.
 
+import 'agent.dart';
 import 'launch_types.dart' show lastSegment;
 
 T? _as<T>(Object? v) => v is T ? v : null;
@@ -19,7 +20,11 @@ class Resumable {
     this.startedAt,
     this.lastAt,
     this.name,
+    this.agent = Agent.claude,
   });
+
+  /// 이 세션을 띄운 에이전트. 서버가 안 보내면 Claude.
+  final Agent agent;
 
   /// Claude `session_id` (이어서 하기·지우기의 키).
   final String sessionId;
@@ -58,6 +63,7 @@ class Resumable {
       startedAt: _date(m['started_at']),
       lastAt: _date(m['last_at']),
       name: name == null || name.isEmpty ? null : name,
+      agent: Agent.parse(m['agent']),
     );
   }
 }
@@ -76,7 +82,11 @@ class HistoryEntry {
     this.branch,
     this.title,
     this.lastAt,
+    this.agent = Agent.claude,
   });
+
+  /// 대화한 에이전트. 서버가 안 보내면 Claude.
+  final Agent agent;
 
   final String sessionId;
   final String projectId;
@@ -97,7 +107,7 @@ class HistoryEntry {
   String get label => title ?? firstPrompt;
 
   /// 터미널에서 이어서 여는 명령 (그 폴더에서 실행).
-  String get resumeCommand => 'claude --resume $sessionId';
+  String get resumeCommand => resumeCommandFor(agent, sessionId);
 
   static HistoryEntry? fromJson(Object? json) {
     final m = _as<Map>(json);
@@ -116,9 +126,16 @@ class HistoryEntry {
       branch: branch == null || branch.isEmpty ? null : branch,
       title: title == null || title.isEmpty ? null : title,
       lastAt: _date(m['last_at']),
+      agent: Agent.parse(m['agent']),
     );
   }
 }
+
+/// 터미널에서 그 대화를 이어서 여는 명령.
+String resumeCommandFor(Agent agent, String sessionId) => switch (agent) {
+  Agent.claude => 'claude --resume $sessionId',
+  Agent.codex => 'codex resume $sessionId',
+};
 
 List<HistoryEntry> parseHistory(Object? json) =>
     (_as<List>(json) ?? const []).map(HistoryEntry.fromJson).whereType<HistoryEntry>().toList();

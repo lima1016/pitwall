@@ -1625,3 +1625,57 @@ fn resume_history_of_ended_codex_session_runs_codex_resume() {
     assert_eq!(s.agent, Agent::Codex);
     wait_output(&launcher, &s.id, &format!("ARGS=resume {SID}"));
 }
+
+/// Codex 기록 파일 하나 (`sessions/YYYY/MM/DD/rollout-*-<id>.jsonl`).
+fn codex_rollout(sessions: &Path, id: &str, cwd: &Path, prompt: &str) {
+    let d = sessions.join("2026").join("12").join("12");
+    std::fs::create_dir_all(&d).unwrap();
+    let lines = [
+        serde_json::json!({"type":"session_meta","payload":{"id":id,"cwd":cwd,"git":{"branch":"main"}}}),
+        serde_json::json!({"type":"event_msg","payload":{"type":"user_message","message":prompt}}),
+    ];
+    let body: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    std::fs::write(
+        d.join(format!("rollout-2026-12-12T10-00-00-{id}.jsonl")),
+        body,
+    )
+    .unwrap();
+}
+
+const CODEX_ID: &str = "01a268ce-d0ec-7112-8ce0-6e120d8a89b0";
+
+/// 기록 목록에 Codex 대화도 에이전트를 달고 나온다.
+#[test]
+fn history_includes_codex_sessions_with_their_agent() {
+    let f = fixture();
+    let projects = f.root.join("claude-projects");
+    transcript(&projects, "claude-one", &f.repo, "클로드");
+    let sessions = f.root.join("codex-sessions");
+    codex_rollout(&sessions, CODEX_ID, &f.repo, "코덱스");
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let r = r.with_transcripts(projects).with_codex_sessions(sessions);
+
+    let all = r.history(&f.board, None, None).unwrap();
+    let get = |id: &str| all.iter().find(|e| e.session_id == id).unwrap();
+    assert_eq!(get("claude-one").agent, Agent::Claude);
+    assert_eq!(get(CODEX_ID).agent, Agent::Codex);
+    assert_eq!(get(CODEX_ID).first_prompt, "코덱스");
+    assert!(get(CODEX_ID).resumable);
+}
+
+/// 기록의 Codex 대화 [이어서]: 같은 폴더에서 `codex resume <id>`.
+#[test]
+fn resume_history_of_codex_record_runs_codex_resume() {
+    let f = fixture();
+    let sessions = f.root.join("codex-sessions");
+    codex_rollout(&sessions, CODEX_ID, &f.repo, "코덱스");
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let r = r
+        .with_transcripts(f.root.join("claude-projects"))
+        .with_codex_sessions(sessions);
+    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
+
+    let s = r.resume_history(&launcher, CODEX_ID, &f.repo).unwrap();
+    assert_eq!(s.agent, Agent::Codex);
+    wait_output(&launcher, &s.id, &format!("ARGS=resume {CODEX_ID}"));
+}

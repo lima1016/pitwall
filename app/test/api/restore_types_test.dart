@@ -2,6 +2,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/restore_types.dart';
+import 'package:pitwall_app/api/types.dart' show Agent;
 
 Map<String, Object?> item({String? sessionId = 'abc', String? projectId = 'p1', String? branch = 'feat/login', String workspace = r'C:\git\app-wt\login'}) => {
   'session_id': sessionId,
@@ -41,5 +42,16 @@ void main() {
   test('목록이 아니면 빈 목록', () {
     expect(parseResumable(null), isEmpty);
     expect(parseResumable({'x': 1}), isEmpty);
+  });
+
+  test('에이전트: 없으면 Claude, codex면 이어서 여는 명령도 codex', () {
+    expect(Resumable.fromJson(item())!.agent, Agent.claude);
+    expect(Resumable.fromJson({...item(), 'agent': 'codex'})!.agent, Agent.codex);
+    final h = {'session_id': 'x1', 'project_id': 'p1', 'first_prompt': 'hi', 'cwd': r'C:\w'};
+    expect(HistoryEntry.fromJson(h)!.agent, Agent.claude);
+    expect(HistoryEntry.fromJson(h)!.resumeCommand, 'claude --resume x1');
+    final cx = HistoryEntry.fromJson({...h, 'agent': 'codex'})!;
+    expect(cx.agent, Agent.codex);
+    expect(cx.resumeCommand, 'codex resume x1');
   });
 }

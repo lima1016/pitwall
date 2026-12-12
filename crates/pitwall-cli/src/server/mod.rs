@@ -443,8 +443,10 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
     // 세션 복원 (M6.3): 켜질 때 sessions.json을 읽고, 보드 이벤트를 따라 기록한다.
     let path = pitwall_core::restore::default_path();
     let projects = state.claude_projects_dir.clone();
-    let restore =
-        Arc::new(tokio::task::spawn_blocking(move || restore::open(path, projects)).await?);
+    let codex_sessions = state.codex_home.as_ref().map(|h| h.join("sessions"));
+    let restore = Arc::new(
+        tokio::task::spawn_blocking(move || restore::open(path, projects, codex_sessions)).await?,
+    );
     restore::spawn_recorder(board.clone(), restore.clone());
     state.restore = Some(restore);
     state.jira.clone().spawn(state.clone());
