@@ -173,7 +173,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | DELETE | `/api/sessions/resumable/:session_id` | 그 id 기록 모두 지움. 형식 400, 404, 204 |
 | POST | `/api/sessions/:id/adopt` | 끝난 observed → owned(`--resume`), 201. 400·404·409·500은 resume과 같음 |
 | GET | `/api/history?project_id=&path=` | `[{ session_id, project_id, cwd, branch, title, first_prompt, last_at, resumable }]`. 404 |
-| POST | `/api/history/:session_id/resume` | `{ cwd }` → 201 + 세션. 오류는 resume과 같음 |
+| POST | `/api/history/:session_id/resume` | `{ cwd }` → 201 + 세션. 보드에 같은 id의 세션이 있으면 그 이름을 이어 받는다. 오류는 resume과 같음 |
 
 **메모리·git·파일·worktree**
 

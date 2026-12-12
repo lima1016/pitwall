@@ -23,6 +23,7 @@ import 'package:pitwall_app/state/board_state.dart';
 import 'package:pitwall_app/state/sidebar_tree.dart';
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/board_view.dart' show ServerDownView;
+import 'package:pitwall_app/ui/common.dart' show PwButton;
 import 'package:pitwall_app/ui/project_panels.dart';
 import 'package:pitwall_app/ui/sidebar.dart';
 import 'package:xterm2/xterm.dart' show TerminalView;
@@ -520,6 +521,25 @@ void main() {
       expect(find.text(ko.sessionStop), findsNothing);
       expect(find.byTooltip(ko.sessionStop), findsNothing);
       expect(find.byTooltip(ko.tabCloseDismiss), findsOneWidget);
+    });
+
+    testWidgets('끝난 owned 세션 안내에 [이어서], 끊겨 있으면 비활성. 대화가 없던 세션에는 없다', (tester) async {
+      final c = await pumpApp(tester, sessions: [
+        session('claude-1', tag: 'tag-1', status: Status.ended),
+        session('tag-2', tag: 'tag-2', status: Status.failed),
+      ]);
+      final button = find.byKey(const ValueKey('focus-resume-tag-1'));
+      c.openSession(c.board.sessions.firstWhere((s) => s.key == 'tag-1'));
+      await tester.pump();
+      expect(tester.widget<PwButton>(button).onPressed, isNotNull);
+      expect(tester.takeException(), isNull);
+      c.debugSet(status: ConnectionStatus.reconnecting);
+      await tester.pump();
+      expect(tester.widget<PwButton>(button).onPressed, isNull);
+      c.openSession(c.board.sessions.firstWhere((s) => s.key == 'tag-2'));
+      await tester.pump();
+      expect(find.text(ko.focusFinished), findsOneWidget);
+      expect(find.byKey(const ValueKey('focus-resume-tag-2')), findsNothing);
     });
 
     testWidgets('observed 세션: IDE 안내, 현재 활동, 마지막 지시, 입력 대기 메시지. 터미널 없음', (tester) async {

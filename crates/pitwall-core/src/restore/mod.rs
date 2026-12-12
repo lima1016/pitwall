@@ -855,9 +855,15 @@ impl Restore {
             return Err(ResumeError::Running);
         }
         let guard = InFlight(self, session_id);
+        // 보드에 남은 끝난 세션의 이름. 새 세션이 그 id로 묶이면 옛 세션은 보드에서 빠진다.
+        let name = board
+            .sessions(None)
+            .into_iter()
+            .find(|s| s.id == session_id)
+            .and_then(|s| s.name);
         let result = launch_resume(launcher, &board, Some(&project_id), cwd, session_id);
         drop(guard);
-        let session = result?;
+        let session = carry_name(&board, result?, name.as_deref());
         if let Some(tag) = session.origin.tag() {
             let location = location_of(session.project_id.as_deref(), &session.workspace, &board);
             let record = record_of(&session, tag, location, Some(session_id.to_owned()), true);

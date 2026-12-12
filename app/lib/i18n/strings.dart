@@ -326,6 +326,7 @@ abstract class Strings {
 
   // 세션 복원 (M6.3)
   String resumeFailed(String error);
+  String get resumeNoConversation;
 
   /// 끝난 observed 세션을 pitwall 안에서 이어서 열기 (DESIGN.md 6.1 adopt).
   String get adopt;

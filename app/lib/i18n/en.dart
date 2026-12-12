@@ -510,6 +510,8 @@ class EnStrings extends Strings {
   @override
   String resumeFailed(String error) => "Couldn't resume: $error";
   @override
+  final resumeNoConversation = 'No conversation to resume';
+  @override
   final adopt = 'Open in pitwall';
   @override
   String adoptFailed(String error) => "Couldn't open in pitwall: $error";

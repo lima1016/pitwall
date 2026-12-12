@@ -643,7 +643,7 @@ class FocusView extends StatelessWidget {
 
     // 터미널 위에 겹쳐 뜨는 칸의 그림자. 터미널 글자와 떨어져 보이게.
     const shadow = [BoxShadow(color: Color(0x59000000), blurRadius: 18, offset: Offset(0, 6))];
-    Widget notice(IconData icon, String text, Color color) => Container(
+    Widget notice(IconData icon, String text, Color color, {Widget? action}) => Container(
       margin: const EdgeInsets.only(bottom: S.s2),
       padding: const EdgeInsets.symmetric(horizontal: S.s3, vertical: S.s1 + 2),
       decoration: BoxDecoration(
@@ -658,6 +658,7 @@ class FocusView extends StatelessWidget {
           Icon(icon, size: 14, color: color),
           const SizedBox(width: S.s2),
           Flexible(child: Text(text, style: F.text(size: 12, color: color))),
+          if (action != null) ...[const SizedBox(width: S.s3), action],
         ],
       ),
     );
@@ -691,7 +692,22 @@ class FocusView extends StatelessWidget {
       // 권한 요청·안내는 터미널 오른쪽 위에 겹쳐 띄운다. 터미널을 줄이면 Claude Code가 화면 전체를 다시 그린다(2026-12-08).
       final banners = [
         ?permission,
-        if (finished) notice(Icons.info_outline, L.focusFinished, p.muted),
+        if (finished)
+          notice(
+            Icons.info_outline,
+            L.focusFinished,
+            p.muted,
+            action: controller.canResumeEnded(s)
+                ? PwButton(
+                    key: ValueKey('focus-resume-${s.key}'),
+                    label: L.resumeAction,
+                    icon: Icons.play_arrow,
+                    onPressed: connected && !controller.isResuming(s.id) ? () => controller.resumeEnded(s) : null,
+                  )
+                : null,
+          ),
+        if (finished)
+          if (controller.resumeError(s.id) case final err?) notice(Icons.error_outline, err, p.bad),
         if (!connected) notice(Icons.wifi_off, L.focusDisconnected, p.hot),
       ];
       final terminal = Container(

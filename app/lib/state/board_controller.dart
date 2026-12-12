@@ -1527,6 +1527,36 @@ class BoardController extends ChangeNotifier {
     return error;
   }
 
+  final _resumeErrors = <String, String>{};
+
+  /// 끝난 owned 세션을 크게 보기에서 이어서 열 수 있는가. Claude 세션 id가 묶이기 전(id = tag)이면 대화가 없다.
+  bool canResumeEnded(Session s) =>
+      s.isOwned && s.status.isFinished && s.id != s.key && s.projectId != null && board.projectName(s.projectId) != null;
+
+  /// 마지막 [resumeEnded] 실패 문구. 다시 누르면 지운다.
+  String? resumeError(String sessionId) => _resumeErrors[sessionId];
+
+  /// 끝난 owned 세션 [이어서]: 같은 폴더에서 `claude --resume <id>`를 띄워 있던 칸에 연다.
+  /// 옛 탭은 새 세션이 그 id로 묶일 때 서버가 뺀다. 실패하면 [resumeError]. 던지지 않는다.
+  Future<void> resumeEnded(Session s) async {
+    final id = s.id;
+    if (!_resuming.add(id)) return;
+    _resumeErrors.remove(id);
+    _notify();
+    try {
+      final created = await _requireApi().resumeHistory(id, s.workspace);
+      _sessionCreated(created, split?.paneOf(s.key));
+    } on ApiException catch (e) {
+      _resumeErrors[id] = e.statusCode == HttpStatus.notFound ? L.resumeNoConversation : L.resumeFailed(_failure(e));
+    } on Object catch (e) {
+      _resumeErrors[id] = L.resumeFailed(_failure(e));
+    } finally {
+      _resuming.remove(id);
+      _notify();
+    }
+    unawaited(_loadResumable());
+  }
+
   final _adopting = <String>{};
   final _adoptErrors = <String, String>{};
 

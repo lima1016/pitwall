@@ -1242,6 +1242,22 @@ fn resume_history_runs_claude_resume_in_that_folder() {
 }
 
 #[test]
+fn resume_history_keeps_the_name_of_the_ended_session() {
+    let f = fixture();
+    let projects = f.root.join("claude-projects");
+    transcript(&projects, SID, &f.repo, "a");
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let r = r.with_transcripts(projects);
+    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
+    let (old, _) = owned(&f, SID);
+    f.board.rename(SID, Some("내 세션")).unwrap();
+    f.board.process_exited(old, true, Utc::now());
+
+    let s = r.resume_history(&launcher, SID, &f.repo).unwrap();
+    assert_eq!(s.name.as_deref(), Some("내 세션"));
+}
+
+#[test]
 fn resume_history_opens_a_subfolder_conversation_in_that_subfolder() {
     let f = fixture();
     let sub = f.repo.join("app");
