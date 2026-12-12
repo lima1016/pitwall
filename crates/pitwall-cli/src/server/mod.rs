@@ -2474,6 +2474,28 @@ mod tests {
         assert_eq!(send(&st, r).await.0, StatusCode::BAD_REQUEST);
     }
 
+    /// tag가 있는데 본문이 깨져 왔다(한글 프롬프트·답에서 인코딩이 깨질 수 있다): 400 대신 그 owned 세션에 이벤트만 반영한다.
+    #[tokio::test]
+    async fn broken_tagged_hook_body_still_updates_owned_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let tag = uuid::Uuid::new_v4();
+        st.board.register_owned_as(
+            tag,
+            dir.path().to_owned(),
+            None,
+            pitwall_core::agent::Agent::Codex,
+            chrono::Utc::now(),
+        );
+        let r = authed("POST", "/hooks/UserPromptSubmit")
+            .header(TAG_HEADER, tag.to_string())
+            .header(AGENT_HEADER, "codex")
+            .body(Body::from(vec![b'{', b'"', 0xff, 0xfe, b'x']))
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(sessions_json(&st).await[0]["status"], "working");
+    }
+
     /// 끝-끝: Codex hook(`--agent codex`)도 보드 결정을 Claude Code와 같은 모양으로 출력한다.
     #[tokio::test]
     async fn codex_permission_request_returns_claude_shaped_decision() {

@@ -788,18 +788,6 @@ pub async fn receive_hook(
     if tag.is_some() && !from_session && !codex && st.launcher.uses_session_hooks() {
         return StatusCode::NO_CONTENT.into_response();
     }
-    // 본문 없이 tag만 왔다(한글 프롬프트에서 Codex가 빈 본문을 보낸 적이 있다): 그 owned 세션에 이벤트만 반영한다.
-    // 권한 요청은 무엇을 허용하는지 모르므로 받지 않는다(Codex가 자기 화면에서 묻는다).
-    if let Some(tag) = tag
-        && kind != HookKind::PermissionRequest
-        && body.iter().all(u8::is_ascii_whitespace)
-    {
-        let board = st.board.clone();
-        return match blocking(move || board.handle_tag_only(kind, tag, chrono::Utc::now())).await {
-            Some(_) => StatusCode::NO_CONTENT.into_response(),
-            None => internal(),
-        };
-    }
     let agent_of = move |p: &HookPayload| {
         if codex || p.turn_id.is_some() {
             Agent::Codex
@@ -844,9 +832,18 @@ pub async fn receive_hook(
     }
     // 파싱과 처리를 한 blocking 작업으로: `pitwall hook`이 먼저 끊어 이 future가 버려져도
     // 끝까지 처리된다(spawn_blocking은 취소되지 않는다). DESIGN.md 4.2.
+    // 본문이 비었거나 깨졌는데 tag가 있다(한글 프롬프트에서 Codex가 빈 본문을 보낸 적이 있다, DESIGN.md 4.8):
+    // 그 owned 세션에 이벤트만 반영한다. 권한 요청은 위에서 400(무엇을 허용하는지 모르면 받지 않는다).
     let board = st.board.clone();
     match blocking(move || {
-        let payload = parse()?;
+        let payload = match parse() {
+            Ok(p) => p,
+            Err(e) => {
+                let Some(tag) = tag else { return Err(e) };
+                board.handle_tag_only(kind, tag, chrono::Utc::now());
+                return Ok(());
+            }
+        };
         let now = chrono::Utc::now();
         let id = board.handle_hook_agent(kind, &payload, tag, agent_of(&payload), now);
         if kind == HookKind::SessionStart && tag.is_some() && pitwall_core::launch::timing_log() {
