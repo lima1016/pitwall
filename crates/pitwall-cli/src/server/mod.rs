@@ -538,7 +538,7 @@ mod tests {
     use http_body_util::BodyExt;
     use tower::ServiceExt;
 
-    const TOKEN: &str = "test-token";
+    pub(super) const TOKEN: &str = "test-token";
     const HOST: &str = "127.0.0.1:7311";
 
     /// 테스트에서는 claude 대신 셸을 띄운다.

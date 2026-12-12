@@ -291,20 +291,36 @@ pub(super) fn join_launched(st: &AppState, team: &TeamLaunch, launched: Launched
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::time::Duration;
 
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use futures_util::StreamExt;
-    use pitwall_core::launch::{LaunchRequest, Location};
+    use pitwall_core::launch::{LaunchRequest, Launcher, Location};
     use pitwall_core::session::Session;
+    use pitwall_core::session::registry::Board;
     use serde_json::{Value, json};
 
     use super::super::AppState;
     use super::super::tests::{
-        Ws, authed, connect_ws, create, json_req, parse, repo_project, send, serve_on_random_port,
-        state, ws_send,
+        TOKEN, Ws, authed, connect_ws, create, json_req, parse, repo_project, send,
+        serve_on_random_port, state, ws_send,
     };
+
+    /// [`state`]와 같되 팀 실행 인자를 받아도 떠 있는 프로그램을 띄운다(unix의 `sh`는 모르는 인자에 바로 끝난다).
+    fn lasting_state(dir: &std::path::Path) -> AppState {
+        if cfg!(windows) {
+            return state(dir);
+        }
+        let board = Arc::new(Board::load(dir.join("config.toml")).unwrap());
+        let program = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/server/testdata/lasting-claude"
+        );
+        let launcher = Launcher::with_program(board.clone(), program);
+        AppState::new(board, launcher, TOKEN.into(), 7311)
+    }
 
     /// 진짜 포트에 띄운다. 돌려준 상태는 테스트 요청(`Host: 127.0.0.1:7311`)용 포트를 쓴다(나머지는 공유).
     async fn serve(dir: &std::path::Path) -> (AppState, u16) {
@@ -954,7 +970,7 @@ mod tests {
     #[tokio::test]
     async fn unknown_team_rejected_before_worktree() {
         let dir = tempfile::tempdir().unwrap();
-        let st = state(dir.path());
+        let st = lasting_state(dir.path());
         let (repo, project) = repo_project(&st, dir.path());
         let other = dir.path().join("other");
         std::fs::create_dir_all(&other).unwrap();
@@ -998,7 +1014,7 @@ mod tests {
     #[tokio::test]
     async fn member_gets_name_duty_and_face() {
         let dir = tempfile::tempdir().unwrap();
-        let st = state(dir.path());
+        let st = lasting_state(dir.path());
         let (_, project) = repo_project(&st, dir.path());
         let team = new_team(&st, &project, "리뷰").await;
         let body = |member: serde_json::Value| {
@@ -1063,7 +1079,7 @@ mod tests {
     #[tokio::test]
     async fn renaming_a_member_follows_member_name_rules() {
         let dir = tempfile::tempdir().unwrap();
-        let st = state(dir.path());
+        let st = lasting_state(dir.path());
         let (_, project) = repo_project(&st, dir.path());
         let team = new_team(&st, &project, "리뷰").await;
         let mut ids = Vec::new();
@@ -1101,7 +1117,7 @@ mod tests {
     #[tokio::test]
     async fn deleting_a_team_ends_only_the_members_it_spawned() {
         let dir = tempfile::tempdir().unwrap();
-        let st = state(dir.path());
+        let st = lasting_state(dir.path());
         let (_, project) = repo_project(&st, dir.path());
         let team = new_team(&st, &project, "리뷰").await;
         let mut ids = Vec::new();
