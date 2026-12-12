@@ -1251,12 +1251,16 @@ fn resumed_but_unbound_session_protects_its_original_id() {
     transcript(&projects, SID, &f.repo, "a");
     let (r, _) = Restore::open(f.root.join(FILE_NAME));
     let r = r.with_transcripts(projects);
-    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
+    // 세션이 살아 있어야 한다: 바로 끝나는 가짜는 느린 러너에서 확인 전에 끝나 보호 목록에서 빠진다.
+    let launcher =
+        Launcher::with_program(f.board.clone(), lasting_claude(&f.root).to_string_lossy());
     assert!(!r.resumable_session_ids(&f.board).contains(SID));
 
     let s = r.resume_history(&launcher, SID, &f.repo).unwrap();
     assert_ne!(s.id, SID, "아직 묶이지 않았다");
-    assert!(r.resumable_session_ids(&f.board).contains(SID));
+    let protected = r.resumable_session_ids(&f.board).contains(SID);
+    launcher.end_all();
+    assert!(protected);
 }
 
 #[test]
