@@ -30,7 +30,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::git_cache::Summary;
-use super::{AGENT_HEADER, AppState, SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
+use super::{AGENT_HEADER, AppState, PID_HEADER, SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
 use crate::init::{self, InitError};
 
 pub(super) fn error(status: StatusCode, message: impl ToString) -> Response {
@@ -785,6 +785,10 @@ pub async fn receive_hook(
         .get(AGENT_HEADER)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.trim() == "codex");
+    let tag = match tag {
+        None if codex => codex_tag_by_pid(&st, &headers).await,
+        tag => tag,
+    };
     if tag.is_some() && !from_session && !codex && st.launcher.uses_session_hooks() {
         return StatusCode::NO_CONTENT.into_response();
     }
@@ -1040,6 +1044,25 @@ fn bad_days() -> Response {
         StatusCode::BAD_REQUEST,
         "days must be 1, 3 or 5 and history_days 1, 3, 5 or 7",
     )
+}
+
+/// tag 없는 Codex hook: `X-Pitwall-Pid`의 조상 중 pitwall이 띄운 owned Codex 프로세스의 tag (DESIGN.md 4.8).
+/// 프로세스 목록을 읽으므로 async 워커 밖에서. 못 찾으면 None(폴더로 짐작하는 쪽으로 넘어간다).
+async fn codex_tag_by_pid(st: &AppState, headers: &HeaderMap) -> Option<Uuid> {
+    let pid: u32 = headers
+        .get(PID_HEADER)?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
+    let launcher = st.launcher.clone();
+    let tag = blocking(move || launcher.tag_of_process(pid)).await??;
+    st.board
+        .sessions(None)
+        .iter()
+        .any(|s| s.origin.tag() == Some(tag) && s.agent == Agent::Codex)
+        .then_some(tag)
 }
 
 /// 체크포인트·대화 기록 기간. 없으면 기본 7일.

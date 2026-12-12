@@ -458,6 +458,16 @@ impl Launcher {
         Ok(())
     }
 
+    /// owned 세션이 띄운 프로세스 id.
+    pub fn pid(&self, id: &str) -> Option<u32> {
+        self.ptys.pid(self.tag(id).ok()?)
+    }
+
+    /// `pid` 프로세스나 그 조상을 띄운 owned 세션 tag (DESIGN.md 4.8, Codex hook 묶기).
+    pub fn tag_of_process(&self, pid: u32) -> Option<Uuid> {
+        self.ptys.tag_of_process(pid)
+    }
+
     fn tag(&self, id: &str) -> Result<Uuid, PtyAccessError> {
         self.board.owned_tag(id).ok_or(PtyAccessError::NotOwned)
     }

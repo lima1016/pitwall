@@ -12,7 +12,7 @@ use std::time::Duration;
 use pitwall_core::permission::WAIT_TIMEOUT;
 
 use crate::runtime::{self, Runtime};
-use crate::{AGENT_CODEX, AGENT_HEADER, SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
+use crate::{AGENT_CODEX, AGENT_HEADER, PID_HEADER, SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
 
 /// 일반 이벤트 전송 타임아웃. 서버는 보통 10 ms 안에 답하고, 클라이언트가 먼저 끊어도 이벤트는
 /// 끝까지 처리한다(`api::receive_hook`). 멈춘 서버(접속은 되고 답이 없음)에서 도구 호출마다
@@ -268,7 +268,9 @@ fn send_with(
         req = req.header(SOURCE_HEADER, SOURCE_SESSION);
     }
     if codex {
-        req = req.header(AGENT_HEADER, AGENT_CODEX);
+        req = req
+            .header(AGENT_HEADER, AGENT_CODEX)
+            .header(PID_HEADER, std::process::id().to_string());
     }
     req.send(body)
 }
@@ -387,6 +389,9 @@ mod tests {
         .unwrap();
         let req = server.join().unwrap().to_ascii_lowercase();
         assert!(req.contains("x-pitwall-agent: codex\r\n"), "{req}");
+        // 서버가 이 pid의 조상에서 pitwall이 띄운 Codex를 찾는다 (DESIGN.md 4.8).
+        let pid = format!("x-pitwall-pid: {}\r\n", std::process::id());
+        assert!(req.contains(&pid), "{req}");
 
         let (port, server) = serve_one(no_content());
         deliver_with(
@@ -402,6 +407,7 @@ mod tests {
         .unwrap();
         let req = server.join().unwrap().to_ascii_lowercase();
         assert!(!req.contains("x-pitwall-agent"), "{req}");
+        assert!(!req.contains("x-pitwall-pid"), "{req}");
     }
 
     /// Codex owned 세션에는 세션 hook이 없다: 세션 hook 표시가 있어도 전역 hook을 보낸다.

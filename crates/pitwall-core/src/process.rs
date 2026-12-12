@@ -208,9 +208,54 @@ pub fn output_with_timeout(cmd: &mut Command, timeout: Duration) -> io::Result<O
     })
 }
 
+/// 프로세스 id → 부모 id. 읽지 못하면 빈 표. Windows는 Toolhelp 스냅숏, 그 밖은 `ps -A -o pid=,ppid=`.
+pub fn parent_map() -> std::collections::HashMap<u32, u32> {
+    #[cfg(windows)]
+    {
+        crate::job_tree::parents()
+    }
+    #[cfg(not(windows))]
+    {
+        let Ok(out) = command("ps").args(["-A", "-o", "pid=,ppid="]).output() else {
+            return Default::default();
+        };
+        parse_ps_parents(&String::from_utf8_lossy(&out.stdout))
+    }
+}
+
+/// `ps -o pid=,ppid=` 출력(줄마다 두 숫자)을 표로. 숫자가 아닌 줄은 건너뛴다.
+#[cfg_attr(windows, allow(dead_code))]
+fn parse_ps_parents(text: &str) -> std::collections::HashMap<u32, u32> {
+    text.lines()
+        .filter_map(|l| {
+            let mut it = l.split_whitespace();
+            Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ps_parents_skip_bad_lines() {
+        let m = parse_ps_parents(
+            "    1     0
+  412   1
+PID PPID
+ 9
+",
+        );
+        assert_eq!(m.len(), 2);
+        assert_eq!(m[&412], 1);
+    }
+
+    /// 이 테스트 프로세스의 부모가 표에 있다(모든 플랫폼에서 읽힌다).
+    #[test]
+    fn parent_map_knows_this_process() {
+        assert!(parent_map().contains_key(&std::process::id()));
+    }
 
     /// 로그인 셸 출력에 다른 글(인사말·프롬프트)이 섞여도 표시 사이 `PATH=` 줄만 읽는다.
     #[test]
