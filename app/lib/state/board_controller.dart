@@ -8,9 +8,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show AppLifecycleState;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart' show SchedulerBinding;
 
 import '../api/client.dart';
 import '../api/file_types.dart';
@@ -405,9 +407,14 @@ class BoardController extends ChangeNotifier {
   }
 
   /// 칸을 활성으로 (칸을 누름). 지금 세션은 그 칸의 활성 탭.
+  /// 이미 지금 칸이면(분할이 아니어도) 그 칸의 확인하지 않은 완료만 지운다(창 밖에 있는 사이 끝난 답변).
   void activatePane(int paneId) {
     final layout = split;
-    if (layout == null || layout.activeId == paneId) return;
+    if (layout == null || layout.activeId == paneId) {
+      final key = _focusKey;
+      if (key != null && _unseenDone.remove(key)) notifyListeners();
+      return;
+    }
     layout.activate(paneId);
     _followLayout(layout);
   }
@@ -987,7 +994,24 @@ class BoardController extends ChangeNotifier {
   bool isUnseenDone(Session s) => _unseenDone.contains(s.key);
 
   /// 지금 크게 보기의 지금 칸에서 보고 있는 세션. 분할의 다른 칸은 보이더라도 안 본 것으로 친다(끝나면 칸 테두리).
-  bool _lookingAt(String key) => _view == AppView.board && key == _focusKey;
+  /// pitwall 창이 앞에 없으면(다른 창을 보는 중) 지금 칸도 안 본 것으로 친다.
+  bool _lookingAt(String key) => _view == AppView.board && key == _focusKey && _windowFocused();
+
+  bool Function() _windowFocused = _lifecycleFocused;
+
+  /// 테스트용: 창이 앞에 있는지 정한다.
+  @visibleForTesting
+  set debugWindowFocused(bool Function() f) => _windowFocused = f;
+
+  /// 데스크톱에서 창이 포커스를 잃으면 `inactive`, 최소화하면 `hidden`이다.
+  static bool _lifecycleFocused() {
+    try {
+      final s = SchedulerBinding.instance.lifecycleState;
+      return s == null || s == AppLifecycleState.resumed;
+    } catch (_) {
+      return true; // 바인딩이 없는 단위 테스트
+    }
+  }
 
   void _trackDone(Status? before, Session after) {
     if (before == null) return;
