@@ -923,26 +923,6 @@ impl Board {
         Ok(())
     }
 
-    /// spawn에 실패한 owned 세션을 없던 일로 한다. 이미 UI로 나갔을 수 있으니 removed를 보낸다.
-    pub fn discard_owned(&self, tag: Uuid) {
-        let removed = {
-            let mut inner = self.lock();
-            let key = inner
-                .sessions
-                .values()
-                .find(|s| s.origin.tag() == Some(tag))
-                .map(|s| s.id.clone());
-            if let Some(key) = &key {
-                inner.sessions.remove(key);
-                inner.dirty.remove(key);
-            }
-            key
-        };
-        if let Some(session_id) = removed {
-            self.bus.publish(BoardEvent::SessionRemoved { session_id });
-        }
-    }
-
     /// owned 프로세스가 끝났다.
     pub fn process_exited(&self, tag: Uuid, success: bool, now: DateTime<Utc>) {
         let mut inner = self.lock();

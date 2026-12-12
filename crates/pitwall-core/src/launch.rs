@@ -253,7 +253,9 @@ impl Launcher {
         self.spawn_owned(None, program, workspace, branch, None, args)
     }
 
-    /// 보드에 등록하고 PTY로 띄운다. 실패하면 세션을 남기지 않는다.
+    /// PTY로 띄우고 보드에 등록한다. 띄우기가 실패하면 등록하지 않는다.
+    /// 등록은 띄운 뒤에 한다: 보드에 보이면 앱이 바로 칸을 열어 attach·resize를 보내는데, 그때 PTY가 없으면
+    /// 서버가 버려 화면이 빈 채로 남았다(띄우기가 느린 PC에서 프로젝트의 첫 세션). claude의 첫 hook은 그보다 한참 늦다.
     /// `project_id`를 알면 새 worktree를 찾을 때 그 프로젝트의 worktree 목록만 다시 읽는다.
     /// `name`이 있으면 등록하면서 세션 이름으로 붙인다(탭 이름 바꾸기와 같은 값). `project_id`가 있을 때만 쓴다.
     fn spawn_owned(
@@ -266,36 +268,85 @@ impl Launcher {
         args: Vec<String>,
     ) -> Result<Session, LaunchError> {
         let tag = Uuid::new_v4();
+        let gate = Arc::new(ExitGate::default());
+        let board = self.board.clone();
+        let shutting_down = self.shutting_down.clone();
+        let spec = owned_spec(
+            program,
+            workspace.clone(),
+            self.session_settings.as_deref(),
+            args,
+        );
+        let exit_gate = gate.clone();
+        self.ptys
+            .spawn(
+                tag,
+                spec,
+                Box::new(move |success| {
+                    if exit_gate.exited(success) {
+                        report_exit(&board, &shutting_down, tag, success);
+                    }
+                }),
+            )
+            .map_err(LaunchError::Spawn)?;
         let now = Utc::now();
         let session = match project_id {
             Some(id) => self
                 .board
-                .register_owned_in(id, tag, workspace.clone(), branch, name, now),
-            None => self
-                .board
-                .register_owned(tag, workspace.clone(), branch, now),
+                .register_owned_in(id, tag, workspace, branch, name, now),
+            None => self.board.register_owned(tag, workspace, branch, now),
         };
-        let board = self.board.clone();
-        let shutting_down = self.shutting_down.clone();
-        let spec = owned_spec(program, workspace, self.session_settings.as_deref(), args);
-        let spawned = self.ptys.spawn(
-            tag,
-            spec,
-            Box::new(move |success| {
-                // 서버가 끝내서 끝난 세션은 서버가 그냥 죽었을 때처럼 상태를 두어 다음 실행의
-                // [이어서 하기]에 끊긴 세션으로 나오게 한다(`failed`면 기록이 지워질 수 있다).
-                if !shutting_down.load(Ordering::SeqCst) {
-                    board.process_exited(tag, success, Utc::now());
-                }
-            }),
-        );
-        if let Err(e) = spawned {
-            self.board.discard_owned(tag);
-            return Err(LaunchError::Spawn(e));
+        if let Some(success) = gate.registered() {
+            report_exit(&self.board, &self.shutting_down, tag, success);
         }
         Ok(session)
     }
+}
 
+/// owned 프로세스가 끝났음을 보드에 알린다. 서버가 끝내서 끝난 세션은 서버가 그냥 죽었을 때처럼 상태를 두어
+/// 다음 실행의 [이어서 하기]에 끊긴 세션으로 나오게 한다(`failed`면 기록이 지워질 수 있다).
+fn report_exit(board: &Board, shutting_down: &AtomicBool, tag: Uuid, success: bool) {
+    if !shutting_down.load(Ordering::SeqCst) {
+        board.process_exited(tag, success, Utc::now());
+    }
+}
+
+/// 띄운 프로세스가 보드 등록보다 먼저 끝났을 때를 위한 자리. 종료는 등록한 뒤 꼭 한 번 알린다.
+#[derive(Default)]
+struct ExitGate(Mutex<GateState>);
+
+#[derive(Default)]
+enum GateState {
+    #[default]
+    Waiting,
+    Registered,
+    Exited(bool),
+}
+
+impl ExitGate {
+    /// 프로세스가 끝났다. 이미 등록했으면 true(지금 알린다), 아니면 등록 때까지 미룬다.
+    fn exited(&self, success: bool) -> bool {
+        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match *g {
+            GateState::Registered => true,
+            _ => {
+                *g = GateState::Exited(success);
+                false
+            }
+        }
+    }
+
+    /// 보드에 등록했다. 그 전에 끝났으면 그 결과(지금 알린다).
+    fn registered(&self) -> Option<bool> {
+        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match std::mem::replace(&mut *g, GateState::Registered) {
+            GateState::Exited(success) => Some(success),
+            _ => None,
+        }
+    }
+}
+
+impl Launcher {
     /// 중지: 상태를 `stopped`로 바꾸고 프로세스를 죽인다.
     pub fn stop(&self, id: &str) -> Result<(), StopError> {
         let tag = self.board.stop(id, Utc::now())?;
@@ -1104,10 +1155,45 @@ mod tests {
         ));
         assert!(f.launcher.board().sessions(None).is_empty());
         assert_eq!(f.launcher.board().flush(), 0);
-        assert!(matches!(
-            rx.try_recv(),
-            Ok(crate::events::BoardEvent::SessionRemoved { .. })
-        ));
+        // 띄우기 전에는 보드에 올리지 않으므로 알릴 것도 없다.
+        assert!(rx.try_recv().is_err());
+    }
+
+    /// 보드에 보이는 owned 세션은 언제나 attach할 수 있다. 등록을 띄우기보다 먼저 하면
+    /// 그 사이에 앱이 칸을 열어 보낸 attach·resize를 서버가 버려 화면이 빈 채로 남는다.
+    #[test]
+    fn session_on_board_is_always_attachable() {
+        let f = fixture(shell());
+        let done = AtomicBool::new(false);
+        let mut launched = Vec::new();
+        std::thread::scope(|sc| {
+            sc.spawn(|| {
+                for _ in 0..5 {
+                    launched.push(f.launcher.launch(&req(&f, Location::MainFolder)).unwrap());
+                }
+                done.store(true, Ordering::SeqCst);
+            });
+            while !done.load(Ordering::SeqCst) {
+                for s in f.launcher.board().sessions(None) {
+                    assert!(f.launcher.attach(&s.id).is_ok(), "보드에 있는데 PTY가 없다");
+                }
+            }
+        });
+        for s in &launched {
+            f.launcher.stop(&s.id).unwrap();
+        }
+    }
+
+    /// 등록 전에 끝난 프로세스도 등록한 뒤 끝난 것으로 한 번만 알린다.
+    #[test]
+    fn exit_before_registration_is_reported_once_after() {
+        let gate = ExitGate::default();
+        assert!(!gate.exited(true), "등록 전에는 미뤄 둔다");
+        assert_eq!(gate.registered(), Some(true));
+
+        let gate = ExitGate::default();
+        assert_eq!(gate.registered(), None);
+        assert!(gate.exited(false), "등록 뒤에는 바로 알린다");
     }
 
     #[test]
