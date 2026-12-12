@@ -1512,6 +1512,8 @@ class KoStrings extends Strings {
   @override
   final updateNotInstallable = '설치 스크립트로 설치한 경우에만 앱에서 업데이트할 수 있습니다';
   @override
+  final updateMacHint = 'pitwall을 종료하고 터미널에서 실행하세요';
+  @override
   String updatePill(String tag) => '$tag 업데이트';
   @override
   final updateConfirmTitle = '업데이트';

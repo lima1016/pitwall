@@ -75,6 +75,13 @@ void main() {
       expect(r.sigUrl.toString(), '${r.zipUrl}.sig');
     });
 
+    test('macOS는 macOS zip이 올라온 뒤에만 새 버전으로 본다', () {
+      const win = [releaseAsset, releaseSumAsset, releaseSigAsset];
+      expect(interpretRelease(200, release('v0.3.0', assets: win), current, mac: true), isA<UpToDate>());
+      final both = release('v0.3.0', assets: [...win, releaseMacAsset]);
+      expect(interpretRelease(200, both, current, mac: true), isA<UpdateAvailable>());
+    });
+
     test('.sha256 자산이 없으면 앱에서 설치하지 않는다(최신으로 본다)', () {
       final noSum = release('v0.3.0', assets: [releaseAsset, releaseSigAsset]);
       expect(interpretRelease(200, noSum, current), isA<UpToDate>());

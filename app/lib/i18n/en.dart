@@ -1544,6 +1544,8 @@ class EnStrings extends Strings {
   @override
   final updateNotInstallable = 'In-app updates work only when pitwall was installed with the install script';
   @override
+  final updateMacHint = 'Quit pitwall, then run this in Terminal';
+  @override
   String updatePill(String tag) => 'Update to $tag';
   @override
   final updateConfirmTitle = 'Update';

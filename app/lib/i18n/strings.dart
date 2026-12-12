@@ -854,6 +854,7 @@ abstract class Strings {
   String get updateCheckNow;
   String get updateInstall;
   String get updateNotInstallable;
+  String get updateMacHint;
   String updatePill(String tag);
   String get updateConfirmTitle;
   String updateConfirmBody(String tag);

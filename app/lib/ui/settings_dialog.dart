@@ -6,6 +6,7 @@
 
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/jira_types.dart';
@@ -17,6 +18,7 @@ import '../state/board_controller.dart';
 import '../state/notices.dart';
 import '../theme/tokens.dart';
 import '../update/installer.dart';
+import '../update/release.dart' show macInstallCommand;
 import '../update/release_notes.dart';
 import '../update/update_controller.dart';
 import '../update/version.dart';
@@ -443,8 +445,12 @@ class _SettingsDialogState extends State<SettingsDialog> {
               UpdatePhase.ready => staged?.version != null ? L.updateReady(staged!.version!.tag) : L.updateReadyZip,
               UpdatePhase.failed => L.updateFailed,
             };
+      // macOS는 앱 안에서 바꾸지 않고 설치 명령을 보여 준다.
+      final macCommand = available != null && !u.canInstall && defaultTargetPlatform == TargetPlatform.macOS;
       final String? hint;
-      if (available != null && !u.canInstall) {
+      if (macCommand) {
+        hint = L.updateMacHint;
+      } else if (available != null && !u.canInstall) {
         hint = L.updateNotInstallable;
       } else if (error == UpdateFailReason.download) {
         hint = L.updateFailZipHint;
@@ -469,7 +475,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
               label: L.updateApply,
               onPressed: u.canInstall ? () => confirmApply(context, u, widget.controller) : null,
             )
-          : available != null || preparing
+          : (available != null && !macCommand) || preparing
           ? PwButton(
               key: const ValueKey('update-install'),
               label: L.updateInstall,
@@ -544,6 +550,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                             const SizedBox(height: 2),
                             Text(hint, style: F.text(size: 12, color: p.muted, height: 1.45)),
                           ],
+                          if (macCommand) ...[const SizedBox(height: 8), const CommandChip(macInstallCommand)],
                         ],
                       ),
                     ),
