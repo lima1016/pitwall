@@ -12,6 +12,10 @@ const releaseSumAsset = '$releaseAsset.sha256';
 
 /// zip 바이트의 ed25519 서명(base64 한 줄). DESIGN.md "코드 서명"의 "업데이트 서명".
 const releaseSigAsset = '$releaseAsset.sig';
+
+/// macOS 앱. 앱 안에서 내려받지 않고 [macInstallCommand]로 다시 설치한다(DESIGN.md M6.11).
+const releaseMacAsset = 'pitwall-macos-arm64.zip';
+const macInstallCommand = 'curl -fsSL https://raw.githubusercontent.com/$releaseRepo/main/install.sh | sh';
 final latestReleaseUri = Uri.parse('https://api.github.com/repos/$releaseRepo/releases/latest');
 const releaseHeaders = {'User-Agent': 'pitwall-app', 'Accept': 'application/vnd.github+json'};
 const releaseTimeout = Duration(seconds: 10);
@@ -84,8 +88,9 @@ class CheckFailed extends UpdateCheck {
 /// GitHub "latest release" 응답을 푼다. 새 버전은 태그 형식이 맞고, zip·`.sha256`·`.sig` 자산이 정해진 주소로 있고,
 /// [current]보다 높을 때만. 자산이 아직 없거나 주소가 다르면 최신으로 본다(올리는 중일 수 있다).
 /// 서명(`.sig`) 없는 릴리스도 받지 않는다.
+/// [mac]이면 macOS zip도 있어야 한다(Windows보다 몇 분 늦게 올라간다).
 /// 그 밖에 이상한 응답은 확인 실패.
-UpdateCheck interpretRelease(int status, String body, ReleaseVersion current) {
+UpdateCheck interpretRelease(int status, String body, ReleaseVersion current, {bool mac = false}) {
   if (status != 200) return const CheckFailed();
   final Object? json;
   try {
@@ -112,6 +117,7 @@ UpdateCheck interpretRelease(int status, String body, ReleaseVersion current) {
   final sum = url(releaseSumAsset);
   final sig = url(releaseSigAsset);
   if (zip == null || sum == null || sig == null) return const UpToDate();
+  if (mac && url(releaseMacAsset) == null) return const UpToDate();
   return UpdateAvailable(v, zipUrl: zip, sumUrl: sum, sigUrl: sig);
 }
 
@@ -136,7 +142,7 @@ Future<ReleaseReply> httpFetch(Uri uri, Map<String, String> headers) async {
 Future<UpdateCheck> checkForUpdate({required ReleaseVersion current, ReleaseFetcher fetch = httpFetch}) async {
   try {
     final r = await fetch(latestReleaseUri, releaseHeaders).timeout(releaseTimeout);
-    return interpretRelease(r.status, r.body, current);
+    return interpretRelease(r.status, r.body, current, mac: Platform.isMacOS);
   } catch (_) {
     return const CheckFailed();
   }
