@@ -290,7 +290,7 @@ class PitwallApp extends StatelessWidget {
                             // 화면 머리 줄(탭 줄)이 맨 위 줄을 겸하면 이 줄을 두지 않는다 (2026-12-05 "맨 위 줄 하나").
                             ListenableBuilder(
                               listenable: controller.content,
-                              builder: (context, _) => mainOwnsTopRow(controller, jiraScreen: jira != null)
+                              builder: (context, _) => mainOwnsTopRow(controller)
                                   ? const SizedBox.shrink()
                                   : RepaintBoundary(
                                       child: WindowStrip(controller: controller, chrome: chrome),
