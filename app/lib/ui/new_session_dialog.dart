@@ -309,6 +309,8 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
               },
       ),
     );
+    // 팀원은 터미널 대신 채널에서 맞는다.
+    if (team != null) widget.controller.openTeamChannel(team);
     Navigator.of(context).pop();
   }
 

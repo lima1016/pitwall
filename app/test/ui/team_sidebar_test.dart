@@ -236,6 +236,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text(ko.teamMemberAdd));
     await tester.pumpAndSettle();
+    expect(c.teamChannel, 't1', reason: '팀 채널에 머문다');
+    expect(c.focused, isNull);
     expect(c.requests.single.team, 't1');
     final (name, duty) = ko.teamRoles[2];
     expect(c.requests.single.member!.toJson(), {'name': name, 'duty': duty, 'face': 5});

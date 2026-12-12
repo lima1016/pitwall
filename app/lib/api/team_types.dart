@@ -92,10 +92,12 @@ enum DeliveryState {
 }
 
 /// 메시지 종류. 필드가 없으면 [message], 모르는 값은 [unknown].
+/// [join]은 팀원이 들어왔다는 줄이다 (본문 없음).
 /// [reply]는 팀원 세션이 일을 마치고 남긴 한 줄 답이다 (`from` = 그 세션, `to` 없음).
 enum TeamMessageKind {
   message('message'),
   reply('reply'),
+  join('join'),
   unknown('');
 
   const TeamMessageKind(this.wire);

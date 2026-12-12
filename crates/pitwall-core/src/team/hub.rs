@@ -164,11 +164,12 @@ impl State {
         message
     }
 
-    /// 세션의 답을 채널에 남긴다. 받는 이·전달이 없고 반복 방지 수에도 들지 않는다(멈춘 팀에서도 올린다).
-    fn push_reply(
+    /// 세션의 답이나 들어옴을 채널에 남긴다. 받는 이·전달이 없고 반복 방지 수에도 들지 않는다(멈춘 팀에서도 올린다).
+    fn push_note(
         &mut self,
         bus: &EventBus,
         team: &str,
+        kind: MessageKind,
         sid: SessionId,
         name: String,
         text: String,
@@ -177,7 +178,7 @@ impl State {
             id: self.log.next_id(),
             team_id: team.to_owned(),
             at: Utc::now(),
-            kind: MessageKind::Reply,
+            kind,
             from: Some(sid),
             from_name: Some(name),
             to: Vec::new(),
@@ -416,6 +417,15 @@ impl TeamHub {
             self.mates(team_id).into_iter().partition(|m| m.tag == tag);
         {
             let mut st = self.lock();
+            let name = session.name.clone().unwrap_or_else(|| session.id.clone());
+            st.push_note(
+                &self.bus,
+                team_id,
+                MessageKind::Join,
+                session.id.clone(),
+                name,
+                String::new(),
+            );
             for m in &others {
                 if let Some(slot) = st.slots.get_mut(&m.tag) {
                     slot.news.extend(me.iter().cloned());
@@ -783,7 +793,7 @@ impl TeamHub {
             };
             let chars = text.chars().count();
             let name = session.name.clone().unwrap_or_else(|| session.id.clone());
-            st.push_reply(&self.bus, &team, session.id, name, text);
+            st.push_note(&self.bus, &team, MessageKind::Reply, session.id, name, text);
             (team, chars)
         };
         tracing::info!(team = %posted.0, chars = posted.1, "team reply");
@@ -1120,6 +1130,13 @@ mod tests {
             tag
         }
 
+        /// 들어옴 줄을 뺀 채널 기록.
+        fn said(&self) -> Vec<TeamMessage> {
+            let mut log = self.hub.messages(&self.team).unwrap();
+            log.retain(|m| m.kind != MessageKind::Join);
+            log
+        }
+
         fn get(&self, sid: &str) -> Session {
             self.board
                 .sessions(None)
@@ -1246,6 +1263,20 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn joining_is_recorded_once_and_writes_nothing() {
+        let e = Env::new();
+        e.member("sb", "spa");
+        e.hub.add_member(&e.team, "sb").unwrap();
+        let log = e.hub.messages(&e.team).unwrap();
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].kind, MessageKind::Join);
+        assert_eq!(log[0].from.as_deref(), Some("sb"));
+        assert_eq!(log[0].from_name.as_deref(), Some("spa"));
+        assert!(log[0].to.is_empty() && log[0].deliveries.is_empty());
+        assert!(e.writes().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn newcomer_is_told_with_the_next_message_once() {
         let e = Env::new();
         let b = e.member("sb", "spa");
@@ -1278,7 +1309,7 @@ mod tests {
             ]
         );
         // 채널 기록에는 붙이지 않고, 한 번만 알린다.
-        assert_eq!(e.hub.messages(&e.team).unwrap()[0].text, "hi");
+        assert_eq!(e.said()[0].text, "hi");
         after_enter().await;
         e.status("sb", b, Status::Working);
         e.status("sb", b, Status::Idle);
@@ -1454,7 +1485,7 @@ mod tests {
         e.session("sc", Some("fuji"));
         assert_eq!(e.user(&["sb", "fuji"], "hi"), Err(TeamError::NotInTeam));
         assert_eq!(e.user(&["nobody"], "hi"), Err(TeamError::NotInTeam));
-        assert!(e.hub.messages(&e.team).unwrap().is_empty());
+        assert!(e.said().is_empty());
         assert!(e.writes().is_empty());
     }
 
@@ -1511,7 +1542,7 @@ mod tests {
         assert!(m.deliveries.is_empty());
         after_enter().await;
         assert!(e.writes().is_empty());
-        assert_eq!(e.hub.messages(&e.team).unwrap().len(), 1);
+        assert_eq!(e.said().len(), 1);
     }
 
     #[tokio::test(start_paused = true)]
@@ -1571,7 +1602,7 @@ mod tests {
             w[0].1.contains("spa 봐줘") && !w[0].1.contains("@spa"),
             "{w:?}"
         );
-        assert_eq!(e.hub.messages(&e.team).unwrap()[0].text, "@spa 봐줘");
+        assert_eq!(e.said()[0].text, "@spa 봐줘");
         assert_eq!(m.text, "@spa 봐줘");
     }
 
@@ -1716,7 +1747,7 @@ mod tests {
             e.writes(),
             vec![("sb".into(), pasted(Some("pitwall"), &brief))]
         );
-        let log = e.hub.messages(&e.team).unwrap();
+        let log = e.said();
         assert_eq!(log.len(), 1);
         assert_eq!(log[0].from, None);
         assert_eq!(log[0].from_name.as_deref(), Some("pitwall"));
@@ -1727,7 +1758,7 @@ mod tests {
         );
         // 다시 넣어도 소개는 한 번뿐.
         e.hub.add_member(&e.team, "sb").unwrap();
-        assert_eq!(e.hub.messages(&e.team).unwrap().len(), 1);
+        assert_eq!(e.said().len(), 1);
         // 소개는 반복 방지 수에 들지 않는다: 세션끼리 20개까지 멈추지 않는다.
         let a = e.member("sa", "monza");
         e.status("sb", b, Status::Working);

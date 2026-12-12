@@ -1831,11 +1831,15 @@ class BoardController extends ChangeNotifier {
     return error;
   }
 
-  /// 새 세션. 성공하면 보드에 넣고 크게 보기를 연다. 실패하면 던진다 (새 세션 창이 오류를 보여 준다).
+  /// 새 세션. 성공하면 보드에 넣고 크게 보기를 연다(팀원은 열지 않는다). 실패하면 던진다 (새 세션 창이 오류를 보여 준다).
   /// [intoPane]: 분할 새 칸에서 시작했으면 그 칸 id. 만든 세션이 그 칸에 열린다 ([openInPane]).
   Future<Session> createSession(CreateSessionRequest req, {int? intoPane}) async {
     final s = await _launched(() => _requireApi().createSession(req));
-    _sessionCreated(s, intoPane);
+    if (req.team != null && s.team == req.team) {
+      _memberCreated(s);
+    } else {
+      _sessionCreated(s, intoPane);
+    }
     return s;
   }
 
@@ -1925,6 +1929,15 @@ class BoardController extends ChangeNotifier {
     pty.noteSession(s);
     if (board.byKey(s.key) == null) board.apply(SessionUpserted(s));
     intoPane == null ? openSession(s) : openInPane(intoPane, s);
+  }
+
+  /// 새 팀원: 보고 있던 화면(팀 채널)을 그대로 두고 탭도 만들지 않는다. 터미널은 [peekMember]로 본다.
+  void _memberCreated(Session s) {
+    pty.noteSession(s);
+    _closedTabs.add(s.key);
+    if (board.byKey(s.key) == null) board.apply(SessionUpserted(s));
+    _syncLayouts();
+    _notify();
   }
 
   /// 위젯 테스트용: 이어서 할 세션 목록을 바꿔 끼운다.

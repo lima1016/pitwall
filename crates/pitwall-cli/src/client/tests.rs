@@ -785,7 +785,10 @@ fn team_send_comma_targets_and_all() {
     ok(&ctx, &["team", "send", &to, "둘에게"]);
     ok(&ctx, &["team", "send", "all", "모두에게"]);
     let log = server.st.teams.messages(&team).unwrap();
-    let sent: Vec<_> = log.iter().filter(|x| x.from.is_some()).collect();
+    let sent: Vec<_> = log
+        .iter()
+        .filter(|x| x.from.is_some() && x.kind == pitwall_core::team::MessageKind::Message)
+        .collect();
     assert_eq!(sent.len(), 2);
     assert_eq!(sent[0].text, "둘에게");
     assert_eq!(sent[0].to.len(), 2);

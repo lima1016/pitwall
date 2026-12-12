@@ -255,6 +255,17 @@ void main() {
     expect(find.descendant(of: chat, matching: find.text(ko.teamMe)), findsNWidgets(2));
   });
 
+  testWidgets('join_is_one_centered_line_and_next_reply_keeps_its_name', (tester) async {
+    final c = await pumpChat(tester, focus: 'x1');
+    c.teams.apply(TeamMessageEvent(msg(1, to: const [], kind: TeamMessageKind.join, text: '')));
+    expect(c.teams.unread('t1'), 0, reason: '내가 넣은 팀원이다');
+    c.openTeamChannel('t1');
+    c.teams.apply(TeamMessageEvent(msg(2, to: const [], kind: TeamMessageKind.reply, text: '네')));
+    await tester.pumpAndSettle();
+    expect(find.text(ko.teamJoined('b-s2')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('team-msg-2')), matching: find.text('b-s2')), findsOneWidget);
+  });
+
   testWidgets('tapping_a_face_changes_it', (tester) async {
     final c = await pumpChat(tester);
     c.teams.apply(

@@ -232,6 +232,8 @@ class EnStrings extends Strings {
   String teamClock(DateTime t) =>
       '${(t.hour + 11) % 12 + 1}:${t.minute.toString().padLeft(2, '0')} ${t.hour < 12 ? 'AM' : 'PM'}';
   @override
+  String teamJoined(String name) => '$name joined';
+  @override
   final teamIdle = 'idle';
   @override
   String teamEditing(String file) => 'editing $file…';

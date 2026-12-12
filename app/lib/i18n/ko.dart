@@ -226,6 +226,8 @@ class KoStrings extends Strings {
   String teamClock(DateTime t) =>
       '${t.hour < 12 ? '오전' : '오후'} ${(t.hour + 11) % 12 + 1}:${t.minute.toString().padLeft(2, '0')}';
   @override
+  String teamJoined(String name) => '$name 님이 들어왔습니다';
+  @override
   final teamIdle = '쉬는 중';
   @override
   String teamEditing(String file) => '$file 고치는 중…';

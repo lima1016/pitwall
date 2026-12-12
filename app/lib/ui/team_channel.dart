@@ -259,6 +259,9 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
   Widget _message(List<TeamMessage> messages, int at, List<String> memberNames) {
     final m = messages[at];
     final from = m.from;
+    if (m.kind == TeamMessageKind.join && from != null) {
+      return TeamJoinRow(key: ValueKey('team-msg-${m.id}'), name: _from(m), face: _faceOf(from, m.fromName));
+    }
     final member = _memberById(from);
     return TeamMessageRow(
       key: ValueKey('team-msg-${m.id}'),

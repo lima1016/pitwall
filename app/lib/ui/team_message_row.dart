@@ -20,7 +20,7 @@ const _groupGap = Duration(minutes: 5);
 
 /// [m]을 바로 앞 말 [prev]에 붙여 보일지.
 bool continuesSpeaker(TeamMessage? prev, TeamMessage m) {
-  if (prev == null || prev.from != m.from || prev.fromName != m.fromName) return false;
+  if (prev == null || prev.kind == TeamMessageKind.join || prev.from != m.from || prev.fromName != m.fromName) return false;
   final (a, b) = (prev.at, m.at);
   return a == null || b == null || b.difference(a) < _groupGap;
 }
@@ -94,6 +94,33 @@ class TeamSpeaker extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 가운데 한 줄: `프론트 님이 들어왔습니다`.
+class TeamJoinRow extends StatelessWidget {
+  const TeamJoinRow({super.key, required this.name, required this.face});
+  final String name;
+  final int face;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: S.s3),
+    child: Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        TeamFace(face, size: 18),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            L.teamJoined(name),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: F.text(size: 12, color: context.pal.muted),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 class TeamMessageRow extends StatefulWidget {

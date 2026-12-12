@@ -204,7 +204,7 @@ class TeamState extends ChangeNotifier {
     } else {
       list.add(m);
       if (list.length > maxTeamMessages) list.removeRange(0, list.length - maxTeamMessages);
-      if (!m.fromUser && m.teamId != _openTeam) {
+      if (!m.fromUser && m.kind != TeamMessageKind.join && m.teamId != _openTeam) {
         _unread[m.teamId] = unread(m.teamId) + 1;
         counted = true;
       }

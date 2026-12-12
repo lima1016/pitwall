@@ -657,8 +657,8 @@ mod tests {
         )
         .await;
         assert_eq!(s, StatusCode::OK);
-        // 넣을 때 소개 2 + 세션 21 + 사용자 1 + 이어간 뒤 1.
-        assert_eq!(parse(&out).as_array().unwrap().len(), 25);
+        // 들어옴 2 + 소개 2 + 세션 21 + 사용자 1 + 이어간 뒤 1.
+        assert_eq!(parse(&out).as_array().unwrap().len(), 27);
         stop_all(&st);
     }
 

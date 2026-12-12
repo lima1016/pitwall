@@ -27,6 +27,8 @@ pub enum MessageKind {
     #[default]
     Message,
     Reply,
+    /// 팀원이 들어왔다(`from`·`from_name` = 그 팀원, 본문 없음).
+    Join,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
