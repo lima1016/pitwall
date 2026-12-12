@@ -69,7 +69,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest]
-        # 한 번에 돌리면 macOS에서 10분쯤 걸려 셋으로 나눈다.
+        # macOS 러너가 느려 파일 단위로 셋으로 나눈다. `--total-shards`는 조각마다 모든 파일을 컴파일해 거의 안 빨라진다.
         shard: [0, 1, 2]
     defaults:
       run:
@@ -83,4 +83,9 @@ jobs:
           cache: true
       - run: flutter analyze
         if: matrix.shard == 0
-      - run: flutter test --total-shards 3 --shard-index ${{ matrix.shard }}
+      # -j 기본값은 코어 수 - 2라 macOS 러너(3코어)에서는 하나씩 돈다.
+      - name: flutter test
+        shell: bash
+        run: |
+          files=$(find test -name '*_test.dart' | LC_ALL=C sort | awk 'NR % 3 == ${{ matrix.shard }}')
+          flutter test -j 3 $files
