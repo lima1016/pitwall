@@ -1,5 +1,10 @@
 //! 답 올리기: 채널에서 시킨 일의 마지막 답을 채널에 올린다 (DESIGN.md 4.9 "답 올리기").
 
+use std::time::{Duration, Instant};
+
+/// 허브가 쓴 Enter의 `UserPromptSubmit`을 이만큼 기다린다. 넘으면 hook이 없는 명령(`/compact` 등)이었다고 본다.
+const SUBMIT_WAIT: Duration = Duration::from_secs(5);
+
 /// 답 본문 최대 바이트. 넘으면 잘라 `…`를 붙인다.
 pub const REPLY_MAX_BYTES: usize = 8192;
 const ELLIPSIS: char = '…';
@@ -31,8 +36,8 @@ pub fn reply_text(raw: &str) -> Option<String> {
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ReplyWait {
     pub(super) on: bool,
-    /// 허브가 쓴 Enter의 `UserPromptSubmit`을 아직 못 봤다.
-    expect_submit: bool,
+    /// 허브가 Enter를 쓴 때. 그 `UserPromptSubmit`을 아직 못 봤다.
+    expect_submit: Option<Instant>,
     /// 허브가 Enter를 건너뛰어 붙여넣은 글이 입력 줄에 남아 있다.
     pasted: bool,
     /// 사용자가 터미널에서 제출한 글의 `UserPromptSubmit`을 아직 못 봤다.
@@ -43,7 +48,7 @@ impl ReplyWait {
     /// 허브가 붙여넣기 뒤 Enter를 썼다.
     pub(super) fn entered(&mut self) {
         self.on = true;
-        self.expect_submit = true;
+        self.expect_submit = Some(Instant::now());
         self.pasted = false;
         self.typed = false;
     }
@@ -58,11 +63,17 @@ impl ReplyWait {
         if self.pasted {
             self.entered();
         } else {
+            if self
+                .expect_submit
+                .is_some_and(|t| t.elapsed() > SUBMIT_WAIT)
+            {
+                self.expect_submit = None;
+            }
             self.typed = true;
         }
     }
 
-    /// 사용자가 제출 없이 입력 줄을 비웠다(Ctrl+C·Esc).
+    /// 사용자가 제출 없이 입력 줄을 비웠다(Ctrl+C·Esc 두 번).
     pub(super) fn line_cleared(&mut self) {
         self.pasted = false;
     }
@@ -70,8 +81,8 @@ impl ReplyWait {
     /// `UserPromptSubmit`. 기다리던 제출이면 그것만 지우고, 사용자가 직접 시킨 일이면 끈다.
     /// 아무도 안 쳤으면(하위 에이전트 완료 메시지 등) 하던 일이 이어지는 것이라 그대로 둔다.
     pub(super) fn prompt_submitted(&mut self) {
-        if self.expect_submit {
-            self.expect_submit = false;
+        if self.expect_submit.is_some() {
+            self.expect_submit = None;
         } else if self.typed {
             self.typed = false;
             self.on = false;
@@ -153,6 +164,17 @@ mod tests {
         w.paste_left();
         w.user_submit();
         assert!(w.on);
+    }
+
+    /// `/compact`처럼 hook을 내지 않는 명령을 채널에서 보낸 뒤 사용자가 직접 시킨 일.
+    #[test]
+    fn own_prompt_after_a_command_without_hook_turns_off() {
+        let mut w = ReplyWait::default();
+        w.entered();
+        w.expect_submit = Instant::now().checked_sub(SUBMIT_WAIT * 2);
+        w.user_submit();
+        w.prompt_submitted();
+        assert!(!w.on);
     }
 
     #[test]

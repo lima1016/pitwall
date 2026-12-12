@@ -229,6 +229,7 @@ void main() {
 
   testWidgets('new_session_dialog_carries_team', (tester) async {
     final c = await pumpApp(tester, sessions);
+    c.rememberAgent(Agent.codex);
     await tester.tap(find.byKey(const ValueKey('team-add-t1')));
     await tester.pumpAndSettle();
     expect(find.text('${ko.teamMemberTitle} · ◆ 결제 개편'), findsOneWidget);
@@ -241,6 +242,8 @@ void main() {
     expect(c.teamChannel, 't1', reason: '팀 채널에 머문다');
     expect(c.focused, isNull);
     expect(c.requests.single.team, 't1');
+    expect(c.requests.single.agent, Agent.claude, reason: '팀원은 Claude Code만');
+    expect(c.lastAgent, Agent.codex, reason: '사용자가 고른 것은 그대로');
     final (name, duty) = ko.teamRoles[2];
     expect(c.requests.single.member!.toJson(), {'name': name, 'duty': duty, 'face': 5});
     expect(c.requests.single.projectId, 'p1');

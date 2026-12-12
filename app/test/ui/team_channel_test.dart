@@ -433,6 +433,37 @@ void main() {
     expect(c.channelBack, isNull);
   });
 
+  testWidgets('peeking_several_members_leaves_no_tabs', (tester) async {
+    final c = await pumpChat(tester);
+    // 프로젝트를 처음 열면 모든 세션에 탭이 생긴다. 새 팀원처럼 탭이 없는 상태에서 시작한다.
+    c.openSession(c.board.byKey('x1')!);
+    c.leaveTab('s1');
+    c.leaveTab('s2');
+    c.openTeamChannel('t1');
+    expect((c.tagHasTab('s1'), c.tagHasTab('s2')), (false, false));
+    for (final id in ['s1', 's2', 's1']) {
+      c.peekMember(c.board.byKey(id)!);
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(backChip);
+    await tester.pumpAndSettle();
+    expect((c.tagHasTab('s1'), c.tagHasTab('s2')), (false, false));
+  });
+
+  testWidgets('draft_survives_peeking_a_member', (tester) async {
+    final c = await pumpChat(tester);
+    await tester.enterText(input, '쓰다 만 글');
+    c.peekMember(c.board.byKey('s1')!);
+    await tester.pumpAndSettle();
+    await tester.tap(backChip);
+    await tester.pumpAndSettle();
+    expect(find.text('쓰다 만 글'), findsOneWidget);
+    // 보낸 글은 남지 않는다.
+    await tester.tap(sendButton);
+    await tester.pumpAndSettle();
+    expect(c.teams.draft('t1'), '');
+  });
+
   testWidgets('member_row_tap_peeks', (tester) async {
     final c = await pumpChat(tester);
     final row = find.byKey(const ValueKey('tree-session-s1'));
@@ -618,6 +649,10 @@ void main() {
     final row = find.byKey(const ValueKey('team-working-s1'));
     expect(row, findsOneWidget);
     expect(tester.widget<Text>(row).data, ko.teamEditing('pay_button.dart'));
+    // 하는 일만 바뀐 소식에도 따라간다.
+    c.debugApplyLive(SessionUpserted(waiting('s1', Status.working, null, activity: r'Read: C:\git\app\cart.dart')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(row).data, ko.teamReading('cart.dart'));
     c.teams.apply(TeamMessageEvent(msg(2, from: 's1', to: const [], kind: TeamMessageKind.reply)));
     await tester.pumpAndSettle();
     expect(row, findsNothing);

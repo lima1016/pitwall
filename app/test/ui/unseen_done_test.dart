@@ -60,6 +60,10 @@ void main() {
       c.debugApplyLive(SessionUpserted(m('b', 't1')));
       c.debugApplyLive(SessionUpserted(m('b', 't1', status: Status.idle)));
       expect(unseen('b'), isTrue, reason: '채널을 떠난 뒤');
+      c.openTeamChannel('t1');
+      c.debugApplyLive(SessionUpserted(m('a', 't1')));
+      c.debugApplyLive(SessionUpserted(m('a', 't1', status: Status.failed)));
+      expect(unseen('a'), isTrue, reason: '죽은 팀원은 채널에 안 보인다');
     });
 
     test('분할: 보이지만 지금 칸이 아닌 세션이 끝나면 표시하고, 그 칸을 누르면 지운다', () {

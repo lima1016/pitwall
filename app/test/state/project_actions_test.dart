@@ -260,6 +260,12 @@ void main() {
     expect(c.board.byKey('tag-n'), isNotNull);
     expect(c.focused, isNull);
     expect(c.tagHasTab('tag-n'), isFalse);
+    // `/ws`가 응답보다 먼저 와 탭이 생겼어도 뺀다.
+    c.openSession(c.board.byKey('tag-n')!);
+    expect(c.tagHasTab('tag-n'), isTrue);
+    c.closeSession();
+    await c.createSession(req);
+    expect(c.tagHasTab('tag-n'), isFalse);
     server.onWrite = (m, p, b) => (status: 201, body: owned('tag-m', 'tag-m'));
     await c.createSession(req);
     expect(c.focused?.key, 'tag-m');

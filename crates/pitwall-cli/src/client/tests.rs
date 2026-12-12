@@ -783,7 +783,7 @@ fn team_send_comma_targets_and_all() {
     let ctx = as_member(&server, &m[0].0);
     let to = format!("{},{}", m[1].1, m[2].1);
     ok(&ctx, &["team", "send", &to, "둘에게"]);
-    ok(&ctx, &["team", "send", "all", "모두에게"]);
+    ok(&ctx, &["team", "send", "all", "- 첫째\n- 둘째"]);
     let log = server.st.teams.messages(&team).unwrap();
     let sent: Vec<_> = log
         .iter()

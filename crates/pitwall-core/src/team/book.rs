@@ -51,11 +51,8 @@ impl MemberSpec {
             None | Some("") => None,
             Some(n) => Some(team_name(n)?.to_owned()),
         };
-        if name
-            .as_deref()
-            .is_some_and(|n| n == "all" || n.contains(','))
-        {
-            return Err(TeamError::InvalidName);
+        if let Some(n) = &name {
+            check_member_name(n)?;
         }
         let duty = self.duty.as_deref().unwrap_or_default();
         let duty = duty.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -115,6 +112,14 @@ pub enum TeamError {
     InvalidDuty,
     #[error("unknown face")]
     InvalidFace,
+}
+
+/// 이름 `all`과 쉼표는 `team send`의 받는 사람 표기와 겹쳐 안 된다.
+pub fn check_member_name(name: &str) -> Result<(), TeamError> {
+    if name == "all" || name.contains(',') {
+        return Err(TeamError::InvalidName);
+    }
+    Ok(())
 }
 
 fn team_name(name: &str) -> Result<&str, TeamError> {

@@ -28,11 +28,29 @@ pub fn typing_after(prev: bool, data: &[u8]) -> bool {
     if data.starts_with(b"\x1b[200~") {
         return true;
     }
-    // 줄 끝·Ctrl+C·Esc 단독은 입력 줄을 비운다. 그 밖(ESC 시퀀스 포함)은 글자 입력.
-    if data == b"\x1b" || data.iter().any(|&b| b == b'\r' || b == 0x03) {
+    // Esc 한 번은 쓰던 글을 지우지 않는다(목록 닫기·멈추기). 두 번이 지운다(Claude Code interactive-mode 문서).
+    if data == b"\x1b" || is_silent_key(data) {
+        return prev;
+    }
+    // 줄 끝·Ctrl+C·Esc 두 번은 입력 줄을 비운다. 그 밖(위·아래 화살표는 지난 글을 불러온다)은 글자 입력.
+    if data == b"\x1b\x1b" || data.iter().any(|&b| b == b'\r' || b == 0x03) {
         return false;
     }
     true
+}
+
+/// 입력 줄에 글을 넣지 않는 키: Shift+Tab, 좌우 화살표, Home, End, Backspace.
+fn is_silent_key(data: &[u8]) -> bool {
+    matches!(
+        data,
+        [0x1b, b'[' | b'O', b'C' | b'D' | b'H' | b'F'] | b"\x1b[Z" | [0x7f]
+    )
+}
+
+/// 권한·질문 화면에서 고르는 키: 숫자 하나, 화살표 같은 ESC 시퀀스. 입력 줄에는 아무것도 남지 않는다.
+pub fn is_dialog_key(data: &[u8]) -> bool {
+    matches!(data, [b'0'..=b'9'])
+        || (matches!(data, [0x1b, b'[' | b'O', _, ..]) && !data.starts_with(b"\x1b[200~"))
 }
 
 /// 터미널이 사용자 키 없이 스스로 보내는 바이트로만 이뤄졌는지: 포커스(`ESC[I`·`ESC[O`), 질의 응답(CSI `R`·`c`·`n`·`t`·`$y`, kitty `?…u`),
@@ -160,7 +178,17 @@ mod tests {
         assert!(!typing_after(true, b"\r"));
         assert!(!typing_after(true, b"x\r"));
         assert!(!typing_after(true, b"\x03"));
-        assert!(!typing_after(true, b"\x1b"));
+        assert!(
+            typing_after(true, b"\x1b"),
+            "Esc 한 번은 글을 지우지 않는다"
+        );
+        assert!(!typing_after(false, b"\x1b"));
+        assert!(!typing_after(true, b"\x1b\x1b"));
+        for k in [&b"\x1b[Z"[..], b"\x1b[C", b"\x1bOD", b"\x7f"] {
+            assert!(!typing_after(false, k), "{k:?}");
+            assert!(typing_after(true, k), "{k:?}");
+        }
+        assert!(typing_after(false, b"\x1b[A"), "지난 글을 불러온다");
         assert!(typing_after(true, b"\x1b[A"));
         assert!(typing_after(true, b""));
         assert!(!typing_after(false, b""));

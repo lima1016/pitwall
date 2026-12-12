@@ -23,9 +23,20 @@ class _Item {
 }
 
 class TeamComposer extends StatefulWidget {
-  const TeamComposer({super.key, required this.members, required this.sending, required this.onSend});
+  const TeamComposer({
+    super.key,
+    required this.members,
+    required this.sending,
+    required this.onSend,
+    this.draft = '',
+    this.onDraft,
+  });
   final List<Session> members;
   final bool sending;
+
+  /// 전에 쓰다 만 글. 바뀌면 [onDraft]로 알린다.
+  final String draft;
+  final ValueChanged<String>? onDraft;
 
   /// true면 (그 사이 고쳐 쓰지 않았을 때만) 입력칸을 비운다.
   final Future<bool> Function(String text) onSend;
@@ -35,7 +46,7 @@ class TeamComposer extends StatefulWidget {
 }
 
 class _TeamComposerState extends State<TeamComposer> {
-  final _text = TextEditingController();
+  late final _text = TextEditingController(text: widget.draft);
   final _focus = FocusNode();
   final _overlay = OverlayPortalController();
   final _link = LayerLink();
@@ -88,6 +99,7 @@ class _TeamComposerState extends State<TeamComposer> {
 
   /// 글·캐럿이 바뀔 때마다: 목록 열고 닫기, 고른 줄은 검색어가 바뀌면 맨 위로.
   void _sync() {
+    widget.onDraft?.call(_text.text);
     final q = _query;
     if (q?.start != _dismissed) _dismissed = null;
     final key = q == null ? null : '${q.start}:${q.query}';

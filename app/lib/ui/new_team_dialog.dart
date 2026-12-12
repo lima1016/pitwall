@@ -14,11 +14,12 @@ import 'dialog_kit.dart';
 const teamNameMaxChars = 40;
 
 /// 팀 요청 실패를 한 줄로. 아는 서버 코드는 짧은 문구, 그 밖은 [BoardController.errorText].
-String teamErrorText(BoardController c, Object e) {
+/// [member]: 팀원을 넣다 난 오류라 이름은 팀원 이름이다.
+String teamErrorText(BoardController c, Object e, {bool member = false}) {
   final code = e is ApiException ? e.serverMessage : null;
   return switch (code) {
-    'invalid_name' => L.teamNameInvalid,
-    'duplicate_name' => L.teamNameDuplicate,
+    'invalid_name' => member ? L.teamMemberNameInvalid : L.teamNameInvalid,
+    'duplicate_name' => member ? L.teamMemberNameDuplicate : L.teamNameDuplicate,
     'too_many' => L.teamTooMany,
     'in_other_team' => L.teamInOther,
     'not_owned' => L.teamNotOwned,

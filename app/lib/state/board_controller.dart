@@ -390,7 +390,7 @@ class BoardController extends ChangeNotifier {
   /// 그 프로젝트 배치(없으면 복원, 그것도 없으면 한 칸)를 열고, 그 탭이 있는 칸·탭을 활성으로(없으면 활성 칸에 붙인다).
   void openSession(Session s) {
     _channelBack = null;
-    _peekAdded = null;
+    _peekAdded.clear();
     _openSession(s);
   }
 
@@ -535,16 +535,10 @@ class BoardController extends ChangeNotifier {
 
   /// 사이드바 팀 줄: 크게 보기를 닫고 가운데를 그 팀 채널로. 잠깐 연 팀원 탭이 있으면 다시 뺀다.
   void openTeamChannel(String teamId) {
-    final peek = _peekAdded;
-    _peekAdded = null;
     _channelBack = null;
-    if (peek != null) {
-      _closedTabs.add(peek);
-      for (final layout in _layouts.values) {
-        if (layout.paneOf(peek) != null) layout.remove(peek);
-      }
-      _tabSeen.remove(peek);
-    }
+    _peekAdded
+      ..forEach(_dropTab)
+      ..clear();
     _teamChannel = teamId;
     for (final s in teams.members(teamId)) {
       _unseenDone.remove(s.key);
@@ -558,18 +552,27 @@ class BoardController extends ChangeNotifier {
     _notify();
   }
 
+  /// 탭을 빼고, 세션 소식이 와도 다시 생기지 않게 한다.
+  void _dropTab(String key) {
+    _closedTabs.add(key);
+    for (final layout in _layouts.values) {
+      if (layout.paneOf(key) != null) layout.remove(key);
+    }
+    _tabSeen.remove(key);
+  }
+
   /// [← 채널]이 돌아갈 팀. 잠깐 연 팀원을 보는 동안만 있다.
   String? _channelBack;
 
-  /// 잠깐 열기 전에는 탭 줄에 없던 세션 key. 채널로 돌아가면 탭을 다시 뺀다.
-  String? _peekAdded;
+  /// 잠깐 열기 전에는 탭 줄에 없던 세션 key들. 채널로 돌아가면 탭을 다시 뺀다.
+  final _peekAdded = <String>{};
 
   /// 팀원 줄·머리줄 팀원 점: 그 팀원 터미널을 잠깐 연다. 팀원이 아니면 [openSession]과 같다.
   void peekMember(Session s) {
     final team = s.team;
     if (team == null) return openSession(s);
     final layout = _layouts[s.projectId];
-    _peekAdded = layout == null || layout.paneOf(s.key) == null || _closedTabs.contains(s.key) ? s.key : null;
+    if (layout == null || layout.paneOf(s.key) == null || _closedTabs.contains(s.key)) _peekAdded.add(s.key);
     _channelBack = team;
     _openSession(s);
   }
@@ -590,7 +593,7 @@ class BoardController extends ChangeNotifier {
     }
     if (_channelBack case final t? when teams.team(t) == null) {
       _channelBack = null;
-      _peekAdded = null;
+      _peekAdded.clear();
       changed = true;
     }
     if (changed) _notify();
@@ -785,7 +788,7 @@ class BoardController extends ChangeNotifier {
     _focusKey = null;
     _teamChannel = null;
     _channelBack = null;
-    _peekAdded = null;
+    _peekAdded.clear();
     _previousKey = null;
     _answeredKey = null;
     _lastFocused = null;
@@ -1123,7 +1126,9 @@ class BoardController extends ChangeNotifier {
     if (before == null) return;
     final wasBusy = before == Status.working || before == Status.starting || before.isWaiting;
     final done = after.status == Status.idle || after.status == Status.ended || after.status == Status.failed;
-    if (wasBusy && done && !_lookingAt(after.key) && !_inOpenChannel(after)) {
+    // 채널에 보이는 것은 답뿐이다. 끝나거나 실패한 팀원은 곧 팀에서 빠지니 표시를 남긴다.
+    final inChannel = after.status == Status.idle && _inOpenChannel(after);
+    if (wasBusy && done && !_lookingAt(after.key) && !inChannel) {
       _unseenDone.removeWhere((k) => board.byKey(k) == null);
       _unseenDone.add(after.key);
     } else if (!done) {
@@ -1363,7 +1368,12 @@ class BoardController extends ChangeNotifier {
       await api.renameSession(s.key, name);
       return true;
     } on Object catch (e) {
-      actionError = L.renameFailed(_failure(e));
+      final code = e is ApiException ? e.serverMessage : null;
+      actionError = L.renameFailed(switch (code) {
+        'invalid_name' => L.teamMemberNameInvalid,
+        'duplicate_name' => L.teamMemberNameDuplicate,
+        _ => _failure(e),
+      });
       _notify();
       return false;
     }
@@ -1895,7 +1905,8 @@ class BoardController extends ChangeNotifier {
     void Function(Session)? onCreated,
   }) async {
     _quickStarting.update(p.id, (n) => n + 1, ifAbsent: () => 1);
-    rememberAgent(request().agent);
+    // 팀원은 늘 Claude Code라 사용자가 고른 것이 아니다.
+    if (request().team == null) rememberAgent(request().agent);
     sidebarError = null;
     _notify();
     try {
@@ -1940,7 +1951,8 @@ class BoardController extends ChangeNotifier {
   /// 새 팀원: 보고 있던 화면(팀 채널)을 그대로 두고 탭도 만들지 않는다. 터미널은 [peekMember]로 본다.
   void _memberCreated(Session s) {
     pty.noteSession(s);
-    _closedTabs.add(s.key);
+    // `/ws`가 응답보다 먼저 와서 이미 탭이 생겼을 수 있다.
+    if (_focusKey != s.key) _dropTab(s.key);
     if (board.byKey(s.key) == null) board.apply(SessionUpserted(s));
     _syncLayouts();
     _notify();

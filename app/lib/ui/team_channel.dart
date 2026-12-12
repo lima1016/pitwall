@@ -19,6 +19,7 @@ import '../state/team_state.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'dialog_kit.dart' show InlineError, PwDialog, PwPressable;
+import 'live_session.dart';
 import 'new_session_dialog.dart' show showNewSessionDialog;
 import 'permission_actions.dart' show ExpandableCode, PermissionActions;
 import 'team_composer.dart';
@@ -105,6 +106,8 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
     final team = widget.teamId;
     try {
       await c.sendTeamMessage(team, mentionTargets(text, _members), text.trim());
+      // 보내는 사이 화면을 떠났으면 입력칸이 지우지 못한다.
+      if (!mounted && teams.draft(team) == text) teams.setDraft(team, '');
       return mounted && widget.teamId == team;
     } on Object catch (e) {
       if (mounted) _error = teamSendErrorText(c, e);
@@ -234,12 +237,16 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
           ],
         );
       } else if (working.contains(s.key)) {
-        body = Text(
-          teamActivityText(s.currentActivity),
-          key: ValueKey('team-working-${s.key}'),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: F.text(size: 13, color: p.muted),
+        body = LiveSession(
+          session: s,
+          controller: c,
+          builder: (context, s) => Text(
+            teamActivityText(s.currentActivity),
+            key: ValueKey('team-working-${s.key}'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: F.text(size: 13, color: p.muted),
+          ),
         );
       } else {
         continue;
@@ -386,6 +393,8 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
                 members: members,
                 sending: _sending,
                 onSend: _send,
+                draft: teams.draft(widget.teamId),
+                onDraft: (text) => teams.setDraft(widget.teamId, text),
               ),
             ],
           ),

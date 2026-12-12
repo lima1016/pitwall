@@ -16,7 +16,7 @@ use uuid::Uuid;
 use super::api::error;
 use super::{AppState, TAG_HEADER};
 
-fn team_error(e: TeamError) -> Response {
+pub(super) fn team_error(e: TeamError) -> Response {
     let (status, code) = match e {
         TeamError::NotFound => (StatusCode::NOT_FOUND, "not_found"),
         TeamError::InvalidName => (StatusCode::BAD_REQUEST, "invalid_name"),
@@ -1057,6 +1057,44 @@ mod tests {
         assert_eq!(s, StatusCode::OK, "{out}");
         assert_eq!(parse(&out)["profiles"][&tag]["face"], 5);
         assert_eq!(send(&st, patch(99)).await.0, StatusCode::BAD_REQUEST);
+        stop_all(&st);
+    }
+
+    #[tokio::test]
+    async fn renaming_a_member_follows_member_name_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (_, project) = repo_project(&st, dir.path());
+        let team = new_team(&st, &project, "리뷰").await;
+        let mut ids = Vec::new();
+        for name in ["프론트", "백엔드"] {
+            let body = json!({"project_id": project, "location": "main_folder", "team": team,
+                "member": {"name": name}});
+            let (s, _, out) = send(&st, create(body)).await;
+            assert_eq!(s, StatusCode::CREATED, "{out}");
+            ids.push(parse(&out)["id"].as_str().unwrap().to_owned());
+        }
+        let rename = |id: &str, name: Value| {
+            authed("PATCH", &format!("/api/sessions/{id}"))
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "name": name }).to_string()))
+                .unwrap()
+        };
+        for (name, want) in [
+            (json!("api,db"), StatusCode::BAD_REQUEST),
+            (json!("all"), StatusCode::BAD_REQUEST),
+            (json!(null), StatusCode::BAD_REQUEST),
+            (json!("프론트"), StatusCode::CONFLICT),
+            (json!("백엔드"), StatusCode::OK),
+            (json!("서버"), StatusCode::OK),
+        ] {
+            let (s, _, out) = send(&st, rename(&ids[1], name.clone())).await;
+            assert_eq!(s, want, "{name} {out}");
+        }
+        // 팀 밖 세션은 그대로 아무 이름이나 된다.
+        st.teams.remove_member(&team, &ids[1]).unwrap();
+        let (s, _, _) = send(&st, rename(&ids[1], json!("api,db"))).await;
+        assert_eq!(s, StatusCode::OK);
         stop_all(&st);
     }
 

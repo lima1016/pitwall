@@ -130,6 +130,7 @@ pub enum TeamCmd {
         /// `all`, or member names (circuit names) separated by commas
         to: String,
         /// Message text, or `-` to read it from stdin (up to 8 KiB)
+        #[arg(allow_hyphen_values = true)]
         text: String,
     },
     /// List the members of your team. A `*` marks you

@@ -704,8 +704,26 @@ pub async fn update_session(
         name: body.name,
         group: body.group,
     };
+    // 팀원 이름은 `team send`가 부르는 이름이다 (DESIGN.md 4.9).
+    let member = patch
+        .name
+        .is_some()
+        .then(|| st.board.owned_tag(&id))
+        .flatten();
+    let mut old = None;
+    if let (Some(tag), Some(name)) = (member, &patch.name) {
+        match st.teams.check_rename(tag, name.as_deref()) {
+            Ok(now) => old = now,
+            Err(e) => return super::team::team_error(e),
+        }
+    }
     match st.board.update_session(&id, patch) {
-        Ok(session) => Json(session).into_response(),
+        Ok(session) => {
+            if let (Some(tag), Some(old), Some(new)) = (member, &old, &session.name) {
+                st.teams.renamed(tag, old, new);
+            }
+            Json(session).into_response()
+        }
         Err(e @ RenameError::NotFound) => error(StatusCode::NOT_FOUND, e),
         Err(e @ (RenameError::TooLong | RenameError::Invalid | RenameError::UnknownGroup)) => {
             error(StatusCode::BAD_REQUEST, e)

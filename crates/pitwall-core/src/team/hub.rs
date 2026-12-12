@@ -12,11 +12,13 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
+use super::book::check_member_name;
+use super::delivery::is_dialog_key;
 use super::reply::ReplyWait;
 use super::{
     Action, DeliveryState, ENTER_DELAY, Limiter, Mate, MemberSpec, MessageKind, MessageLog, Sender,
@@ -30,6 +32,10 @@ use crate::session::{Session, SessionId, Status};
 
 /// 받는 세션 하나의 큐 길이. 넘으면 오래된 것부터 `dropped`.
 pub const MAX_QUEUE: usize = 50;
+/// Esc 두 번으로 보는 간격.
+const DOUBLE_ESC: Duration = Duration::from_millis(800);
+/// `SessionEnd`를 본 뒤 팀에서 빼기 전에 기다리는 시간. `/clear`는 `SessionEnd` 바로 뒤에 같은 tag로 다시 시작한다.
+const END_GRACE: Duration = Duration::from_secs(5);
 /// 기존 세션을 팀에 넣을 때 보내는 소개 메시지의 보낸 이름.
 const INTRO_FROM: &str = "pitwall";
 
@@ -73,6 +79,26 @@ struct Slot {
     reply: ReplyWait,
     /// 아직 알리지 않은 새 팀원. 따로 보내면 모두가 한 차례씩 일하게 되니 다음 메시지 끝에 붙인다.
     news: Vec<Mate>,
+    /// 아직 알리지 않은 이름 바꾸기 (누구, 옛 이름, 새 이름). [`Slot::news`]처럼 다음 메시지 끝에 붙인다.
+    renames: Vec<(Uuid, String, String)>,
+    /// 세션이 권한·질문을 띄우고 있다(마지막으로 본 상태).
+    asking: bool,
+    /// 바로 앞 입력이 Esc 하나였던 때. 곧이어 한 번 더 오면 입력 줄이 비워진다.
+    esc_at: Option<Instant>,
+}
+
+impl Slot {
+    /// 다음 메시지 끝에 붙일 알림들. 없으면 빈 글.
+    fn notes(&self) -> String {
+        let mut out = String::new();
+        if !self.news.is_empty() {
+            out += &format!("\n\n(pitwall 알림: 새 팀원 {})", mates_text(&self.news));
+        }
+        for (_, old, new) in &self.renames {
+            out += &format!("\n\n(pitwall 알림: 팀원 이름이 {old}에서 {new}(으)로 바뀌었다)");
+        }
+        out
+    }
 }
 
 #[derive(Default)]
@@ -355,6 +381,16 @@ impl TeamHub {
         let session = self.board.sessions(None).into_iter().find(|s| {
             s.id == id_or_tag || s.origin.tag().is_some_and(|t| t.to_string() == id_or_tag)
         });
+        // 이름으로 못 부르는 팀원을 들이지 않는다. 이미 팀원이면 그대로 둔다.
+        if let Some(s) = &session
+            && let Some(name) = s.name.as_deref()
+            && s.origin.tag().and_then(|t| self.team_of(t)).is_none()
+        {
+            check_member_name(name)?;
+            if !self.name_free(team_id, name) {
+                return Err(TeamError::DuplicateName);
+            }
+        }
         self.join(team_id, session, true, &MemberSpec::default(), &[])
     }
 
@@ -503,6 +539,55 @@ impl TeamHub {
         !self.member_names(team_id).iter().any(|n| n == name)
     }
 
+    /// 세션 이름을 바꿔도 되는지 본다. 팀원이 아니면 늘 된다(`None`). 팀원은 새 팀원과 같은 규칙이고 비울 수 없다.
+    /// 팀원이면 지금 이름(없으면 id)을 돌려준다.
+    pub fn check_rename(&self, tag: Uuid, name: Option<&str>) -> Result<Option<String>, TeamError> {
+        let Some(team) = self.team_of(tag) else {
+            return Ok(None);
+        };
+        let name = name.map(str::trim).unwrap_or_default();
+        if name.is_empty() {
+            return Err(TeamError::InvalidName);
+        }
+        check_member_name(name)?;
+        let members = self.member_sessions(&team.members);
+        if members
+            .iter()
+            .any(|(t, s)| *t != tag && s.name.as_deref() == Some(name))
+        {
+            return Err(TeamError::DuplicateName);
+        }
+        Ok(members
+            .into_iter()
+            .find(|(t, _)| *t == tag)
+            .map(|(_, s)| s.name.unwrap_or(s.id)))
+    }
+
+    /// 팀원 이름이 바뀌었다: 모두(본인 포함)에게 다음 메시지로 알린다.
+    pub fn renamed(&self, tag: Uuid, old: &str, new: &str) {
+        let Some(team) = self.team_of(tag) else {
+            return;
+        };
+        if old == new {
+            return;
+        }
+        let mut st = self.lock();
+        for member in &team.members {
+            let Some(slot) = st.slots.get_mut(member) else {
+                continue;
+            };
+            if let Some(mate) = slot.news.iter_mut().find(|m| m.tag == tag) {
+                // 아직 소개하지 않았다: 새 이름으로 소개한다.
+                mate.name = new.to_owned();
+            } else if let Some(r) = slot.renames.iter_mut().find(|r| r.0 == tag) {
+                r.2 = new.to_owned();
+            } else {
+                slot.renames.push((tag, old.to_owned(), new.to_owned()));
+            }
+            slot.renames.retain(|r| r.1 != r.2);
+        }
+    }
+
     /// 팀원 얼굴을 바꾼다.
     pub fn set_face(&self, team_id: &str, id_or_tag: &str, face: u8) -> Result<Team, TeamError> {
         let tag = self.board.owned_tag(id_or_tag).ok_or(TeamError::NotFound)?;
@@ -519,6 +604,7 @@ impl TeamHub {
             let team_id = st.book.remove_member(tag);
             for slot in st.slots.values_mut() {
                 slot.news.retain(|m| m.tag != tag);
+                slot.renames.retain(|r| r.0 != tag);
             }
             if let Some(slot) = st.slots.remove(&tag) {
                 for item in slot.queue {
@@ -552,6 +638,9 @@ impl TeamHub {
         to: &To,
         text: &str,
     ) -> Result<TeamMessage, TeamError> {
+        // Windows에서 온 글(PowerShell 파이프, 붙여넣기)은 줄 끝이 CRLF다.
+        let text = text.replace("\r\n", "\n");
+        let text = text.as_str();
         validate_text(text)?;
         let team = {
             let st = self.lock();
@@ -632,6 +721,10 @@ impl TeamHub {
         let Some(tag) = s.origin.tag() else {
             return;
         };
+        if s.status == Status::Ended {
+            self.leave_if_still_ended(tag);
+            return;
+        }
         if s.status.is_terminal() {
             self.leave(tag);
             return;
@@ -645,6 +738,7 @@ impl TeamHub {
             if slot.sid != s.id {
                 slot.sid = s.id.clone();
             }
+            slot.asking = asking;
             if let Some(Busy::Awaiting(at)) = slot.busy {
                 let turned = match s.status {
                     Status::Working | Status::NeedsPermission | Status::NeedsInput => true,
@@ -677,6 +771,20 @@ impl TeamHub {
         }
     }
 
+    /// 끝난 팀원을 [`END_GRACE`] 뒤에도 끝나 있을 때만 뺀다.
+    fn leave_if_still_ended(self: &Arc<Self>, tag: Uuid) {
+        if !self.lock().slots.contains_key(&tag) {
+            return;
+        }
+        let hub = Arc::clone(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(END_GRACE).await;
+            if hub.session_of(tag).is_none_or(|s| s.status.is_terminal()) {
+                hub.leave(tag);
+            }
+        });
+    }
+
     /// 세션이 보드에서 빠졌다. id만 바뀐 것(같은 tag가 보드에 남음)이면 그대로 둔다.
     fn on_removed(&self, session_id: &str) {
         let as_tag = Uuid::parse_str(session_id).ok();
@@ -705,7 +813,7 @@ impl TeamHub {
     }
 
     /// 사용자가 세션 PTY에 친 입력(허브가 넣은 것은 빼고). 치다 만 줄이 있으면 넣지 않는다.
-    /// Enter로 끝나면 그 지시의 차례가 지나갈 때까지, Ctrl+C·Esc로 비우면 바로 큐를 본다.
+    /// Enter로 끝나면 그 지시의 차례가 지나갈 때까지, Ctrl+C·Esc 두 번으로 비우면 바로 큐를 본다.
     /// 팀원이 아닌 세션이면 Board를 보지 않고 바로 돌아간다.
     pub fn on_user_input(self: &Arc<Self>, session_id: &str, data: &[u8]) {
         // 첫 hook 전이면 세션 id가 tag다. 슬롯마다 문자열을 만들지 않게 한 번만 읽는다.
@@ -726,7 +834,16 @@ impl TeamHub {
                     .iter()
                     .position(|&b| b == b'\r')
                     .is_some_and(|at| prev || at > 0);
-            slot.typing = typing_after(prev, data);
+            let esc = data == b"\x1b";
+            let twice = esc && slot.esc_at.is_some_and(|t| t.elapsed() < DOUBLE_ESC);
+            slot.esc_at = (esc && !twice).then(Instant::now);
+            slot.typing = if twice {
+                false
+            } else if slot.asking && is_dialog_key(data) {
+                prev
+            } else {
+                typing_after(prev, data)
+            };
             if submitted {
                 slot.reply.user_submit();
             } else if prev && !slot.typing {
@@ -851,7 +968,7 @@ impl TeamHub {
             let Some(session) = self.session_of(tag) else {
                 return;
             };
-            let (item, news) = {
+            let (item, news, renames, notes) = {
                 let mut st = self.lock();
                 let st = &mut *st;
                 let Some(slot) = st.slots.get_mut(&tag) else {
@@ -880,19 +997,11 @@ impl TeamHub {
                 }
                 let item = slot.queue.pop_front().expect("head가 있다");
                 slot.busy = Some(Busy::Writing);
-                (item, slot.news.clone())
+                (item, slot.news.clone(), slot.renames.clone(), slot.notes())
             };
             let names = self.member_names(&item.team);
             let names: Vec<&str> = names.iter().map(String::as_str).collect();
-            let text = if news.is_empty() {
-                item.text.clone()
-            } else {
-                format!(
-                    "{}\n\n(pitwall 알림: 새 팀원 {})",
-                    item.text,
-                    mates_text(&news)
-                )
-            };
+            let text = format!("{}{notes}", item.text);
             let data = render_input(item.from_name.as_deref(), &text, &names);
             if let Err(e) = self.input.input(&session.id, data.as_bytes()) {
                 tracing::warn!(team = %item.team, error = %e, "team delivery failed");
@@ -913,6 +1022,7 @@ impl TeamHub {
                 let mut st = self.lock();
                 if let Some(slot) = st.slots.get_mut(&tag) {
                     slot.news.retain(|m| !news.iter().any(|n| n.tag == m.tag));
+                    slot.renames.retain(|r| !renames.contains(r));
                 }
                 st.set_delivery(
                     &self.bus,
@@ -1347,6 +1457,72 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn rename_is_told_once_with_the_next_message() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        let a = e.member("sa", "monza");
+        assert_eq!(
+            e.hub.check_rename(a, Some("x,y")),
+            Err(TeamError::InvalidName)
+        );
+        assert_eq!(
+            e.hub.check_rename(a, Some("spa")),
+            Err(TeamError::DuplicateName)
+        );
+        let old = e.hub.check_rename(a, Some("fuji")).unwrap().unwrap();
+        // 소개를 먼저 비운다.
+        e.user(&["sb"], "one").unwrap();
+        after_enter().await;
+        e.status("sb", b, Status::Working);
+        e.status("sb", b, Status::Idle);
+        e.hub.renamed(a, &old, "fuji");
+        e.user(&["sb"], "two").unwrap();
+        let told = "two\n\n(pitwall 알림: 팀원 이름이 monza에서 fuji(으)로 바뀌었다)";
+        assert_eq!(e.writes().last(), Some(&("sb".into(), pasted(None, told))));
+        after_enter().await;
+        e.status("sb", b, Status::Working);
+        e.status("sb", b, Status::Idle);
+        e.user(&["sb"], "three").unwrap();
+        assert_eq!(
+            e.writes().last(),
+            Some(&("sb".into(), pasted(None, "three")))
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn crlf_text_is_accepted_as_lf() {
+        let e = Env::new();
+        e.member("sb", "spa");
+        assert_eq!(e.user(&["sb"], "a\r\nb\r\n").unwrap().text, "a\nb\n");
+    }
+
+    /// 권한 화면에서 숫자·화살표로 답한 것은 치다 만 글이 아니다.
+    #[tokio::test(start_paused = true)]
+    async fn answering_a_dialog_with_a_key_does_not_block_delivery() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.status("sb", b, Status::NeedsPermission);
+        e.hub.on_user_input("sb", b"\x1b[B");
+        e.hub.on_user_input("sb", b"1");
+        e.status("sb", b, Status::Idle);
+        e.user(&["sb"], "hi").unwrap();
+        assert_eq!(e.writes().len(), 1);
+    }
+
+    /// `/clear`: `SessionEnd` 바로 뒤에 같은 tag로 다시 시작한다.
+    #[tokio::test(start_paused = true)]
+    async fn member_that_restarts_after_session_end_stays() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.status("sb", b, Status::Ended);
+        e.hook(HookKind::SessionStart, "sb2", b, |_| {});
+        e.hub.on_session(&e.get("sb2"));
+        tokio::time::sleep(END_GRACE * 2).await;
+        assert_eq!(e.hub.team_of(b).map(|t| t.id), Some(e.team.clone()));
+        assert_eq!(e.get("sb2").team, Some(e.team.clone()));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn working_member_queues_until_idle() {
         let e = Env::new();
         let b = e.member("sb", "spa");
@@ -1429,6 +1605,8 @@ mod tests {
         e.hub.on_user_input("sb", b"ab");
         e.user(&["sb"], "hi").unwrap();
         e.hub.on_user_input("sb", b"\x1b");
+        assert!(e.writes().is_empty(), "Esc 한 번은 글을 지우지 않는다");
+        e.hub.on_user_input("sb", b"\x1b");
         assert_eq!(e.writes().len(), 1);
     }
 
@@ -1481,6 +1659,7 @@ mod tests {
         e.status("sb", b, Status::Working);
         let m = e.user(&["sb"], "hi").unwrap();
         e.status("sb", b, Status::Ended);
+        tokio::time::sleep(END_GRACE * 2).await;
         assert!(e.hub.team_of(b).is_none());
         assert!(e.hub.snapshot()[0].members.is_empty());
         assert_eq!(e.state(m.id, "sb"), DeliveryState::Dropped);

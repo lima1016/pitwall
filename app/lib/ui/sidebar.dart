@@ -674,7 +674,7 @@ class _SidebarState extends State<Sidebar> {
     try {
       await call();
     } on Object catch (e) {
-      notices?.show(AppNotice(id: 'team-error', title: teamErrorText(controller, e), tone: NoticeTone.bad));
+      notices?.show(AppNotice(id: 'team-error', title: teamErrorText(controller, e, member: true), tone: NoticeTone.bad));
     }
   }
 

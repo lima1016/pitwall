@@ -106,6 +106,21 @@ void main() {
       expect(teams.paused('none'), isFalse);
     });
 
+    test('다시 켠 뒤 옛 메시지의 전달 상태만 바뀐 것은 안 읽은 수에 세지 않는다', () {
+      teams = TeamState(board: board, now: () => DateTime.utc(2026, 12, 10));
+      teams.beginSnapshot();
+      teams.apply(TeamUpserted(team('t1')));
+      teams.endSnapshot();
+      teams.apply(TeamMessageEvent(msg(1, d: DeliveryState.delivered)));
+      expect(teams.unread('t1'), 0);
+      teams = TeamState(board: board, now: () => DateTime.utc(2026, 12, 8));
+      teams.beginSnapshot();
+      teams.apply(TeamUpserted(team('t1')));
+      teams.endSnapshot();
+      teams.apply(TeamMessageEvent(msg(1)));
+      expect(teams.unread('t1'), 1);
+    });
+
     test('스냅샷: 끝에서 목록을 통째로 바꾼다(끊긴 사이 지워진 팀이 남지 않는다)', () {
       teams.apply(TeamUpserted(team('old')));
       teams.apply(TeamMessageEvent(msg(1, team: 'old')));

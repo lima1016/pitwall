@@ -136,8 +136,8 @@ M6.3·M6.9가 쓰는 위치:
 | 첫 hook 전 `starting`(id = tag, 시작 대화상자일 수 있음) | `queued`, hook이 오면 위 규칙. hook이 없는 세션엔 넣지 않는다 |
 | `working` | `queued`, `idle`이 되면 한 번에 하나(세션당 50개, 넘으면 오래된 것 `dropped`) |
 | `needs_permission`, `needs_input` | `held`, PTY에 아무것도 안 씀, 풀리면 위 규칙 |
-| 끝난 세션 | `dropped` |
-| 치다 만 입력(`\r` 없는 입력 뒤 `\r`·Ctrl+C·Esc·`UserPromptSubmit` 전, 지워 비워도 그대로. 터미널 자동 응답(포커스·질의 응답·마우스)은 입력 아님) | `queued` |
+| 끝난 세션 | `dropped`. `SessionEnd`로 끝나면 5초 뒤에도 끝나 있을 때 팀에서 뺀다(`/clear`는 바로 다시 시작한다) |
+| 치다 만 입력(`\r` 없는 입력 뒤 `\r`·Ctrl+C·Esc 두 번 전, 지워 비워도 그대로. 터미널 자동 응답(포커스·질의 응답·마우스), 글을 넣지 않는 키, 권한·질문 화면의 숫자·화살표는 입력 아님) | `queued` |
 
 - 제출 뒤 hook이 오지 않는 입력(예: hook 없는 슬래시 명령)이면 그 세션 큐는 다음 hook까지 기다린다(타이머 없음).
 
@@ -199,7 +199,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | POST | `/api/sessions` | `{ project_id, location, branch?, base?, worktree?, prompt?, resume?, team?, member? }`(4.6, `team`은 4.9). `location` = `new_worktree`\|`existing_worktree`\|`main_folder` |
 | POST | `/api/sessions/:id/stop` | owned만, observed 400 |
 | DELETE | `/api/sessions/:id` | 끝난 세션·`stale` observed만(그 밖 400), 404, 204 + `session.removed` |
-| PATCH | `/api/sessions/:id` | `{ name?: string\|null, group?: string\|null }`. 키 없음 = 그대로, `null` = 지움. 이름 40자·제어 문자 400, 그 프로젝트 그룹만. 전부 아니면 무. 200 + `Session`, `updated_at` 그대로. id 또는 tag |
+| PATCH | `/api/sessions/:id` | `{ name?: string\|null, group?: string\|null }`. 키 없음 = 그대로, `null` = 지움. 이름 40자·제어 문자 400, 그 프로젝트 그룹만. 전부 아니면 무. 팀원 이름은 비우기·쉼표·`all` 400 `invalid_name`, 팀 안에서 겹치면 409 `duplicate_name`. 200 + `Session`, `updated_at` 그대로. id 또는 tag |
 | POST | `/api/sessions/:id/permission` | `{ request_id, decision: "allow"\|"deny", message? }`. 없거나 끝난 요청 404 |
 | GET | `/api/sessions/resumable` | `[{ session_id, project_id, workspace, location, branch, started_at, last_at, last_status, name }]` |
 | POST | `/api/sessions/resumable/:session_id/resume` | 201 + 세션. 형식·폴더 400, 없음 404, 실행 중 409, 500 |

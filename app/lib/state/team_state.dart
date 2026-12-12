@@ -15,7 +15,19 @@ const maxTeamMessages = 300;
 typedef FetchTeamMessages = Future<List<TeamMessage>> Function(String teamId);
 
 class TeamState extends ChangeNotifier {
-  TeamState({required this.board, this.fetchMessages});
+  TeamState({required this.board, this.fetchMessages, DateTime Function()? now}) : _now = now ?? DateTime.now;
+
+  final DateTime Function() _now;
+
+  /// 이번 연결의 스냅샷을 받기 시작한 때. 그 전에 쓴 메시지는 전달 상태만 바뀌어 온 것이라 안 읽은 수에 세지 않는다.
+  DateTime? _since;
+
+  /// 팀마다 채널 입력칸에 쓰던 글. 화면이 바뀌어도 남는다.
+  final _drafts = <String, String>{};
+
+  String draft(String teamId) => _drafts[teamId] ?? '';
+
+  void setDraft(String teamId, String text) => text.isEmpty ? _drafts.remove(teamId) : _drafts[teamId] = text;
 
   final BoardState board;
 
@@ -144,7 +156,10 @@ class TeamState extends ChangeNotifier {
   }
 
   /// `/ws` 스냅샷(`board.snapshot_begin`~`end`) 사이의 `team.upserted`는 모았다가 끝에서 목록을 통째로 바꾼다.
-  void beginSnapshot() => _snapshot = {};
+  void beginSnapshot() {
+    _snapshot = {};
+    _since = _now();
+  }
 
   void endSnapshot() {
     final got = _snapshot;
@@ -204,7 +219,9 @@ class TeamState extends ChangeNotifier {
     } else {
       list.add(m);
       if (list.length > maxTeamMessages) list.removeRange(0, list.length - maxTeamMessages);
-      if (!m.fromUser && m.kind != TeamMessageKind.join && m.teamId != _openTeam) {
+      final since = _since;
+      final old = since != null && (m.at?.isBefore(since) ?? false);
+      if (!old && !m.fromUser && m.kind != TeamMessageKind.join && m.teamId != _openTeam) {
         _unread[m.teamId] = unread(m.teamId) + 1;
         counted = true;
       }
@@ -215,6 +232,7 @@ class TeamState extends ChangeNotifier {
   void _forget(String teamId) {
     _messages.remove(teamId);
     _unread.remove(teamId);
+    _drafts.remove(teamId);
     _during.remove(teamId);
     _loaded.remove(teamId);
     if (_openTeam == teamId) _openTeam = null;
