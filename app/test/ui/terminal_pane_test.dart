@@ -302,7 +302,7 @@ void main() {
       await pumpLive(tester);
       clipboard = 'hello';
       await press(tester, LogicalKeyboardKey.controlLeft);
-      expect(sent.join(), contains('hello'));
+      expect(sent, ['\x1b[200~hello\x1b[201~']);
       expect(sent, isNot(contains(imagePasteKey)));
     });
 
@@ -341,8 +341,7 @@ void main() {
       await pumpLive(tester);
       clipboard = 'from shift insert';
       await shiftInsert(tester);
-      expect(sent.join(), contains('from shift insert'));
-      expect(sent.join(), isNot(contains('\x1b[2')), reason: 'Insert 키 코드(ESC [2;2~)가 PTY로 가면 안 된다');
+      expect(sent, ['\x1b[200~from shift insert\x1b[201~'], reason: 'Insert 키 코드(ESC [2;2~)가 PTY로 가면 안 된다');
     });
 
     testWidgets('Shift+Insert: 텍스트가 없으면(이미지만) ESC v를 넘긴다', (tester) async {
