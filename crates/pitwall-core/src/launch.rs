@@ -183,6 +183,13 @@ impl Launcher {
         })
     }
 
+    /// 디스크 정리가 `codex delete`를 부를 프로그램 (DESIGN.md M6.9). PATH에 codex가 없으면 None.
+    /// 배치 파일(풀지 못한 npm 심)은 인자를 cmd가 다시 읽으므로 쓰지 않는다.
+    pub fn codex_cli(&self) -> Option<crate::maintenance::CodexCli> {
+        let (program, pre) = self.find_program(Agent::Codex).ok()?;
+        (!is_batch(&program)).then_some(crate::maintenance::CodexCli { program, pre })
+    }
+
     /// codex가 컨텍스트 제목 옵션을 받는지 (DESIGN.md 4.8). 모르는 옵션이면 codex가 바로 끝나므로 먼저 본다.
     fn codex_takes_context_title(&self, program: &Path, pre: &[String]) -> bool {
         // 배치 파일은 cmd가 인자의 따옴표를 다시 읽는다.
