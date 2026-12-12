@@ -55,6 +55,8 @@ pub struct Ctx {
     pub runtime_path: PathBuf,
     /// `--existing`의 상대 경로 기준.
     pub cwd: PathBuf,
+    /// `PITWALL_SESSION_TAG`: pitwall이 띄운 세션 안에서만 있다 (`team` 명령용, 4.9).
+    pub session_tag: Option<String>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -98,6 +100,11 @@ pub enum Command {
         #[arg(long)]
         force: bool,
     },
+    /// Talk to your team (only inside a pitwall team session)
+    Team {
+        #[command(subcommand)]
+        cmd: TeamCmd,
+    },
     /// Stop an owned session. Does not ask for confirmation
     Stop {
         /// Session id, or the tag `spawn` printed
@@ -114,6 +121,20 @@ pub enum Command {
         #[arg(long, value_name = "N")]
         bytes: Option<usize>,
     },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum TeamCmd {
+    /// Send a message to team members
+    Send {
+        /// `all`, or member names (circuit names) separated by commas
+        to: String,
+        /// Message text, or `-` to read it from stdin (up to 8 KiB)
+        #[arg(allow_hyphen_values = true)]
+        text: String,
+    },
+    /// List the members of your team. A `*` marks you
+    Members,
 }
 
 #[derive(Args, Debug)]
@@ -171,9 +192,17 @@ pub fn execute(cmd: Command, ctx: &Ctx, out: &mut dyn Write) -> CliResult {
             enter,
             force,
         } => commands::send(ctx, &id, &text, enter, force),
+        Command::Team { cmd } => match cmd {
+            TeamCmd::Send { to, text } => commands::team_send(ctx, &to, &text),
+            TeamCmd::Members => commands::team_members(ctx, out),
+        },
         Command::Stop { id } => commands::stop(ctx, &id),
         Command::Tail { id, follow, bytes } => commands::tail(ctx, &id, follow, bytes, out),
     }
+}
+
+fn env_nonempty(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.trim().is_empty())
 }
 
 /// `main`에서 부른다. 오류는 stderr에 `pitwall: <설명>` 한 줄.
@@ -181,6 +210,7 @@ pub fn run(cmd: Command) -> ExitCode {
     let ctx = Ctx {
         runtime_path: crate::runtime::path(),
         cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+        session_tag: env_nonempty(pitwall_core::pty::SESSION_TAG_ENV),
     };
     let stdout = std::io::stdout();
     match execute(cmd, &ctx, &mut stdout.lock()) {

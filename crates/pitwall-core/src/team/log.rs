@@ -1,0 +1,160 @@
+//! 팀별 메시지 기록: 팀당 최근 300개, 메모리만 (DESIGN.md 4.9).
+
+use std::collections::{BTreeMap, VecDeque};
+
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+
+use super::TeamId;
+use crate::session::SessionId;
+
+/// 팀당 보관 개수.
+pub const MAX_PER_TEAM: usize = 300;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeliveryState {
+    Delivered,
+    Queued,
+    Held,
+    Dropped,
+}
+
+/// 채널 메시지 종류. `reply`는 세션이 시킨 일을 마치고 올린 답이다 (DESIGN.md 4.9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageKind {
+    #[default]
+    Message,
+    Reply,
+    /// 팀원이 들어왔다(`from`·`from_name` = 그 팀원, 본문 없음).
+    Join,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TeamMessage {
+    pub id: u64,
+    pub team_id: TeamId,
+    pub at: DateTime<Utc>,
+    pub kind: MessageKind,
+    /// None = 사용자.
+    pub from: Option<SessionId>,
+    pub from_name: Option<String>,
+    pub to: Vec<SessionId>,
+    pub text: String,
+    pub deliveries: BTreeMap<SessionId, DeliveryState>,
+}
+
+#[derive(Debug, Default)]
+pub struct MessageLog {
+    next: u64,
+    teams: BTreeMap<TeamId, VecDeque<TeamMessage>>,
+}
+
+impl MessageLog {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 다음 메시지 id. 프로세스 안에서 1부터 늘어난다.
+    pub fn next_id(&mut self) -> u64 {
+        self.next += 1;
+        self.next
+    }
+
+    pub fn push(&mut self, m: TeamMessage) {
+        let q = self.teams.entry(m.team_id.clone()).or_default();
+        q.push_back(m);
+        while q.len() > MAX_PER_TEAM {
+            q.pop_front();
+        }
+    }
+
+    pub fn update(
+        &mut self,
+        team: &str,
+        id: u64,
+        session: &str,
+        state: DeliveryState,
+    ) -> Option<&TeamMessage> {
+        let m = self.teams.get_mut(team)?.iter_mut().find(|m| m.id == id)?;
+        m.deliveries.insert(session.to_string(), state);
+        Some(&*m)
+    }
+
+    pub fn get(&self, team: &str, id: u64) -> Option<&TeamMessage> {
+        self.teams.get(team)?.iter().find(|m| m.id == id)
+    }
+
+    pub fn recent(&self, team: &str) -> Vec<TeamMessage> {
+        self.teams
+            .get(team)
+            .map(|q| q.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    pub fn drop_team(&mut self, team: &str) {
+        self.teams.remove(team);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn msg(id: u64, team: &str) -> TeamMessage {
+        TeamMessage {
+            id,
+            team_id: team.to_string(),
+            at: Utc::now(),
+            kind: MessageKind::Message,
+            from: None,
+            from_name: None,
+            to: vec!["a".into()],
+            text: format!("m{id}"),
+            deliveries: BTreeMap::from([("a".to_string(), DeliveryState::Queued)]),
+        }
+    }
+
+    #[test]
+    fn log_keeps_300_per_team() {
+        let mut log = MessageLog::new();
+        for _ in 0..305 {
+            let id = log.next_id();
+            log.push(msg(id, "t1"));
+        }
+        log.push(msg(999, "t2"));
+        let r = log.recent("t1");
+        assert_eq!(r.len(), 300);
+        assert_eq!(r.first().unwrap().id, 6);
+        assert_eq!(r.last().unwrap().id, 305);
+        assert_eq!(log.recent("t2").len(), 1);
+    }
+
+    #[test]
+    fn ids_start_at_one_and_grow() {
+        let mut log = MessageLog::new();
+        assert_eq!(log.next_id(), 1);
+        assert_eq!(log.next_id(), 2);
+    }
+
+    #[test]
+    fn update_changes_state_and_drop_team_clears() {
+        let mut log = MessageLog::new();
+        log.push(msg(1, "t1"));
+        let m = log.update("t1", 1, "a", DeliveryState::Delivered).unwrap();
+        assert_eq!(m.deliveries["a"], DeliveryState::Delivered);
+        assert!(log.update("t1", 2, "a", DeliveryState::Held).is_none());
+        assert!(log.update("t9", 1, "a", DeliveryState::Held).is_none());
+        log.drop_team("t1");
+        assert!(log.recent("t1").is_empty());
+    }
+
+    #[test]
+    fn delivery_state_serializes_snake_case() {
+        assert_eq!(
+            serde_json::to_string(&DeliveryState::Delivered).unwrap(),
+            "\"delivered\""
+        );
+    }
+}

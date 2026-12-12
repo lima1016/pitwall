@@ -252,6 +252,25 @@ void main() {
     expect(c.focused?.key, 'tag-n');
   });
 
+  test('createSession: 팀원은 보드에만 넣고 열지 않는다, 팀에 못 들어갔으면 연다', () async {
+    final c = await connected();
+    const req = CreateSessionRequest(projectId: 'p1', location: LaunchLocation.mainFolder, team: 't1');
+    server.onWrite = (m, p, b) => (status: 201, body: {...owned('tag-n', 'tag-n'), 'team': 't1'});
+    await c.createSession(req);
+    expect(c.board.byKey('tag-n'), isNotNull);
+    expect(c.focused, isNull);
+    expect(c.tagHasTab('tag-n'), isFalse);
+    // `/ws`가 응답보다 먼저 와 탭이 생겼어도 뺀다.
+    c.openSession(c.board.byKey('tag-n')!);
+    expect(c.tagHasTab('tag-n'), isTrue);
+    c.closeSession();
+    await c.createSession(req);
+    expect(c.tagHasTab('tag-n'), isFalse);
+    server.onWrite = (m, p, b) => (status: 201, body: owned('tag-m', 'tag-m'));
+    await c.createSession(req);
+    expect(c.focused?.key, 'tag-m');
+  });
+
   test('createSession: 응답보다 첫 hook(id 변경)이 먼저 왔으면 옛 id로 다시 넣지 않는다', () async {
     final c = await connected();
     server.holdWrites = Completer<void>();

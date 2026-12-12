@@ -7,6 +7,7 @@ use uuid::Uuid;
 use crate::permission::Resolution;
 use crate::project::ProjectId;
 use crate::session::{Session, SessionId};
+use crate::team::{Team, TeamId, TeamMessage};
 
 /// WebSocket으로 그대로 직렬화되는 이벤트 (DESIGN.md 6.2).
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -44,6 +45,16 @@ pub enum BoardEvent {
         seq: u64,
         sites: serde_json::Value,
     },
+    /// 팀 전체 (DESIGN.md 4.9). 만들기·이름·팀원·멈춤이 바뀔 때.
+    #[serde(rename = "team.upserted")]
+    TeamUpserted { team: Box<Team> },
+    #[serde(rename = "team.removed")]
+    TeamRemoved { team_id: TeamId },
+    /// 새 메시지 또는 전달 상태가 바뀐 메시지 전체.
+    #[serde(rename = "team.message")]
+    TeamMessage { message: Box<TeamMessage> },
+    #[serde(rename = "team.paused")]
+    TeamPaused { team_id: TeamId },
 }
 
 #[cfg(test)]
@@ -76,6 +87,59 @@ mod tests {
             serde_json::json!({"type": "request.resolved", "session_id": "s1",
                 "request_id": id.to_string(), "resolution": "cleared"})
         );
+    }
+
+    #[test]
+    fn team_events_serialize_with_type_tag() {
+        let v = serde_json::to_value(BoardEvent::TeamRemoved {
+            team_id: "ab12cd34".into(),
+        })
+        .unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"type": "team.removed", "team_id": "ab12cd34"})
+        );
+        let v = serde_json::to_value(BoardEvent::TeamPaused {
+            team_id: "ab12cd34".into(),
+        })
+        .unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"type": "team.paused", "team_id": "ab12cd34"})
+        );
+        let team = Team {
+            id: "ab12cd34".into(),
+            project_id: "p1".into(),
+            name: "리뷰".into(),
+            members: vec![Uuid::nil()],
+            profiles: Default::default(),
+            paused: false,
+            created_at: chrono::DateTime::UNIX_EPOCH,
+        };
+        let v = serde_json::to_value(BoardEvent::TeamUpserted {
+            team: Box::new(team),
+        })
+        .unwrap();
+        assert_eq!(v["type"], "team.upserted");
+        assert_eq!(v["team"]["id"], "ab12cd34");
+        assert_eq!(v["team"]["members"][0], Uuid::nil().to_string());
+        let message = TeamMessage {
+            id: 1,
+            team_id: "ab12cd34".into(),
+            at: chrono::DateTime::UNIX_EPOCH,
+            kind: crate::team::MessageKind::Message,
+            from: None,
+            from_name: None,
+            to: vec!["s1".into()],
+            text: "hi".into(),
+            deliveries: [("s1".to_string(), crate::team::DeliveryState::Queued)].into(),
+        };
+        let v = serde_json::to_value(BoardEvent::TeamMessage {
+            message: Box::new(message),
+        })
+        .unwrap();
+        assert_eq!(v["type"], "team.message");
+        assert_eq!(v["message"]["deliveries"]["s1"], "queued");
     }
 
     #[test]

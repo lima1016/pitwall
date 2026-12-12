@@ -95,6 +95,7 @@ impl Server {
         let ctx = Ctx {
             runtime_path,
             cwd: dir.path().to_owned(),
+            session_tag: None,
         };
         Server {
             st,
@@ -233,6 +234,7 @@ fn without_a_server_every_command_exits_3() {
     let mut ctx = Ctx {
         runtime_path: dir.path().join("runtime.json"),
         cwd: dir.path().to_owned(),
+        session_tag: None,
     };
     let commands: [&[&str]; 6] = [
         &["sessions"],
@@ -578,4 +580,309 @@ fn cli_websocket_is_not_counted_as_a_ui_client() {
     ws.sync(|_| {}).unwrap();
     assert_eq!(server.st.ws_clients.load(Ordering::SeqCst), 0);
     ws.close();
+}
+
+/// ANSI 제어열과 줄바꿈을 뺀 글. 터미널이 긴 줄을 접거나 커서를 옮겨도 글만 남긴다.
+fn plain_text(raw: &str) -> String {
+    let mut out = String::new();
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\x1b' => match chars.next() {
+                // CSI: 끝 글자(0x40..=0x7e)까지
+                Some('[') => {
+                    for c in chars.by_ref() {
+                        if ('\x40'..='\x7e').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                // OSC: BEL 또는 ESC \ 까지
+                Some(']') => {
+                    while let Some(c) = chars.next() {
+                        if c == '\x07' {
+                            break;
+                        }
+                        if c == '\x1b' {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            },
+            '\r' | '\n' => {}
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// 팀 메시지가 받는 셸에 그대로 한 번 들어간다: 한글·여러 줄·`$HOME`·4096바이트 (DESIGN.md 4.9).
+/// 셸 출력에서 제어열·줄바꿈을 빼고 본문(줄바꿈 뺀 것)과 각 줄이 한 번씩 보이는지 본다. 셸마다 bracketed paste
+/// 처리가 달라(sh는 표시를 글로 받을 수 있다) 표시 자체는 보지 않는다. 실제 Claude Code의 붙여넣기 처리는 수동 확인 몫이다.
+#[test]
+fn team_message_reaches_shell_intact() {
+    let server = Server::start();
+    let ctx = &server.ctx;
+    let spawn = || {
+        ok(ctx, &["spawn", "--project", "app", "--main"])
+            .trim_end()
+            .to_owned()
+    };
+    let (a, b) = (spawn(), spawn());
+    let st = &server.st;
+    let project = st.board.projects()[0].project.id.clone();
+    // 셸은 hook을 보내지 않는다: 첫 hook이 온 것처럼 묶어야 넣는다(4.9).
+    server.hook(HookKind::SessionStart, "sa", Some(&a));
+    server.hook(HookKind::SessionStart, "sb", Some(&b));
+    let _rt = server._rt.enter();
+    server._rt.spawn(st.teams.clone().follow());
+    let team = st.teams.create(&project, "리뷰").unwrap().id;
+    for tag in [&a, &b] {
+        st.teams
+            .join_spawned(&team, tag.parse().unwrap(), false, &Default::default(), &[])
+            .unwrap();
+    }
+
+    let first = "t1 한글 메시지 $HOME 끝";
+    let last = "t3 마지막 줄";
+    let fill = 4096 - first.len() - last.len() - 2 - 3;
+    let middle = format!(
+        "t2 {}",
+        "0123456789".repeat(fill / 10 + 1)[..fill].to_owned()
+    );
+    let body = format!("{first}\n{middle}\n{last}");
+    assert_eq!(body.len(), 4096);
+
+    // 긴 줄을 접지 않을 만큼 넓힌다. 접으면 화면 다시 그리기가 접힌 자리 글자를 한 번 더 찍는다(입력과 무관).
+    st.launcher.resize(&b, 4500, 50).unwrap();
+    // unix의 sh는 붙여넣은 첫 줄을 바로 실행해 그 출력이 되비친 글 사이에 낀다. 받은 바이트를 그대로 내보내는 cat으로 바꾼다.
+    if cfg!(unix) {
+        st.launcher
+            .input(&b, b"stty raw -echo; echo READY; cat\r")
+            .unwrap();
+        eventually("cat in the terminal", || {
+            // 친 명령이 되비친 것 말고 출력까지 두 번 보일 때.
+            (ok(ctx, &["tail", &b]).matches("READY").count() >= 2).then_some(())
+        });
+    }
+    std::thread::scope(|scope| {
+        let follower = scope.spawn(|| ok(ctx, &["tail", &b, "--follow"]));
+        std::thread::sleep(Duration::from_millis(500));
+        let conn = super::http::Conn::load(&ctx.runtime_path).unwrap();
+        let agent: ureq::Agent = crate::runtime::loopback_config().build().into();
+        let resp = agent
+            .post(format!("http://127.0.0.1:{}/api/team/send", st.port))
+            .header("Authorization", conn.bearer())
+            .header(crate::server::TAG_HEADER, &a)
+            .content_type("application/json")
+            .send(
+                serde_json::json!({"to": "all", "text": body})
+                    .to_string()
+                    .as_bytes(),
+            )
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 201);
+        eventually("last line in the terminal", || {
+            plain_text(&ok(ctx, &["tail", &b]))
+                .contains(last)
+                .then_some(())
+        });
+        // Enter까지 들어갈 시간
+        std::thread::sleep(Duration::from_millis(500));
+        ok(ctx, &["stop", &b]);
+        let seen = plain_text(&follower.join().unwrap());
+        assert_eq!(seen.matches(&body.replace('\n', "")).count(), 1, "{seen:?}");
+        for line in [first, middle.as_str(), last] {
+            assert_eq!(
+                seen.matches(line).count(),
+                1,
+                "{:?} in {seen:?}",
+                &line[..line.len().min(40)]
+            );
+        }
+    });
+}
+
+/// 팀 하나에 owned 세션 `n`개를 띄워 넣는다. (팀 id, [(tag, 서킷 이름)]).
+fn team_with(server: &Server, n: usize) -> (String, Vec<(String, String)>) {
+    let ctx = &server.ctx;
+    let tags: Vec<String> = (0..n)
+        .map(|_| {
+            ok(ctx, &["spawn", "--project", "app", "--main"])
+                .trim_end()
+                .to_owned()
+        })
+        .collect();
+    let list = sessions_json(ctx);
+    let project = list[0]["project_id"].as_str().unwrap().to_owned();
+    let _guard = server._rt.enter(); // 팀 허브가 tokio 작업을 띄운다
+    let team = server.st.teams.create(&project, "리뷰").unwrap().id;
+    let members = tags
+        .iter()
+        .map(|tag| {
+            server.st.teams.add_member(&team, tag).unwrap();
+            let s = list
+                .iter()
+                .find(|s| s["origin"]["tag"] == tag.as_str())
+                .unwrap();
+            (tag.clone(), s["name"].as_str().unwrap().to_owned())
+        })
+        .collect();
+    (team, members)
+}
+
+fn as_member(server: &Server, tag: &str) -> Ctx {
+    Ctx {
+        runtime_path: server.ctx.runtime_path.clone(),
+        cwd: server.ctx.cwd.clone(),
+        session_tag: Some(tag.to_owned()),
+    }
+}
+
+#[test]
+fn team_send_without_tag_exits_4_without_calling_the_server() {
+    // 서버가 없어도(3이 아니라) 4다: 서버를 부르지 않는다.
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Ctx {
+        runtime_path: dir.path().join("runtime.json"),
+        cwd: dir.path().to_owned(),
+        session_tag: None,
+    };
+    for args in [&["team", "send", "all", "hi"][..], &["team", "members"][..]] {
+        let (result, out) = run(&ctx, args);
+        let e = result.unwrap_err();
+        assert_eq!(e.exit, Exit::Auth, "{args:?}");
+        assert_eq!(e.message, "not a pitwall team session", "{args:?}");
+        assert!(out.is_empty());
+    }
+}
+
+#[test]
+fn team_members_finds_the_team_by_tag_for_a_session_dragged_in() {
+    // 끌어다 넣은 세션에는 PITWALL_TEAM이 없다.
+    let server = Server::start();
+    let (team, m) = team_with(&server, 2);
+    let ctx = as_member(&server, &m[0].0);
+    let out = ok(&ctx, &["team", "members"]);
+    assert_eq!(out.lines().count(), 2, "{out}");
+    // 팀을 옮기면 새 팀을 보인다.
+    let _guard = server._rt.enter();
+    let tag: uuid::Uuid = m[0].0.parse().unwrap();
+    let project = server.st.teams.team_of(tag).unwrap().project_id;
+    let other = server.st.teams.create(&project, "둘").unwrap().id;
+    server.st.teams.remove_member(&team, &m[0].0).unwrap();
+    server.st.teams.add_member(&other, &m[0].0).unwrap();
+    let out = ok(&ctx, &["team", "members"]);
+    assert_eq!(out.lines().count(), 1, "{out}");
+    assert!(out.starts_with('*'), "{out}");
+    // 팀에서 빠지면 4.
+    server.st.teams.remove_member(&other, &m[0].0).unwrap();
+    let (result, _) = run(&ctx, &["team", "members"]);
+    let e = result.unwrap_err();
+    assert_eq!(e.exit, Exit::Auth);
+    assert_eq!(e.message, "this session is not in a team");
+}
+
+#[test]
+fn team_send_comma_targets_and_all() {
+    let server = Server::start();
+    let (team, m) = team_with(&server, 3);
+    let ctx = as_member(&server, &m[0].0);
+    let to = format!("{},{}", m[1].1, m[2].1);
+    ok(&ctx, &["team", "send", &to, "둘에게"]);
+    ok(&ctx, &["team", "send", "all", "- 첫째\n- 둘째"]);
+    let log = server.st.teams.messages(&team).unwrap();
+    let sent: Vec<_> = log
+        .iter()
+        .filter(|x| x.from.is_some() && x.kind == pitwall_core::team::MessageKind::Message)
+        .collect();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].text, "둘에게");
+    assert_eq!(sent[0].to.len(), 2);
+    assert_eq!(sent[1].to.len(), 2, "all = 보낸 세션 뺀 팀원");
+}
+
+#[test]
+fn team_send_to_unknown_member_is_refused() {
+    let server = Server::start();
+    let (_, m) = team_with(&server, 2);
+    let ctx = as_member(&server, &m[0].0);
+    assert_eq!(
+        exit_of(&ctx, &["team", "send", "nobody", "x"]),
+        Exit::Refused
+    );
+}
+
+#[test]
+fn team_send_from_a_non_member_exits_4_with_a_clear_message() {
+    let server = Server::start();
+    team_with(&server, 2);
+    let outsider = uuid::Uuid::new_v4().to_string();
+    let ctx = as_member(&server, &outsider);
+    let (result, _) = run(&ctx, &["team", "send", "all", "x"]);
+    let e = result.unwrap_err();
+    assert_eq!(e.exit, Exit::Auth);
+    assert!(!e.message.contains("token"), "{}", e.message);
+}
+
+#[test]
+fn team_send_paused_exits_6_with_message() {
+    let server = Server::start();
+    let (_, m) = team_with(&server, 2);
+    let ctx = as_member(&server, &m[0].0);
+    for _ in 0..21 {
+        ok(&ctx, &["team", "send", "all", "m"]);
+    }
+    let (result, out) = run(&ctx, &["team", "send", "all", "m"]);
+    let e = result.unwrap_err();
+    assert_eq!(e.exit, Exit::Refused);
+    assert_eq!(e.message, "team is paused; the user must resume it");
+    assert_eq!(out, "");
+}
+
+#[test]
+fn team_members_marks_self() {
+    let server = Server::start();
+    let (_, m) = team_with(&server, 2);
+    let ctx = as_member(&server, &m[0].0);
+    let out = ok(&ctx, &["team", "members"]);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 2, "{out}");
+    let me = lines.iter().find(|l| l.starts_with('*')).expect(&out);
+    assert!(me.starts_with(&format!("*{}\t", m[0].1)), "{me}");
+    let other = lines.iter().find(|l| !l.starts_with('*')).unwrap();
+    assert!(other.starts_with(&format!("{}\t", m[1].1)), "{other}");
+    assert_eq!(other.split('\t').count(), 5, "{other}");
+    for secret in [server.st.token.as_str(), m[0].0.as_str(), m[1].0.as_str()] {
+        assert!(!out.contains(secret));
+    }
+}
+
+#[test]
+fn team_text_reads_stdin_for_dash_and_limits_it() {
+    use super::commands::team_text;
+    assert_eq!(team_text("hi", &mut std::io::empty()).unwrap(), "hi");
+    assert_eq!(
+        team_text(
+            "-",
+            &mut "a
+b
+"
+            .as_bytes()
+        )
+        .unwrap(),
+        "a
+b
+"
+    );
+    let big = vec![b'x'; 8193];
+    let e = team_text("-", &mut big.as_slice()).unwrap_err();
+    assert_eq!(e.exit, Exit::Usage);
+    let edge = vec![b'x'; 8192];
+    assert!(team_text("-", &mut edge.as_slice()).is_ok());
+    let e = team_text("-", &mut [0xffu8, 0xfe].as_slice()).unwrap_err();
+    assert_eq!(e.exit, Exit::Usage);
 }

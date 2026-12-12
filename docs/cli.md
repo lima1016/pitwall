@@ -19,3 +19,14 @@ pitwall stop "$b"                             # no confirmation prompt
 - `wait --until`: `waiting` (needs permission or input), `idle` (finished a turn), `done` (process ended), `any`.
 - Exit codes: 0 ok, 1 other error, 2 bad arguments, 3 pitwall is not running, 4 token rejected, 5 not found, 6 refused, 7 timed out.
 - There is no command to answer permission requests: only a person answers them, on the board or in the terminal. `send` refuses a session that is waiting for a permission answer, because typed text could answer the prompt. `--force` overrides that; use it by hand, never in a script.
+
+Inside a session pitwall started (it sets `PITWALL_SESSION_TAG`) that is in a team, `team` talks to the other members. The server finds the team from that tag. Outside one, both commands exit 4.
+
+```bash
+pitwall team members                    # name, status, branch, activity (tab separated); * marks you
+pitwall team send all "tests pass"     # everyone but you
+pitwall team send circuit-a,circuit-b "look at src/api"
+echo "long text" | pitwall team send all -   # '-' reads stdin (up to 8192 bytes)
+```
+
+- `team send` exits 6 with `team is paused; the user must resume it` when the team hit the loop limit.

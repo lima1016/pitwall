@@ -17,6 +17,7 @@ import 'pr_types.dart';
 import 'project_types.dart';
 import 'restore_types.dart';
 import 'runtime.dart';
+import 'team_types.dart';
 import 'types.dart';
 
 const loopbackHost = '127.0.0.1';
@@ -207,6 +208,51 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
     final json = await _send('POST', '/api/sessions', req.toJson(), const Duration(seconds: 60));
     return Session.fromJson(json) ?? (throw const FormatException('session'));
   }
+
+  // ---- 팀 (DESIGN.md 4.9, 6.1 "팀"). 모두 사용자가 누른 버튼에서만 부른다. 오류 코드는 [ApiException.serverMessage]
+  // (`invalid_name`·`duplicate_name`·`too_many`·`in_other_team`·`not_owned`·`ended`·`not_in_team`·`invalid_text`·`team_paused`, 팀으로 세션 띄우기(`createSession`의 `team`)는 400 `unknown_team`). ----
+
+  /// 팀 만들기. 응답은 201 + Team. 못 읽으면 [FormatException].
+  Future<Team> createTeam(String projectId, String name) async {
+    final json = await _send('POST', '/api/projects/${_seg(projectId)}/teams', {'name': name});
+    return Team.fromJson(json) ?? (throw const FormatException('team'));
+  }
+
+  Future<Team> renameTeam(String teamId, String name) async {
+    final json = await _send('PATCH', '/api/teams/${_seg(teamId)}', {'name': name});
+    return Team.fromJson(json) ?? (throw const FormatException('team'));
+  }
+
+  /// 팀 지우기. 세션은 그대로.
+  Future<void> deleteTeam(String teamId) => _write('DELETE', '/api/teams/${_seg(teamId)}');
+
+  /// 기존 owned 세션(id 또는 tag)을 팀에 넣는다. 응답은 200 + Session. 못 읽으면 [FormatException].
+  Future<Session> addMember(String teamId, String sessionId) async {
+    final json = await _send('PUT', '/api/teams/${_seg(teamId)}/members/${_seg(sessionId)}');
+    return Session.fromJson(json) ?? (throw const FormatException('session'));
+  }
+
+  Future<void> removeMember(String teamId, String sessionId) =>
+      _write('DELETE', '/api/teams/${_seg(teamId)}/members/${_seg(sessionId)}');
+
+  /// 팀 메시지 최근 300개. 팀 화면을 처음 열 때 한 번 읽는다.
+  Future<List<TeamMessage>> teamMessages(String teamId) async =>
+      parseTeamMessages(await _getJson('/api/teams/${_seg(teamId)}/messages'));
+
+  /// 팀원 그림 바꾸기.
+  Future<Team> setMemberFace(String teamId, String sessionId, int face) async {
+    final json = await _send('PATCH', '/api/teams/${_seg(teamId)}/members/${_seg(sessionId)}', {'face': face});
+    return Team.fromJson(json) ?? (throw const FormatException('team'));
+  }
+
+  /// 사용자가 팀에 보낸다. [to]는 세션(id·tag·이름) 목록, null이면 전체(`"all"`), 빈 목록이면 채널에만. 응답은 201 + TeamMessage.
+  Future<TeamMessage> sendTeamMessage(String teamId, List<String>? to, String text) async {
+    final json = await _send('POST', '/api/teams/${_seg(teamId)}/messages', {'to': to ?? 'all', 'text': text});
+    return TeamMessage.fromJson(json) ?? (throw const FormatException('team message'));
+  }
+
+  /// 멈춘 팀 이어가기.
+  Future<void> resumeTeam(String teamId) => _write('POST', '/api/teams/${_seg(teamId)}/resume');
 
   // ---- M6.3 세션 복원 (DESIGN.md 6.1). 목록은 연결할 때, 나머지는 사용자가 누른 버튼에서만 부른다. ----
 

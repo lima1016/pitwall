@@ -23,6 +23,7 @@ import '../api/project_types.dart' show CleanableReport, GitSummary, WorktreeRem
 import '../api/pty.dart';
 import '../api/restore_types.dart';
 import '../api/runtime.dart';
+import '../api/team_types.dart' show Team, TeamMessage;
 import '../api/types.dart';
 import '../api/ws_decode.dart';
 import '../diag/diag_recorder.dart';
@@ -38,6 +39,7 @@ import 'memory_revisions.dart';
 import 'project_nav.dart';
 import 'split_layout.dart';
 import 'status_groups.dart';
+import 'team_state.dart';
 
 enum ConnectionStatus { connecting, open, reconnecting, serverDown }
 
@@ -81,7 +83,9 @@ const serverGoneAfter = 3;
 class BoardController extends ChangeNotifier {
   BoardController({RuntimeLoader? loadRuntime, Duration Function(int attempt)? backoff, this.ensureServer})
     : _loadRuntime = loadRuntime ?? readRuntime,
-      _backoff = backoff ?? defaultBackoff;
+      _backoff = backoff ?? defaultBackoff {
+    teams.sidebarChanges.addListener(_onTeams);
+  }
 
   /// 연결 전에 서버를 준비한다(없으면 띄운다, DESIGN.md 9장 M5.1+). 준비되면 true.
   /// [start]와 [retry]마다 부른다. 없으면 바로 연결한다.
@@ -97,6 +101,12 @@ class BoardController extends ChangeNotifier {
 
   /// 프로젝트별 `memory.changed` 번호. 메모리/Git 패널(M5.5)이 듣는다.
   final memory = MemoryRevisions();
+
+  /// 팀 (DESIGN.md 4.9): 팀 목록·메시지·안 읽은 수. 팀 이벤트는 `/ws`에서 바로 적용한다(보드 알림과 따로 울린다).
+  late final teams = TeamState(
+    board: board,
+    fetchMessages: (id) => (_api ?? (throw const NotConnectedException())).teamMessages(id),
+  );
 
   /// Jira 알림 (DESIGN.md M6.5-J1). Jira 계정이 없으면 [JiraNotices.hasJira]가 false다.
   late final jira = JiraNotices()..addListener(_onJira);
@@ -166,6 +176,8 @@ class BoardController extends ChangeNotifier {
     _filter = f;
     _focusKey = null;
     _projectHome = null;
+    _teamChannel = null;
+    _channelBack = null;
     _view = AppView.board;
     _notify();
   }
@@ -189,6 +201,8 @@ class BoardController extends ChangeNotifier {
     _focusKey = null;
     _lastFocused = null;
     _projectHome = projectId;
+    _teamChannel = null;
+    _channelBack = null;
     _view = AppView.board;
     _notify();
   }
@@ -375,6 +389,12 @@ class BoardController extends ChangeNotifier {
   /// 세션 크게 보기를 연다 (카드, 사이드바, 알림 클릭, 새 세션).
   /// 그 프로젝트 배치(없으면 복원, 그것도 없으면 한 칸)를 열고, 그 탭이 있는 칸·탭을 활성으로(없으면 활성 칸에 붙인다).
   void openSession(Session s) {
+    _channelBack = null;
+    _peekAdded.clear();
+    _openSession(s);
+  }
+
+  void _openSession(Session s) {
     _closedTabs.remove(s.key);
     _layoutProject = s.projectId;
     _tabSeen[s.key] = s;
@@ -491,6 +511,7 @@ class BoardController extends ChangeNotifier {
       if (_focusKey != null) _previousKey = _focusKey;
       _answeredKey = null;
     }
+    _teamChannel = null;
     if (_projectHome != null) {
       // 빈 화면에서 시작한 세션: [← 전체 보기]가 그 프로젝트가 아니라 전체로 가게 한다.
       _projectHome = null;
@@ -502,6 +523,82 @@ class BoardController extends ChangeNotifier {
     _notify();
   }
 
+  // ---- 팀 채널 (DESIGN.md 4.9). 가운데 전체가 채널이 된다. 저장하지 않는다. ----
+
+  String? _teamChannel;
+
+  /// 가운데에 보이는 팀 채널 id. 팀이 없어졌으면 null.
+  String? get teamChannel {
+    final t = _teamChannel;
+    return t != null && teams.team(t) != null ? t : null;
+  }
+
+  /// 사이드바 팀 줄: 크게 보기를 닫고 가운데를 그 팀 채널로. 잠깐 연 팀원 탭이 있으면 다시 뺀다.
+  void openTeamChannel(String teamId) {
+    _channelBack = null;
+    _peekAdded
+      ..forEach(_dropTab)
+      ..clear();
+    _teamChannel = teamId;
+    for (final s in teams.members(teamId)) {
+      _unseenDone.remove(s.key);
+    }
+    _focusKey = null;
+    _previousKey = null;
+    _answeredKey = null;
+    _lastFocused = null;
+    _projectHome = null;
+    _view = AppView.board;
+    _notify();
+  }
+
+  /// 탭을 빼고, 세션 소식이 와도 다시 생기지 않게 한다.
+  void _dropTab(String key) {
+    _closedTabs.add(key);
+    for (final layout in _layouts.values) {
+      if (layout.paneOf(key) != null) layout.remove(key);
+    }
+    _tabSeen.remove(key);
+  }
+
+  /// [← 채널]이 돌아갈 팀. 잠깐 연 팀원을 보는 동안만 있다.
+  String? _channelBack;
+
+  /// 잠깐 열기 전에는 탭 줄에 없던 세션 key들. 채널로 돌아가면 탭을 다시 뺀다.
+  final _peekAdded = <String>{};
+
+  /// 팀원 줄·머리줄 팀원 점: 그 팀원 터미널을 잠깐 연다. 팀원이 아니면 [openSession]과 같다.
+  void peekMember(Session s) {
+    final team = s.team;
+    if (team == null) return openSession(s);
+    final layout = _layouts[s.projectId];
+    if (layout == null || layout.paneOf(s.key) == null || _closedTabs.contains(s.key)) _peekAdded.add(s.key);
+    _channelBack = team;
+    _openSession(s);
+  }
+
+  /// 크게 보는 세션이 아직 그 팀원이고 팀이 있으면 [← 채널]이 돌아갈 팀 id.
+  String? get channelBack {
+    final t = _channelBack;
+    if (t == null || teams.team(t) == null) return null;
+    return focused?.team == t ? t : null;
+  }
+
+  /// 팀 목록이 바뀌었다: 보던 채널·돌아갈 채널의 팀이 지워졌으면 보드로(빈 화면·죽은 칩 없음).
+  void _onTeams() {
+    var changed = false;
+    if (_teamChannel case final t? when teams.team(t) == null) {
+      _teamChannel = null;
+      changed = true;
+    }
+    if (_channelBack case final t? when teams.team(t) == null) {
+      _channelBack = null;
+      _peekAdded.clear();
+      changed = true;
+    }
+    if (changed) _notify();
+  }
+
   AppView _view = AppView.board;
 
   /// 대시보드가 크게 보기보다 우선한다. 대시보드에 가도 크게 보던 세션(`focused`)은 남는다(돌아가기 칩).
@@ -509,8 +606,9 @@ class BoardController extends ChangeNotifier {
 
   /// 이미 보드 쪽인데 [보드]를 다시 누르면(크게 보기·프로젝트 빈 화면) 보드로 돌아간다 ([← 전체 보기]와 같다).
   void setView(AppView v) {
+    _channelBack = null;
     if (v == _view) {
-      if (v == AppView.board && (_focusKey != null || _projectHome != null)) closeSession();
+      if (v == AppView.board && (_focusKey != null || _projectHome != null || _teamChannel != null)) closeSession();
       return;
     }
     _view = v;
@@ -688,6 +786,9 @@ class BoardController extends ChangeNotifier {
   /// 크게 보기를 닫고 보드로 ([← 전체 보기]). 분할 배치는 남는다(프로젝트마다).
   void closeSession() {
     _focusKey = null;
+    _teamChannel = null;
+    _channelBack = null;
+    _peekAdded.clear();
     _previousKey = null;
     _answeredKey = null;
     _lastFocused = null;
@@ -803,10 +904,15 @@ class BoardController extends ChangeNotifier {
           case JiraUnreadEvent(:final count, :final seq, :final sites):
             jira.onUnread(count, seq: seq, sites: sites);
             return;
+          case TeamUpserted() || TeamRemoved() || TeamMessageEvent() || TeamPausedEvent():
+            teams.apply(e);
+            return;
           case BoardSnapshotBegin():
             snapshot = {};
+            teams.beginSnapshot();
             return;
           case BoardSnapshotEnd():
+            teams.endSnapshot();
             final got = snapshot?.values.toList();
             snapshot = null;
             if (got == null) return;
@@ -997,6 +1103,9 @@ class BoardController extends ChangeNotifier {
   /// pitwall 창이 앞에 없으면(다른 창을 보는 중) 지금 칸도 안 본 것으로 친다.
   bool _lookingAt(String key) => _view == AppView.board && key == _focusKey && _windowFocused();
 
+  /// 열려 있는 팀 채널의 팀원. 답이 채널에 바로 보이므로 본 것으로 친다(팀의 안 읽은 수와 같은 기준).
+  bool _inOpenChannel(Session s) => _view == AppView.board && s.team != null && s.team == teamChannel;
+
   bool Function() _windowFocused = _lifecycleFocused;
 
   /// 테스트용: 창이 앞에 있는지 정한다.
@@ -1017,7 +1126,9 @@ class BoardController extends ChangeNotifier {
     if (before == null) return;
     final wasBusy = before == Status.working || before == Status.starting || before.isWaiting;
     final done = after.status == Status.idle || after.status == Status.ended || after.status == Status.failed;
-    if (wasBusy && done && !_lookingAt(after.key)) {
+    // 채널에 보이는 것은 답뿐이다. 끝나거나 실패한 팀원은 곧 팀에서 빠지니 표시를 남긴다.
+    final inChannel = after.status == Status.idle && _inOpenChannel(after);
+    if (wasBusy && done && !_lookingAt(after.key) && !inChannel) {
       _unseenDone.removeWhere((k) => board.byKey(k) == null);
       _unseenDone.add(after.key);
     } else if (!done) {
@@ -1257,7 +1368,12 @@ class BoardController extends ChangeNotifier {
       await api.renameSession(s.key, name);
       return true;
     } on Object catch (e) {
-      actionError = L.renameFailed(_failure(e));
+      final code = e is ApiException ? e.serverMessage : null;
+      actionError = L.renameFailed(switch (code) {
+        'invalid_name' => L.teamMemberNameInvalid,
+        'duplicate_name' => L.teamMemberNameDuplicate,
+        _ => _failure(e),
+      });
       _notify();
       return false;
     }
@@ -1307,6 +1423,46 @@ class BoardController extends ChangeNotifier {
     if (s.group == groupId) return true;
     return _groupCall((api) => api.setSessionGroup(s.key, groupId), reload: false);
   }
+
+  // ---- 팀 (DESIGN.md 4.9). 사용자가 누른 버튼에서만 부른다. 실패하면 던진다(화면이 한 줄로 보인다). ----
+
+  /// 팀 만들기. 응답을 바로 넣는다(같은 `team.upserted`가 뒤따라와도 그대로).
+  Future<Team> createTeam(String projectId, String name) async {
+    final t = await _requireApi().createTeam(projectId, name);
+    teams.apply(TeamUpserted(t));
+    return t;
+  }
+
+  Future<Team> renameTeam(String teamId, String name) async {
+    final t = await _requireApi().renameTeam(teamId, name);
+    teams.apply(TeamUpserted(t));
+    return t;
+  }
+
+  /// 팀 지우기. 세션은 그대로.
+  Future<void> deleteTeam(String teamId) async {
+    await _requireApi().deleteTeam(teamId);
+    teams.apply(TeamRemoved(teamId));
+  }
+
+  /// 기존 owned 세션을 팀에 넣는다. 바뀐 세션은 `session.upserted`로 온다.
+  Future<void> addTeamMember(String teamId, Session s) => _requireApi().addMember(teamId, s.key);
+
+  Future<void> removeTeamMember(String teamId, Session s) => _requireApi().removeMember(teamId, s.key);
+
+  Future<void> setMemberFace(String teamId, Session s, int face) async {
+    teams.apply(TeamUpserted(await _requireApi().setMemberFace(teamId, s.key, face)));
+  }
+
+  /// 사용자 팀 메시지 보내기 ([to]가 null이면 전체). 응답을 바로 넣는다(같은 `team.message`가 뒤따라와도 그대로).
+  Future<TeamMessage> sendTeamMessage(String teamId, List<String>? to, String text) async {
+    final m = await _requireApi().sendTeamMessage(teamId, to, text);
+    teams.apply(TeamMessageEvent(m));
+    return m;
+  }
+
+  /// 멈춘 팀 이어가기. 풀림은 서버의 `team.upserted`로 온다.
+  Future<void> resumeTeam(String teamId) => _requireApi().resumeTeam(teamId);
 
   /// 끝난 세션을 보드에서 지운다. 카드는 서버의 `session.removed`로 사라진다.
   Future<void> dismissSession(Session s) async {
@@ -1691,11 +1847,15 @@ class BoardController extends ChangeNotifier {
     return error;
   }
 
-  /// 새 세션. 성공하면 보드에 넣고 크게 보기를 연다. 실패하면 던진다 (새 세션 창이 오류를 보여 준다).
+  /// 새 세션. 성공하면 보드에 넣고 크게 보기를 연다(팀원은 열지 않는다). 실패하면 던진다 (새 세션 창이 오류를 보여 준다).
   /// [intoPane]: 분할 새 칸에서 시작했으면 그 칸 id. 만든 세션이 그 칸에 열린다 ([openInPane]).
   Future<Session> createSession(CreateSessionRequest req, {int? intoPane}) async {
     final s = await _launched(() => _requireApi().createSession(req));
-    _sessionCreated(s, intoPane);
+    if (req.team != null && s.team == req.team) {
+      _memberCreated(s);
+    } else {
+      _sessionCreated(s, intoPane);
+    }
     return s;
   }
 
@@ -1738,13 +1898,20 @@ class BoardController extends ChangeNotifier {
     intoPane: intoPane,
   );
 
-  Future<void> _quickStart(ProjectSummary p, CreateSessionRequest Function() request, {int? intoPane}) async {
+  Future<void> _quickStart(
+    ProjectSummary p,
+    CreateSessionRequest Function() request, {
+    int? intoPane,
+    void Function(Session)? onCreated,
+  }) async {
     _quickStarting.update(p.id, (n) => n + 1, ifAbsent: () => 1);
-    rememberAgent(request().agent);
+    // 팀원은 늘 Claude Code라 사용자가 고른 것이 아니다.
+    if (request().team == null) rememberAgent(request().agent);
     sidebarError = null;
     _notify();
     try {
-      await createSession(request(), intoPane: intoPane);
+      final s = await createSession(request(), intoPane: intoPane);
+      onCreated?.call(s);
     } on Object catch (e) {
       sidebarError = L.quickStartFailed(p.name, _failure(e));
     } finally {
@@ -1754,8 +1921,13 @@ class BoardController extends ChangeNotifier {
   }
 
   /// 새 세션 창의 [시작]: 창은 바로 닫히고 여기서 응답을 기다린다. 실패는 [sidebarError].
-  Future<void> startInBackground(ProjectSummary p, CreateSessionRequest req, {int? intoPane}) =>
-      _quickStart(p, () => req, intoPane: intoPane);
+  /// [onCreated]: 만든 세션을 받는다(팀 [+ 팀원]이 팀에 들어갔는지 본다).
+  Future<void> startInBackground(
+    ProjectSummary p,
+    CreateSessionRequest req, {
+    int? intoPane,
+    void Function(Session)? onCreated,
+  }) => _quickStart(p, () => req, intoPane: intoPane, onCreated: onCreated);
 
   /// 새 세션 창의 기존 worktree 목록 (메인 폴더와 bare 제외). 실패하면 던진다.
   Future<List<WorktreeEntry>> worktrees(ProjectSummary p) async =>
@@ -1774,6 +1946,16 @@ class BoardController extends ChangeNotifier {
     pty.noteSession(s);
     if (board.byKey(s.key) == null) board.apply(SessionUpserted(s));
     intoPane == null ? openSession(s) : openInPane(intoPane, s);
+  }
+
+  /// 새 팀원: 보고 있던 화면(팀 채널)을 그대로 두고 탭도 만들지 않는다. 터미널은 [peekMember]로 본다.
+  void _memberCreated(Session s) {
+    pty.noteSession(s);
+    // `/ws`가 응답보다 먼저 와서 이미 탭이 생겼을 수 있다.
+    if (_focusKey != s.key) _dropTab(s.key);
+    if (board.byKey(s.key) == null) board.apply(SessionUpserted(s));
+    _syncLayouts();
+    _notify();
   }
 
   /// 위젯 테스트용: 이어서 할 세션 목록을 바꿔 끼운다.
@@ -1809,6 +1991,7 @@ class BoardController extends ChangeNotifier {
     _teardown();
     memory.dispose();
     jira.dispose();
+    teams.dispose();
     _shell.dispose();
     _content.dispose();
     _activity.dispose();

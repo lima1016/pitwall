@@ -1,4 +1,4 @@
-// 가운데 영역: 화면마다 다른 머리줄, 세션 카드 그리드, 크게 보기, 대시보드, Jira 화면(가운데 | 상세), 서버 없음 화면.
+// 가운데 영역: 화면마다 다른 머리줄, 세션 카드 그리드, 크게 보기, 팀 채널, 대시보드, Jira 화면(가운데 | 상세), 서버 없음 화면.
 
 import 'dart:math' as math;
 
@@ -27,6 +27,7 @@ import 'live_session.dart';
 import 'permission_actions.dart';
 import 'project_home.dart';
 import 'session_card.dart';
+import 'team_channel.dart' show TeamChannelScreen;
 import 'terminal_keep.dart' show TerminalKeep;
 import 'terminal_pane.dart';
 import 'top_bar.dart' show WindowTopRow, openNewSession;
@@ -122,6 +123,10 @@ class MainArea extends StatelessWidget {
       // 대시보드가 크게 보기보다 우선한다.
       leading = null;
       body = Dashboard(key: const ValueKey('dashboard'), controller: controller);
+    } else if (controller.teamChannel case final t?) {
+      // 팀 채널: 가운데 전체 (DESIGN.md 4.9). 채널 머리줄이 창 맨 위 줄을 겸한다. 오른쪽 패널 없음.
+      leading = null;
+      body = TeamChannelScreen(key: ValueKey('team-channel-$t'), controller: controller, teamId: t);
     } else if (focused != null) {
       leading = null;
       body = FocusScreen(controller: controller, session: focused);

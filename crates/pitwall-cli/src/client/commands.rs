@@ -1,10 +1,11 @@
 //! 명령 본체 (DESIGN.md 4.7).
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
+use pitwall_core::team::ENTER_DELAY;
 use serde_json::{Value, json};
 
 use super::format::{Until, is_terminal, session_table, str_field, tag_of};
@@ -17,8 +18,6 @@ use super::{CliError, CliResult, Ctx, Exit, SpawnArgs};
 const REMOVED_GRACE: Duration = Duration::from_secs(3);
 /// `spawn --wait-start`의 기본 시간 제한.
 const START_TIMEOUT: Duration = Duration::from_secs(60);
-/// `send --enter`: 글자와 Enter 사이 간격. 한 덩어리로 가면 붙여넣기로 보일 수 있다.
-const ENTER_DELAY: Duration = Duration::from_millis(200);
 /// `tail --follow`: 세션이 끝난 뒤 남은 출력을 기다리는 시간.
 const DRAIN_QUIET: Duration = Duration::from_millis(300);
 
@@ -407,6 +406,115 @@ pub fn tail(
             None => {}
         }
     }
+}
+
+/// `team send` 본문 한도 (서버의 8 KiB와 같다).
+const TEAM_TEXT_MAX: u64 = 8192;
+
+/// 세션 안이 아니면 4. 서버를 부르기 전에 확인한다.
+fn session_tag(ctx: &Ctx) -> CliResult<&str> {
+    ctx.session_tag
+        .as_deref()
+        .ok_or_else(|| CliError::new(Exit::Auth, "not a pitwall team session"))
+}
+
+/// `-`면 stdin에서 읽는다 (최대 8192바이트, UTF-8). 크기·문자 검사는 서버가 한다.
+pub fn team_text(text: &str, stdin: &mut dyn Read) -> CliResult<String> {
+    if text != "-" {
+        return Ok(text.to_owned());
+    }
+    let mut buf = Vec::new();
+    stdin
+        .take(TEAM_TEXT_MAX + 1)
+        .read_to_end(&mut buf)
+        .map_err(|_| CliError::new(Exit::Usage, "could not read the message from stdin"))?;
+    if buf.len() as u64 > TEAM_TEXT_MAX {
+        return Err(CliError::new(
+            Exit::Usage,
+            "the message from stdin is longer than 8192 bytes",
+        ));
+    }
+    String::from_utf8(buf)
+        .map_err(|_| CliError::new(Exit::Usage, "the message from stdin is not valid UTF-8"))
+}
+
+pub fn team_send(ctx: &Ctx, to: &str, text: &str) -> CliResult {
+    let tag = session_tag(ctx)?;
+    let text = team_text(text, &mut std::io::stdin())?;
+    let to = if to.trim() == "all" {
+        json!("all")
+    } else {
+        let names: Vec<&str> = to
+            .split(',')
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .collect();
+        if names.is_empty() {
+            return Err(CliError::new(Exit::Usage, "no recipient given"));
+        }
+        json!(names)
+    };
+    let conn = Conn::load(&ctx.runtime_path)?;
+    conn.post_with_header(
+        "/api/team/send",
+        &json!({ "to": to, "text": text }),
+        ("X-Pitwall-Session-Tag", tag),
+    )
+    .map(|_| ())
+    .map_err(|e| match e.message.as_str() {
+        "team_paused" => CliError::new(e.exit, "team is paused; the user must resume it"),
+        _ => e,
+    })
+}
+
+/// 한 줄에 `이름<TAB>상태<TAB>브랜치<TAB>하는 일<TAB>맡은 일`, 나는 `*` 접두. 토큰·세션 id는 찍지 않는다.
+/// 팀은 내 tag의 세션에서 찾는다(끌어다 넣은 세션에는 팀 환경 변수가 없고, 팀을 옮길 수도 있다).
+pub fn team_members(ctx: &Ctx, out: &mut dyn Write) -> CliResult {
+    let tag = session_tag(ctx)?;
+    let conn = Conn::load(&ctx.runtime_path)?;
+    let sessions = as_list(conn.get("/api/sessions")?)?;
+    let team = sessions
+        .iter()
+        .find(|s| tag_of(s) == Some(tag))
+        .and_then(|s| str_field(s, "team"))
+        .ok_or_else(|| CliError::new(Exit::Auth, "this session is not in a team"))?;
+    let project = sessions
+        .iter()
+        .find(|s| tag_of(s) == Some(tag))
+        .and_then(|s| str_field(s, "project_id"))
+        .unwrap_or_default();
+    let teams = as_list(conn.get(&format!("/api/projects/{project}/teams"))?)?;
+    let profiles = teams
+        .iter()
+        .find(|t| str_field(t, "id") == Some(team))
+        .map(|t| &t["profiles"]);
+    let mut text = String::new();
+    for s in &sessions {
+        if str_field(s, "team") != Some(team) {
+            continue;
+        }
+        let field = |k| one_line(str_field(s, k).unwrap_or_default());
+        let me = if tag_of(s) == Some(tag) { "*" } else { "" };
+        text.push_str(&format!(
+            "{me}{}\t{}\t{}\t{}\t{}\n",
+            field("name"),
+            field("status"),
+            field("branch"),
+            field("current_activity"),
+            one_line(
+                profiles
+                    .zip(tag_of(s))
+                    .and_then(|(p, t)| p[t]["duty"].as_str())
+                    .unwrap_or_default()
+            )
+        ));
+    }
+    write_out(out, text.as_bytes())
+}
+
+/// 탭·줄바꿈이 열을 깨지 않게 공백으로 바꾼다.
+fn one_line(text: &str) -> String {
+    text.replace(['\t', '\n', '\r'], " ")
 }
 
 #[cfg(test)]

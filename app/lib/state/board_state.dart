@@ -66,6 +66,7 @@ bool onlyActivityChanged(Session before, Session after) =>
     // 이름·그룹은 사이드바 트리와 탭에 보인다 (8.1 "탭 이름 바꾸기", "세션 그룹").
     before.customName == after.customName &&
     before.group == after.group &&
+    before.team == after.team &&
     before.pending.runtimeType == after.pending.runtimeType;
 
 class BoardState {
@@ -152,6 +153,10 @@ class BoardState {
           MemoryChanged() ||
           JiraNoticeEvent() ||
           JiraUnreadEvent() ||
+          TeamUpserted() ||
+          TeamRemoved() ||
+          TeamMessageEvent() ||
+          TeamPausedEvent() ||
           BoardSnapshotBegin() ||
           BoardSnapshotEnd():
         return false;

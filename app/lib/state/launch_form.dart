@@ -49,7 +49,8 @@ String? validateLaunch(LaunchForm f) {
   return null;
 }
 
-CreateSessionRequest toRequest(LaunchForm f) {
+/// [team]: 팀 [+ 팀원]에서 띄우면 그 팀 id (DESIGN.md 4.9).
+CreateSessionRequest toRequest(LaunchForm f, {String? team, TeamMemberSpec? member}) {
   final prompt = f.prompt.trim();
   final newTree = f.location == LaunchLocation.newWorktree;
   String? orNull(String s) => s.trim().isEmpty ? null : s.trim();
@@ -60,6 +61,8 @@ CreateSessionRequest toRequest(LaunchForm f) {
     base: newTree ? orNull(f.base) : null,
     worktree: f.location == LaunchLocation.existingWorktree ? f.worktree.trim() : null,
     prompt: prompt.isEmpty ? null : prompt,
+    team: team,
+    member: member,
     agent: f.agent,
   );
 }

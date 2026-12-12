@@ -420,20 +420,32 @@ class _FocusScreenState extends State<FocusScreen> {
               ),
               past: () => c.openPastConversation(project, intoPane: id),
             ),
-      afterAnswer: active
-          ? switch (c.afterAnswer) {
-              (:final session, :final next) => ResumeChip(
-                key: const ValueKey('after-answer-chip'),
-                name: session.name,
-                label: next ? L.afterAnswerNext(session.name) : L.afterAnswerBack(session.name),
-                icon: next ? Icons.arrow_forward : Icons.arrow_back,
-                onTap: () => c.openSession(session),
+      // 잠깐 연 팀원이면 [← 채널]이 먼저 (DESIGN.md 4.9). 탭 줄 안 같은 자리: 터미널 크기는 그대로.
+      afterAnswer: !active
+          ? null
+          : switch (c.channelBack) {
+              final teamId? => ResumeChip(
+                key: const ValueKey('channel-back-chip'),
+                name: c.teams.team(teamId)?.name ?? '',
+                label: L.teamBackToChannel,
+                icon: Icons.arrow_back,
+                onTap: () => c.openTeamChannel(teamId),
               ),
-              null => null,
-            }
-          : null,
+              null => _afterAnswerChip(c),
+            },
     );
   }
+
+  Widget? _afterAnswerChip(BoardController c) => switch (c.afterAnswer) {
+    (:final session, :final next) => ResumeChip(
+      key: const ValueKey('after-answer-chip'),
+      name: session.name,
+      label: next ? L.afterAnswerNext(session.name) : L.afterAnswerBack(session.name),
+      icon: next ? Icons.arrow_forward : Icons.arrow_back,
+      onTap: () => c.openSession(session),
+    ),
+    null => null,
+  };
 }
 
 /// 칸 탭 줄: 그 칸 세션 탭과 끝의 [+]. 탭을 끌어 다른 칸에 놓으면 옮기기·나누기, 이 줄에 놓으면 그 자리에 끼운다.

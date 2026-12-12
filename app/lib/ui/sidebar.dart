@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/hooks_types.dart';
 import '../api/launch_types.dart' show pathKey;
+import '../api/team_types.dart' show Team;
 import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../pet/pet_quick.dart';
@@ -20,6 +21,7 @@ import '../state/board_controller.dart';
 import '../state/board_state.dart';
 import '../state/inbox.dart';
 import '../state/jira_screen.dart';
+import '../state/notices.dart';
 import '../state/project_dots.dart';
 import '../state/project_nav.dart';
 import '../state/session_groups.dart';
@@ -34,11 +36,14 @@ import 'context_menu.dart';
 import 'hooks_connect.dart' show showHooksConnectDialog;
 import 'jira/jira_common.dart' show JiraMark;
 import 'jira_view.dart' show JiraScreenNav, UnreadBadge;
+import 'live_session.dart';
 import 'new_session_dialog.dart';
+import 'new_team_dialog.dart';
 import 'session_rename_dialog.dart';
 import 'sidebar_tree.dart';
 import 'slop_draggable.dart';
 import 'stop_confirm.dart';
+import 'team_sidebar.dart';
 import 'top_bar.dart' show SettingsButton, SidebarSessionCounts;
 
 class Sidebar extends StatefulWidget {
@@ -183,6 +188,9 @@ class _SidebarState extends State<Sidebar> {
   /// 접은 세션 그룹 `프로젝트 id/그룹 id`. 저장하지 않는다(기본 펼침).
   final _groupClosed = <String>{};
 
+  /// 접은 팀 id. 저장하지 않는다(기본 펼침).
+  final _teamClosed = <String>{};
+
   /// 줄 안 입력칸으로 이름을 받는 중인 그룹. [groupId]가 null이면
   /// 새 그룹(그룹들 맨 아래 입력칸 줄), [move]는 만든 뒤 넣을 세션. 저장하지 않는다.
   ({String projectId, String? groupId, Session? move})? _editing;
@@ -206,7 +214,11 @@ class _SidebarState extends State<Sidebar> {
       onPointerMove: _pointerMove,
       onPointerUp: (_) => _dragEnd(),
       onPointerCancel: (_) => _dragEnd(),
-      child: ListenableBuilder(listenable: _tree, builder: (context, _) => _build(context)),
+      // 팀 이벤트는 사이드바만 다시 그린다(가운데·터미널은 듣지 않는다).
+      child: ListenableBuilder(
+        listenable: Listenable.merge([_tree, controller.teams.sidebarChanges]),
+        builder: (context, _) => _build(context),
+      ),
     ),
   );
 
@@ -236,7 +248,7 @@ class _SidebarState extends State<Sidebar> {
     final tree = _tree;
     // 크게 보기·빈 화면이 아닐 때만 범위 줄(전체·미분류·거른 프로젝트)을 강조한다.
     final focusKey = controller.focusKey;
-    final scoped = focusKey == null;
+    final scoped = focusKey == null && controller.teamChannel == null;
     final layout = controller.split;
     final openKeys = layout == null ? const <String>{} : {...layout.visibleKeys};
     final inbox = inboxSessions(board.sessions);
@@ -416,6 +428,10 @@ class _SidebarState extends State<Sidebar> {
         ),
         _MenuEntry(L.projectsPastConversationMenu, Icons.history, () => controller.openPastConversation(pr)),
         _MenuEntry(L.groupNew, Icons.create_new_folder_outlined, () => _startNewGroup(pr, tree)),
+        _MenuEntry(L.teamNew, Icons.diamond_outlined, () {
+          tree.expand(pr.id);
+          showTeamNameDialog(context, controller, projectId: pr.id);
+        }),
         _MenuEntry(L.projectsRemove, Icons.link_off, () => _confirmRemove(context, pr), danger: true),
       ],
     );
@@ -443,10 +459,16 @@ class _SidebarState extends State<Sidebar> {
       ),
     );
     if (!expanded) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [row]);
-    final list = projectSessions(board.sessions, pr.id);
+    // 팀원은 팀 아래에만 보인다(그룹·그룹 없음 묶음에는 빠진다).
+    final teams = controller.teams.teams(pr.id);
+    final teamIds = {for (final t in teams) t.id};
+    final list = [
+      for (final s in projectSessions(board.sessions, pr.id))
+        if (!teamIds.contains(s.team)) s,
+    ];
     final editing = _editing?.projectId == pr.id ? _editing : null;
     // 세션이 없으면 줄만 (M6.0: "세션 없음 · ▶ 시작" 줄은 없앴다. 탭 줄 [+]·프로젝트 빈 화면으로 시작한다).
-    if (list.isEmpty && pr.groups.isEmpty && editing == null) {
+    if (list.isEmpty && pr.groups.isEmpty && teams.isEmpty && editing == null) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [row]);
     }
     // 끝난 세션은 "끝난 N개" 줄 하나로 접는다(펼치면 보인다). 지금 보거나 칸에 열린 끝난 세션은 접혀도 보인다.
@@ -455,10 +477,14 @@ class _SidebarState extends State<Sidebar> {
         if (s.status.isFinished) s,
     ];
     final showFinished = _endedOpen.contains(pr.id);
-    Widget sessionRow(Session s, {double inset = 0}) => _GroupableSessionRow(
+    // 그룹이나 팀이 있으면 세션 줄을 끌어 넣는다. 팀원 줄은 끌지 않는다(팀에서 빼기는 메뉴).
+    final draggable = pr.groups.isNotEmpty || teams.isNotEmpty;
+    Widget sessionRow(Session s, {double inset = 0, Team? team}) => _GroupableSessionRow(
       key: ValueKey('tree-session-${s.key}'),
       project: pr,
       session: s,
+      draggable: draggable && team == null,
+      onLeaveTeam: team == null ? null : () => _teamCall(context, () => controller.removeTeamMember(team.id, s)),
       onMove: (g) => controller.moveToGroup(s, g),
       onNewGroup: () => _startNewGroup(pr, tree, move: s),
       onRename: () async {
@@ -466,17 +492,38 @@ class _SidebarState extends State<Sidebar> {
         if (picked != null) await controller.renameSession(s, picked.$1);
       },
       onStop: s.canStop && !controller.isStopping(s) ? () => confirmStopSession(context, controller, s) : null,
-      child: SidebarSessionRow(
-        session: s,
-        selected: s.key == focusKey,
-        open: openKeys.contains(s.key),
-        unseen: controller.isUnseenDone(s),
-        tint: tint,
-        inset: inset,
-        mainFolder: pathKey(s.workspace) == pathKey(pr.path),
-        worktree: !_inFolder(s.workspace, pr.path),
-        onTap: () => controller.openSession(s),
-      ),
+      child: team == null
+          ? SidebarSessionRow(
+              session: s,
+              selected: s.key == focusKey,
+              open: openKeys.contains(s.key),
+              unseen: controller.isUnseenDone(s),
+              tint: tint,
+              inset: inset,
+              mainFolder: pathKey(s.workspace) == pathKey(pr.path),
+              worktree: !_inFolder(s.workspace, pr.path),
+              onTap: () => controller.openSession(s),
+            )
+          // 팀원 줄은 활동 글자를 보인다. 사이드바는 활동만 바뀐 것에 다시 그려지지 않으므로 이 줄만 [LiveSession]으로.
+          : LiveSession(
+              session: s,
+              controller: controller,
+              builder: (context, cur) {
+                return SidebarSessionRow(
+                  session: cur,
+                  selected: cur.key == focusKey,
+                  open: openKeys.contains(cur.key),
+                  unseen: controller.isUnseenDone(cur),
+                  tint: tint,
+                  inset: inset,
+                  mainFolder: pathKey(cur.workspace) == pathKey(pr.path),
+                  worktree: !_inFolder(cur.workspace, pr.path),
+                  activity: cur.currentActivity,
+                  // 팀원 터미널은 잠깐 연다: [← 채널]로 돌아간다.
+                  onTap: () => controller.peekMember(cur),
+                );
+              },
+            ),
     );
     bool visible(Session s) =>
         !s.status.isFinished || showFinished || s.key == focusKey || openKeys.contains(s.key);
@@ -582,12 +629,32 @@ class _SidebarState extends State<Sidebar> {
             onCancelEdit: () => setState(() => _editing = null),
           )
         : null;
+    final teamRows = [
+      for (final t in teams)
+        SidebarTeam(
+          key: ValueKey('tree-team-${t.id}'),
+          team: t,
+          members: controller.teams.members(t.id),
+          unread: controller.teams.unread(t.id),
+          expanded: !_teamClosed.contains(t.id),
+          guideColor: guide,
+          onToggle: () => setState(() => _teamClosed.contains(t.id) ? _teamClosed.remove(t.id) : _teamClosed.add(t.id)),
+          onOpen: () => controller.openTeamChannel(t.id),
+          selected: controller.teamChannel == t.id && controller.view == AppView.board,
+          onAddMember: () => _addMember(context, pr, t),
+          onRename: () => showTeamNameDialog(context, controller, projectId: pr.id, team: t),
+          onDelete: () => _confirmDeleteTeam(context, t),
+          onDropSession: (s) => _teamCall(context, () => controller.addTeamMember(t.id, s)),
+          memberRow: (s) => sessionRow(s, inset: groupInset, team: t),
+        ),
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         row,
         ...rows,
         ?newGroup,
+        ...teamRows,
         if (finished.isNotEmpty)
           SidebarEndedToggle(
             key: ValueKey('tree-ended-${pr.id}'),
@@ -599,6 +666,34 @@ class _SidebarState extends State<Sidebar> {
         const SizedBox(height: S.s1),
       ],
     );
+  }
+
+  /// 팀 요청 하나. 실패하면 알림 한 줄(글자만, 잠시 뒤 닫힌다).
+  Future<void> _teamCall(BuildContext context, Future<void> Function() call) async {
+    final notices = NoticeScope.read(context);
+    try {
+      await call();
+    } on Object catch (e) {
+      notices?.show(AppNotice(id: 'team-error', title: teamErrorText(controller, e, member: true), tone: NoticeTone.bad));
+    }
+  }
+
+  /// [+ 팀원]: 새 세션 창을 그 팀으로 연다(위치 고르기는 그대로).
+  void _addMember(BuildContext context, ProjectSummary pr, Team t) =>
+      showNewSessionDialog(context, controller, projectId: pr.id, team: t.id);
+
+  Future<void> _confirmDeleteTeam(BuildContext context, Team t) async {
+    final ok = await showConfirm(
+      context,
+      title: L.teamDelete,
+      body: L.teamDeleteConfirm(t.name, [
+        for (final s in controller.teams.members(t.id))
+          if (controller.teams.team(t.id)?.profiles[s.key]?.spawned ?? false) s.name,
+      ]),
+      confirmLabel: L.teamDelete,
+      danger: true,
+    );
+    if (ok && context.mounted) await _teamCall(context, () => controller.deleteTeam(t.id));
   }
 
   /// 새 그룹 입력칸 줄을 연다. [move]가 있으면 만든 뒤 그 세션을 넣는다. 그룹이 보이게 프로젝트를 편다.
@@ -1283,9 +1378,17 @@ class _GroupableSessionRow extends StatelessWidget {
     required this.onRename,
     required this.child,
     this.onStop,
+    this.draggable = false,
+    this.onLeaveTeam,
   });
   final ProjectSummary project;
   final Session session;
+
+  /// 끌어서 그룹·팀에 놓을 수 있다.
+  final bool draggable;
+
+  /// 팀원 줄: 그룹으로 옮기기 대신 "팀에서 빼기".
+  final VoidCallback? onLeaveTeam;
   final void Function(String? group) onMove;
   final VoidCallback onNewGroup;
   final VoidCallback onRename;
@@ -1307,7 +1410,7 @@ class _GroupableSessionRow extends StatelessWidget {
       child: Text(label),
     );
     Widget row = child;
-    if (groups.isNotEmpty) {
+    if (draggable) {
       row = SlopDraggable<SidebarSessionDrag>(
         data: SidebarSessionDrag(s),
         dragAnchorStrategy: pointerDragAnchorStrategy,
@@ -1318,23 +1421,31 @@ class _GroupableSessionRow extends StatelessWidget {
     }
     return ContextMenuRegion(
       menuChildren: [
-        SubmenuButton(
-          style: pwMenuItemStyle(context),
-          menuStyle: pwMenuStyle(context, minWidth: 160),
-          leadingIcon: const Icon(Icons.folder_outlined, size: 15),
-          menuChildren: [
-            for (final g in groups) item(g.name, g.id),
-            if (current != null) item(L.groupOut, null, icon: Icons.folder_off_outlined),
-            if (groups.isNotEmpty) const Divider(height: 9),
-            MenuItemButton(
-              style: pwMenuItemStyle(context),
-              leadingIcon: const Icon(Icons.create_new_folder_outlined, size: 15),
-              onPressed: onNewGroup,
-              child: Text(L.groupNewEllipsis),
-            ),
-          ],
-          child: Text(L.groupMoveTo),
-        ),
+        if (onLeaveTeam case final leave?)
+          MenuItemButton(
+            style: pwMenuItemStyle(context),
+            leadingIcon: const Icon(Icons.logout, size: 15),
+            onPressed: leave,
+            child: Text(L.teamLeave),
+          )
+        else
+          SubmenuButton(
+            style: pwMenuItemStyle(context),
+            menuStyle: pwMenuStyle(context, minWidth: 160),
+            leadingIcon: const Icon(Icons.folder_outlined, size: 15),
+            menuChildren: [
+              for (final g in groups) item(g.name, g.id),
+              if (current != null) item(L.groupOut, null, icon: Icons.folder_off_outlined),
+              if (groups.isNotEmpty) const Divider(height: 9),
+              MenuItemButton(
+                style: pwMenuItemStyle(context),
+                leadingIcon: const Icon(Icons.create_new_folder_outlined, size: 15),
+                onPressed: onNewGroup,
+                child: Text(L.groupNewEllipsis),
+              ),
+            ],
+            child: Text(L.groupMoveTo),
+          ),
         // 2026-12-04 사용자 요청: 탭 메뉴와 같은 이름 바꾸기 · 경로 복사 · 중지.
         MenuItemButton(
           style: pwMenuItemStyle(context),

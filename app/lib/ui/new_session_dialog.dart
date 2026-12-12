@@ -7,13 +7,16 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/hooks_types.dart';
 import '../api/launch_types.dart';
+import '../api/team_types.dart' show teamFaces;
 import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../state/launch_form.dart';
+import '../state/notices.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'dialog_kit.dart';
+import 'team_face.dart';
 
 /// 그 프로젝트를 고른 새 세션 창. 만들면 컨트롤러가 새 세션의 크게 보기를 연다.
 /// [intoPane]: 분할 새 칸에서 열었으면 그 칸 id. 만든 세션이 그 칸에 열린다.
@@ -25,6 +28,7 @@ Future<void> showNewSessionDialog(
   String? initialBranch,
   String? initialPrompt,
   LaunchLocation initialLocation = LaunchLocation.mainFolder,
+  String? team,
 }) => showDialog<void>(
   context: context,
   builder: (_) => NewSessionDialog(
@@ -34,6 +38,7 @@ Future<void> showNewSessionDialog(
     initialBranch: initialBranch,
     initialPrompt: initialPrompt,
     initialLocation: initialLocation,
+    team: team,
   ),
 );
 
@@ -46,8 +51,12 @@ class NewSessionDialog extends StatefulWidget {
     this.initialBranch,
     this.initialPrompt,
     this.initialLocation = LaunchLocation.mainFolder,
+    this.team,
   });
   final BoardController controller;
+
+  /// 팀 [+ 팀원]: 띄운 세션을 이 팀에 넣는다(DESIGN.md 4.9). 제목에 `· ◆ 팀 이름`, 프로젝트는 팀 것으로 고정.
+  final String? team;
   final String? projectId;
   final int? intoPane;
 
@@ -84,7 +93,8 @@ class _TreesFailed extends _Trees {
 class _NewSessionDialogState extends State<NewSessionDialog> {
   late String _projectId;
   late LaunchLocation _location = widget.initialLocation;
-  late Agent _agent = _codexMissing ? Agent.claude : widget.controller.lastAgent;
+  // 팀원은 Claude Code만 된다(고르는 칸도 없다).
+  late Agent _agent = widget.team != null || _codexMissing ? Agent.claude : widget.controller.lastAgent;
 
   /// Codex 칸을 눌렀는데 Codex가 없다: 한 줄 안내.
   bool _codexMissingShown = false;
@@ -96,6 +106,15 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
   final _worktreeText = TextEditingController();
   late final _prompt = TextEditingController(text: widget.initialPrompt ?? '');
   String? _pickedWorktree;
+
+  // 팀원 추가 칸. 역할을 고르면 이름·맡을 일이 채워지고, 사용자가 고친 칸은 다시 덮지 않는다.
+  final _memberName = TextEditingController();
+  final _duty = TextEditingController();
+  (String, String) _filled = ('', '');
+
+  /// 고른 역할 (null = 직접 쓰기).
+  int? _role;
+  int _face = 0;
   String? _error;
   final _trees = <String, _Trees>{};
 
@@ -125,10 +144,47 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
     // 비워 두면 서버가 서킷 이름을 짓는다 (DESIGN.md 4.6). Jira는 이름을 미리 채운다.
     _branch = TextEditingController(text: widget.initialBranch ?? '');
     _loadBase();
+    if (widget.team case final team?) {
+      final used = {...?widget.controller.teams.team(team)?.profiles.values.map((p) => p.face)};
+      for (var i = teamFaces - 1; i >= 0; i--) {
+        if (!used.contains(i)) _face = i;
+      }
+      final free = L.teamRoles.indexWhere((r) => !_memberNames.contains(r.$1));
+      _fillRole(free < 0 ? null : free);
+    }
+  }
+
+  Set<String> get _memberNames => {for (final s in widget.controller.teams.members(widget.team!)) s.name};
+
+  void _fillRole(int? role) {
+    _role = role;
+    var (name, duty) = role == null ? ('', '') : L.teamRoles[role];
+    final taken = _memberNames;
+    if (taken.contains(name)) {
+      var n = 2;
+      while (taken.contains('$name$n')) {
+        n++;
+      }
+      name = '$name$n';
+    }
+    if (_memberName.text.isEmpty || _memberName.text == _filled.$1) _memberName.text = name;
+    if (_duty.text.isEmpty || _duty.text == _filled.$2) _duty.text = duty;
+    _filled = (name, duty);
+  }
+
+  /// 서버 `MemberSpec::checked`와 같은 검사. 이름을 비우면 서버가 짓는다.
+  String? _memberProblem() {
+    final name = _memberName.text.trim();
+    if (name.runes.length > 40 || name.contains(',') || name == 'all') return L.teamMemberNameInvalid;
+    if (_memberNames.contains(name)) return L.teamMemberNameDuplicate;
+    if (_duty.text.trim().runes.length > 500) return L.teamMemberDutyTooLong;
+    return null;
   }
 
   @override
   void dispose() {
+    _memberName.dispose();
+    _duty.dispose();
     _branch.dispose();
     _base.dispose();
     _worktreeText.dispose();
@@ -228,12 +284,34 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
     final project = _project;
     if (project == null) return;
     final form = _form;
-    final problem = validateLaunch(form);
+    final problem = validateLaunch(form) ?? (widget.team == null ? null : _memberProblem());
     if (problem != null) {
       setState(() => _error = problem);
       return;
     }
-    unawaited(widget.controller.startInBackground(project, toRequest(form), intoPane: widget.intoPane));
+    final team = widget.team;
+    String? orNull(String s) => s.trim().isEmpty ? null : s.trim();
+    final member = team == null
+        ? null
+        : TeamMemberSpec(name: orNull(_memberName.text), duty: orNull(_duty.text), face: _face);
+    final notices = NoticeScope.read(context);
+    unawaited(
+      widget.controller.startInBackground(
+        project,
+        toRequest(form, team: team, member: member),
+        intoPane: widget.intoPane,
+        // 201인데 팀에 못 넣었다(띄운 뒤 넣기 실패): 세션은 그대로, 알림 한 줄.
+        onCreated: team == null
+            ? null
+            : (s) {
+                if (s.team != team) {
+                  notices?.show(AppNotice(id: 'team-error', title: L.teamJoinFailed, tone: NoticeTone.bad));
+                }
+              },
+      ),
+    );
+    // 팀원은 터미널 대신 채널에서 맞는다.
+    if (team != null) widget.controller.openTeamChannel(team);
     Navigator.of(context).pop();
   }
 
@@ -248,61 +326,115 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
         : Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              FieldLabel(L.newAgent),
-              _AgentSegments(value: _agent, codexMissing: _codexMissing, onChanged: _chooseAgent),
-              if (_codexMissingShown) ...[
-                const SizedBox(height: S.s1),
-                Text(
-                  L.newCodexMissing,
-                  key: const ValueKey('new-codex-missing'),
-                  style: F.text(size: 11.5, color: p.muted),
-                ),
+              // 팀원은 Claude Code만 된다(서버가 거절한다).
+              if (widget.team == null) ...[
+                FieldLabel(L.newAgent),
+                _AgentSegments(value: _agent, codexMissing: _codexMissing, onChanged: _chooseAgent),
+                if (_codexMissingShown) ...[
+                  const SizedBox(height: S.s1),
+                  Text(
+                    L.newCodexMissing,
+                    key: const ValueKey('new-codex-missing'),
+                    style: F.text(size: 11.5, color: p.muted),
+                  ),
+                ],
+                gap,
+                FieldLabel(L.newProject),
+                _ProjectPicker(projects: _projects, selected: project, onSelect: _chooseProject),
+                gap,
               ],
-              gap,
-              FieldLabel(L.newProject),
-              _ProjectPicker(projects: _projects, selected: project, onSelect: _chooseProject),
-              gap,
+              if (widget.team != null) ...[
+                FieldLabel(L.teamMemberRole),
+                Wrap(
+                  spacing: S.s1 + 2,
+                  runSpacing: S.s1 + 2,
+                  children: [
+                    for (final (i, label) in <(int?, String)>[
+                      for (final (i, r) in L.teamRoles.indexed) (i, r.$1),
+                      (null, L.teamRoleCustom),
+                    ])
+                      PwPressable(
+                        key: ValueKey('team-role-${i ?? 'custom'}'),
+                        selected: _role == i,
+                        color: _role == i ? p.accent.withValues(alpha: 0.18) : Colors.transparent,
+                        borderColor: _role == i ? p.accent : p.line,
+                        radius: 14,
+                        padding: const EdgeInsets.symmetric(horizontal: S.s3 - 4, vertical: S.s1 + 2),
+                        onPressed: () => setState(() {
+                          _fillRole(i);
+                          _error = null;
+                        }),
+                        child: Text(label, style: F.text(size: 12.5, color: p.fg)),
+                      ),
+                  ],
+                ),
+                gap,
+                FieldLabel(L.teamMemberName),
+                PwTextField(
+                  key: const ValueKey('team-member-name'),
+                  controller: _memberName,
+                  onChanged: (_) => _changed(),
+                  onSubmitted: (_) => _submit(),
+                ),
+                gap,
+                FieldLabel(L.teamMemberDuty),
+                PwTextField(
+                  key: const ValueKey('team-member-duty'),
+                  controller: _duty,
+                  minLines: 2,
+                  maxLines: 5,
+                  onChanged: (_) => _changed(),
+                ),
+                gap,
+                FieldLabel(L.teamMemberFace),
+                TeamFacePicker(value: _face, onChanged: (f) => setState(() => _face = f)),
+                gap,
+              ],
               FieldLabel(L.newLocation),
               _LocationSegments(value: _location, onChanged: _chooseLocation),
               gap,
               ..._locationFields(context),
-              FieldLabel(L.newPrompt),
-              PwTextField(
-                key: const ValueKey('new-prompt'),
-                controller: _prompt,
-                hint: L.newPromptPlaceholder,
-                minLines: 3,
-                maxLines: 6,
-                onChanged: (_) => _changed(),
-              ),
-              gap,
-              FieldLabel(L.newPreview),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: S.s3 - 4, vertical: S.s2 + 2),
-                decoration: BoxDecoration(
-                  color: p.bg,
-                  borderRadius: BorderRadius.circular(R.sm),
-                  border: Border.all(color: p.lineSoft),
+              // 팀원에게 할 말은 채널에서 보낸다.
+              if (widget.team == null) ...[
+                FieldLabel(L.newPrompt),
+                PwTextField(
+                  key: const ValueKey('new-prompt'),
+                  controller: _prompt,
+                  hint: L.newPromptPlaceholder,
+                  minLines: 3,
+                  maxLines: 6,
+                  onChanged: (_) => _changed(),
                 ),
-                child: SelectableText(
-                  commandPreview(project.path, _form),
-                  style: F.code(size: 12, color: p.fg2).copyWith(height: 1.6),
+                gap,
+                FieldLabel(L.newPreview),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: S.s3 - 4, vertical: S.s2 + 2),
+                  decoration: BoxDecoration(
+                    color: p.bg,
+                    borderRadius: BorderRadius.circular(R.sm),
+                    border: Border.all(color: p.lineSoft),
+                  ),
+                  child: SelectableText(
+                    commandPreview(project.path, _form),
+                    style: F.code(size: 12, color: p.fg2).copyWith(height: 1.6),
+                  ),
                 ),
-              ),
+              ],
               if (_error != null) ...[const SizedBox(height: S.s3 - 4), InlineError(_error!)],
             ],
           );
 
+    final teamName = widget.team == null ? null : widget.controller.teams.team(widget.team!)?.name;
     return PwDialog(
-      title: L.newTitle,
+      title: teamName == null ? L.newTitle : '${L.teamMemberTitle} · ◆ $teamName',
       width: 560,
       onClose: () => Navigator.of(context).pop(),
       closeTooltip: L.newCancel,
       actions: [
         PwButton(label: L.newCancel, kind: ButtonKind.secondary, onPressed: () => Navigator.of(context).pop()),
         PwButton(
-          label: L.newSubmit,
-          icon: Icons.play_arrow_rounded,
+          label: widget.team == null ? L.newSubmit : L.teamMemberAdd,
+          icon: widget.team == null ? Icons.play_arrow_rounded : Icons.add_rounded,
           onPressed: project == null ? null : _submit,
         ),
       ],

@@ -5,6 +5,7 @@
 import '../api/accounts_types.dart';
 import '../api/maintenance.dart';
 import '../api/project_types.dart' show CleanBlock;
+import '../api/team_types.dart' show DeliveryState;
 import '../api/types.dart';
 import 'en.dart';
 import 'ko.dart';
@@ -139,6 +140,68 @@ abstract class Strings {
   String get groupOut;
   String get groupUngroup;
   String groupFailed(String m);
+
+  /// 팀 (DESIGN.md 4.9): 프로젝트 메뉴 "새 팀", 팀 줄 아래 [+ 팀원], 팀 줄 메뉴 "팀 지우기",
+  /// 팀원 메뉴 "팀에서 빼기", 이름 창, 서버 오류 한 줄(코드별), 팀으로 띄웠는데 못 넣었을 때 알림.
+  String get teamNew;
+  String get teamName;
+  String get teamCreate;
+  String get teamAddMember;
+  String get teamDelete;
+  /// [ended]: 같이 끝나는 팀원 이름들.
+  String teamDeleteConfirm(String name, List<String> ended);
+  String get teamLeave;
+  String get teamNameInvalid;
+  String get teamNameDuplicate;
+  String get teamTooMany;
+  String get teamInOther;
+  String get teamNotOwned;
+  String get teamEnded;
+  String get teamNotIn;
+  String get teamJoinFailed;
+  String teamFailed(String m);
+
+  /// 가운데 팀 채널: 잠깐 연 팀원 터미널의 [← 채널], 보낸 사람 "나", 받는 사람, 입력칸, 전달 요약(0인 조각은 뺀다),
+  /// 멈춤 줄·[이어가기], 보내기 실패·바이트 한도 한 줄, `team.paused` 알림(팀 이름만).
+  String get teamBackToChannel;
+  String get teamMe;
+  String get teamSendHint;
+  String get teamSend;
+  String teamDelivery(DeliveryState s);
+  String teamClock(DateTime t);
+  String teamJoined(String name);
+  String get teamIdle;
+
+  /// 팀원이 하는 일 한 줄: [file] 고치는·읽는 중, 명령 돌리는·찾는 중, 그 밖.
+  String teamEditing(String file);
+  String teamReading(String file);
+  String get teamRunning;
+  String get teamSearching;
+  String get teamWorkingNow;
+
+  /// 팀원 추가 창: 제목·칸 이름·역할(이름, 맡을 일)·검사.
+  String get teamMemberTitle;
+  String get teamMemberRole;
+  String get teamMemberName;
+  String get teamMemberDuty;
+  String get teamMemberFace;
+  String get teamMemberAdd;
+  String get teamRoleCustom;
+  List<(String, String)> get teamRoles;
+  String get teamMemberNameInvalid;
+  String get teamMemberNameDuplicate;
+  String get teamMemberDutyTooLong;
+  String get teamExpand;
+  String get teamCollapse;
+  String get teamPaused;
+  String get teamResume;
+  String teamPausedNotice(String name);
+  String get teamAsking;
+  String get teamAnswerInTerminal;
+  String get teamSendInvalid;
+  String teamSendFailed(String m);
+  String teamResumeFailed(String m);
+  String teamTooLong(int bytes);
 
   /// 크게 보기 오른쪽 worktree 패널.
   String get rpNewWorktree;
