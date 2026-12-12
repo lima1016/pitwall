@@ -1,4 +1,4 @@
-// 팀 채널의 말 한 줄 (DESIGN.md 4.9): 왼쪽 그림, 이름·시각, 본문(@멘션 강조, 마크다운 없음), 긴 답은 4줄 접기,
+// 팀 채널의 말 한 줄 (DESIGN.md 4.9): 왼쪽 그림, 이름·시각, 본문(@멘션 강조, 마크다운 없음), 긴 답은 6줄 접기,
 // 받은 팀원 그림 + `받음`.
 
 import 'package:material_ui/material_ui.dart';
@@ -9,7 +9,8 @@ import '../state/team_mentions.dart';
 import '../theme/tokens.dart';
 import 'team_face.dart';
 
-const _foldLines = 4;
+/// 답은 5줄 안으로 쓰라고 안내한다. 조금 넘는 것까지는 접지 않는다.
+const _foldLines = 6;
 
 /// 넓은 화면에서 글줄이 끝없이 길어지지 않게.
 const _maxBody = 760.0;

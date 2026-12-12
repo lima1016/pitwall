@@ -212,7 +212,7 @@ void main() {
     expect(c.sends, hasLength(1));
   });
 
-  testWidgets('reply_collapses_past_four_lines', (tester) async {
+  testWidgets('reply_collapses_past_six_lines', (tester) async {
     final c = await pumpChat(tester);
     c.teams.apply(
       TeamMessageEvent(
@@ -221,7 +221,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     SelectableText body() => tester.widget<SelectableText>(find.descendant(of: find.byKey(const ValueKey('team-msg-1')), matching: find.byType(SelectableText)));
-    expect(body().maxLines, 4);
+    expect(body().maxLines, 6);
     await tester.tap(find.byKey(const ValueKey('team-expand-1')));
     await tester.pumpAndSettle();
     expect(body().maxLines, isNull);

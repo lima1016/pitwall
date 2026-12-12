@@ -1,4 +1,4 @@
-// 팀원 그림 (DESIGN.md 4.9): 레이싱 헬멧 8개, 사용자는 피트월 헤드셋. 그림은 assets/faces/.
+// 팀원 그림 (DESIGN.md 4.9): 레이싱 헬멧 8개, 사용자는 왕관 쓴 금색 헬멧. 그림은 assets/faces/.
 
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api/team_types.dart';
 import '../theme/tokens.dart';
 
-/// 둥근 그림 하나. [face]가 null이면 사용자(헤드셋).
+/// 둥근 그림 하나. [face]가 null이면 사용자.
 class TeamFace extends StatelessWidget {
   const TeamFace(this.face, {super.key, this.size = 38});
   final int? face;
