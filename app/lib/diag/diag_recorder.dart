@@ -6,7 +6,7 @@
 // 창 사건([DiagEvent]), 메모리 변화를 붙여 남긴다. 무엇을 하다 멈췄는지 회사 PC에서 묻지 않고 알기 위해서다.
 
 import 'dart:async';
-import 'dart:io' show ProcessInfo;
+import 'dart:io' show Platform, ProcessInfo;
 import 'dart:ui' show KeyData, PointerDataPacket;
 
 import 'package:flutter/foundation.dart';
@@ -73,6 +73,9 @@ enum DiagCause {
 
   /// 마우스·키 입력(호버 포함).
   input,
+
+  /// IME 조합·확정 값이 바뀜(엔진이 키 이벤트와 따로 보낸다).
+  ime,
 }
 
 /// Windows 메시지 번호 → 이름(진단 요약에 쓰는 것만). 나머지는 16진수.
@@ -160,6 +163,9 @@ class DiagStall {
   /// 이 멈춤과 겹친 보조 isolate 박자의 가장 긴 지연(ms). 기록을 끝낼 때 채운다.
   int isoMs = 0;
 
+  /// 이 멈춤 바로 뒤에 잰 CPU·메모리 표본. 런너가 없거나 아직 못 쟀으면 null.
+  DiagProc? proc;
+
   int get otherMs {
     final measured = us.fold<int>(0, (a, b) => a + b) ~/ 1000;
     return lagMs > measured ? lagMs - measured : 0;
@@ -183,6 +189,12 @@ class DiagStall {
     parts.add('other ${otherMs}ms');
     final mem = memDeltaMb;
     if (mem != null && mem != 0) parts.add('mem ${mem > 0 ? '+' : ''}${mem}MB');
+    final p = proc;
+    if (p != null) {
+      parts
+        ..add('cpu sys ${p.sys}% app ${p.app}% srv ${p.server}% ses ${p.sessions}%')
+        ..add('faults ${_perSec(p.faultsPerSec)}');
+    }
     return parts.join(' · ');
   }
 
@@ -191,6 +203,71 @@ class DiagStall {
     if (b < 1024 * 1024) return '${b ~/ 1024}KB';
     return '${(b / (1024 * 1024)).toStringAsFixed(1)}MB';
   }
+}
+
+/// 런너가 잰 누적값 한 번 ([DiagRecorder.procSample]).
+/// CPU는 100ns 단위: 시스템 idle·kernel(idle 포함)·user, 앱, 서버. [treeCpu]는 서버 아래 프로세스(claude·hook·git)의
+/// 지난 표본 뒤 증가분(끝난 프로세스의 몫은 빠진다). 메모리는 바이트, 폴트는 앱의 누적 페이지 폴트 수.
+class _ProcRaw {
+  _ProcRaw(List<int> v, this.atMs)
+    : idle = v[0],
+      kernel = v[1],
+      user = v[2],
+      app = v[3],
+      privateBytes = v[4],
+      wsBytes = v[5],
+      faults = v[6],
+      server = v[7],
+      treeCpu = v[8],
+      claude = v[9];
+
+  static const length = 11;
+  final int atMs, idle, kernel, user, app, privateBytes, wsBytes, faults, server, treeCpu, claude;
+}
+
+/// 표본 사이 한 구간: CPU는 PC 전체(모든 코어) 대비 %, 메모리는 구간 끝 MB.
+/// 시스템이 바쁜데 앱·서버·세션이 한가하면 다른 프로그램이 CPU를 쓴 것이다.
+/// working set만 줄고 private는 그대로면 Windows가 메모리를 회수한 것이고, 그 뒤 폴트가 몰린다.
+class DiagProc {
+  const DiagProc({
+    required this.atMs,
+    required this.ms,
+    required this.total,
+    required this.busy,
+    required this.appCpu,
+    required this.serverCpu,
+    required this.treeCpu,
+    required this.claude,
+    required this.privateMb,
+    required this.wsMb,
+    required this.faults,
+  });
+
+  final int atMs;
+
+  /// 구간 길이(ms).
+  final int ms;
+
+  /// CPU 시간(100ns): 전체·바쁨·앱·서버·세션.
+  final int total, busy, appCpu, serverCpu, treeCpu;
+  final int claude;
+  final int privateMb, wsMb;
+
+  /// 구간 동안 앱의 페이지 폴트 수.
+  final int faults;
+
+  static int _pct(int part, int total) => total <= 0 ? 0 : (part * 100 / total).round().clamp(0, 100);
+  int get sys => _pct(busy, total);
+  int get app => _pct(appCpu, total);
+  int get server => _pct(serverCpu, total);
+  int get sessions => _pct(treeCpu, total);
+  double get faultsPerSec => ms <= 0 ? 0 : faults * 1000 / ms;
+}
+
+String _perSec(double n) {
+  if (n < 1000) return '${n.round()}/s';
+  final k = n / 1000;
+  return '${k >= 10 ? k.round() : k.toStringAsFixed(1)}k/s';
 }
 
 /// 멈춘 창 하나에 쌓는 값.
@@ -303,7 +380,9 @@ class DiagSummary {
   final totalBytes = List.filled(DiagWork.values.length, 0);
 
   /// 런너가 잰 100ms 넘은 Windows 메시지 수와 긴 것 몇 개. 런너가 없으면(테스트·macOS) null.
+  /// 창 끌기·크기 조절 중(Windows가 메시지 루프를 잡는 동안) 느렸던 것은 [winDrag]로 따로 센다.
   int? winSlow;
+  int winDrag = 0;
   List<DiagWinMessage> winMessages = const [];
 
   /// 100ms 넘은 멈춤 전부에서 종류별로 잰 일의 합(µs)과 못 잰 몫(ms).
@@ -313,6 +392,30 @@ class DiagSummary {
   /// 보조 isolate 박자의 가장 긴 지연과 100ms 넘은 횟수. 박자를 돌리지 않았으면 null.
   int? isoMaxMs;
   int isoOver = 0;
+
+  /// CPU·메모리 표본 구간들(오래 켜 두어도 [keepProc]개까지)과 런너가 준 누적값 처음·끝.
+  final proc = <DiagProc>[];
+  static const keepProc = 5000;
+  _ProcRaw? _procFirst;
+  int claudeMax = 0;
+  int cores = 0;
+  int? privateMaxMb, wsMinMb;
+  int privateMaxAtMs = 0, wsMinAtMs = 0;
+
+  void _addRaw(_ProcRaw r) {
+    _procFirst ??= r;
+    if (r.claude > claudeMax) claudeMax = r.claude;
+    final priv = (r.privateBytes / (1024 * 1024)).round();
+    final ws = (r.wsBytes / (1024 * 1024)).round();
+    if (privateMaxMb == null || priv > privateMaxMb!) {
+      privateMaxMb = priv;
+      privateMaxAtMs = r.atMs;
+    }
+    if (wsMinMb == null || ws < wsMinMb!) {
+      wsMinMb = ws;
+      wsMinAtMs = r.atMs;
+    }
+  }
 
   /// 가장 긴 멈춤 [keepStalls]개, 긴 순서.
   final stallLog = <DiagStall>[];
@@ -375,9 +478,39 @@ class DiagSummary {
       'traffic ws ${totalCount[DiagWork.ws.index]} (${DiagStall._size(totalBytes[DiagWork.ws.index])})'
           ' · term ${DiagStall._size(totalBytes[DiagWork.term.index])}'
           ' · http ${totalCount[DiagWork.http.index]} (${DiagStall._size(totalBytes[DiagWork.http.index])})',
-      if (winSlow case final n?) 'win32 slow $n${[for (final m in winMessages) ' · ${m.toText(at)}'].join()}',
+      if (winSlow case final n?)
+        'win32 slow $n${winDrag > 0 ? ' (drag $winDrag)' : ''}${[for (final m in winMessages) ' · ${m.toText(at)}'].join()}',
+      ..._procLines(at),
       ?traceNote,
     ].join('\n');
+  }
+
+  /// CPU 한 줄, 메모리 한 줄. 표본 구간이 없으면 없다.
+  List<String> _procLines(String Function(int ms) at) {
+    final first = _procFirst;
+    if (proc.isEmpty || first == null) return const [];
+    final total = proc.fold<int>(0, (n, p) => n + p.total);
+    String part(String name, int Function(DiagProc p) cpu, int Function(DiagProc p) pct) {
+      final sum = proc.fold<int>(0, (n, p) => n + cpu(p));
+      final top = proc.reduce((a, b) => pct(b) > pct(a) ? b : a);
+      return '$name avg ${DiagProc._pct(sum, total)}% · max ${pct(top)}%@${at(top.atMs)}';
+    }
+
+    final sys = part('sys', (p) => p.busy, (p) => p.sys);
+    final busy = proc.where((p) => p.sys > 80).length;
+    final last = proc.last;
+    int mb(int b) => (b / (1024 * 1024)).round();
+    final ms = proc.fold<int>(0, (n, p) => n + p.ms);
+    final faults = proc.fold<int>(0, (n, p) => n + p.faults);
+    final topFaults = proc.reduce((a, b) => b.faultsPerSec > a.faultsPerSec ? b : a);
+    return [
+      'cpu cores $cores · $sys · busy(>80%) $busy/${proc.length} · ${part('app', (p) => p.appCpu, (p) => p.app)}'
+          ' · ${part('server', (p) => p.serverCpu, (p) => p.server)}'
+          ' · ${part('sessions', (p) => p.treeCpu, (p) => p.sessions)} (claude max $claudeMax)',
+      'mem private ${mb(first.privateBytes)}→$privateMaxMb@${at(privateMaxAtMs)}→${last.privateMb}MB'
+          ' · ws ${mb(first.wsBytes)}→$wsMinMb@${at(wsMinAtMs)}→${last.wsMb}MB'
+          ' · faults avg ${_perSec(ms <= 0 ? 0 : faults * 1000 / ms)} · max ${_perSec(topFaults.faultsPerSec)}@${at(topFaults.atMs)}',
+    ];
   }
 
   String _stallWork() {
@@ -429,8 +562,10 @@ class DiagRecorder extends ChangeNotifier {
     VoidCallback Function(void Function(DiagEvent) on)? watchWindow,
     VoidCallback Function(void Function(int us) onInput)? hookInput,
     VoidCallback Function(void Function(int epochMs, int lagMs) onLag)? isolateBeat,
+    int Function()? cores,
     this.memoryEvery = const Duration(seconds: 5),
-  }) : _hookFrames = hookFrames ?? _hookDispatcherFrames,
+  }) : _cores = cores ?? (() => Platform.numberOfProcessors),
+       _hookFrames = hookFrames ?? _hookDispatcherFrames,
        _hookInput = hookInput ?? _hookDispatcherInput,
        _isolateBeat = isolateBeat ?? startIsolateBeat,
        _watchWindow = watchWindow ?? _watchBinding,
@@ -447,6 +582,9 @@ class DiagRecorder extends ChangeNotifier {
   final void Function(TimingsCallback) _addTimings;
   final void Function(TimingsCallback) _removeTimings;
   final int Function() _rss;
+
+  /// 논리 코어 수. CPU %는 PC 전체 대비라, 코어 하나를 다 쓰면 100/코어 수 %다.
+  final int Function() _cores;
   final String Function() _keyboard;
   final int Function() _displays;
   final double Function() _viewDpr;
@@ -463,6 +601,18 @@ class DiagRecorder extends ChangeNotifier {
 
   /// 지금 화면이나 숨은 탭으로 붙어 있는 터미널 수. 메모리가 오를 때 함께 남긴다(앱이 연결한다).
   int Function()? liveTerminals;
+
+  /// 런너에 CPU·메모리 누적값을 묻는다([_ProcRaw] 순서). 없거나 null을 주면 재지 않는다(앱이 연결한다).
+  Future<List<int>?> Function()? procSample;
+  _ProcRaw? _procPrev;
+  bool _procAsking = false;
+  int? _procAskedMs;
+
+  /// 아직 표본이 붙지 않은 멈춤. 다음 표본을 붙인다.
+  final _procWaiting = <DiagStall>[];
+
+  /// 멈춤 직후 표본은 이보다 자주 묻지 않는다(멈춤이 몰릴 때 런너 호출이 멈춤을 늘리지 않게).
+  static const _procStallGapMs = 1000;
   final VoidCallback Function(void Function(int us) onFrame) _hookFrames;
   final VoidCallback Function(void Function(DiagEvent) on) _watchWindow;
   final VoidCallback Function(void Function(int us) onInput) _hookInput;
@@ -531,7 +681,12 @@ class DiagRecorder extends ChangeNotifier {
     _composingRow = null;
     _sentAt = null;
     _dpr = null;
+    _procPrev = null;
+    _procAsking = false;
+    _procAskedMs = null;
+    _procWaiting.clear();
     _s!.displays = _displays();
+    _s!.cores = _cores();
     _addTimings(_onTimings);
     _sample();
     _memTimer = Timer.periodic(memoryEvery, (_) => _sample());
@@ -660,8 +815,9 @@ class DiagRecorder extends ChangeNotifier {
 
   /// 런너가 잰 느린 Windows 메시지([끝내기] 뒤 런너에서 받아 붙인다). 모양이 다르면 버린다.
   static void attachWinMessages(DiagSummary s, Object? raw) {
-    if (raw is! List || raw.length != 2 || raw[0] is! int || raw[1] is! List) return;
+    if (raw is! List || raw.length < 2 || raw[0] is! int || raw[1] is! List) return;
     s.winSlow = raw[0] as int;
+    if (raw.length > 2 && raw[2] is int) s.winDrag = raw[2] as int;
     s.winMessages = [
       for (final m in raw[1] as List)
         if (m is List && m.length == 5 && m.every((v) => v is int))
@@ -715,11 +871,12 @@ class DiagRecorder extends ChangeNotifier {
   @visibleForTesting
   int debugEventCount(DiagEvent e) => _win.events[e.index];
 
-  /// 몇 초마다: 메모리, 키보드 배열, 배율.
-  void _sample() {
+  /// 몇 초마다: 메모리, 키보드 배열, 배율, CPU·메모리 표본([proc]이면).
+  void _sample({bool proc = true}) {
     final s = _s;
     if (s == null) return;
     memory(_rss());
+    if (proc) _askProc();
     final kb = _keyboard();
     if (kb.isNotEmpty && !s.keyboards.contains(kb)) s.keyboards.add(kb);
     final dpr = _viewDpr();
@@ -731,6 +888,56 @@ class DiagRecorder extends ChangeNotifier {
     final last = _dpr;
     if (last != null && dpr != last) s.dprChanges++;
     _dpr = dpr;
+  }
+
+  /// 런너에 CPU·메모리 누적값을 묻는다. 묻는 중이면 또 묻지 않고, 멈춤 직후는 [_procStallGapMs]에 한 번만.
+  void _askProc({bool afterStall = false}) {
+    final ask = procSample;
+    if (ask == null || _procAsking) return;
+    final now = elapsed.inMilliseconds;
+    final asked = _procAskedMs;
+    if (afterStall && asked != null && now - asked < _procStallGapMs) return;
+    _procAsking = true;
+    _procAskedMs = now;
+    final s = _s;
+    ask().then(
+      (v) {
+        _procAsking = false;
+        if (!identical(s, _s) || s == null || v == null || v.length < _ProcRaw.length) return;
+        _onProc(s, _ProcRaw(v, elapsed.inMilliseconds));
+      },
+      onError: (Object _) {
+        _procAsking = false;
+      },
+    );
+  }
+
+  void _onProc(DiagSummary s, _ProcRaw r) {
+    s._addRaw(r);
+    final prev = _procPrev;
+    _procPrev = r;
+    if (prev == null) return;
+    final total = (r.kernel - prev.kernel) + (r.user - prev.user);
+    if (total <= 0) return;
+    final p = DiagProc(
+      atMs: r.atMs,
+      ms: r.atMs - prev.atMs,
+      total: total,
+      // 서버가 다시 켜지면(pid가 바뀌면) 누적값이 줄 수 있다: 0 밑으로 내리지 않는다.
+      busy: (total - (r.idle - prev.idle)).clamp(0, total),
+      appCpu: (r.app - prev.app).clamp(0, total),
+      serverCpu: (r.server - prev.server).clamp(0, total),
+      treeCpu: r.treeCpu.clamp(0, total),
+      claude: r.claude,
+      privateMb: (r.privateBytes / (1024 * 1024)).round(),
+      wsMb: (r.wsBytes / (1024 * 1024)).round(),
+      faults: (r.faults - prev.faults).clamp(0, 1 << 40),
+    );
+    if (s.proc.length < DiagSummary.keepProc) s.proc.add(p);
+    for (final st in _procWaiting) {
+      st.proc = p;
+    }
+    _procWaiting.clear();
   }
 
   /// 250ms 타이머가 얼마나 늦게 깼는지: 앱이 멈칫한 시간.
@@ -745,17 +952,18 @@ class DiagRecorder extends ChangeNotifier {
     if (lag > _stallOver) {
       s.stalls++;
       final before = _win.rssMb;
-      s.addStall(
-        DiagStall._(
-          last.difference(_startedAt!).inMilliseconds,
-          lag,
-          [..._win.us],
-          [..._win.count],
-          [..._win.bytes],
-          [..._win.events],
-          before == null || rss == null ? null : rss - before,
-        ),
+      final stall = DiagStall._(
+        last.difference(_startedAt!).inMilliseconds,
+        lag,
+        [..._win.us],
+        [..._win.count],
+        [..._win.bytes],
+        [..._win.events],
+        before == null || rss == null ? null : rss - before,
       );
+      s.addStall(stall);
+      if (procSample != null && _procWaiting.length < DiagSummary.keepStalls * 10) _procWaiting.add(stall);
+      _askProc(afterStall: true);
     }
     if (lag > (s.maxStallMs ?? -1)) s.maxStallMs = lag < 0 ? 0 : lag;
     _win.clear(rss);
@@ -798,7 +1006,8 @@ class DiagRecorder extends ChangeNotifier {
         if (at <= end && at + lag >= st.atMs && lag > st.isoMs) st.isoMs = lag;
       }
     }
-    _sample();
+    _sample(proc: false);
+    _procWaiting.clear();
     s.elapsed = elapsed;
     s.trace = _trace;
     _trace = null;

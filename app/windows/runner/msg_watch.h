@@ -12,7 +12,8 @@ namespace msg_watch {
 
 void Start();
 
-// 남긴 것을 돌려주고 멈춘다: [slow 수, [[at ms, ms, msg, 창(1) 또는 엔진 작업(0), 보냄(1)/넣음(0)], ...]].
+// 남긴 것을 돌려주고 멈춘다: [slow 수, [[at ms, ms, msg, 창(1) 또는 엔진 작업(0), 보냄(1)/넣음(0)], ...],
+// 창 끌기·크기 조절 중 느렸던 수(slow에서 뺀 것)].
 flutter::EncodableValue Stop();
 
 // 메시지 루프가 DispatchMessage 앞뒤로 부른다. 기록 중이 아니면 바로 돌아간다.

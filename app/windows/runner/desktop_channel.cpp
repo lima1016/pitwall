@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "msg_watch.h"
+#include "proc_sample.h"
 #include "resource.h"
 #include "utils.h"
 
@@ -328,6 +329,17 @@ void DesktopChannel::HandleMethodCall(
     result->Success();
   } else if (method == "diagMessagesStop") {
     result->Success(msg_watch::Stop());
+  } else if (method == "diagSample") {
+    // pid가 없거나 숫자가 아니면 0: 시스템·앱 값만 잰다.
+    int64_t pid = 0;
+    if (const auto* map = std::get_if<EncodableMap>(call.arguments())) {
+      const auto it = map->find(EncodableValue("pid"));
+      if (it != map->end() && (std::holds_alternative<int32_t>(it->second) ||
+                               std::holds_alternative<int64_t>(it->second))) {
+        pid = it->second.LongValue();
+      }
+    }
+    result->Success(proc_sample::Sample(pid));
   } else {
     result->NotImplemented();
   }

@@ -27,6 +27,7 @@ void main() {
       watchWindow: (_) => () {},
       hookInput: (_) => () {},
       isolateBeat: (_) => () {},
+      cores: () => 8,
     );
   });
 
@@ -154,7 +155,7 @@ void main() {
       'memory -\n'
       'raster - · build - · fps 0.0 · beats 0 · heavy -\n'
       'stall work -\n'
-      'draw pet 0 · spinner 0 · clock 0 · term 0 · board 0 · input 0 · none 0 · window 1920x1080\n'
+      'draw pet 0 · spinner 0 · clock 0 · term 0 · board 0 · input 0 · ime 0 · none 0 · window 1920x1080\n'
       'traffic ws 0 (0B) · term 0B · http 0 (0B)',
     );
   });
@@ -311,8 +312,10 @@ void main() {
     r.debugFrameDone(1000); // none
     r.cause(DiagCause.input);
     r.debugFrameDone(1000);
+    r.cause(DiagCause.ime);
+    r.debugFrameDone(1000);
     final lines = r.stop()!.toText().split('\n');
-    expect(lines[14], 'draw pet 1 · spinner 0 · clock 0 · term 1 · board 1 · input 1 · none 1 · window 1920x1080');
+    expect(lines[14], 'draw pet 1 · spinner 0 · clock 0 · term 1 · board 1 · input 1 · ime 1 · none 1 · window 1920x1080');
   });
 
   test('기록 동안 받은 서버 메시지·터미널 출력·REST 응답의 양 전부', () {
@@ -342,6 +345,17 @@ void main() {
       lines[16],
       'win32 slow 3 · 2380ms WM_NCLBUTTONDOWN win @03:08 · 646ms 0xc123 task @00:42 · 120ms WM_GETOBJECT win sent @00:01',
     );
+    // 창 끌기·크기 조절 중(Windows가 메시지 루프를 잡는 동안) 느렸던 것은 따로 센다.
+    final dragged = r..start(_env);
+    final s3 = dragged.stop()!;
+    DiagRecorder.attachWinMessages(s3, [
+      1,
+      [
+        [1000, 120, 0x3D, 1, 1],
+      ],
+      4,
+    ]);
+    expect(s3.toText().split('\n')[16], 'win32 slow 1 (drag 4) · 120ms WM_GETOBJECT win sent @00:01');
     final none = r..start(_env);
     final s2 = none.stop()!;
     DiagRecorder.attachWinMessages(s2, null);
@@ -711,5 +725,108 @@ void main() {
     final lines = r.stop()!.toText().split('\n');
     expect(lines[8], endsWith('terminal-reset 2 (reconnect 1)'));
     expect(lines[14], 'stall 150ms @00:00 · reset 2 · reconnect 1 · other 150ms');
+  });
+
+  group('CPU·메모리 표본: 멈춤 때 PC가 바빴는지, Windows가 메모리를 회수했는지', () {
+    const mb = 1024 * 1024;
+
+    /// 런너 값(누적): 시스템 idle·kernel(idle 포함)·user, 앱 CPU·private·working set·폴트, 서버 CPU,
+    /// 서버 아래 프로세스 CPU 증가분, claude 수, 프로세스 수.
+    List<int> raw({
+      required int idle,
+      required int kernel,
+      required int user,
+      required int app,
+      required int priv,
+      required int ws,
+      required int faults,
+      required int server,
+      required int tree,
+      required int claude,
+    }) => [idle, kernel, user, app, priv * mb, ws * mb, faults, server, tree, claude, claude + 3];
+
+    void ticks(int n) {
+      for (var i = 0; i < n; i++) {
+        later(250);
+        r.debugTick();
+      }
+    }
+
+    test('5초마다와 멈춤 직후에 재서 평균·최대와 멈춤마다의 값을 남긴다', () async {
+      final queue = [
+        raw(idle: 0, kernel: 0, user: 0, app: 0, priv: 400, ws: 400, faults: 0, server: 0, tree: 0, claude: 2),
+        // 5초: 전체 1000 중 idle 500 → 50%, 앱 10%, 서버 2%, 세션 30%
+        raw(
+          idle: 500,
+          kernel: 700,
+          user: 300,
+          app: 100,
+          priv: 420,
+          ws: 300,
+          faults: 5000,
+          server: 20,
+          tree: 300,
+          claude: 2,
+        ),
+        // 멈춤 직후 1.15초: 전체 200 중 idle 10 → 95%, 앱 2%, 세션 50%, working set이 줄고 폴트가 몰림
+        raw(
+          idle: 510,
+          kernel: 850,
+          user: 350,
+          app: 104,
+          priv: 420,
+          ws: 150,
+          faults: 28000,
+          server: 20,
+          tree: 100,
+          claude: 3,
+        ),
+      ];
+      var asked = 0;
+      r.procSample = () async {
+        asked++;
+        return queue.removeAt(0);
+      };
+      r.start(_env);
+      r.debugTick();
+      await pumpEventQueue();
+      ticks(20);
+      r.debugSample();
+      await pumpEventQueue();
+      ticks(2);
+      later(650); // 400ms 늦게 깼다
+      r.debugTick();
+      await pumpEventQueue();
+      later(300);
+      r.debugTick();
+      later(650); // 1초 안의 두 번째 멈춤: 다시 재지 않는다
+      r.debugTick();
+      await pumpEventQueue();
+      expect(asked, 3);
+      final lines = r.stop()!.toText().split('\n');
+      expect(
+        lines,
+        containsAll([
+          'cpu cores 8 · sys avg 58% · max 95%@00:06 · busy(>80%) 1/2 · app avg 9% · max 10%@00:05'
+              ' · server avg 2% · max 2%@00:05 · sessions avg 33% · max 50%@00:06 (claude max 3)',
+          'mem private 400→420@00:05→420MB · ws 400→150@00:06→150MB · faults avg 4.6k/s · max 20k/s@00:06',
+          'stall 400ms @00:05 · other 400ms · cpu sys 95% app 2% srv 0% ses 50% · faults 20k/s',
+        ]),
+      );
+      // 두 번째 멈춤은 그 뒤 표본이 없어 값이 붙지 않는다.
+      expect(lines, contains('stall 400ms @00:06 · other 400ms'));
+    });
+
+    test('런너가 없으면(답이 null) CPU·메모리 줄을 쓰지 않는다', () async {
+      r.procSample = () async => null;
+      r.start(_env);
+      await pumpEventQueue();
+      later(5000);
+      r.debugSample();
+      await pumpEventQueue();
+      final text = r.stop()!.toText();
+      expect(text, isNot(contains('cpu sys')));
+      expect(text, isNot(contains('mem private')));
+    });
   });
 }
