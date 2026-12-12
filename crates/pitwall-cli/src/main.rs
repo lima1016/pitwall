@@ -59,6 +59,9 @@ enum Command {
         /// Set by the per-session hooks pitwall passes with `claude --settings` (DESIGN.md 4.5)
         #[arg(long)]
         session: bool,
+        /// Set by the Codex hooks pitwall installs (DESIGN.md 4.8). Only `codex`
+        #[arg(long, value_parser = ["codex"])]
+        agent: Option<String>,
     },
     /// Called by Claude Code as the status line of sessions pitwall starts. You don't need to run this yourself
     #[command(hide = true)]
@@ -136,8 +139,12 @@ fn main() -> ExitCode {
             statusline::run();
             ExitCode::SUCCESS
         }
-        Command::Hook { event, session } => {
-            hook::run(&event, session);
+        Command::Hook {
+            event,
+            session,
+            agent,
+        } => {
+            hook::run(&event, session, agent.is_some());
             ExitCode::SUCCESS
         }
         Command::Init {
@@ -283,6 +290,8 @@ mod tests {
             &["pitwall", "hook", "Stop", "extra"],
             &["pitwall", "statusline", "extra"],
             &["pitwall", "statusline", "--bogus"],
+            &["pitwall", "hook", "Stop", "--agent", "gemini"],
+            &["pitwall", "hook", "Stop", "--agent"],
         ] {
             assert!(matches!(parse(args), Parsed::Quiet), "{args:?}");
         }
@@ -290,6 +299,16 @@ mod tests {
             parse(&["pitwall", "hook", "Stop", "--session"]),
             Parsed::Run(Cli {
                 command: Some(Command::Hook { session: true, .. })
+            })
+        ));
+        assert!(matches!(
+            parse(&["pitwall", "hook", "Stop", "--agent", "codex"]),
+            Parsed::Run(Cli {
+                command: Some(Command::Hook {
+                    session: false,
+                    agent: Some(_),
+                    ..
+                })
             })
         ));
         assert!(matches!(
