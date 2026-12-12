@@ -250,6 +250,8 @@ class KoStrings extends Strings {
   @override
   String teamTooLong(int bytes) => '$bytes / 8192바이트';
   @override
+  String teamAllCount(int n) => '$n명';
+  @override
   final rpNewWorktree = '새 세션';
   @override
   final rpStartHere = '여기서 세션 시작';

@@ -563,4 +563,114 @@ void main() {
     expect(c.sends.single.$3, '첫 메시지');
     expect(tester.widget<TextField>(input).controller!.text, '다음 글');
   });
+
+  final mentionList = find.byKey(const ValueKey('team-mention-list'));
+  Finder mentionItem(String id) => find.byKey(ValueKey('team-mention-$id'));
+  String inputText(WidgetTester tester) => tester.widget<TextField>(input).controller!.text;
+
+  testWidgets('at_opens_list_and_tab_inserts_name', (tester) async {
+    final c = await pumpChat(tester);
+    await tester.enterText(input, '좋아 @');
+    await tester.pump();
+    expect(mentionList, findsOneWidget);
+    for (final id in ['s1', 's2', 's3']) {
+      expect(mentionItem(id), findsOneWidget);
+    }
+    expect(mentionItem('all'), findsOneWidget);
+    expect(find.text(ko.teamAllCount(3)), findsOneWidget);
+    await tester.enterText(input, '좋아 @b-s2');
+    await tester.pump();
+    expect(mentionItem('s2'), findsOneWidget);
+    expect(mentionItem('s1'), findsNothing);
+    expect(mentionItem('all'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(inputText(tester), '좋아 @b-s2 ');
+    expect(mentionList, findsNothing);
+    expect(c.sends, isEmpty);
+  });
+
+  testWidgets('arrow_down_then_enter_picks_second', (tester) async {
+    final c = await pumpChat(tester);
+    await tester.enterText(input, '@');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(inputText(tester), '@b-s2 ');
+    expect(c.sends, isEmpty);
+  });
+
+  testWidgets('escape_closes_list_keeps_text', (tester) async {
+    await pumpChat(tester);
+    await tester.enterText(input, '@b');
+    await tester.pump();
+    expect(mentionList, findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(mentionList, findsNothing);
+    expect(inputText(tester), '@b');
+    await tester.enterText(input, '@b-');
+    await tester.pump();
+    expect(mentionList, findsNothing, reason: '같은 단어를 이어 쳐도 다시 열지 않는다');
+    await tester.enterText(input, '@b- @');
+    await tester.pump();
+    expect(mentionList, findsOneWidget);
+  });
+
+  testWidgets('list_closes_when_input_loses_focus', (tester) async {
+    await pumpChat(tester);
+    await tester.enterText(input, '@');
+    await tester.pump();
+    expect(mentionList, findsOneWidget);
+    FocusManager.instance.primaryFocus!.unfocus();
+    await tester.pumpAndSettle();
+    expect(mentionList, findsNothing);
+  });
+
+  testWidgets('click_item_inserts_name', (tester) async {
+    await pumpChat(tester);
+    await tester.enterText(input, '@');
+    await tester.pump();
+    await tester.tap(mentionItem('s3'));
+    await tester.pumpAndSettle();
+    expect(inputText(tester), '@b-s3 ');
+    expect(mentionList, findsNothing);
+  });
+
+  testWidgets('enter_sends_when_list_closed', (tester) async {
+    final c = await pumpChat(tester);
+    await tester.enterText(input, '@b-s2 봐줘');
+    await tester.pump();
+    expect(mentionList, findsNothing);
+    await pressEnter(tester);
+    expect(c.sends.last.$2, ['s2']);
+    expect(c.sends.last.$3, '@b-s2 봐줘');
+  });
+
+  testWidgets('ime_composing_enter_with_list_open_is_ignored', (tester) async {
+    final c = await pumpChat(tester);
+    await tester.enterText(input, '@b');
+    final ctl = tester.widget<TextField>(input).controller!;
+    ctl.value = const TextEditingValue(
+      text: '@b',
+      selection: TextSelection.collapsed(offset: 2),
+      composing: TextRange(start: 1, end: 2),
+    );
+    await tester.pump();
+    expect(mentionList, findsOneWidget);
+    await pressEnter(tester);
+    expect(inputText(tester), '@b');
+    expect(c.sends, isEmpty);
+  });
+
+  testWidgets('list_does_not_resize_terminal_or_feed', (tester) async {
+    await pumpChat(tester);
+    final feed = find.byKey(const ValueKey('team-chat-list'));
+    final before = tester.getSize(feed);
+    await tester.enterText(input, '@');
+    await tester.pump();
+    expect(mentionList, findsOneWidget);
+    expect(tester.getSize(feed), before);
+  });
 }

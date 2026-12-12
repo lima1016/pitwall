@@ -5,9 +5,7 @@
 // `team.paused`는 앱 알림 한 번([TeamPausedListener], 팀 이름만, 본문 없음). 일반 메시지는 알리지 않는다.
 
 import 'dart:async';
-import 'dart:convert' show utf8;
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/client.dart' show ApiException;
@@ -22,11 +20,9 @@ import '../theme/tokens.dart';
 import 'common.dart';
 import 'dialog_kit.dart' show InlineError;
 import 'permission_actions.dart' show ExpandableCode, PermissionActions;
+import 'team_composer.dart';
 import 'team_message_row.dart';
 import 'top_bar.dart' show WindowTopRow;
-
-/// 본문 한도 (서버와 같다, UTF-8 바이트).
-const teamTextMaxBytes = 8192;
 
 /// 보내기 실패 한 줄.
 String teamSendErrorText(BoardController c, Object e) => switch (e is ApiException ? e.serverMessage : null) {
@@ -46,8 +42,6 @@ class TeamChannelScreen extends StatefulWidget {
 }
 
 class _TeamChannelScreenState extends State<TeamChannelScreen> {
-  final _text = TextEditingController();
-  final _focus = FocusNode();
   bool _sending = false;
   String? _error;
 
@@ -82,8 +76,6 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
     teams.removeListener(_changed);
     c.content.removeListener(_changed);
     if (teams.openTeam == widget.teamId) teams.setOpenTeam(null);
-    _text.dispose();
-    _focus.dispose();
     super.dispose();
   }
 
@@ -103,24 +95,18 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
 
   List<Session> get _members => teams.members(widget.teamId);
 
-  int get _bytes => utf8.encode(_text.text).length;
-
-  bool get _canSend => !_sending && _text.text.trim().isNotEmpty && _bytes <= teamTextMaxBytes;
-
-  Future<void> _send() async {
-    if (!_canSend) return;
+  Future<bool> _send(String text) async {
     setState(() {
       _sending = true;
       _error = null;
     });
     final team = widget.teamId;
-    final sent = _text.text;
     try {
-      await c.sendTeamMessage(team, mentionTargets(sent, _members), sent.trim());
-      // 기다리는 사이 고쳐 쓴 글은 지우지 않는다.
-      if (mounted && widget.teamId == team && _text.text == sent) _text.clear();
+      await c.sendTeamMessage(team, mentionTargets(text, _members), text.trim());
+      return mounted && widget.teamId == team;
     } on Object catch (e) {
       if (mounted) _error = teamSendErrorText(c, e);
+      return false;
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -133,19 +119,6 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
     } on Object catch (e) {
       if (mounted) setState(() => _error = L.teamResumeFailed(c.errorText(e)));
     }
-  }
-
-  /// Enter는 보내기, Shift+Enter는 줄바꿈. 한글 조합 중인 Enter는 입력칸(IME)에 맡긴다.
-  KeyEventResult _key(FocusNode _, KeyEvent e) {
-    if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
-    if (e.logicalKey != LogicalKeyboardKey.enter && e.logicalKey != LogicalKeyboardKey.numpadEnter) {
-      return KeyEventResult.ignored;
-    }
-    if (HardwareKeyboard.instance.isShiftPressed) return KeyEventResult.ignored;
-    final composing = _text.value.composing;
-    if (composing.isValid && !composing.isCollapsed) return KeyEventResult.ignored;
-    _send();
-    return KeyEventResult.handled;
   }
 
   String _nameOf(String id) {
@@ -314,61 +287,11 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (_error case final e?) ...[InlineError(e, maxLines: 1), const SizedBox(height: 6)],
-              ListenableBuilder(
-                listenable: _text,
-                builder: (context, _) {
-                  final bytes = _bytes;
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Focus(
-                        onKeyEvent: _key,
-                        child: TextField(
-                          key: const ValueKey('team-chat-input'),
-                          controller: _text,
-                          focusNode: _focus,
-                          minLines: 1,
-                          maxLines: 6,
-                          keyboardType: TextInputType.multiline,
-                          style: F.text(size: 12.5, color: p.fg),
-                          cursorColor: p.accent,
-                          decoration: InputDecoration(
-                            isDense: true,
-                            hintText: L.teamSendHint,
-                            hintStyle: F.text(size: 12.5, color: p.faint),
-                            filled: true,
-                            fillColor: p.bg,
-                            contentPadding: const EdgeInsets.fromLTRB(10, 9, 4, 9),
-                            suffixIcon: Padding(
-                              padding: const EdgeInsets.only(right: 4),
-                              child: PwIconButton(
-                                key: const ValueKey('team-chat-send'),
-                                icon: Icons.send_rounded,
-                                tooltip: L.teamSend,
-                                onPressed: _canSend ? _send : null,
-                              ),
-                            ),
-                            suffixIconConstraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                            enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(R.sm),
-                              borderSide: BorderSide(color: p.line),
-                            ),
-                            focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(R.sm),
-                              borderSide: BorderSide(color: p.accent),
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (bytes > teamTextMaxBytes)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: Text(L.teamTooLong(bytes), style: F.text(size: 11.5, color: p.bad)),
-                        ),
-                    ],
-                  );
-                },
+              TeamComposer(
+                key: ValueKey('team-composer-${widget.teamId}'),
+                members: members,
+                sending: _sending,
+                onSend: _send,
               ),
             ],
           ),

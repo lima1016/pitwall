@@ -256,6 +256,8 @@ class EnStrings extends Strings {
   @override
   String teamTooLong(int bytes) => '$bytes / 8192 bytes';
   @override
+  String teamAllCount(int n) => '$n';
+  @override
   final rpNewWorktree = 'New session';
   @override
   final rpStartHere = 'Start here';
