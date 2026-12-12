@@ -5,6 +5,7 @@
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
+use pitwall_core::agent::Agent;
 use pitwall_core::hooks::HookKind;
 use serde_json::{Map, Value, json};
 
@@ -29,6 +30,40 @@ pub enum InitError {
 pub fn hook_command(exe: &Path, kind: HookKind) -> String {
     let exe = exe.to_string_lossy().replace('\\', "/");
     format!("\"{exe}\" hook {}", kind.as_str())
+}
+
+/// Codex hook 이벤트 (DESIGN.md 4.1). Codex에 없는 `Notification`·`StopFailure`는 뺀다.
+pub const CODEX_EVENTS: [HookKind; 7] = [
+    HookKind::SessionStart,
+    HookKind::SessionEnd,
+    HookKind::UserPromptSubmit,
+    HookKind::PreToolUse,
+    HookKind::PostToolUse,
+    HookKind::PermissionRequest,
+    HookKind::Stop,
+];
+
+/// 에이전트별 전역 hook 명령. Codex는 `--agent codex`를 붙이고, Windows에서는 Codex가 PowerShell로 돌리므로
+/// `& `로 시작한다(따옴표로 시작하는 명령은 문자열로 읽혀 실행되지 않는다).
+pub fn hook_command_for(exe: &Path, kind: HookKind, agent: Agent) -> String {
+    match agent {
+        Agent::Claude => hook_command(exe, kind),
+        Agent::Codex => {
+            let base = format!("{} --agent codex", hook_command(exe, kind));
+            if cfg!(windows) {
+                format!("& {base}")
+            } else {
+                base
+            }
+        }
+    }
+}
+
+fn kinds(agent: Agent) -> &'static [HookKind] {
+    match agent {
+        Agent::Claude => &HookKind::ALL,
+        Agent::Codex => &CODEX_EVENTS,
+    }
 }
 
 /// 세션 hook으로 실행될 때 `pitwall hook <event>` 뒤에 붙는 표시 (DESIGN.md 4.5 "세션 hook").
@@ -74,30 +109,51 @@ pub fn write_session_settings(path: &Path, exe: &Path) -> Result<(), InitError> 
 
 /// pitwall이 추가한 명령인지. 프로그램(따옴표로 감쌌으면 따옴표 안 전체)의 파일 이름이 `pitwall`, `pitwall.exe`,
 /// hook 사본 `pitwall-hook(.exe)`이고 첫 인자가 `hook`이어야 한다. 설치 경로에 ` hook `이 들어 있어도 된다.
+/// PowerShell 호출 연산자 `& `로 시작하는 Codex 명령(Windows)도 같다.
 pub fn is_pitwall_command(cmd: &str) -> bool {
+    pitwall_args(cmd).is_some()
+}
+
+/// pitwall hook 명령이면 그 이벤트 이름(`hook` 다음 인자).
+fn pitwall_hook_event(cmd: &str) -> Option<&str> {
+    pitwall_args(cmd)?.split_whitespace().nth(1)
+}
+
+/// pitwall hook 명령이면 프로그램 뒤 인자 부분(`hook …`).
+fn pitwall_args(cmd: &str) -> Option<&str> {
     let cmd = cmd.trim_start();
+    let cmd = cmd.strip_prefix('&').map_or(cmd, str::trim_start);
     let (program, rest) = match cmd.strip_prefix('"') {
-        Some(quoted) => match quoted.split_once('"') {
-            Some(split) => split,
-            None => return false,
-        },
+        Some(quoted) => quoted.split_once('"')?,
         None => cmd.split_at(cmd.find(char::is_whitespace).unwrap_or(cmd.len())),
     };
     // 따옴표 바로 뒤에 붙은 인자(`"…"hook`)는 셸에서 프로그램 이름의 일부가 된다.
     if !rest.starts_with(char::is_whitespace) {
-        return false;
+        return None;
     }
     if !rest
         .split_whitespace()
         .next()
         .is_some_and(|a| a.eq_ignore_ascii_case("hook"))
     {
-        return false;
+        return None;
     }
     let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
     ["pitwall", "pitwall.exe", "pitwall-hook", "pitwall-hook.exe"]
         .iter()
         .any(|n| name.eq_ignore_ascii_case(n))
+        .then_some(rest)
+}
+
+/// 그 이벤트 자리의 pitwall 명령인지. Claude는 예전 규칙 그대로(`--session` 줄은 남의 것으로 본다),
+/// Codex는 형태(따옴표·`& `·`--agent`)와 상관없이 이벤트 이름으로 본다.
+fn is_ours(cmd: &str, kind: HookKind, agent: Agent) -> bool {
+    match agent {
+        Agent::Claude => {
+            is_pitwall_command(cmd) && cmd.ends_with(&format!(" hook {}", kind.as_str()))
+        }
+        Agent::Codex => pitwall_hook_event(cmd) == Some(kind.as_str()),
+    }
 }
 
 fn shape(msg: &str) -> InitError {
@@ -117,10 +173,17 @@ fn hooks_object(root: &mut Value) -> Result<&mut Map<String, Value>, InitError> 
 }
 
 /// pitwall hook을 추가한다. 이미 있으면 그대로, 경로가 바뀌었으면 명령만 고친다.
+#[cfg(test)]
 pub fn install(root: &mut Value, exe: &Path) -> Result<(), InitError> {
+    install_for(root, exe, Agent::Claude)
+}
+
+/// [`install`]의 에이전트별 판. Codex는 같은 이벤트의 pitwall 명령을 첫 자리 하나만 남긴다
+/// (Codex 앱이 Claude Code 설정에서 복사해 온 옛 명령이 겹쳐 있을 수 있다).
+pub fn install_for(root: &mut Value, exe: &Path, agent: Agent) -> Result<(), InitError> {
     let hooks = hooks_object(root)?;
-    for kind in HookKind::ALL {
-        let wanted = hook_command(exe, kind);
+    for &kind in kinds(agent) {
+        let wanted = hook_command_for(exe, kind, agent);
         let groups = hooks
             .entry(kind.as_str())
             .or_insert_with(|| json!([]))
@@ -128,21 +191,32 @@ pub fn install(root: &mut Value, exe: &Path) -> Result<(), InitError> {
             .ok_or_else(|| shape(&format!("hooks.{} is not an array", kind.as_str())))?;
 
         let mut found = false;
-        for handler in groups
+        for list in groups
             .iter_mut()
             .filter_map(|g| g.get_mut("hooks").and_then(Value::as_array_mut))
-            .flatten()
         {
-            let is_ours = handler
-                .get("command")
-                .and_then(Value::as_str)
-                .is_some_and(|c| {
-                    is_pitwall_command(c) && c.ends_with(&format!(" hook {}", kind.as_str()))
-                });
-            if is_ours {
+            list.retain_mut(|handler| {
+                let ours = handler
+                    .get("command")
+                    .and_then(Value::as_str)
+                    .is_some_and(|c| is_ours(c, kind, agent));
+                if !ours {
+                    return true;
+                }
+                if found && agent == Agent::Codex {
+                    return false;
+                }
                 found = true;
                 handler["command"] = Value::String(wanted.clone());
-            }
+                true
+            });
+        }
+        if agent == Agent::Codex {
+            groups.retain(|g| {
+                g.get("hooks")
+                    .and_then(Value::as_array)
+                    .is_none_or(|l| !l.is_empty())
+            });
         }
         if !found {
             groups.push(json!({ "hooks": [{ "type": "command", "command": wanted }] }));
@@ -242,23 +316,28 @@ fn all_commands(root: &Value) -> impl Iterator<Item = (&str, &str)> {
 }
 
 /// 그 이벤트 자리에 있는 pitwall 명령들.
-fn ours_for(root: &Value, kind: HookKind) -> Vec<&str> {
-    let suffix = format!(" hook {}", kind.as_str());
+fn ours_for(root: &Value, kind: HookKind, agent: Agent) -> Vec<&str> {
     all_commands(root)
-        .filter(|(event, c)| {
-            *event == kind.as_str() && is_pitwall_command(c) && c.ends_with(&suffix)
-        })
+        .filter(|(event, c)| *event == kind.as_str() && is_ours(c, kind, agent))
         .map(|(_, c)| c)
         .collect()
 }
 
+#[cfg(test)]
 pub fn state_of(root: &Value, exe: &Path) -> HookState {
+    state_of_for(root, exe, Agent::Claude)
+}
+
+pub fn state_of_for(root: &Value, exe: &Path, agent: Agent) -> HookState {
     if !all_commands(root).any(|(_, c)| is_pitwall_command(c)) {
         return HookState::Missing;
     }
-    let exact = HookKind::ALL
-        .into_iter()
-        .all(|k| ours_for(root, k).contains(&hook_command(exe, k).as_str()));
+    let exact = kinds(agent).iter().all(|&k| {
+        let ours = ours_for(root, k, agent);
+        let wanted = hook_command_for(exe, k, agent);
+        // Codex는 옛 명령이 함께 남아 있으면 아직 고칠 것이 있다.
+        ours.contains(&wanted.as_str()) && (agent == Agent::Claude || ours.len() == 1)
+    });
     if exact {
         HookState::Installed
     } else {
@@ -267,9 +346,99 @@ pub fn state_of(root: &Value, exe: &Path) -> HookState {
 }
 
 /// 설정 파일의 hook 상태. 파일이 없으면 `Missing`, JSON이 아니면 오류.
+#[cfg(test)]
 pub fn status(settings: &Path, exe: &Path) -> Result<HookState, InitError> {
+    status_for(settings, exe, Agent::Claude)
+}
+
+pub fn status_for(settings: &Path, exe: &Path, agent: Agent) -> Result<HookState, InitError> {
     let original = read_settings(settings)?;
-    Ok(state_of(&parse(original.as_deref(), settings)?, exe))
+    Ok(state_of_for(
+        &parse(original.as_deref(), settings)?,
+        exe,
+        agent,
+    ))
+}
+
+/// 설정 파일을 읽어 JSON으로. 없으면 빈 객체.
+pub fn read_root(settings: &Path) -> Result<Value, InitError> {
+    let original = read_settings(settings)?;
+    parse(original.as_deref(), settings)
+}
+
+/// Codex hook 파일 위치. Codex 폴더가 없으면(설치 안 됨) None.
+pub fn codex_hooks_target(codex_home: Option<PathBuf>) -> Option<PathBuf> {
+    codex_home
+        .filter(|h| h.is_dir())
+        .map(|h| h.join("hooks.json"))
+}
+
+/// Codex에서 pitwall hook을 아직 승인(`/hooks`)하지 않았는지. `config.toml`의 `[hooks.state]` 아래
+/// `'<hooks.json 경로>:<event_snake>:<그룹>:<순서>'` 키가 pitwall hook 자리마다 있어야 승인된 것으로 본다.
+/// 해시는 보지 않는다(계산법을 모른다). 설정 파일이 없으면 미승인, 못 읽으면 안내하지 않는다(false).
+pub fn codex_needs_trust(config: Option<&str>, root: &Value, hooks_file: &Path) -> bool {
+    let Some(text) = config else {
+        return true;
+    };
+    let Ok(cfg) = text.parse::<toml::Table>() else {
+        return false;
+    };
+    let keys: Vec<&str> = cfg
+        .get("hooks")
+        .and_then(|h| h.get("state"))
+        .and_then(toml::Value::as_table)
+        .map(|t| t.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    let file = pitwall_core::paths::compare_key(hooks_file);
+    let trusted = |event: &str, group: usize, index: usize| {
+        keys.iter().any(|k| {
+            let mut parts = k.rsplitn(4, ':');
+            let (Some(i), Some(g), Some(e), Some(path)) =
+                (parts.next(), parts.next(), parts.next(), parts.next())
+            else {
+                return false;
+            };
+            i == index.to_string()
+                && g == group.to_string()
+                && e == event
+                && pitwall_core::paths::compare_key(Path::new(path)) == file
+        })
+    };
+    CODEX_EVENTS.iter().any(|&kind| {
+        let Some((group, index)) = position_of_ours(root, kind) else {
+            return false;
+        };
+        !trusted(&snake(kind.as_str()), group, index)
+    })
+}
+
+/// 그 이벤트의 Codex pitwall hook 자리(그룹, 순서).
+fn position_of_ours(root: &Value, kind: HookKind) -> Option<(usize, usize)> {
+    let groups = root.get("hooks")?.get(kind.as_str())?.as_array()?;
+    groups.iter().enumerate().find_map(|(g, group)| {
+        group
+            .get("hooks")?
+            .as_array()?
+            .iter()
+            .position(|h| {
+                h.get("command")
+                    .and_then(Value::as_str)
+                    .is_some_and(|c| is_ours(c, kind, Agent::Codex))
+            })
+            .map(|i| (g, i))
+    })
+}
+
+/// `PreToolUse` → `pre_tool_use` (Codex 신뢰 키의 이벤트 이름).
+fn snake(name: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in name.chars().enumerate() {
+        if c.is_ascii_uppercase() && i > 0 {
+            out.push('_');
+        }
+        out.push(c.to_ascii_lowercase());
+    }
+    out
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -310,13 +479,18 @@ fn unified_diff(path: &Path, old: &str, new: &str) -> String {
         .to_string()
 }
 
+#[cfg(test)]
 pub fn preview(settings: &Path, exe: &Path) -> Result<Preview, InitError> {
+    preview_for(settings, exe, Agent::Claude)
+}
+
+pub fn preview_for(settings: &Path, exe: &Path, agent: Agent) -> Result<Preview, InitError> {
     let original = read_settings(settings)?;
     let root = parse(original.as_deref(), settings)?;
     let mut changes = Vec::new();
-    for kind in HookKind::ALL {
-        let wanted = hook_command(exe, kind);
-        let ours = ours_for(&root, kind);
+    for &kind in kinds(agent) {
+        let wanted = hook_command_for(exe, kind, agent);
+        let ours = ours_for(&root, kind, agent);
         let action = if ours.is_empty() {
             ChangeAction::Add
         } else if ours.iter().all(|c| *c == wanted) {
@@ -330,7 +504,7 @@ pub fn preview(settings: &Path, exe: &Path) -> Result<Preview, InitError> {
             action,
         });
     }
-    let diff = match plan(original.as_deref(), settings, exe, false)? {
+    let diff = match plan_for(original.as_deref(), settings, exe, false, agent)? {
         Some(updated) => unified_diff(settings, original.as_deref().unwrap_or_default(), &updated),
         None => String::new(),
     };
@@ -350,9 +524,19 @@ pub struct Applied {
 }
 
 /// 확인 없이 설치(또는 제거)한다. 확인은 부르는 쪽이 받는다(CLI 프롬프트, 앱 미리 보기의 [추가]).
+#[cfg(test)]
 pub fn apply(settings: &Path, exe: &Path, remove: bool) -> Result<Applied, InitError> {
+    apply_for(settings, exe, remove, Agent::Claude)
+}
+
+pub fn apply_for(
+    settings: &Path,
+    exe: &Path,
+    remove: bool,
+    agent: Agent,
+) -> Result<Applied, InitError> {
     let original = read_settings(settings)?;
-    let Some(updated) = plan(original.as_deref(), settings, exe, remove)? else {
+    let Some(updated) = plan_for(original.as_deref(), settings, exe, remove, agent)? else {
         return Ok(Applied {
             changed: false,
             backup: None,
@@ -480,18 +664,19 @@ fn prune_backups(settings: &Path) {
 }
 
 /// 바꾼 뒤의 파일 내용. 변경이 없으면 None.
-pub fn plan(
+pub fn plan_for(
     original: Option<&str>,
     path: &Path,
     exe: &Path,
     remove: bool,
+    agent: Agent,
 ) -> Result<Option<String>, InitError> {
     let mut root = parse(original, path)?;
     let before = root.clone();
     if remove {
         uninstall(&mut root)?;
     } else {
-        install(&mut root, exe)?;
+        install_for(&mut root, exe, agent)?;
     }
     if root == before {
         return Ok(None);
@@ -506,6 +691,7 @@ pub struct Options {
     pub exe: PathBuf,
     pub yes: bool,
     pub uninstall: bool,
+    pub agent: Agent,
 }
 
 /// 실제 실행. 사용자 확인은 `confirm`으로 받는다 (테스트에서 바꿀 수 있게).
@@ -515,11 +701,12 @@ pub fn run(
     confirm: &mut impl BufRead,
 ) -> Result<(), InitError> {
     let original = read_settings(&opts.settings)?;
-    let Some(updated) = plan(
+    let Some(updated) = plan_for(
         original.as_deref(),
         &opts.settings,
         &opts.exe,
         opts.uninstall,
+        opts.agent,
     )?
     else {
         let _ = writeln!(out, "No changes needed: {}", opts.settings.display());
@@ -650,6 +837,7 @@ mod tests {
             exe: exe(),
             yes,
             uninstall,
+            agent: Agent::Claude,
         }
     }
 
@@ -1097,5 +1285,163 @@ mod tests {
                 .is_symlink()
         );
         assert_eq!(status(&target, &exe()).unwrap(), HookState::Installed);
+    }
+
+    // ---- Codex (DESIGN.md 4.1, 4.8) ----
+
+    const HOOK_COPY: &str = r"C:\Users\x\.pitwall\bin\pitwall-hook.exe";
+
+    fn copy() -> PathBuf {
+        PathBuf::from(HOOK_COPY)
+    }
+
+    #[test]
+    fn codex_command_uses_ampersand_on_windows() {
+        let c = hook_command_for(&copy(), HookKind::Stop, Agent::Codex);
+        if cfg!(windows) {
+            assert_eq!(
+                c,
+                "& \"C:/Users/x/.pitwall/bin/pitwall-hook.exe\" hook Stop --agent codex"
+            );
+        } else {
+            assert_eq!(
+                c,
+                "\"C:/Users/x/.pitwall/bin/pitwall-hook.exe\" hook Stop --agent codex"
+            );
+        }
+        assert!(is_pitwall_command(&c), "{c}");
+        assert_eq!(
+            hook_command_for(&copy(), HookKind::Stop, Agent::Claude),
+            hook_command(&copy(), HookKind::Stop)
+        );
+    }
+
+    #[test]
+    fn install_codex_adds_seven_events() {
+        let mut v = json!({});
+        install_for(&mut v, &copy(), Agent::Codex).unwrap();
+        let hooks = v["hooks"].as_object().unwrap();
+        assert_eq!(hooks.len(), 7);
+        assert!(!hooks.contains_key("Notification"));
+        assert!(!hooks.contains_key("StopFailure"));
+        for kind in CODEX_EVENTS {
+            assert_eq!(
+                hooks[kind.as_str()][0]["hooks"][0]["command"],
+                hook_command_for(&copy(), kind, Agent::Codex)
+            );
+        }
+        assert_eq!(
+            state_of_for(&v, &copy(), Agent::Codex),
+            HookState::Installed
+        );
+        // Claude 기준으로는 빠진 이벤트가 있다.
+        assert_eq!(state_of(&v, &copy()), HookState::Outdated);
+    }
+
+    /// Codex 앱이 Claude Code 설정에서 복사해 온 옛 형태(따옴표로 시작, `--agent` 없음)를 바꾸고 하나만 남긴다.
+    #[test]
+    fn install_codex_replaces_copied_claude_hooks() {
+        let mut v = json!({ "hooks": {} });
+        for kind in CODEX_EVENTS {
+            v["hooks"][kind.as_str()] = json!([{ "hooks": [{
+                "type": "command",
+                "command": format!("\"C:/Users/x/.pitwall/bin/pitwall-hook.exe\" hook {}", kind.as_str()),
+            }]}]);
+        }
+        assert_eq!(state_of_for(&v, &copy(), Agent::Codex), HookState::Outdated);
+        install_for(&mut v, &copy(), Agent::Codex).unwrap();
+        install_for(&mut v, &copy(), Agent::Codex).unwrap();
+        for kind in CODEX_EVENTS {
+            let groups = v["hooks"][kind.as_str()].as_array().unwrap();
+            let cmds: Vec<&str> = groups
+                .iter()
+                .flat_map(|g| g["hooks"].as_array().unwrap())
+                .map(|h| h["command"].as_str().unwrap())
+                .collect();
+            assert_eq!(
+                cmds,
+                vec![hook_command_for(&copy(), kind, Agent::Codex)],
+                "{kind:?}"
+            );
+        }
+        assert_eq!(
+            state_of_for(&v, &copy(), Agent::Codex),
+            HookState::Installed
+        );
+    }
+
+    #[test]
+    fn install_codex_keeps_other_hooks() {
+        let mut v = json!({ "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "python x.py" }] }] } });
+        install_for(&mut v, &copy(), Agent::Codex).unwrap();
+        let stop = v["hooks"]["Stop"].as_array().unwrap();
+        assert_eq!(stop[0]["hooks"][0]["command"], "python x.py");
+        assert_eq!(stop.len(), 2);
+    }
+
+    #[test]
+    fn uninstall_codex_removes_both_forms() {
+        let mut v = json!({ "hooks": { "Stop": [
+            { "hooks": [{ "type": "command", "command": "\"C:/p/pitwall-hook.exe\" hook Stop" }] },
+            { "hooks": [{ "type": "command", "command": "& \"C:/p/pitwall-hook.exe\" hook Stop --agent codex" }] },
+            { "hooks": [{ "type": "command", "command": "python x.py" }] },
+        ] } });
+        uninstall(&mut v).unwrap();
+        assert_eq!(
+            v,
+            json!({ "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "python x.py" }] }] } })
+        );
+    }
+
+    #[test]
+    fn codex_needs_trust_reads_state_keys() {
+        let file = PathBuf::from(r"C:\h\hooks.json");
+        let mut v = json!({});
+        install_for(&mut v, &copy(), Agent::Codex).unwrap();
+        let key = |event: &str| {
+            format!("[hooks.state.'C:\\h\\hooks.json:{event}:0:0']\ntrusted_hash = \"sha256:x\"\n")
+        };
+        let one = key("stop");
+        assert!(codex_needs_trust(Some(&one), &v, &file));
+        let all: String = [
+            "session_start",
+            "session_end",
+            "user_prompt_submit",
+            "pre_tool_use",
+            "post_tool_use",
+            "permission_request",
+            "stop",
+        ]
+        .iter()
+        .map(|e| key(e))
+        .collect();
+        assert!(!codex_needs_trust(Some(&all), &v, &file));
+        // 경로 대소문자·구분자는 가리지 않는다(Windows).
+        if cfg!(windows) {
+            let lower = all.replace(r"C:\h\hooks.json", "c:/H/hooks.json");
+            assert!(!codex_needs_trust(Some(&lower), &v, &file));
+        }
+        assert!(codex_needs_trust(None, &v, &file));
+        assert!(
+            !codex_needs_trust(Some("not [toml"), &v, &file),
+            "못 읽으면 안내하지 않는다"
+        );
+        // 다른 hook 뒤에 있으면 그 자리(그룹 1)의 키를 본다.
+        let mut w = json!({ "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "python x.py" }] }] } });
+        install_for(&mut w, &copy(), Agent::Codex).unwrap();
+        assert!(codex_needs_trust(Some(&all), &w, &file));
+        let shifted = all.replace("stop:0:0", "stop:1:0");
+        assert!(!codex_needs_trust(Some(&shifted), &w, &file));
+    }
+
+    #[test]
+    fn init_skips_codex_without_codex_home() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(codex_hooks_target(Some(dir.path().join("missing"))), None);
+        assert_eq!(codex_hooks_target(None), None);
+        assert_eq!(
+            codex_hooks_target(Some(dir.path().to_owned())),
+            Some(dir.path().join("hooks.json"))
+        );
     }
 }

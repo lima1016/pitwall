@@ -132,6 +132,22 @@ pub fn claude_user_settings_from(
     claude_home_from(config_dir, home).map(|h| h.join("settings.json"))
 }
 
+/// Codex CLI 사용자 폴더. `CODEX_HOME`이 있고 비어 있지 않으면 그 폴더, 아니면 `~/.codex` (DESIGN.md 4.8).
+pub fn codex_home() -> Option<PathBuf> {
+    codex_home_from(std::env::var_os("CODEX_HOME"), home_dir())
+}
+
+/// [`codex_home`] 계산 (환경을 직접 읽지 않는 순수 함수).
+pub fn codex_home_from(
+    codex_home: Option<std::ffi::OsString>,
+    home: Option<PathBuf>,
+) -> Option<PathBuf> {
+    match codex_home.filter(|d| !d.is_empty()) {
+        Some(dir) => Some(PathBuf::from(dir)),
+        None => home.map(|h| h.join(".codex")),
+    }
+}
+
 /// 표시용 이름: 경로의 마지막 조각.
 pub fn display_name(path: &Path) -> String {
     path.file_name()
@@ -463,5 +479,18 @@ mod tests {
             )
         );
         assert_eq!(claude_user_settings_from(None, None), None);
+    }
+
+    #[test]
+    fn codex_home_prefers_env() {
+        assert_eq!(
+            codex_home_from(Some("/cx".into()), Some("/home/u".into())),
+            Some(PathBuf::from("/cx"))
+        );
+        assert_eq!(
+            codex_home_from(Some("".into()), Some("/home/u".into())),
+            Some(PathBuf::from("/home/u").join(".codex"))
+        );
+        assert_eq!(codex_home_from(None, None), None);
     }
 }

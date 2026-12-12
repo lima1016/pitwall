@@ -78,6 +78,9 @@ pub struct AppState {
     /// hook을 설치할 Claude Code 사용자 설정 파일.
     /// 테스트 빌드의 기본값은 None이라 실제 `~/.claude/settings.json`을 건드릴 수 없다. 테스트는 임시 경로를 넣는다.
     pub claude_settings: Option<PathBuf>,
+    /// Codex 사용자 폴더(`CODEX_HOME`, `~/.codex`). 폴더가 없으면 Codex hook API는 "없음" (DESIGN.md 4.8).
+    /// 테스트 빌드의 기본값은 None이라 실제 `~/.codex`를 건드릴 수 없다.
+    pub codex_home: Option<PathBuf>,
     /// hook 명령에 넣는 pitwall 실행 파일. 기본은 지금 서버 실행 파일. 테스트 빌드 기본값은 None.
     pub hook_exe: Option<PathBuf>,
     /// 디스크 정리 대상 `~/.claude` (M6.9). 테스트 빌드 기본값은 None이라 실제 폴더를 건드릴 수 없다.
@@ -123,6 +126,11 @@ impl AppState {
                 None
             } else {
                 pitwall_core::paths::claude_user_settings()
+            },
+            codex_home: if cfg!(test) {
+                None
+            } else {
+                pitwall_core::paths::codex_home()
             },
             hook_exe: if cfg!(test) {
                 None
@@ -2402,6 +2410,87 @@ mod tests {
             );
         }
         assert!(!settings.exists(), "거절된 요청은 아무것도 쓰지 않는다");
+    }
+
+    // ---- Codex hook 설치 (DESIGN.md 4.1, 4.8) ----
+
+    #[tokio::test]
+    async fn codex_hooks_api_reports_unavailable_without_codex_home() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, _) = hooks_state(dir.path());
+        // 테스트 빌드 기본값(None)도, 없는 폴더도 "없음"이다.
+        for home in [None, Some(dir.path().join("no-codex"))] {
+            st.codex_home = home;
+            let (s, _, body) = send(&st, get("/api/hooks/status?agent=codex")).await;
+            assert_eq!(s, StatusCode::OK, "{body}");
+            assert_eq!(parse(&body)["state"], "unavailable");
+            for path in [
+                "/api/hooks/install?agent=codex",
+                "/api/hooks/uninstall?agent=codex",
+            ] {
+                assert_eq!(
+                    send(&st, post(path)).await.0,
+                    StatusCode::CONFLICT,
+                    "{path}"
+                );
+            }
+            let (s, _, _) = send(&st, get("/api/hooks/preview?agent=codex")).await;
+            assert_eq!(s, StatusCode::CONFLICT);
+        }
+        assert!(!dir.path().join("no-codex").exists());
+    }
+
+    #[tokio::test]
+    async fn codex_hooks_api_installs_and_reports_trust() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, settings) = hooks_state(dir.path());
+        let home = dir.path().join(".codex");
+        std::fs::create_dir_all(&home).unwrap();
+        st.codex_home = Some(home.clone());
+
+        let (s, _, body) = send(&st, get("/api/hooks/status?agent=codex")).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body)["state"], "missing");
+
+        let (s, _, body) = send(&st, post("/api/hooks/install?agent=codex")).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let v = parse(&body);
+        assert_eq!(v["state"], "installed");
+        assert_eq!(v["needs_trust"], true);
+        let hooks: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(home.join("hooks.json")).unwrap())
+                .unwrap();
+        assert_eq!(hooks["hooks"].as_object().unwrap().len(), 7);
+        assert!(!settings.exists(), "Claude Code 설정은 건드리지 않는다");
+
+        // Codex에서 승인하면 config.toml에 자리마다 키가 생긴다.
+        let file = home.join("hooks.json");
+        let keys: String = [
+            "session_start",
+            "session_end",
+            "user_prompt_submit",
+            "pre_tool_use",
+            "post_tool_use",
+            "permission_request",
+            "stop",
+        ]
+        .iter()
+        .map(|e| {
+            format!(
+                "[hooks.state.'{}:{e}:0:0']
+trusted_hash = \"sha256:x\"
+",
+                file.display()
+            )
+        })
+        .collect();
+        std::fs::write(home.join("config.toml"), keys).unwrap();
+        let (_, _, body) = send(&st, get("/api/hooks/status?agent=codex")).await;
+        assert_eq!(parse(&body)["needs_trust"], false, "{body}");
+
+        let (s, _, body) = send(&st, post("/api/hooks/uninstall?agent=codex")).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body)["state"], "missing");
     }
 
     #[tokio::test]

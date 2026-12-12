@@ -2,6 +2,7 @@
 
 mod client;
 mod hook_exe;
+use pitwall_core::agent::Agent;
 use pitwall_hook::{hook, statusline};
 mod init;
 mod logfile;
@@ -235,6 +236,8 @@ fn init_server_logging() {
 }
 
 fn run_init(yes: bool, uninstall: bool, settings: Option<PathBuf>) -> ExitCode {
+    // `--settings`로 파일을 골랐으면 그 파일만. 아니면 Codex가 있을 때 Codex hook도 (DESIGN.md 4.1).
+    let with_codex = settings.is_none();
     let Some(settings) = settings.or_else(pitwall_core::paths::claude_user_settings) else {
         eprintln!("pitwall: could not find your home directory. Use --settings <PATH>.");
         return ExitCode::FAILURE;
@@ -250,20 +253,31 @@ fn run_init(yes: bool, uninstall: bool, settings: Option<PathBuf>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let opts = init::Options {
-        settings,
-        exe,
-        yes,
-        uninstall,
-    };
+    let mut targets = vec![(settings, Agent::Claude)];
+    if with_codex && let Some(codex) = init::codex_hooks_target(pitwall_core::paths::codex_home()) {
+        targets.push((codex, Agent::Codex));
+    }
     let stdin = std::io::stdin();
-    match init::run(&opts, &mut std::io::stdout(), &mut stdin.lock()) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
+    let mut stdout = std::io::stdout();
+    for (settings, agent) in targets {
+        let opts = init::Options {
+            settings,
+            exe: exe.clone(),
+            yes,
+            uninstall,
+            agent,
+        };
+        if let Err(e) = init::run(&opts, &mut stdout, &mut stdin.lock()) {
             eprintln!("pitwall: {e}");
-            ExitCode::FAILURE
+            return ExitCode::FAILURE;
+        }
+        if agent == Agent::Codex && !uninstall {
+            println!(
+                "Codex runs new hooks only after you approve them: open Codex and run /hooks."
+            );
         }
     }
+    ExitCode::SUCCESS
 }
 
 #[cfg(test)]
