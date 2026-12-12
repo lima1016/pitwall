@@ -566,6 +566,80 @@ void main() {
       expect(sent.join(), '가나다');
     });
 
+    // macOS 한글 입력기는 조합 표시 없이 앞 글자를 바꿔 넣는다. 키를 터미널만 받으면 입력기는 계속 조합 중인 줄 안다.
+    group('macOS 입력기', () {
+      final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
+      int attaches(WidgetTester tester) => tester.testTextInput.log.where((c) => c.method == 'TextInput.setClient').length;
+      /// 앱이 처리하지 않은 Backspace는 테스트 입력기가 엔진처럼 `deleteBackward:`로 돌려준다.
+      Future<void> press(WidgetTester tester, LogicalKeyboardKey key) async {
+        await tester.sendKeyEvent(key, platform: 'macos');
+        await tester.pump();
+      }
+
+      testWidgets('입력기가 자모만 지우면 바뀐 글자를 보낸다', (tester) async {
+        await pumpLive(tester);
+        await engine(tester, '간');
+        await engine(tester, '가');
+        expect(sent.join(), '간\x7f가');
+      }, variant: mac);
+
+      testWidgets('입력기가 글자를 통째로 지우면 그만큼 지운다', (tester) async {
+        await pumpLive(tester);
+        await engine(tester, 'aㄱ');
+        await engine(tester, 'a');
+        expect(sent.join(), 'aㄱ\x7f');
+      }, variant: mac);
+
+      testWidgets('조합이 없어 입력기가 지우기 명령을 돌려주면 한 번 지우고 새로 시작한다', (tester) async {
+        await pumpLive(tester);
+        await engine(tester, 'ab');
+        final before = attaches(tester);
+        await press(tester, LogicalKeyboardKey.backspace);
+        expect(sent.join(), 'ab\x7f');
+        expect(attaches(tester), before + 1);
+        // 버퍼가 비었으니 다음 Backspace는 키로 바로 보낸다.
+        await press(tester, LogicalKeyboardKey.backspace);
+        expect(sent.join(), 'ab\x7f\x7f');
+        await engine(tester, 'c');
+        expect(sent.join(), 'ab\x7f\x7fc');
+      }, variant: mac);
+
+      for (final (key, bytes) in [(LogicalKeyboardKey.enter, '\r'), (LogicalKeyboardKey.arrowLeft, '\x1b[D')]) {
+        testWidgets('${key.keyLabel}를 누르면 입력 연결을 새로 붙여 조합을 끝낸다', (tester) async {
+          await pumpLive(tester);
+          await engine(tester, '가');
+          final before = attaches(tester);
+          await press(tester, key);
+          expect(attaches(tester), before + 1);
+          expect(tester.testTextInput.hasAnyClients, isTrue);
+          await engine(tester, 'ㄴ');
+          expect(sent, ['가', bytes, 'ㄴ']);
+        }, variant: mac);
+      }
+
+      testWidgets('Shift·Cmd만 누르면 조합을 끊지 않는다', (tester) async {
+        await pumpLive(tester);
+        await engine(tester, '가');
+        final before = attaches(tester);
+        await press(tester, LogicalKeyboardKey.shiftLeft);
+        await press(tester, LogicalKeyboardKey.metaLeft);
+        expect(attaches(tester), before);
+      }, variant: mac);
+
+      testWidgets('긴 버퍼는 한글로 끝나면 비우지 않는다 (아직 조합 중일 수 있다)', (tester) async {
+        await pumpLive(tester);
+        final before = attaches(tester);
+        await engine(tester, '가' * 64);
+        await tester.pump(TerminalPane.inputResetIdle);
+        expect(attaches(tester), before);
+        await engine(tester, '${'가' * 64} ');
+        await tester.pump(TerminalPane.inputResetIdle);
+        expect(attaches(tester), before + 1);
+        await engine(tester, '나');
+        expect(sent.join(), '${'가' * 64} 나');
+      }, variant: mac);
+    });
+
     testWidgets('같은 글자를 이어 쳐도 빠뜨리지 않는다', (tester) async {
       await pumpLive(tester);
       await engine(tester, 'ㅋ');
