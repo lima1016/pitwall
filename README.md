@@ -78,7 +78,7 @@ It checks the download's sha256, puts **pitwall** in Applications, and asks befo
 
 Windows release binaries (`pitwall.exe`, `pitwall_app.exe`) are not code-signed, and there is no plan to sign them. On first run SmartScreen may say "Windows protected your PC": choose **More info** → **Run anyway**. If endpoint security blocks the install command, use `install.cmd` above.
 
-Releases are still verified: the installer and the in-app update check each zip's sha256, and the app also checks its ed25519 signature.
+Releases are still verified: the installers and the in-app update check each zip's sha256, and the app and the macOS installer also check its ed25519 signature.
 
 ## More
 
