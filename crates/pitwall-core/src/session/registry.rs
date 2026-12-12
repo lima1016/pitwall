@@ -305,6 +305,60 @@ impl Board {
         self.ingest(kind, payload, tag, payload.to_event(kind), None, now)
     }
 
+    /// [`Board::handle_hook_tagged`]와 같고, 받은 hook의 에이전트를 observed 세션에 붙인다 (DESIGN.md 4.8).
+    /// owned 세션은 띄울 때 정한 에이전트를 그대로 둔다.
+    pub fn handle_hook_agent(
+        &self,
+        kind: HookKind,
+        payload: &HookPayload,
+        tag: Option<Uuid>,
+        agent: Agent,
+        now: DateTime<Utc>,
+    ) -> Option<SessionId> {
+        let id = self.handle_hook_tagged(kind, payload, tag, now)?;
+        self.set_observed_agent(&id, agent);
+        Some(id)
+    }
+
+    /// observed 세션이면 에이전트를 붙인다. Claude(기본)면 아무것도 안 한다.
+    pub fn set_observed_agent(&self, id: &str, agent: Agent) {
+        if agent == Agent::Claude {
+            return;
+        }
+        let mut inner = self.lock();
+        if let Some(s) = inner.sessions.get_mut(id)
+            && s.origin.tag().is_none()
+            && s.agent != agent
+        {
+            s.agent = agent;
+            inner.dirty.insert(id.to_owned());
+        }
+    }
+
+    /// 본문 없이 tag만 온 hook: 그 owned 세션에 이벤트만 반영한다(한글 프롬프트에서 Codex가 빈 본문을 보낸 적이 있다,
+    /// DESIGN.md 4.8). 모르는 tag면 None.
+    pub fn handle_tag_only(
+        &self,
+        kind: HookKind,
+        tag: Uuid,
+        now: DateTime<Utc>,
+    ) -> Option<SessionId> {
+        let (id, workspace) = {
+            let inner = self.lock();
+            let s = inner
+                .sessions
+                .values()
+                .find(|s| s.origin.tag() == Some(tag))?;
+            (s.id.clone(), s.workspace.clone())
+        };
+        let payload = HookPayload {
+            session_id: id,
+            cwd: Some(workspace),
+            ..Default::default()
+        };
+        self.handle_hook_tagged(kind, &payload, Some(tag), now)
+    }
+
     /// `PermissionRequest` hook: 대기 요청을 만들고 사용자 응답을 기다릴 핸들을 돌려준다
     /// (DESIGN.md 4.4). session_id가 없으면 None. 끝난 세션이면 곧바로 "결정 없음"으로 끝나는 핸들.
     pub fn request_permission(
@@ -458,9 +512,9 @@ impl Board {
         let mut events = Vec::new();
         // `/clear`의 새 SessionStart는 앞 세션의 SessionEnd보다 먼저 올 수 있다 (DESIGN.md 4.5).
         let clearing = kind == HookKind::SessionStart && payload.source.as_deref() == Some("clear");
-        // 대화 고르기(`claude --resume`, id 없이)로 고른 대화.
-        let resuming =
-            kind == HookKind::SessionStart && payload.source.as_deref() == Some("resume");
+        // 대화 고르기(`claude --resume`, id 없이)로 고른 대화. Codex `fork`도 같다 (DESIGN.md 4.8).
+        let resuming = kind == HookKind::SessionStart
+            && matches!(payload.source.as_deref(), Some("resume" | "fork"));
         let rebind_when = Rebind { clearing, resuming };
         // 고른 id의 끝난 세션을 보드에서 뺐으면 그 id. 새 카드보다 먼저 removed를 보낸다.
         let mut replaced: Option<SessionId> = None;
@@ -1925,6 +1979,56 @@ mod tests {
         // 옛 id의 늦은 hook은 버린다.
         tagged(&b, HookKind::SessionEnd, "fresh", dir.path(), tag);
         assert_eq!(b.sessions(None).len(), 1);
+    }
+
+    /// Codex `fork`(지난 대화에서 갈라짐)도 `resume`처럼 고른 대화로 옮겨 간다 (DESIGN.md 4.8).
+    #[test]
+    fn fork_session_start_rebinds_like_resume() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        b.register_owned_as(tag, dir.path().to_owned(), None, Agent::Codex, Utc::now());
+        tagged_start(&b, "fresh", dir.path(), tag, "startup");
+        tagged_start(&b, "forked", dir.path(), tag, "fork");
+        let list = b.sessions(None);
+        assert_eq!(list.len(), 1, "{list:?}");
+        assert_eq!(list[0].id, "forked");
+        assert_eq!(list[0].agent, Agent::Codex);
+    }
+
+    /// observed 세션을 처음 만들 때 받은 에이전트로 만든다.
+    #[test]
+    fn observed_session_takes_hook_agent() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        b.handle_hook_agent(
+            HookKind::SessionStart,
+            &payload("cx", dir.path()),
+            None,
+            Agent::Codex,
+            Utc::now(),
+        );
+        assert_eq!(b.sessions(None)[0].agent, Agent::Codex);
+    }
+
+    /// 본문 없이 tag만 온 hook(한글 프롬프트에서 Codex가 빈 본문을 보냈다)은 그 owned 세션에 이벤트만 반영한다.
+    #[test]
+    fn tag_only_hook_updates_owned_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        b.register_owned_as(tag, dir.path().to_owned(), None, Agent::Codex, Utc::now());
+        tagged_start(&b, "c1", dir.path(), tag, "startup");
+        assert_eq!(
+            b.handle_tag_only(HookKind::UserPromptSubmit, tag, Utc::now())
+                .as_deref(),
+            Some("c1")
+        );
+        assert_eq!(b.sessions(None)[0].status, Status::Working);
+        assert_eq!(
+            b.handle_tag_only(HookKind::UserPromptSubmit, Uuid::new_v4(), Utc::now()),
+            None
+        );
     }
 
     /// 고른 대화가 보드에 끝난 observed 세션으로 있으면(바깥에서 쓰다 끝남) 그 카드를 owned로 바꾼다.

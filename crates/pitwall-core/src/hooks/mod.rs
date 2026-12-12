@@ -86,6 +86,8 @@ pub struct HookPayload {
     pub background_tasks: Option<Vec<serde_json::Value>>,
     /// 공통 필드: 하위 에이전트 안에서 난 이벤트에만 있다. 메인 에이전트면 없다 (DESIGN.md 4.3).
     pub agent_id: Option<String>,
+    /// Codex만 보내는 턴 id. 표시 없는 hook이 Codex에서 왔는지 가리는 데만 쓴다 (DESIGN.md 4.8).
+    pub turn_id: Option<String>,
 }
 
 impl HookPayload {

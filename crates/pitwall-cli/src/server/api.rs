@@ -30,7 +30,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::git_cache::Summary;
-use super::{AppState, SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
+use super::{AGENT_HEADER, AppState, SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
 use crate::init::{self, InitError};
 
 pub(super) fn error(status: StatusCode, message: impl ToString) -> Response {
@@ -780,13 +780,37 @@ pub async fn receive_hook(
         .get(SOURCE_HEADER)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.trim() == SOURCE_SESSION);
-    if tag.is_some() && !from_session && st.launcher.uses_session_hooks() {
+    // Codex hook(`--agent codex`). Codex owned 세션에는 세션 hook이 없어 전역 hook으로만 온다 (DESIGN.md 4.8).
+    let codex = headers
+        .get(AGENT_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim() == "codex");
+    if tag.is_some() && !from_session && !codex && st.launcher.uses_session_hooks() {
         return StatusCode::NO_CONTENT.into_response();
     }
+    // 본문 없이 tag만 왔다(한글 프롬프트에서 Codex가 빈 본문을 보낸 적이 있다): 그 owned 세션에 이벤트만 반영한다.
+    // 권한 요청은 무엇을 허용하는지 모르므로 받지 않는다(Codex가 자기 화면에서 묻는다).
+    if let Some(tag) = tag
+        && kind != HookKind::PermissionRequest
+        && body.iter().all(u8::is_ascii_whitespace)
+    {
+        let board = st.board.clone();
+        return match blocking(move || board.handle_tag_only(kind, tag, chrono::Utc::now())).await {
+            Some(_) => StatusCode::NO_CONTENT.into_response(),
+            None => internal(),
+        };
+    }
+    let agent_of = move |p: &HookPayload| {
+        if codex || p.turn_id.is_some() {
+            Agent::Codex
+        } else {
+            Agent::Claude
+        }
+    };
     let large = body_is_large(&body);
     let parse = move || {
         let payload = HookPayload::parse(&body)?;
-        tracing::debug!(event = kind.as_str(), session = %payload.session_id, owned = tag.is_some(), "hook");
+        tracing::debug!(event = kind.as_str(), session = %payload.session_id, owned = tag.is_some(), agent = agent_of(&payload).as_str(), "hook");
         Ok::<_, serde_json::Error>(payload)
     };
     if kind == HookKind::PermissionRequest {
@@ -801,7 +825,8 @@ pub async fn receive_hook(
             Some(Ok(payload)) if payload.is_question() => {
                 let board = st.board.clone();
                 match blocking(move || {
-                    board.handle_hook_tagged(kind, &payload, tag, chrono::Utc::now())
+                    let agent = agent_of(&payload);
+                    board.handle_hook_agent(kind, &payload, tag, agent, chrono::Utc::now())
                 })
                 .await
                 {
@@ -809,7 +834,10 @@ pub async fn receive_hook(
                     None => internal(),
                 }
             }
-            Some(Ok(payload)) => wait_for_permission(st, payload, tag).await,
+            Some(Ok(payload)) => {
+                let agent = agent_of(&payload);
+                wait_for_permission(st, payload, tag, agent).await
+            }
             Some(Err(e)) => error(StatusCode::BAD_REQUEST, e),
             None => internal(),
         };
@@ -820,7 +848,7 @@ pub async fn receive_hook(
     match blocking(move || {
         let payload = parse()?;
         let now = chrono::Utc::now();
-        let id = board.handle_hook_tagged(kind, &payload, tag, now);
+        let id = board.handle_hook_agent(kind, &payload, tag, agent_of(&payload), now);
         if kind == HookKind::SessionStart && tag.is_some() && pitwall_core::launch::timing_log() {
             log_claude_start(&board, id.as_deref(), now);
         }
@@ -885,14 +913,20 @@ pub async fn receive_statusline(
 ///   세션 상태(`needs_permission`, 보드에서 답할 수 없는 요청)는 그대로 반영한다.
 ///
 /// 결정은 `answer_permission`(사용자 응답)에서만 온다. 여기서 결정을 만들지 않는다.
-async fn wait_for_permission(st: AppState, payload: HookPayload, tag: Option<Uuid>) -> Response {
+async fn wait_for_permission(
+    st: AppState,
+    payload: HookPayload,
+    tag: Option<Uuid>,
+    agent: Agent,
+) -> Response {
     let board = st.board.clone();
     if !has_ui(&st) {
         return match blocking(move || {
-            board.handle_hook_tagged(
+            board.handle_hook_agent(
                 HookKind::PermissionRequest,
                 &payload,
                 tag,
+                agent,
                 chrono::Utc::now(),
             )
         })
@@ -902,12 +936,17 @@ async fn wait_for_permission(st: AppState, payload: HookPayload, tag: Option<Uui
             None => internal(),
         };
     }
-    let wait =
-        match blocking(move || board.request_permission(&payload, tag, chrono::Utc::now())).await {
-            Some(Some(wait)) => wait,
-            Some(None) => return StatusCode::NO_CONTENT.into_response(),
-            None => return internal(),
-        };
+    let wait = match blocking(move || {
+        let wait = board.request_permission(&payload, tag, chrono::Utc::now());
+        board.set_observed_agent(&payload.session_id, agent);
+        wait
+    })
+    .await
+    {
+        Some(Some(wait)) => wait,
+        Some(None) => return StatusCode::NO_CONTENT.into_response(),
+        None => return internal(),
+    };
     // 확인과 등록 사이에 마지막 클라이언트가 떠났으면 그쪽 만료를 놓쳤을 수 있다. 다시 본다.
     // wait가 버려지면 요청은 만료된다(결정 없음).
     if !has_ui(&st) {
