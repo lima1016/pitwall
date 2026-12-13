@@ -77,6 +77,21 @@ extension _Appearance on _SettingsDialogState {
             ],
           ),
         ),
+        if (theme.palette == PaletteChoice.mugunghwa && theme.showArt)
+          _SettingRow(
+            icon: Icons.air,
+            title: L.mugunghwaPetals,
+            control: Segmented<bool>(
+              keyPrefix: 'petals',
+              semanticPrefix: L.mugunghwaPetals,
+              value: theme.petals,
+              onChanged: theme.setPetals,
+              options: [
+                SegmentOption(true, L.settingsOn, id: 'on'),
+                SegmentOption(false, L.settingsOff, id: 'off'),
+              ],
+            ),
+          ),
         const SizedBox(height: 10),
         Text(L.paletteLabel, style: F.title(size: 15, weight: 590, color: p.fg)),
         const SizedBox(height: 12),

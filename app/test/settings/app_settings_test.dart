@@ -72,6 +72,16 @@ void main() {
       }
     });
 
+    test('꽃잎은 기본으로 켜고 변경값과 다른 설정을 함께 보존한다', () async {
+      final t = ThemeController(SettingsStore(file));
+      expect(t.petals, isTrue);
+      await t.setPalette(PaletteChoice.mugunghwa);
+      await t.setPetals(false);
+      final restored = ThemeController(SettingsStore(file));
+      expect(restored.petals, isFalse);
+      expect(restored.palette, PaletteChoice.mugunghwa);
+    });
+
     test('palette만 바꾸고 다른 필드는 그대로 둔다', () async {
       file.parent.createSync(recursive: true);
       file.writeAsStringSync('{"theme": "dark", "server_exe": "x.exe"}');

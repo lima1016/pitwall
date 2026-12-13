@@ -127,6 +127,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
         L.paletteBasic,
         L.paletteForest,
         L.paletteMugunghwa,
+        L.mugunghwaPetals,
         L.paletteGrandPrix,
         L.backgroundArt,
         L.themeDark,
@@ -383,6 +384,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                                     widget.theme.setChoice(ThemeChoice.system);
                                     widget.theme.setPalette(PaletteChoice.basic);
                                     widget.theme.setArt(true);
+                                    widget.theme.setPetals(true);
                                   },
                                 ),
                               PwIconButton(

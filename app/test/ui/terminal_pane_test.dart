@@ -87,7 +87,7 @@ void main() {
     });
   }
 
-  testWidgets('숲과 그랑프리에서만 터미널 바탕을 비추고 글자와 선택 색은 그대로 둔다', (tester) async {
+  testWidgets('숲·그랑프리·무궁화에서 터미널 바탕을 비추고 글자와 선택 색은 그대로 둔다', (tester) async {
     final hub = PtyHub();
     for (final (p, opacity) in [
       (Palette.dark, 1.0),
@@ -95,7 +95,8 @@ void main() {
       (Palette.forestLight, .86),
       (Palette.grandPrixDark, .80),
       (Palette.grandPrixLight, .86),
-      (Palette.mugunghwaLight, 1.0),
+      (Palette.mugunghwaDark, .72),
+      (Palette.mugunghwaLight, .78),
     ]) {
       await tester.pumpWidget(MaterialApp(
         theme: ThemeData(extensions: [p]),

@@ -557,6 +557,8 @@ class EnStrings extends Strings {
   @override
   final paletteMugunghwa = 'Mugunghwa';
   @override
+  final mugunghwaPetals = 'Drifting petals';
+  @override
   final paletteForest = 'Forest';
   @override
   final paletteGrandPrix = 'Grand Prix';

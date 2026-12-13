@@ -82,8 +82,8 @@ class Palette extends ThemeExtension<Palette> {
   /// 접힌 띠·오른쪽 패널 바탕. 서킷은 글자 뒤에 반투명 패널을 둔다.
   Color? get panelFill => racing ? panel.withValues(alpha: .91) : look.scenery ? null : panel;
 
-  /// 가운데 화면(Jira 화면 등) 바탕. 숲과 서킷은 풍경이 보이게 비운다.
-  Color? get mainFill => racing || look.scenery ? null : bg;
+  /// 가운데 화면(Jira 화면 등) 바탕. 한지·숲·서킷은 배경이 보이게 비운다.
+  Color? get mainFill => hanji || racing || look.scenery ? null : bg;
 
   /// Dracula (https://draculatheme.com/contribute 색표). 반투명 흰색 선·바탕은 알파 값으로 쓴다.
   static const dark = Palette(
@@ -159,23 +159,22 @@ class Palette extends ThemeExtension<Palette> {
     readyBg: Color(0x140E7490),
   );
 
-  /// 무궁화 다크. 바탕·글자·터미널은 dancheong.nvim night(MIT) 원본 값,
-  /// 앱 전용 색은 그 팔레트 안에서 골랐다(bad만 카드 위 대비 때문에 bright red).
+  /// 무궁화 다크. 먹빛 바탕과 단청 터미널.
   static const mugunghwaDark = Palette(
     brightness: Brightness.dark,
-    bg: Color(0xFF16181F),
-    panel: Color(0xFF1C1F28),
-    surface: Color(0xFF232733),
-    surfaceHover: Color(0xFF2B3040),
-    fg: Color(0xFFD8DAE5),
-    fg2: Color(0xFFBEC2D2),
-    muted: Color(0xFFA3A9BD),
-    faint: Color(0xFF7B839C),
-    brand: Color(0xFF4FB5AD),
+    bg: Color(0xFF222222),
+    panel: Color(0xFF262524),
+    surface: Color(0xFF2B2928),
+    surfaceHover: Color(0xFF393634),
+    fg: Color(0xFFE8E4DD),
+    fg2: Color(0xFFD6D1CA),
+    muted: Color(0xFFBCB7B1),
+    faint: Color(0xFFA09991),
+    brand: Color(0xFFB6CEC0),
     onBrand: Color(0xFF10201F),
-    accent: Color(0xFF4FB5AD),
-    accentHover: Color(0xFF74CCC5),
-    ring: Color(0x804FB5AD),
+    accent: Color(0xFFB6CEC0),
+    accentHover: Color(0xFFCBE0D5),
+    ring: Color(0x80B6CEC0),
     line: Color(0x1AFFFFFF),
     lineSoft: Color(0x0FFFFFFF),
     fill: Color(0x08FFFFFF),
@@ -186,12 +185,12 @@ class Palette extends ThemeExtension<Palette> {
     bad: Color(0xFFEB7F75),
     badBg: Color(0x1FEB7F75),
     terminal: _mugunghwaDarkTerminal,
-    surface2: Color(0xFF1F222C),
+    surface2: Color(0xFF242322),
     lineStrong: Color(0x24FFFFFF),
     hotLine: Color(0x52E5B567),
     okBg: Color(0x1F5FB573),
-    run: Color(0xFF4FB5AD),
-    runBg: Color(0x244FB5AD),
+    run: Color(0xFFB6CEC0),
+    runBg: Color(0x24B6CEC0),
     termBg: Color(0xFF1C1F28),
     ready: Color(0xFF5C9CD6),
     readyBg: Color(0x215C9CD6),
@@ -199,27 +198,26 @@ class Palette extends ThemeExtension<Palette> {
     look: Look.mugunghwa,
   );
 
-  /// 무궁화 라이트. 바탕·글자·터미널은 dancheong.nvim dawn 원본 값. 상태 색은 원본 색상 그대로
-  /// 밝기만 한 단계 내렸다(사이드바 panel 위에서도 4.5:1).
+  /// 무궁화 라이트. 따뜻한 한지 바탕과 단청 터미널.
   static const mugunghwaLight = Palette(
     brightness: Brightness.light,
-    bg: Color(0xFFF6F3EA),
-    panel: Color(0xFFEEEADD),
-    surface: Color(0xFFFDFCF8),
+    bg: Color(0xFFF6F1E6),
+    panel: Color(0xFFF2ECE0),
+    surface: Color(0xFFFFFDF9),
     surfaceHover: Color(0xFFE6E1D0),
-    fg: Color(0xFF393D56),
-    fg2: Color(0xFF4A4F68),
-    muted: Color(0xFF5A6075),
-    faint: Color(0xFF656E89),
-    brand: Color(0xFF2E6C67),
+    fg: Color(0xFF393632),
+    fg2: Color(0xFF534D45),
+    muted: Color(0xFF695F56),
+    faint: Color(0xFF766D61),
+    brand: Color(0xFF486459),
     onBrand: Color(0xFFFFFFFF),
-    accent: Color(0xFF2E6C67),
-    accentHover: Color(0xFF255A56),
-    ring: Color(0x802E6C67),
-    line: Color(0x1A393D56),
-    lineSoft: Color(0x0F393D56),
-    fill: Color(0xFFFDFCF8),
-    fillHover: Color(0x0A393D56),
+    accent: Color(0xFF486459),
+    accentHover: Color(0xFF344D40),
+    ring: Color(0x80486459),
+    line: Color(0x1A393632),
+    lineSoft: Color(0x0F393632),
+    fill: Color(0xFFFFFDF9),
+    fillHover: Color(0x0A393632),
     hot: Color(0xFF86591A),
     hotBg: Color(0x1A86591A),
     ok: Color(0xFF336E42),
@@ -227,12 +225,12 @@ class Palette extends ThemeExtension<Palette> {
     badBg: Color(0x14B42A1E),
     terminal: _mugunghwaLightTerminal,
     surface2: Color(0xFFF1EDE2),
-    lineStrong: Color(0x24393D56),
+    lineStrong: Color(0x24393632),
     hotLine: Color(0x4786591A),
     okBg: Color(0x14336E42),
-    run: Color(0xFF2E6C67),
-    runBg: Color(0x142E6C67),
-    termBg: Color(0xFFFDFCF8),
+    run: Color(0xFF486459),
+    runBg: Color(0x14486459),
+    termBg: Color(0xFFFFFDF9),
     ready: Color(0xFF27669F),
     readyBg: Color(0x1427669F),
     art: 'assets/theme/mugunghwa.png',
@@ -390,8 +388,19 @@ class Palette extends ThemeExtension<Palette> {
   );
 
   bool get racing => look == Look.grandPrix;
-  Color get question => racing || look.scenery ? terminal.magenta : hot;
-  Color get questionBg => racing || look.scenery ? question.withValues(alpha: 0.12) : hotBg;
+  bool get hanji => look == Look.mugunghwa;
+
+  /// 꽃잎색은 탐색과 입력 대기에, 비취색은 실행과 주요 버튼에 쓴다.
+  Color get petalInk => brightness == Brightness.dark ? const Color(0xFFF48DA7) : const Color(0xFFCF5077);
+
+  Color get navigation =>
+      hanji ? (brightness == Brightness.dark ? const Color(0xFFDFAAA4) : const Color(0xFF934A40)) : accent;
+  Color get question => hanji
+      ? navigation
+      : racing || look.scenery
+      ? terminal.magenta
+      : hot;
+  Color get questionBg => racing || look.scenery || hanji ? question.withValues(alpha: 0.12) : hotBg;
 
   /// 모르는 상태는 muted.
   Color status(Status s) => switch (s) {
@@ -633,8 +642,8 @@ extension PaletteContext on BuildContext {
   Palette get pal => Theme.of(this).extension<Palette>() ?? Palette.dark;
 }
 
-/// 로고 모양: 기본 터미널, 무궁화 태극, 숲 나무.
-enum BrandMarkStyle { terminal, taegeuk, tree, racing }
+/// 로고 모양: 기본 터미널, 무궁화 꽃, 숲 나무.
+enum BrandMarkStyle { terminal, flower, tree, racing }
 
 /// 테마 묶음마다 다른 모양과 글꼴. 색은 [Palette]에 있다.
 @immutable
@@ -666,7 +675,7 @@ class Look {
   final BrandMarkStyle mark;
 
   static const basic = Look(xs: 4, sm: 6, md: 8, lg: 12, button: 6);
-  static const mugunghwa = Look(xs: 4, sm: 6, md: 8, lg: 12, button: 6, mark: BrandMarkStyle.taegeuk);
+  static const mugunghwa = Look(xs: 4, sm: 6, md: 8, lg: 12, button: 6, mark: BrandMarkStyle.flower);
   static const grandPrix = Look(xs: 4, sm: 6, md: 10, lg: 12, button: 6, mark: BrandMarkStyle.racing);
   static const forest = Look(
     xs: 6,
@@ -732,6 +741,12 @@ abstract final class F {
   /// 제목. 글꼴이 있는 묶음은 한 단계 크게(굵기 하나뿐인 글꼴이라 크기로 구분).
   static TextStyle title({double size = 15, double weight = 590, Color? color, double? height}) {
     final family = Look.current.family;
+    if (Look.current == Look.mugunghwa) {
+      return text(size: size, weight: weight, color: color, height: height).copyWith(
+        fontFamily: 'Batang',
+        fontFamilyFallback: const ['AppleMyungjo', 'Noto Serif CJK KR', sans, ...sansFallback],
+      );
+    }
     if (family == null) return text(size: size, weight: weight, color: color, height: height);
     return TextStyle(
       fontFamily: family,

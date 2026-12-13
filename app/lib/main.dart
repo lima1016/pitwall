@@ -327,6 +327,7 @@ class PitwallApp extends StatelessWidget {
                             sidebarWidth: collapsed || overlay ? SidebarRail.width : Sidebar.width,
                             collapsed: collapsed || overlay,
                             clock: dayClock,
+                            petals: theme.petals,
                           ),
                         row,
                         if (overlay)

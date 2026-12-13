@@ -295,7 +295,7 @@ class DashPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.pal;
     return Container(
-      decoration: BoxDecoration(
+      decoration: p.hanji ? null : BoxDecoration(
         color: p.surface,
         borderRadius: BorderRadius.circular(p.look.scenery ? R.lg : radius),
         border: Border.all(color: p.line),
@@ -317,7 +317,7 @@ class DashPanel extends StatelessWidget {
                   title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: F.text(size: 12.5, weight: 590, color: p.fg2),
+                  style: p.hanji ? F.title(size: 15, color: p.fg) : F.text(size: 12.5, weight: 590, color: p.fg2),
                 ),
                 ?trailing,
               ],
@@ -371,7 +371,7 @@ class StatTile extends StatelessWidget {
     );
     return Container(
       padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
-      decoration: BoxDecoration(
+      decoration: p.hanji ? BoxDecoration(border: Border.symmetric(horizontal: BorderSide(color:p.line))) : BoxDecoration(
         color: p.surface,
         borderRadius: BorderRadius.circular(p.look.scenery ? R.lg : DashPanel.radius),
         border: Border.all(color: highlight ? p.ok.withValues(alpha: 0.45) : p.line),
