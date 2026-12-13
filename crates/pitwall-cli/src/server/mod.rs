@@ -2519,6 +2519,25 @@ mod tests {
             rows.iter().any(|r| r["id"] == ids[0].as_str()),
             "다른 탭은 그대로: {v}"
         );
+        // 같은 프로세스의 다른 대화가 빈 탭을 차지하거나 새 외부 카드로 뜨면 안 된다.
+        for (event, id, input) in [
+            ("SessionStart", "secondary", String::new()),
+            ("PostToolUse", "secondary", "x".repeat(300 * 1024)),
+            ("PermissionRequest", "secondary", String::new()),
+        ] {
+            let r = authed("POST", &format!("/hooks/{event}"))
+                .header(AGENT_HEADER, "codex")
+                .header(PID_HEADER, pid.to_string())
+                .body(json_body(json!({
+                    "session_id": id, "cwd": workspace, "source": "startup",
+                    "tool_name": "Bash", "tool_input": {"command": input}
+                })))
+                .unwrap();
+            assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
+            let after = sessions_json(&st).await;
+            assert_eq!(after.as_array().unwrap().len(), 3);
+            assert!(after.as_array().unwrap().iter().all(|row| row["id"] != id));
+        }
         st.launcher.end_all();
     }
 
