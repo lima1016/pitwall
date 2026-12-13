@@ -98,7 +98,10 @@ class _TerminalSink implements Sink<String> {
 
 /// 세션 터미널 글꼴 크기를 내려 준다 (#338). 없으면 기본 크기로 그리고 Ctrl+휠도 하지 않는다.
 class TerminalFontScope extends InheritedNotifier<ThemeController> {
-  const TerminalFontScope({super.key, required ThemeController theme, required super.child}) : super(notifier: theme);
+  const TerminalFontScope({super.key, required ThemeController theme, this.openSettings, required super.child})
+      : super(notifier: theme);
+
+  final ValueChanged<BuildContext>? openSettings;
 
   static ThemeController? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<TerminalFontScope>()?.notifier;
@@ -1198,12 +1201,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
                 focusNode: _focus,
                 theme: p.terminal,
                 // 글자·선택 영역은 그대로 두고 기본 바탕만 비춘다.
-                backgroundOpacity: (fonts?.showArt ?? true) ? switch (p.look) {
-                  Look.mugunghwa => p.brightness == Brightness.dark ? .72 : .78,
-                  Look.grandPrix => p.brightness == Brightness.dark ? .80 : .86,
-                  Look.forest => p.brightness == Brightness.dark ? .82 : .86,
-                  _ => 1,
-                } : 1,
+                backgroundOpacity: (fonts?.showArt ?? true) ? p.terminalOpacity : 1,
                 textStyle: TerminalStyle(
                   fontSize: fontSize,
                   height: fonts?.spacing.height ?? LineSpacing.normal.height,

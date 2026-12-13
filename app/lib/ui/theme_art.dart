@@ -21,11 +21,13 @@ int? themeDecodeWidth(double width, double dpr, int source) {
 
 /// 호수 원본은 2400×705다. 두 축 모두 화면보다 작아지지 않게 하고
 /// 창 크기를 조절할 때마다 캐시가 늘지 않도록 256픽셀 단위로 올린다.
-int? lakeDecodeWidth(double width, double height, double dpr) {
-  final needed = math.max(width, height * 2400 / 705) * dpr;
+int? lakeDecodeWidth(double width, double height, double dpr) => _coverWidth(width, height, dpr, 2400, 705);
+
+int? _coverWidth(double width, double height, double dpr, int sourceWidth, int sourceHeight) {
+  final needed = math.max(width, height * sourceWidth / sourceHeight) * dpr;
   if (!needed.isFinite || needed <= 0) return null;
   final pixels = (needed / 256).ceil() * 256;
-  return pixels >= 2400 ? null : pixels;
+  return pixels >= sourceWidth ? null : pixels;
 }
 
 /// 시간대가 바뀔 때 겹쳐 넘어가는 시간.
@@ -198,6 +200,14 @@ class _ThemeArtState extends State<ThemeArt> {
                           ),
                           child: Image.asset(
                             'assets/theme/circuit/${phase.name}.webp',
+                            cacheWidth: _coverWidth(
+                              box.maxWidth,
+                              height,
+                              MediaQuery.devicePixelRatioOf(context),
+                              2172,
+                              724,
+                            ),
+                            gaplessPlayback: true,
                             fit: BoxFit.cover,
                             alignment: const Alignment(.65, .58),
                             filterQuality: FilterQuality.medium,
@@ -231,7 +241,7 @@ class _ThemeArtState extends State<ThemeArt> {
                 builder: (context, _) {
                   final sky = SkyLook.of(_clock.phase, dark: dark);
                   return AnimatedSwitcher(
-                    duration: sceneryFade,
+                    duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : sceneryFade,
                     layoutBuilder: (current, previous) =>
                         Stack(fit: StackFit.expand, children: [...previous, ?current]),
                     child: LayoutBuilder(

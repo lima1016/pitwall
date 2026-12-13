@@ -26,6 +26,7 @@ import 'package:pitwall_app/ui/terminal_pane.dart' show TerminalFontScope;
 import '../pet/fakes.dart' show FakeBoard;
 import '../pet/pet_widget_test.dart' show MemoryStore;
 import '../widget_test.dart' show FakeController, paletteOf, projects, pumpApp;
+import 'focus_split_test.dart' show owned, connectFakeSocket;
 import 'language_test.dart' show expectClean, hangulTexts;
 
 void main() {
@@ -152,6 +153,45 @@ void main() {
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
     await tester.pumpAndSettle();
     expect(paletteOf(tester), same(Palette.light));
+  });
+
+  testWidgets('터미널 설정에서 창과 메뉴를 유지하고 미리보기 입력을 세션에 보내지 않는다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    await theme.setPalette(PaletteChoice.grandPrix);
+    final session = owned('preview');
+    final c = await pumpApp(tester, theme: theme, sessions: [session], size: const Size(540, 960));
+    final sent = connectFakeSocket(c);
+    c.openSession(session);
+    await tester.pumpAndSettle();
+    await openSettings(tester);
+    final nav = find.byKey(const ValueKey('settings-nav'));
+    final before = tester.getRect(nav);
+    await section(tester, SettingsSection.terminal);
+    expect(tester.getRect(nav), before);
+    final input = find.byKey(const ValueKey('terminal-preview-input'));
+    await tester.enterText(input, '한글 test 123');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('terminal-font-up')));
+    await tester.tap(find.byKey(const ValueKey('spacing-wide')));
+    await tester.pumpAndSettle();
+    final field = tester.widget<TextField>(input);
+    expect(field.controller!.text, contains('한글 test 123'));
+    expect(field.style!.fontSize, 14);
+    expect(field.style!.height, LineSpacing.wide.height);
+    expect(sent.where((m) => m['type'] == 'pty.input'), isEmpty);
+    await section(tester, SettingsSection.general);
+    expect(input, findsNothing);
+    await section(tester, SettingsSection.terminal);
+    expect(tester.widget<TextField>(input).controller!.text, contains('한글 test 123'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsDialog), findsNothing);
+    final shortcut = find.byWidgetPredicate((w) => w.key.toString().contains('terminal-settings-'));
+    await tester.tap(shortcut.first);
+    await tester.pumpAndSettle();
+    expect(nav, findsOneWidget);
+    expect(tester.widget<TextField>(input).controller!.text, isEmpty);
   });
 
   testWidgets('일반: 터미널 글꼴 [−] [+]는 1씩 바꾸고 범위 끝에서 멈춘다 (#338)', (tester) async {
@@ -294,10 +334,7 @@ void main() {
     )) {
       await section(tester, s);
       expect(find.descendant(of: find.byType(SettingsDialog), matching: find.byType(PetSettingsPane)), findsNothing);
-      if (s == SettingsSection.terminal) {
-        await tester.tap(find.byKey(const ValueKey('terminal-back')));
-        await settle(tester);
-      }
+      expect(find.byKey(const ValueKey('settings-nav')), findsOneWidget);
     }
   });
 
@@ -427,10 +464,7 @@ void main() {
             for (final s in SettingsSection.values.where((s) => s != SettingsSection.update)) {
               await tester.ensureVisible(find.byKey(ValueKey('settings-nav-${s.name}')));
               await section(tester, s);
-              if (s == SettingsSection.terminal) {
-                await tester.tap(find.byKey(const ValueKey('terminal-back')));
-                await settle(tester);
-              }
+              expect(find.byKey(const ValueKey('settings-nav')), findsOneWidget);
               expectClean(tester, reason: s.name);
             }
             if (lang == AppLanguage.en) expect(hangulTexts(tester), isEmpty);

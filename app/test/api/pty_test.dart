@@ -80,6 +80,35 @@ Session owned(String id, String tag) => Session(
 );
 
 void main() {
+  test('복원 데이터가 바이트 상한을 초과해도 화면 초기화는 잊지 않는다', () {
+    final hub = PtyHub(maxPendingBytes: 4);
+    hub.connected(Wire().send);
+    final view = FakeView();
+    hub.subscribe('tag-1', view);
+    hub.handleOutput('tag-1', b64('old'));
+    hub.handleOutput('claude-1', b64('12345'), reset: true);
+    hub.handleOutput('claude-1', b64('new'));
+    hub.noteSession(owned('claude-1', 'tag-1'));
+    expect(view.resets, 1);
+    expect(view.text, 'new');
+  });
+
+  test('빈 출력은 쌓이지 않고 초기화와 크기만 있는 복원은 유지한다', () {
+    final hub = PtyHub();
+    final view = FakeView();
+    hub.subscribe('t1', view);
+    hub.handleOutput('t1', b64('old'));
+    hub.handleOutputBytes('t1', Uint8List(0), reset: true);
+    for (var i = 0; i < 100; i++) {
+      hub.handleOutputBytes('t1', Uint8List(0));
+    }
+    expect(view.resets, 1);
+    expect(view.log, isEmpty);
+    expect(hub.bufferedChunks('t1'), 0);
+    hub.handleOutputBytes('t1', Uint8List(0), sizes: [SizeMark(offset: 0, cols: 90, rows: 30)]);
+    expect(view.log, ['size:90x30', 'done']);
+  });
+
   test('화면 복구는 해당 세션 크기를 먼저 보내고 서버가 새 화면을 보낼 때까지 기존 화면을 보존한다', () {
     final hub = PtyHub();
     final wire = Wire();
@@ -748,8 +777,10 @@ void main() {
       final clock = FakeClock();
       final frames = <void Function()>[];
       final hub = PtyHub(
-        clock: clock.call, outputInterval: const Duration(seconds: 1),
-        windowActive: () => true, onFrame: frames.add,
+        clock: clock.call,
+        outputInterval: const Duration(seconds: 1),
+        windowActive: () => true,
+        onFrame: frames.add,
       );
       final view = FakeView();
       hub.subscribe('t', view);

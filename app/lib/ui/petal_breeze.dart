@@ -1,10 +1,11 @@
 // 한 번의 바람이 지나가면 다음 바람까지 그리기 타이머를 두지 않는다.
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/tokens.dart';
+import 'beat.dart';
+import 'frame_cost.dart';
 
 class PetalBreeze extends StatefulWidget {
   const PetalBreeze({super.key});
@@ -14,9 +15,9 @@ class PetalBreeze extends StatefulWidget {
 }
 
 class _PetalBreezeState extends State<PetalBreeze> with WidgetsBindingObserver {
-  static const _step = Duration(milliseconds: 50);
   final _random = math.Random();
-  Timer? _timer;
+  // 음수인 동안은 다음 바람까지 대기한다. 이때는 화면을 갱신하지 않는다.
+  int _ticks = 0;
   int _ms = 0;
   List<_Petal> _petals = const [];
   bool _running = false;
@@ -45,9 +46,10 @@ class _PetalBreezeState extends State<PetalBreeze> with WidgetsBindingObserver {
     if (run == _running) return;
     _running = run;
     if (run) {
-      _scatter();
+      Beat.add(_tick);
+      if (!Beat.idle) _scatter();
     } else {
-      _timer?.cancel();
+      Beat.remove(_tick);
       _petals = const [];
     }
   }
@@ -55,6 +57,7 @@ class _PetalBreezeState extends State<PetalBreeze> with WidgetsBindingObserver {
   void _scatter() {
     final start = .12 + _random.nextDouble() * .37;
     final drift = .16 + _random.nextDouble() * .13;
+    _ticks = 0;
     _ms = 0;
     _petals = List.generate(
       3 + _random.nextInt(2),
@@ -68,22 +71,33 @@ class _PetalBreezeState extends State<PetalBreeze> with WidgetsBindingObserver {
         duration: 9300 + _random.nextInt(2401),
       ),
     );
-    _timer = Timer.periodic(_step, (timer) {
-      setState(() {
-        _ms = timer.tick * _step.inMilliseconds;
-        if (_petals.every((p) => _ms >= p.delay + p.duration)) {
-          timer.cancel();
-          _petals = const [];
-          _timer = Timer(Duration(seconds: 14 + _random.nextInt(13)), () => setState(_scatter));
-        }
-      });
+  }
+
+  void _tick(int beat) {
+    if (Beat.idle) {
+      _ticks = 0;
+      if (_petals.isNotEmpty) setState(() => _petals = const []);
+      return;
+    }
+    if (++_ticks < 0) return;
+    if (beat % (FrameCost.heavy ? 2 * Beat.slow : Beat.slow) != 0) return;
+    if (_petals.isEmpty) {
+      setState(_scatter);
+      return;
+    }
+    setState(() {
+      _ms = _ticks * 1000 ~/ Beat.perSecond;
+      if (_petals.every((p) => _ms >= p.delay + p.duration)) {
+        _petals = const [];
+        _ticks = -(14 + _random.nextInt(13)) * Beat.perSecond;
+      }
     });
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _timer?.cancel();
+    Beat.remove(_tick);
     super.dispose();
   }
 

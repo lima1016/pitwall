@@ -920,9 +920,11 @@ abstract class Strings {
   String get agentDefault;
   String get agentHint;
   String get terminalExample;
+  String get terminalSamplePassed;
+  String get terminalSampleHint;
+  String get terminalSampleNotice;
   String get settingsAbout;
   String get settingsTestNotice;
-  String get settingsBack;
   String get settingsGeneralDesc;
   String get settingsNotifyDesc;
   String get settingsAccountsDesc;
