@@ -108,6 +108,7 @@ mod tests {
             serde_json::json!({"type": "team.paused", "team_id": "ab12cd34"})
         );
         let team = Team {
+            agent: Default::default(),
             id: "ab12cd34".into(),
             project_id: "p1".into(),
             name: "리뷰".into(),

@@ -87,8 +87,7 @@ pub struct TeamLaunch {
 #[derive(Debug, Clone)]
 pub struct Launched {
     pub session: Session,
-    /// 팀 안내(`--append-system-prompt`)를 실행 인자로 넘겼는지. 팀원이 아니거나 `false`면
-    /// (claude가 `.cmd`/`.bat`이라 인자를 못 넘김) 부르는 쪽이 안내를 첫 입력으로 따로 보내야 한다.
+    /// 팀 안내를 실행 인자로 넘겼는지. 배치 파일이면 허브에서 안내를 따로 보낸다.
     pub brief_in_args: bool,
 }
 
@@ -355,18 +354,26 @@ impl Launcher {
         t.git_ms = ms(git_started);
         let spawn_started = Instant::now();
         // 이전 대화 열기는 팀원이 아니다(서버가 team+resume을 거절한다). 여기서는 팀 인자를 붙이지 않는다.
-        let member = team.filter(|_| !req.resume && req.agent == Agent::Claude);
+        let member = team.filter(|_| !req.resume);
         let exe = self.pitwall_exe();
         let (mut args, mut env, mut brief_in_args) = (Vec::new(), Vec::new(), false);
+        let mut first = None;
         if let Some(team) = member {
-            let (a, in_args) = team_launch_args(&program, &exe, team, name.as_deref());
-            args = a;
-            brief_in_args = in_args;
             env = team_env(&exe, &team.id);
+            match req.agent {
+                Agent::Claude => {
+                    (args, brief_in_args) = team_launch_args(&program, &exe, team, name.as_deref());
+                }
+                Agent::Codex if !is_batch(&program) => {
+                    first = Some(codex_team_prompt(&exe, team, name.as_deref(), prompt));
+                    brief_in_args = true;
+                }
+                Agent::Codex => {}
+            }
         }
         args.extend(match req.agent {
             Agent::Claude => claude_args(prompt, req.resume),
-            Agent::Codex => codex_args(prompt, req.resume),
+            Agent::Codex => codex_args(first.as_deref().or(prompt), req.resume),
         });
         let session = self.spawn_owned(
             Some(&project.id),
@@ -607,6 +614,27 @@ fn claude_args(prompt: Option<&str>, resume: bool) -> Vec<String> {
         Some(p) => vec!["--".to_owned(), p.to_owned()],
         None => Vec::new(),
     }
+}
+
+// Codex는 첫 지시를 제출해야 전역 hook이 세션과 연결된다.
+fn codex_team_prompt(
+    exe: &Path,
+    team: &TeamLaunch,
+    name: Option<&str>,
+    prompt: Option<&str>,
+) -> String {
+    let mut text = team_brief(
+        exe,
+        &team.name,
+        name,
+        team.member.duty.as_deref(),
+        &team.mates,
+    );
+    if let Some(prompt) = prompt {
+        text.push('\n');
+        text.push_str(prompt);
+    }
+    text
 }
 
 /// 팀원 실행 인자와, 팀 안내(`--append-system-prompt`)까지 인자로 넘겼는지 (DESIGN.md 4.5).
@@ -1704,6 +1732,23 @@ mod tests {
             args,
             team_env(exe, "t1"),
         )
+    }
+
+    #[test]
+    fn codex_team_brief_is_one_prompt_before_user_text() {
+        let team = team_named("영상");
+        let text = codex_team_prompt(
+            Path::new("/x/pitwall"),
+            &team,
+            Some("기획"),
+            Some("첫 지시"),
+        );
+        let args = codex_args(Some(&text), false);
+        assert_eq!(args.len(), 2);
+        assert_eq!(args[0], "--");
+        assert!(args[1].contains("팀 영상"));
+        assert!(args[1].contains("기획"));
+        assert!(args[1].ends_with("첫 지시"));
     }
 
     #[test]
