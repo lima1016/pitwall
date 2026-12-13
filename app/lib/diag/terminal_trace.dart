@@ -10,8 +10,7 @@ class TerminalTrace {
   TerminalTrace({required Map<String, Object?> header, this.maxBytes = 2 * 1024 * 1024, DateTime Function()? clock})
     : _clock = clock ?? DateTime.now {
     _start = _clock();
-    _lines.add(jsonEncode({'k': 'env', ...header}));
-    _bytes = _lines.first.length + 1;
+    _append(jsonEncode({'k': 'env', ...header}));
   }
 
   /// 이만큼 차면 더 남기지 않는다. 다시 그리려면 앞부분부터 있어야 하므로 오래된 것을 버리지 않는다.
@@ -27,16 +26,26 @@ class TerminalTrace {
 
   int get bytes => _bytes;
 
+  void _append(String line) {
+    final size = utf8.encode(line).length + 1;
+    // 64비트 경과 시간과 줄바꿈을 포함한 마지막 표시의 공간을 남긴다.
+    if (_bytes + size + 40 <= maxBytes) {
+      _lines.add(line);
+      _bytes += size;
+      return;
+    }
+    full = true;
+    final end = jsonEncode({'ms': _clock().difference(_start).inMilliseconds, 'k': 'full'});
+    if (_bytes + end.length + 1 <= maxBytes) {
+      _lines.add(end);
+      _bytes += end.length + 1;
+    }
+  }
+
   void _add(int pane, String kind, Map<String, Object?> fields) {
     if (full) return;
     final line = jsonEncode({'ms': _clock().difference(_start).inMilliseconds, 'p': pane, 'k': kind, ...fields});
-    if (_bytes + line.length + 1 > maxBytes) {
-      full = true;
-      _lines.add(jsonEncode({'ms': _clock().difference(_start).inMilliseconds, 'k': 'full'}));
-      return;
-    }
-    _lines.add(line);
-    _bytes += line.length + 1;
+    _append(line);
   }
 
   /// 칸 하나를 처음 볼 때: 그때 화면과 커서, 서버에 마지막으로 보낸 크기([sent]). 이 뒤 출력은 이 화면 위에 그린 것이다.
@@ -75,5 +84,5 @@ class TerminalTrace {
   /// 텍스트 입력으로 확정해 보낸 글자 수. 내용은 남기지 않는다.
   void text(int pane, int chars) => _add(pane, 'text', {'n': chars});
 
-  String toJsonl() => '${_lines.join('\n')}\n';
+  String toJsonl() => _lines.isEmpty ? '' : '${_lines.join('\n')}\n';
 }

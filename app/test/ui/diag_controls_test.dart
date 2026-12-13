@@ -239,6 +239,26 @@ void main() {
       expect(text, isNot(contains('Zmlyc3Q'))); // base64("first")
     });
 
+    test('저장한 진단 기록만 지우고 다른 경로면 거부한다', () async {
+      final s = summaryWith('test');
+      await saveTerminalTrace(s);
+      final path = s.tracePath!;
+      s.tracePath = dir.path;
+      expect(await deleteTerminalTrace(s), isFalse);
+      s.tracePath = path;
+      expect(await deleteTerminalTrace(s), isTrue);
+      expect(await File(path).exists(), isFalse);
+      expect(s.tracePath, isNull);
+    });
+
+    test('같은 경로에 새로 쓴 기록은 이전 요약에서 삭제하지 않는다', () async {
+      final old = summaryWith('old');
+      await saveTerminalTrace(old);
+      await saveTerminalTrace(summaryWith('new'));
+      expect(await deleteTerminalTrace(old), isFalse);
+      expect(await traceFile()!.exists(), isTrue);
+    });
+
     test('기록을 켜지 않았으면 아무것도 쓰지 않는다', () async {
       final s = DiagRecorder(
         addTimings: (_) {},
