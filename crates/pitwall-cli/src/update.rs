@@ -128,7 +128,7 @@ fn is_plain_name(n: &str) -> bool {
 /// 이름 전부(적용하는 exe는 옛 버전이라 새 릴리스가 더한 이름을 모른다). 넣을 이름이 설치 폴더에 있는데
 /// pitwall 것이 아니면(사용자 파일) 그 이름을 Err로 돌려준다: 덮어쓰거나 옮기지 않는다.
 fn plan(target: &Path, new: &Path) -> Result<Vec<String>, String> {
-    let owned = release_files::owned(target);
+    let owned = release_files::owned(target).map_err(|_| release_files::MANIFEST.to_string())?;
     let mut incoming: Vec<String> = fs::read_dir(new)
         .into_iter()
         .flatten()

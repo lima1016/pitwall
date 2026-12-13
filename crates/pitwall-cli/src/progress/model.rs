@@ -24,17 +24,27 @@ pub enum Status {
     /// 다른 프로그램이 파일을 쓰는 중 · 기다리는 중.
     Waiting,
     /// vB로 업데이트했습니다.
-    Updated { to: String },
+    Updated {
+        to: String,
+    },
     /// 새 파일을 다른 프로그램이 쓰고 있었다 · vA로 되돌림.
-    RolledBack { from: String },
+    RolledBack {
+        from: String,
+    },
     /// 옛 버전으로 되돌리지 못했다 · 다시 시도.
     NotRestored,
     /// 설치 폴더를 다른 프로그램이 쓰고 있었다 · 바꾸지 않음.
     NotChanged,
     /// pitwall을 제거했습니다.
     Removed,
+    StillRunning,
+    DisconnectFailed,
+    RegistrationFailed,
+    ManifestFailed,
     /// 파일 N개 남음 · 창을 닫고 다시 시도.
-    FilesLeft { count: u32 },
+    FilesLeft {
+        count: u32,
+    },
 }
 
 impl Status {
@@ -46,6 +56,10 @@ impl Status {
             Status::RolledBack { .. }
             | Status::NotRestored
             | Status::NotChanged
+            | Status::StillRunning
+            | Status::DisconnectFailed
+            | Status::RegistrationFailed
+            | Status::ManifestFailed
             | Status::FilesLeft { .. } => Tone::Bad,
         }
     }
