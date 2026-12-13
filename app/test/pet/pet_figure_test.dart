@@ -54,10 +54,10 @@ void setLife(WidgetTester tester, AppLifecycleState s) => tester.binding.handleA
 
 void main() {
   for (final mood in [PetMood.idle, PetMood.waiting]) {
-    testWidgets('기본 펫 ${mood.name}의 수트와 발을 그릴 때 기존 움직임을 유지한다', (tester) async {
+    testWidgets('기본 펫 ${mood.name}의 재킷과 발을 그릴 때 기존 움직임을 유지한다', (tester) async {
       final path = mood == PetMood.idle ? 'assets/pets/default.svg' : 'assets/pets/default-waiting.svg';
       final svg = File(path).readAsStringSync();
-      expect(svg, contains('id="suit"'));
+      expect(svg, contains('fill="url(#jacket)"'));
       final art = buildPetArt(svg);
       await pumpFigure(tester, mood: mood, art: art, builtin: true);
       await tester.pump();
