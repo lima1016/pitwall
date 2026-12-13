@@ -1105,10 +1105,13 @@ async fn codex_tag_by_pid(st: &AppState, headers: &HeaderMap, body: &Bytes) -> O
         .trim()
         .parse()
         .ok()?;
-    if body_is_large(body) {
-        return None;
-    }
-    let head: SessionIdOnly = serde_json::from_slice(body).ok()?;
+    // 큰 도구 결과도 같은 탭으로 식별해야 외부 카드가 생기지 않는다.
+    let head: SessionIdOnly = if body_is_large(body) {
+        let body = body.clone();
+        blocking(move || serde_json::from_slice(&body).ok()).await??
+    } else {
+        serde_json::from_slice(body).ok()?
+    };
     if let Some(tag) = st.board.owned_tag(&head.session_id) {
         return Some(tag);
     }

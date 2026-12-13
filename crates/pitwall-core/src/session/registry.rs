@@ -295,7 +295,7 @@ impl Board {
 
     /// `tag`가 있으면 owned 세션과 묶는다 (DESIGN.md 4.5).
     /// - 그 tag의 세션이 아직 안 묶였거나(id가 tag) 끝난 상태면 id를 `session_id`로 바꾼다.
-    /// - 살아 있는 세션에 이미 묶였거나 모르는 tag면 observed로 처리한다.
+    /// - 이미 묶인 Codex 탭의 다른 id는 무시하고, Claude 하위 세션이나 모르는 tag는 observed로 처리한다.
     pub fn handle_hook_tagged(
         &self,
         kind: HookKind,
@@ -569,6 +569,17 @@ impl Board {
             }
             let creates = !inner.sessions.contains_key(&id)
                 && tag.is_none_or(|tag| Self::rebind_source(&inner, tag, rebind_when).is_none());
+            // 이미 대화에 묶인 Codex 탭에서 다른 id로 온 hook은 별도 터미널이 아니다.
+            // 다시 묶을 수 있는 경우는 위에서 제외했다. 권한 대기도 등록하지 않는다.
+            if creates
+                && let Some(tag) = tag
+                && inner
+                    .sessions
+                    .values()
+                    .any(|s| s.agent == Agent::Codex && s.origin.tag() == Some(tag))
+            {
+                return None;
+            }
             if !creates || branch.is_some() {
                 break inner;
             }
@@ -2066,6 +2077,46 @@ mod tests {
         assert_eq!(list.len(), 1, "{list:?}");
         assert_eq!(list[0].id, "forked");
         assert_eq!(list[0].agent, Agent::Codex);
+    }
+
+    #[test]
+    fn secondary_codex_hooks_do_not_create_external_cards() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = Arc::new(board(dir.path()));
+        let tag = Uuid::new_v4();
+        b.register_owned_as(tag, dir.path().to_owned(), None, Agent::Codex, Utc::now());
+        tagged_start(&b, "main", dir.path(), tag, "startup");
+        let mut main = payload("main", dir.path());
+        main.prompt = Some("작업".into());
+        b.handle_hook_agent(
+            HookKind::UserPromptSubmit,
+            &main,
+            Some(tag),
+            Agent::Codex,
+            Utc::now(),
+        );
+        let before = session(&b, "main");
+        let mut other = payload("old", dir.path());
+        other.source = Some("resume".into());
+        other.tool_name = Some("Bash".into());
+        for kind in [
+            HookKind::SessionStart,
+            HookKind::PreToolUse,
+            HookKind::PermissionRequest,
+            HookKind::Stop,
+        ] {
+            assert_eq!(
+                b.handle_hook_agent(kind, &other, Some(tag), Agent::Codex, Utc::now()),
+                None
+            );
+        }
+        assert!(
+            b.request_permission(&other, Some(tag), Utc::now())
+                .is_none()
+        );
+        assert_eq!(b.sessions(None).len(), 1);
+        assert_eq!(session(&b, "main").updated_at, before.updated_at);
+        assert!(b.request_permission(&main, Some(tag), Utc::now()).is_some());
     }
 
     /// observed 세션을 처음 만들 때 받은 에이전트로 만든다.
