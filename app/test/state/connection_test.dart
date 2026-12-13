@@ -640,7 +640,7 @@ void main() {
     final c = await connected();
     server.writeStatus = HttpStatus.notFound;
     await c.answerPermission(c.board.sessions.single, Decision.allow);
-    expect(c.actionError, contains('이미 처리됐거나'));
+    expect(c.actionError, contains('이미 처리된'));
     server.writeStatus = HttpStatus.internalServerError;
     await c.answerPermission(c.board.sessions.single, Decision.allow);
     expect(c.actionError, contains('server says no'));

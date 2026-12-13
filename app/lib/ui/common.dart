@@ -813,30 +813,93 @@ class SegmentOption<T> {
   final int? count;
 }
 
-/// 오류 배너 + [닫기].
-class ErrorBanner extends StatelessWidget {
+/// [child] 위 가운데에 오류 알림을 띄운다. 자리를 차지하지 않아 아래 화면(터미널)이 밀리거나 크기가 바뀌지 않는다.
+class ErrorBannerHost extends StatelessWidget {
+  const ErrorBannerHost({super.key, required this.message, required this.onClose, required this.child});
+  final String? message;
+  final VoidCallback onClose;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = message;
+    return Stack(
+      children: [
+        Positioned.fill(child: child),
+        if (m != null)
+          Positioned(
+            top: S.s2,
+            left: S.s4,
+            right: S.s4,
+            child: Center(child: ErrorBanner(message: m, onClose: onClose)),
+          ),
+      ],
+    );
+  }
+}
+
+/// 한 줄 오류 알림 + [닫기]. [autoClose] 뒤 스스로 닫는다(새 글이 오면 다시 잰다).
+class ErrorBanner extends StatefulWidget {
   const ErrorBanner({super.key, required this.message, required this.onClose});
   final String message;
   final VoidCallback onClose;
 
+  static const autoClose = Duration(seconds: 6);
+
+  @override
+  State<ErrorBanner> createState() => _ErrorBannerState();
+}
+
+class _ErrorBannerState extends State<ErrorBanner> {
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _arm();
+  }
+
+  @override
+  void didUpdateWidget(ErrorBanner old) {
+    super.didUpdateWidget(old);
+    if (old.message != widget.message) _arm();
+  }
+
+  void _arm() {
+    _timer?.cancel();
+    _timer = Timer(ErrorBanner.autoClose, () => widget.onClose());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    return Container(
-      margin: const EdgeInsets.fromLTRB(S.s4, S.s3, S.s4, 0),
-      padding: const EdgeInsets.symmetric(horizontal: S.s3, vertical: S.s2),
-      decoration: BoxDecoration(
-        color: p.badBg,
-        borderRadius: BorderRadius.circular(R.md),
-        border: Border.all(color: p.bad.withValues(alpha: 0.35)),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.error_outline, size: 16, color: p.bad),
-          const SizedBox(width: S.s2),
-          Expanded(child: Text(message, style: F.text(size: 13, color: p.bad))),
-          PwIconButton(icon: Icons.close, tooltip: L.errorClose, onPressed: onClose),
-        ],
+    return Material(
+      type: MaterialType.transparency,
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 560),
+        padding: const EdgeInsets.fromLTRB(S.s3, S.s1, S.s1, S.s1),
+        decoration: BoxDecoration(
+          color: p.badBg,
+          borderRadius: BorderRadius.circular(R.md),
+          border: Border.all(color: p.bad.withValues(alpha: 0.35)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.error_outline, size: 14, color: p.bad),
+            const SizedBox(width: S.s2),
+            Flexible(
+              child: Text(widget.message, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 12, color: p.bad)),
+            ),
+            PwIconButton(icon: Icons.close, tooltip: L.errorClose, onPressed: widget.onClose),
+          ],
+        ),
       ),
     );
   }
