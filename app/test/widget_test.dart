@@ -242,6 +242,7 @@ const defaultBranch = '\u0000';
 
 Session session(
   String id, {
+  Agent agent = Agent.claude,
   String? project = 'p1',
   Status status = Status.working,
   String? branch = defaultBranch,
@@ -255,6 +256,7 @@ Session session(
   String? name,
 }) => Session(
   id: id,
+  agent: agent,
   projectId: project,
   workspace: workspace,
   branch: branch == defaultBranch ? 'feat/$id' : branch,
@@ -517,6 +519,18 @@ void main() {
       final term = tester.getRect(find.byType(TerminalView));
       expect(term.contains(card.topLeft) && term.contains(card.bottomRight), isTrue, reason: '터미널 안 오른쪽 위');
       expect(card.right, greaterThan(term.center.dx));
+    });
+
+    testWidgets('대화 ID가 없는 Codex 종료 화면에서 새로 시작하거나 이전 대화를 고른다', (tester) async {
+      final c = await pumpApp(tester, sessions: [
+        session('cx', tag: 'cx', agent: Agent.codex, status: Status.ended),
+      ]);
+      c.openSession(c.board.sessions.single);
+      await tester.pump();
+      for (final key in ['focus-restart-cx', 'focus-pick-cx']) {
+        expect(tester.widget<PwButton>(find.byKey(ValueKey(key))).onPressed, isNotNull);
+      }
+      expect(find.byKey(const ValueKey('focus-resume-cx')), findsNothing);
     });
 
     testWidgets('끝난 owned 세션: 읽기 전용 안내, 중지 버튼 없음', (tester) async {
