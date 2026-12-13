@@ -289,6 +289,11 @@ pub fn router(state: AppState) -> Router {
             "/api/teams/{id}/messages",
             get(team::messages).post(team::send_user),
         )
+        .route("/api/teams/{id}/queue", get(team::queue))
+        .route(
+            "/api/teams/{id}/queue/{message}/{session}",
+            axum::routing::delete(team::cancel),
+        )
         .route("/api/teams/{id}/resume", post(team::resume))
         .route("/api/team/send", post(team::send_session))
         .route(

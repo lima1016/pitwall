@@ -129,13 +129,15 @@ M6.3·M6.9가 쓰는 위치:
 
 ### 4.9 팀 메시지
 - `Team { id(16진 8자), project_id, name, agent, members: [tag], profiles: { tag: { face: 0~11, duty\|null, spawned } }, paused, created_at }`, 메모리만(재시작 = 팀 없음). 이름 1~40자·제어 문자·프로젝트 안 중복 금지, 프로젝트당 20개. 팀원은 owned 세션의 tag(id가 바뀌어도 유지)로 식별하며 한 팀에만 들어간다. 팀을 만들 때 `agent`(기본 `claude` 또는 `codex`)를 고정한다. 새 팀원과 기존 세션 모두 팀과 다른 에이전트면 400 `agent_mismatch`로 거절한다. 끝난·지워진 세션은 빠진다. 프로젝트 해제는 팀을 지운다. `POST /api/sessions`의 `team`은 서버가 먼저 검사(그 프로젝트 팀이 아니거나 resume이면 400 `unknown_team`)하고 띄운 세션을 넣는다. 같이 온 `member: { name?, duty?, face? }`는 세션 이름(1~40자, `all`·쉼표 금지, 팀 안 중복 409 `duplicate_name`)·맡은 일(500자, 팀원 안내에 넣고 `team members`에 보임, 400 `invalid_duty`)·얼굴(400 `invalid_face`, 없으면 안 쓰는 것)이 된다.
-- `TeamMessage { id, team_id, at, kind: message|reply|join(팀원이 들어옴, `text` 빈 글), from: 세션 id|null(사용자, `from_name`이 있으면 pitwall 안내), from_name, to: [세션 id], text, deliveries: { 세션 id: delivered|queued|held|dropped } }`, 세션 id는 보낼 때의 id. 본문 1~8 KiB, 제어 문자는 `\n`·`\t`만. 팀마다 최근 300개, 메모리만, 로그는 팀 id·글자 수·받는 수만. `to` = `all`(보낸 세션 뺀 팀원, 사용자는 전체) 또는 이름·tag·세션 id 목록(보낸 세션 자신은 뺀다), 팀 밖이나 겹치는 이름이 하나라도 있으면 전부 거절. 앱은 멘션이 없으면(또는 `@all`) `all`, 팀원을 멘션하면 그 팀원만 보낸다. 사용자의 `[]`는 채널에만 남고(전달 없음, 반복 방지 수 유지, 멈춘 팀도 받음) 세션의 `[]`는 거절. `reply`: `from` = 답한 세션 id, `to` = [], `deliveries` = {}, 본문 = `Stop`의 `last_assistant_message`(8 KiB 넘으면 잘라 끝에 `…`, `\n`·`\t` 밖 제어 문자 제거), 아무도 깨우지 않고 반복 방지에 안 센다.
+- `TeamMessage { id, team_id, at, kind: message|reply|join(팀원이 들어옴, `text` 빈 글), from: 세션 id|null(사용자, `from_name`이 있으면 pitwall 안내), from_name, to: [세션 id], text, deliveries: { 세션 id: pasted|delivered|queued|held|dropped|cancelled } }`, 세션 id는 보낼 때의 id. 본문 1~8 KiB, 제어 문자는 `\n`·`\t`만. 팀마다 최근 300개, 메모리만, 로그는 팀 id·글자 수·받는 수만. `to` = `all`(보낸 세션 뺀 팀원, 사용자는 전체) 또는 이름·tag·세션 id 목록(보낸 세션 자신은 뺀다), 팀 밖이나 겹치는 이름이 하나라도 있으면 전부 거절. 앱은 수신자를 직접 고를 수 있다. 자동 선택에서 모르는 멘션은 전송을 막고 멘션이 없으면(또는 `@all`) `all`, 팀원을 멘션하면 그 팀원만 보낸다. 사용자의 `[]`는 채널에만 남고(전달 없음, 반복 방지 수 유지, 멈춘 팀도 받음) 세션의 `[]`는 거절. `reply`: `from` = 답한 세션 id, `to` = [], `deliveries` = {}, 본문 = `Stop`의 `last_assistant_message`(8 KiB 넘으면 잘라 끝에 `…`, `\n`·`\t` 밖 제어 문자 제거), 아무도 깨우지 않고 반복 방지에 안 센다.
+- 답에는 원 지시 번호 `reply_to`를 담는다. 입력을 예약하거나 제출할 때 소속·메시지를 재확인하고 탈퇴 시 예약을 폐기한다. 제출을 보류하면 `pasted`로 남고 직접 제출하면 `delivered`, 비우거나 탈퇴하면 `dropped`다.
+- 앱 설정 `team_templates`는 사용자가 직접 저장한 팀 이름·에이전트·팀원 이름·역할·얼굴만 담는다. 복원은 사용자 요청으로 새 세션을 만든다. 메시지와 세션 입력은 저장하지 않는다.
 - 보낸 세션은 `X-Pitwall-Session-Tag`(`PITWALL_SESSION_TAG`)로 tag → owned 세션 → 팀을 확인한다. tag 흉내는 막지 않는다(토큰이 이미 모든 PTY 입력 권한).
 - 전달(받는 세션마다, 상태가 바뀔 때만 큐를 본다, 타이머 없음, 보안은 7장 11항):
 
 | 받는 세션 | 처리 |
 |---|---|
-| `idle`, 첫 hook을 받은 `starting` | 바로 `delivered`. [확인 필요] 폴더 신뢰·`.mcp.json` 승인 대화상자가 SessionStart hook보다 먼저 끝나는지 |
+| `idle`, 첫 hook을 받은 `starting` | 붙여넣기 성공은 `pasted`, Enter 입력 성공 뒤 `delivered`. [확인 필요] 폴더 신뢰·`.mcp.json` 승인 대화상자가 SessionStart hook보다 먼저 끝나는지 |
 | 첫 hook 전 `starting`(id = tag, 시작 대화상자일 수 있음) | `queued`, hook이 오면 위 규칙. hook이 없는 세션엔 넣지 않는다 |
 | `working` | `queued`, `idle`이 되면 한 번에 하나(세션당 50개, 넘으면 오래된 것 `dropped`) |
 | `needs_permission`, `needs_input` | `held`, PTY에 아무것도 안 씀, 풀리면 위 규칙 |
@@ -146,7 +148,7 @@ M6.3·M6.9가 쓰는 위치:
 
 - 입력: 세션이 보낸 것은 `[팀 · <보낸 이름>에게서] <본문>`, 사용자는 앞머리 없이. 터미널에 넣을 때만 팀원 이름·`all` 앞 `@`를 뺀다(`@inje` → `inje`, Claude Code가 파일 참조로 읽지 않게), 채널 본문은 그대로. bracketed paste + `ENTER_DELAY` 뒤 `\r`, 기존 PTY 입력 큐(4.5)만. [확인 필요] 긴 입력·`$`·한글이 잘리지 않는지.
 - 답 올리기: 팀원마다 "답 기다림"(메모리). 켜기 = 허브가 팀 메시지를 넣고 Enter를 쓴 때, 또는 허브가 Enter를 건너뛴 붙여넣기를 사용자가 제출한 때. 켜진 세션의 `Stop`: 본문이 있으면 `reply` 하나, `background_tasks`가 비면 끔. 끄기만: `StopFailure`·`SessionEnd`·세션 끝·팀에서 빠짐·짝 없는 `UserPromptSubmit` 가운데 사용자가 그 터미널에서 친 제출(하위 에이전트 완료 메시지처럼 아무도 안 친 것은 끄지 않는다). 꺼진 세션의 `Stop`은 무시. 하위 claude(같은 tag, 다른 `session_id`)의 hook은 무시.
-- 반복 방지: 사용자 메시지 없이 세션끼리 보낸 메시지 20개(여러 명에게 보낸 하나는 1개) 또는 팀 전체 60초 30개면 멈춘다. 사용자 메시지로 수가 0이 된다. 멈추면 `team send`는 409 `team_paused`, `queued`·`held`는 얼린다. 사용자 메시지는 받아 기록하지만 [이어가기] 뒤에 넣는다. 멈춤은 `resume`([이어가기])으로만 풀린다.
+- 반복 방지: 사용자 메시지 없이 세션끼리 보낸 메시지 20개 초과(여러 명에게 보낸 하나는 1개) 또는 팀 내 세션 발신이 60초 30개를 초과하면 멈춘다. 사용자 지시는 연속 횟수만 초기화한다. 멈추면 `team send`는 409 `team_paused`, `queued`·`held`는 얼린다. 사용자 메시지는 받아 기록하지만 [이어가기] 뒤에 넣는다. 멈춤은 `resume`([이어가기])으로만 풀린다.
 - 새 Codex 팀원은 첫 입력에서 hook이 시작되므로 팀 안내를 첫 지시 앞에 넣고 팀 환경 변수를 준다. Claude 전용 도구 인자는 주지 않는다. 배치 실행은 안내를 큐로 보낸다. Codex도 전역 hook 연결과 신뢰가 필요하다.
 - 기존 세션을 넣으면 안내·exe 경로 소개 메시지 한 통을 위 규칙으로 넣는다(`--disallowedTools`를 못 넣어 자체 `SendMessage`는 기록에서 빠질 수 있다). 안내 문구는 답을 pitwall이 채널에 올린다는 것, 다른 팀원의 이름·맡은 일, 남의 담당은 그 팀원에게 묻고 물음에는 `team send`로 답한다는 것도 알린다(채널 답은 다른 팀원에게 전달되지 않는다). 뒤에 들어온 팀원은 따로 보내지 않고 기존 팀원의 다음 메시지 끝에 한 번 붙인다(기록에는 안 남김).
 
@@ -221,9 +223,11 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | PATCH | `/api/teams/:id` | `{ name }` → 200 Team. `invalid_name`·`duplicate_name` |
 | DELETE | `/api/teams/:id` | 204. 팀에서 띄운 팀원(`profiles.spawned`)은 중지하고 보드에서 지운다(worktree·대화 기록은 그대로). 끌어다 넣은 세션은 팀에서만 빠진다 |
 | PUT | `/api/teams/:id/members/:session` | 기존 owned 세션(id 또는 tag) 넣기 → 200 `Session`. 409 `in_other_team`, 400 `not_owned`(observed)·`ended`·`not_in_team`(다른 프로젝트) |
-| PATCH | `/api/teams/:id/members/:session` | `{ face }` → 200 Team |
+| PATCH | `/api/teams/:id/members/:session` | `{ face }` 또는 `{ duty: 문자열 }`(빈 문자열로 해제, 최대 500자, 다음 지시에 변경 안내) → 200 Team |
 | DELETE | `/api/teams/:id/members/:session` | 빼기 → 204 |
 | GET | `/api/teams/:id/messages` | 200 `[TeamMessage]`(최근 300개) |
+| GET | `/api/teams/:id/queue` | 대기 중인 수신 건별 `[{ id, session, text, held }]` |
+| DELETE | `/api/teams/:id/queue/:message/:session` | 해당 수신자의 큐에서만 취소 → 204, 기록은 `cancelled`. 이미 꺼냈으면 404 |
 | POST | `/api/teams/:id/messages` | 앱(사용자): `{ to: "all"\|[id]\|[], text }`(`[]` = 채널에만, 사용자만) → 201 `TeamMessage`. 400 `invalid_text`·`not_in_team`(대상이 팀 밖), 409 `team_paused` |
 | POST | `/api/team/send` | 세션 CLI: `{ to, text }` + `X-Pitwall-Session-Tag` → 201 `TeamMessage`. 위와 같고 tag 없음·팀원 아님 403 `not_in_team` |
 | POST | `/api/teams/:id/resume` | 멈춤 풀기(앱만) → 204 |
