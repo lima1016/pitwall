@@ -5,6 +5,7 @@
 // 준비가 실패하면 설치 폴더는 그대로이고 앱도 그대로 쓴다.
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -216,26 +217,82 @@ class UpdateController extends ChangeNotifier {
   }
 
   /// 앱 시작 때 한 번(첫 화면 전). 지난 업데이트 결과(작은 파일)를 읽고 제거 등록 버전도 맞춘다.
-  /// 작업 폴더(수십 MB)는 기다리지 않고 비동기로 지운다: 첫 화면을 막지 않는다. 준비는 지우기가 끝난 뒤에 한다.
+  /// 내려받은 원본이 있으면 비동기로 재검증해 준비하고, 적용한 뒤에는 작업 폴더를 치운다.
   void recover() {
     if (!canInstall) return;
-    _recovered = readUpdateOutcome(installDir, current);
-    _keepApplyLog();
-    _cleanup = _deleteWorkDir();
+    if (ownsUpdateWork(installDir)) {
+      final work = updateWorkDir(installDir);
+      if (File('$work/.pitwall-update').existsSync() &&
+          !File('$work/applying').existsSync() && !File('$work/result.json').existsSync()) {
+        if (File('$work/verified.sig').existsSync()) {
+          _phase = UpdatePhase.preparing;
+          _cleanup = _restoreDownload(work);
+        } else {
+          _cleanup = _deleteWorkDir();
+        }
+      } else {
+        _recovered = readUpdateOutcome(installDir, current);
+        _keepApplyLog();
+        _cleanup = _deleteWorkDir();
+      }
+    }
     syncDisplayVersion(_registry, current.toString());
     syncUninstallCommand(_registry, installDir);
   }
 
   Future<void> _cleanup = Future.value();
 
-  /// [recover]가 시작한 작업 폴더 지우기.
+  /// [recover]가 시작한 복구 또는 정리.
   @visibleForTesting
   Future<void> get cleanedUp => _cleanup;
+
+  // 디스크에 풀려 있던 실행 파일은 신뢰하지 않는다. 서명과 앱 버전을 다시 확인한다.
+  Future<void> _restoreDownload(String work) async {
+    try {
+      final pending = File('$work/pending.json');
+      final signature = File('$work/verified.sig');
+      if (await pending.length() > 4096 || await signature.length() > maxSigBytes) {
+        throw const UpdateFailure(UpdateFailReason.archive);
+      }
+      final version = ReleaseVersion.parse(jsonDecode(await pending.readAsString())['version'] as String);
+      if (version == null || !(version > current)) {
+        await _deleteWorkDir();
+        _phase = UpdatePhase.idle;
+        _notify();
+        return;
+      }
+      final sig = await signature.readAsString();
+      final zip = await readZipFile('$work/verified.zip');
+      await _checkSignature(zip, sig, _verifySignature);
+      if (_disposed) return;
+      await _stage(installDir: installDir, zip: zip, version: version, current: current);
+      await _saveDownload(zip, sig);
+      if (_disposed) return;
+      _staged = StagedUpdate.release(version);
+      _phase = UpdatePhase.ready;
+      _notify();
+    } catch (e) {
+      await _deleteWorkDir();
+      if (!_disposed) _fail(e is UpdateFailure ? e.reason : UpdateFailReason.files, UpdatePhase.idle);
+    }
+  }
+
+  Future<void> _saveDownload(Uint8List zip, String sig) async {
+    final work = updateWorkDir(installDir);
+    if (!File('$work/pending.json').existsSync() || !ownsUpdateWork(installDir)) return;
+    try {
+      await File('$work/verified.zip').writeAsBytes(zip, flush: true);
+      await File('$work/verified.sig').writeAsString(sig, flush: true);
+    } on FileSystemException {
+      // 남은 공간이 적어도 이번 실행에서 이미 검증한 업데이트는 적용할 수 있다.
+      _log.append(['cache write failed']);
+    }
+  }
 
   Future<void> _deleteWorkDir() async {
     final d = Directory(updateWorkDir(installDir));
     try {
-      if (await d.exists()) await d.delete(recursive: true);
+      if (await d.exists() && ownsUpdateWork(installDir)) await d.delete(recursive: true);
     } catch (_) {
       // 아직 끝나는 중인 apply.exe가 쥐고 있을 수 있다. 다음 준비가 다시 지운다.
     }
@@ -319,11 +376,12 @@ class UpdateController extends ChangeNotifier {
   Future<void> prepare() async {
     final found = _found;
     if (found == null || _phase != UpdatePhase.available || !canInstall) return;
+    late String sigText;
     await _prepare(StagedUpdate.release(found.version), () async {
       final sumText = await _download(found.sumUrl, maxSumBytes, (_, _) {});
       final want = parseSha256(String.fromCharCodes(sumText));
       if (want == null) throw const UpdateFailure(UpdateFailReason.checksum);
-      final sigText = String.fromCharCodes(await _download(found.sigUrl, maxSigBytes, (_, _) {}));
+      sigText = String.fromCharCodes(await _download(found.sigUrl, maxSigBytes, (_, _) {}));
       final zip = await _download(found.zipUrl, maxZipBytes, (got, total) {
         if (total == null || total <= 0) return;
         final p = got / total;
@@ -336,7 +394,7 @@ class UpdateController extends ChangeNotifier {
       // 풀기 전에 서명을 확인한다. `.sha256`은 같은 릴리스에서 와서 릴리스가 바뀌면 함께 바뀐다.
       await _checkSignature(zip, sigText, _verifySignature);
       return zip;
-    });
+    }, signature: () => sigText);
   }
 
   /// 사용자가 고른 zip을 준비한다. 옆에 `.sha256`·`.sig`가 있으면 확인하고 맞지 않으면 거부한다.
@@ -373,6 +431,7 @@ class UpdateController extends ChangeNotifier {
     StagedUpdate? staged,
     Future<Uint8List> Function() obtain, {
     StagedUpdate Function()? zipStaged,
+    String Function()? signature,
   }) async {
     final before = _phase == UpdatePhase.ready ? (_found != null ? UpdatePhase.available : UpdatePhase.idle) : _phase;
     _phase = UpdatePhase.preparing;
@@ -388,6 +447,8 @@ class UpdateController extends ChangeNotifier {
       _notify();
       final result = staged ?? zipStaged!();
       await _stage(installDir: installDir, zip: zip, version: result.version, current: current);
+      if (_disposed) return;
+      if (signature != null) await _saveDownload(zip, signature());
       if (_disposed) return;
       _staged = result;
       _phase = UpdatePhase.ready;
@@ -406,6 +467,14 @@ class UpdateController extends ChangeNotifier {
   Future<void> apply() async {
     final staged = this.staged;
     if (staged == null || !canInstall) return;
+    try {
+      final work = updateWorkDir(installDir);
+      if (!ownsUpdateWork(installDir)) throw const UpdateFailure(UpdateFailReason.files);
+      File('$work/applying').createSync(exclusive: true);
+    } catch (_) {
+      _fail(UpdateFailReason.files, UpdatePhase.ready);
+      return;
+    }
     // macOS는 켜진 채로 맞바꿀 수 있어, 서버(세션)를 끄기 전에 먼저 한다. 실패하면 세션이 그대로 남는다.
     if (isMac) {
       try {
@@ -418,7 +487,7 @@ class UpdateController extends ChangeNotifier {
         return;
       }
     }
-    // 앱이 띄운 서버를 끈다. 끄지 못해도 도우미가 30초까지 기다리고, 그래도 안 되면 되돌린다.
+    // 사용자가 적용을 확인한 뒤에만 앱이 띄운 서버를 끈다.
     try {
       await _stopServer();
     } catch (_) {}

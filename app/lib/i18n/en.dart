@@ -661,13 +661,19 @@ class EnStrings extends Strings {
   @override
   final hooksStateUnavailable = 'Not installed';
   @override
-  final codexTrustLine = 'Approve in Codex with /hooks';
+  final codexTrustLine = 'Approve the pitwall hooks under Settings → Hooks in Codex. In the CLI, use the command below.';
+  @override
+  final codexTrustPending = 'Awaiting approval';
+  @override
+  final codexOpenSettings = 'Open Codex settings';
+  @override
+  final codexOpenFailed = 'Could not open settings. Run /hooks in the Codex CLI.';
   @override
   final codexPreviewTitle = 'Add hooks to Codex';
   @override
   final codexBackupNote = 'The current file is backed up as hooks.json.pitwall-backup-<time>.';
   @override
-  final codexDone = 'Added. Approve them in Codex with /hooks.';
+  final codexDone = 'Added the pitwall hooks to Codex.';
   @override
   String codexFailed(String m) => "Couldn't change the Codex settings: $m";
   @override
@@ -1276,7 +1282,7 @@ class EnStrings extends Strings {
   @override
   final newSession = 'New session';
   @override
-  final teamCodexHooks = 'To receive team messages, connect Codex hooks in Settings and approve them in /hooks.';
+  final teamCodexHooks = 'Connect Codex in Settings and approve its hooks to receive team messages.';
   @override
   final teamAgentHint = 'All members use this agent. You cannot change it after creating the team.';
   @override
@@ -1952,9 +1958,33 @@ class EnStrings extends Strings {
   @override
   String updateAvailable(String tag) => '$tag is available';
   @override
-  final updateFailed = 'Could not check';
+  final updateFailed = 'Check your connection and try again';
   @override
   final updateCheckNow = 'Check now';
+  @override
+  final setupTitle = 'Install pitwall';
+  @override
+  final setupPath = 'Install location';
+  @override
+  final setupDesktop = 'Create a desktop shortcut';
+  @override
+  final setupLaunch = 'Launch pitwall after installation';
+  @override
+  final setupInstall = 'Install';
+  @override
+  final setupHint = 'Only for your Windows account.';
+  @override
+  final setupTools = 'Connect your tools';
+  @override
+  final setupLater = 'Connect later';
+  @override
+  final setupBoard = 'Open board';
+  @override
+  final setupNote = 'Review changes before connecting. Existing settings files are backed up.';
+  @override
+  final updateVerified = 'Signature verified';
+  @override
+  final updateChanges = 'View release notes';
   @override
   final updateInstall = 'Update';
   @override
@@ -1971,9 +2001,9 @@ class EnStrings extends Strings {
   @override
   String updateSessionsEnd(int n) => _plural(n, '1 running session will end', '$n running sessions will end');
   @override
-  String updateReady(String tag) => '$tag is downloaded. Restart to apply it';
+  String updateReady(String tag) => '$tag is ready. Select “Restart to update” to install it';
   @override
-  final updateReadyZip = 'The zip is ready. Restart to apply it';
+  final updateReadyZip = 'The zip is ready. If you quit, select it again next time';
   @override
   final updateApply = 'Restart to update';
   @override
@@ -1985,15 +2015,15 @@ class EnStrings extends Strings {
   @override
   final updateFailDownload = 'download failed';
   @override
-  final updateFailChecksum = 'the sha256 check did not match';
+  final updateFailChecksum = 'checksum mismatch. Download the zip again';
   @override
-  final updateFailSignature = 'the signature did not match';
+  final updateFailSignature = 'signature mismatch. Download the zip and signature from the same release';
   @override
   final updateFailArchive = 'the zip file is not valid';
   @override
   final updateFailVersion = 'the version inside the zip does not match';
   @override
-  final updateFailFiles = 'could not prepare the files';
+  final updateFailFiles = 'check free disk space and look for unrelated files in the adjacent .update folder';
   @override
   final updateFailLaunch = 'could not start the update helper';
   @override

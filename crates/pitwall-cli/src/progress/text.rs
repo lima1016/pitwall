@@ -82,14 +82,14 @@ impl Job {
                 "Restart",
             ],
             (Job::Uninstall { .. }, Lang::Ko) => [
-                "pitwall 끄기",
-                "Claude Code 연결 해제",
+                "실행 상태 확인",
+                "Claude Code · Codex 연결 해제",
                 "바로가기 지우기",
                 "설치 폴더 지우기",
             ],
             (Job::Uninstall { .. }, Lang::En) => [
-                "Close pitwall",
-                "Disconnect Claude Code",
+                "Check running apps",
+                "Disconnect Claude Code and Codex",
                 "Remove shortcuts",
                 "Delete install folder",
             ],
@@ -134,6 +134,20 @@ pub fn status(s: &Status, lang: Lang) -> String {
         (Status::NotChanged, Lang::En) => {
             "Another program was using the install folder · nothing changed".into()
         }
+        (Status::StillRunning, Lang::Ko) => "pitwall과 세션을 종료하고 다시 시도하세요".into(),
+        (Status::StillRunning, Lang::En) => "Quit pitwall and stop its sessions, then retry".into(),
+        (Status::DisconnectFailed, Lang::Ko) => "연결 해제 실패 · 설정 파일을 확인하세요".into(),
+        (Status::DisconnectFailed, Lang::En) => "Check hook settings and retry".into(),
+        (Status::RegistrationFailed, Lang::Ko) => {
+            "바로가기 또는 앱 등록 제거 실패 · 다시 시도하세요".into()
+        }
+        (Status::RegistrationFailed, Lang::En) => {
+            "Shortcut or registration removal failed. Retry.".into()
+        }
+        (Status::ManifestFailed, Lang::Ko) => {
+            "설치 목록을 읽을 수 없습니다 · 다시 시도하세요".into()
+        }
+        (Status::ManifestFailed, Lang::En) => "Cannot read install list. Retry.".into(),
         (Status::Removed, Lang::Ko) => "pitwall을 제거했습니다".into(),
         (Status::Removed, Lang::En) => "pitwall was removed".into(),
         (Status::FilesLeft { count }, Lang::Ko) => {
@@ -151,6 +165,8 @@ pub fn action(a: Action, lang: Lang) -> &'static str {
         (Action::CopyLog, Lang::En) => "Copy log",
         (Action::OpenLogs, Lang::Ko) => "기록 폴더 열기",
         (Action::OpenLogs, Lang::En) => "Open log folder",
+        (Action::Remove, Lang::Ko) => "제거하기",
+        (Action::Remove, Lang::En) => "Remove",
         (Action::Retry, Lang::Ko) => "다시 시도",
         (Action::Retry, Lang::En) => "Retry",
         (Action::Close, Lang::Ko) => "닫기",

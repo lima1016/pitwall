@@ -401,23 +401,32 @@ pub fn codex_hooks_target(codex_home: Option<PathBuf>) -> Option<PathBuf> {
 
 /// Codex에서 pitwall hook을 아직 승인(`/hooks`)하지 않았는지. `config.toml`의 `[hooks.state]` 아래
 /// `'<hooks.json 경로>:<event_snake>:<그룹>:<순서>'` 키가 pitwall hook 자리마다 있어야 승인된 것으로 본다.
-/// 해시는 보지 않는다(계산법을 모른다). 설정 파일이 없으면 미승인, 못 읽으면 안내하지 않는다(false).
+/// 해시 일치 여부는 Codex가 판단한다. 읽지 못하거나 비활성화된 항목은 승인 완료로 표시하지 않는다.
 pub fn codex_needs_trust(config: Option<&str>, root: &Value, hooks_file: &Path) -> bool {
     let Some(text) = config else {
         return true;
     };
     let Ok(cfg) = text.parse::<toml::Table>() else {
-        return false;
+        return true;
     };
-    let keys: Vec<&str> = cfg
+    let state = cfg
         .get("hooks")
         .and_then(|h| h.get("state"))
-        .and_then(toml::Value::as_table)
-        .map(|t| t.keys().map(String::as_str).collect())
-        .unwrap_or_default();
+        .and_then(toml::Value::as_table);
+    let Some(state) = state else {
+        return true;
+    };
     let file = pitwall_core::paths::compare_key(hooks_file);
     let trusted = |event: &str, group: usize, index: usize| {
-        keys.iter().any(|k| {
+        state.iter().any(|(k, entry)| {
+            if entry.get("enabled").and_then(toml::Value::as_bool) == Some(false)
+                || !entry
+                    .get("trusted_hash")
+                    .and_then(toml::Value::as_str)
+                    .is_some_and(|v| !v.trim().is_empty())
+            {
+                return false;
+            }
             let mut parts = k.rsplitn(4, ':');
             let (Some(i), Some(g), Some(e), Some(path)) =
                 (parts.next(), parts.next(), parts.next(), parts.next())
@@ -1465,13 +1474,21 @@ mod tests {
         }
         assert!(codex_needs_trust(None, &v, &file));
         assert!(
-            !codex_needs_trust(Some("not [toml"), &v, &file),
-            "못 읽으면 안내하지 않는다"
+            codex_needs_trust(Some("not [toml"), &v, &file),
+            "읽을 수 없으면 승인 완료로 간주하지 않는다"
         );
         // 다른 hook 뒤에 있으면 그 자리(그룹 1)의 키를 본다.
         let mut w = json!({ "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "python x.py" }] }] } });
         install_for(&mut w, &copy(), Agent::Codex).unwrap();
         assert!(codex_needs_trust(Some(&all), &w, &file));
+        for missing in [
+            "",
+            "trusted_hash = \"\"",
+            "enabled = false\ntrusted_hash = \"sha256:x\"",
+        ] {
+            let partial = all.replacen("trusted_hash = \"sha256:x\"", missing, 1);
+            assert!(codex_needs_trust(Some(&partial), &v, &file));
+        }
         let shifted = all.replace("stop:0:0", "stop:1:0");
         assert!(!codex_needs_trust(Some(&shifted), &w, &file));
     }

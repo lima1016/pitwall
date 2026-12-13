@@ -83,7 +83,7 @@ Future<void> stageMacUpdate({
   CommandRunner run = runCommand,
 }) async {
   final work = updateWorkDir(installDir);
-  if (!clearWorkDir(installDir)) throw const UpdateFailure(UpdateFailReason.files);
+  createUpdateWork(installDir);
   Future<String> must(UpdateFailReason reason, String exe, List<String> args) async {
     final r = await run(exe, args);
     if (r.code != 0) throw UpdateFailure(reason, '${exe.split('/').last} exit=${r.code}');

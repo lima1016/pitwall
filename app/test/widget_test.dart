@@ -36,6 +36,10 @@ class FakeController extends BoardController {
     hooksPromptEnabled = false;
   }
   int retries = 0;
+  Future<void> Function()? onTrustCheck;
+
+  @override
+  Future<void> refreshCodexTrust() async => onTrustCheck?.call();
   final answers = <(String, Decision, String?)>[];
   final stops = <String>[];
   final dismissals = <String>[];

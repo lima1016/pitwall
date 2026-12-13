@@ -37,15 +37,19 @@ void main() {
     expect(projectColor(Palette.light, 'p1'), projectColorsLight[projectColorIndex('p1')]);
   });
 
-  // 글자는 "그 색 알파 [projectTintAlpha]를 panel(호버면 fillHover까지) 위에 섞은 바탕"에 그려진다.
-  test('6색 모두 실제 아이콘 바탕(옅은 색 + 호버) 대비 4.5:1 이상', () {
+  // 글자는 "그 색 알파 [projectTintAlpha]를 패널이나 선택·호버 색 위에 섞은 바탕"에 그려진다.
+  test('6색 모두 실제 아이콘 바탕(기본·호버·선택) 대비 4.5:1 이상', () {
     expect(projectColorsDark, hasLength(6));
     expect(projectColorsLight, hasLength(6));
     for (final pal in [Palette.dark, Palette.light]) {
       final colors = pal.brightness == Brightness.dark ? projectColorsDark : projectColorsLight;
       for (final c in colors) {
-        for (final base in [pal.panel, Color.alphaBlend(pal.fillHover, pal.panel)]) {
-          final bg = Color.alphaBlend(c.withValues(alpha: projectTintAlpha), base);
+        for (final base in [
+          pal.panel,
+          Color.alphaBlend(pal.fillHover, pal.panel),
+          Color.alphaBlend(pal.sidebarSelection, pal.panel),
+        ]) {
+          final bg = Color.alphaBlend(c.withValues(alpha: projectTintAlpha(pal)), base);
           expect(_contrast(c, bg), greaterThanOrEqualTo(4.5), reason: '${pal.brightness} $c');
         }
       }

@@ -2,7 +2,7 @@
 // M5.1+: 서버가 없으면 띄우고, 창을 닫을 때 정리한다. M5.2: 터미널, 권한 버튼, 라이트 테마.
 
 import 'dart:async';
-import 'dart:io' show Platform;
+import 'dart:io' show Platform, exit;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -38,14 +38,32 @@ import 'ui/server_launch.dart';
 import 'ui/sidebar.dart';
 import 'ui/frame_cost.dart';
 import 'ui/settings_dialog.dart';
+import 'ui/setup.dart';
 import 'ui/top_bar.dart';
 import 'ui/update_dialog.dart';
 import 'ui/whats_new.dart';
 import 'update/release_notes.dart';
 import 'update/update_controller.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (args.isNotEmpty && args.first == '--setup') {
+    if (args.length != 3) exit(1);
+    setLanguage(Platform.localeName.startsWith('ko') ? AppLanguage.ko : AppLanguage.en);
+    runApp(
+      MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: ThemeData(brightness: Brightness.dark, fontFamily: F.sans),
+        home: SetupPage(
+          path: args[1],
+          version: args[2],
+          onExit: exit,
+          allowDesktop: Platform.environment['PITWALL_NO_DESKTOP'] != '1',
+        ),
+      ),
+    );
+    return;
+  }
   // 그리기가 무거운 PC를 알아 두고 펫 장 수를 줄인다(lib/ui/frame_cost.dart).
   FrameCost.start();
   // 잡은 오류를 %APPDATA%\pitwall\logs\app.log에 남긴다 (DESIGN.md M6.7). 기존 처리도 그대로 한다.
@@ -57,6 +75,7 @@ Future<void> main() async {
   final language = LanguageController(settings);
   final supervisor = ServerSupervisor(settings: settings);
   final controller = BoardController(ensureServer: supervisor.ensure)
+    ..firstRun = firstRun
     ..jiraViews = settings
     ..splitStore = settings
     ..agentStore = settings

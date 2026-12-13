@@ -922,7 +922,7 @@ class _ViewRow extends StatelessWidget {
                         ? p.navigation.withValues(alpha: .11)
                         : p.racing
                         ? p.brand.withValues(alpha: .12)
-                        : p.fillHover,
+                        : p.sidebarSelection,
                     p.panel,
                   )
                 : const Color(0x00000000),
@@ -1142,7 +1142,7 @@ class _ProjectRowState extends State<_ProjectRow> {
     final hasActions = widget.menu != null;
     final active = hasActions && _active;
     final rowBg = Color.alphaBlend(
-      widget.selected && p.hanji ? p.navigation.withValues(alpha: .11) : p.fillHover,
+      widget.selected ? (p.hanji ? p.navigation.withValues(alpha: .11) : p.sidebarSelection) : p.fillHover,
       p.panel,
     );
     final bg = widget.selected || _hover ? rowBg : const Color(0x00000000);

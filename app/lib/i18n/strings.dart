@@ -326,6 +326,9 @@ abstract class Strings {
   String get hooksDisconnected;
   String get hooksStateUnavailable;
   String get codexTrustLine;
+  String get codexTrustPending;
+  String get codexOpenSettings;
+  String get codexOpenFailed;
   String get codexPreviewTitle;
   String get codexBackupNote;
   String get codexDone;
@@ -1060,6 +1063,18 @@ abstract class Strings {
   String updateAvailable(String tag);
   String get updateFailed;
   String get updateCheckNow;
+  String get setupTitle;
+  String get setupPath;
+  String get setupDesktop;
+  String get setupLaunch;
+  String get setupInstall;
+  String get setupHint;
+  String get setupTools;
+  String get setupLater;
+  String get setupBoard;
+  String get setupNote;
+  String get updateVerified;
+  String get updateChanges;
   String get updateInstall;
   String get updateNotInstallable;
   String get updateMacHint;

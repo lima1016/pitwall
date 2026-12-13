@@ -61,7 +61,7 @@ void main() {
     final c = UpdateController(
       store: SettingsStore(file),
       current: ReleaseVersion.parse('0.2.1')!,
-      installDir: r'C:\pitwall',
+      installDir: '${dir.path}/pitwall',
       installable: installable,
       fetch: (_, _) async => (
         status: 200,
@@ -88,7 +88,7 @@ void main() {
       readZip: (_) async => Uint8List.fromList([1, 2, 3]),
       readSum: (_) async => sumBeside,
       readSig: (_) async => sigBeside,
-      stage: ({required installDir, required zip, version, current}) async => staged.add(version?.tag ?? 'zip'),
+      stage: ({required installDir, required zip, version, current}) async { createUpdateWork(installDir); staged.add(version?.tag ?? 'zip'); },
       pickZip: () async => picked,
       launch: (l) async => launched.add(l),
       registry: _NoRegistry(),
@@ -333,6 +333,10 @@ void main() {
     expect(find.byType(UpdateConfirmDialog), findsOneWidget);
     expect(find.text(ko.updateConfirmBody('v0.3.0')), findsOneWidget);
     expect(find.text(ko.updateSessionsEnd(1)), findsOneWidget);
+    expect(find.byKey(const ValueKey('ending-a')), findsOneWidget);
+    expect(find.byKey(const ValueKey('ending-b')), findsNothing);
+    expect(find.byKey(const ValueKey('ending-c')), findsNothing);
+    expect(find.text(ko.updateVerified), findsOneWidget);
 
     await tester.tap(find.byKey(UpdateConfirmDialog.cancelKey));
     await tester.pumpAndSettle();
@@ -426,7 +430,7 @@ void main() {
     expect(find.text(ko.updateZipUnverified), findsOneWidget, reason: '검증 안 된 zip은 경고 한 줄');
     await tester.tap(find.byKey(UpdateConfirmDialog.installKey));
     await tester.pumpAndSettle();
-    expect(launched.single.args, ['update-apply', '--target', r'C:\pitwall', '--lang', 'ko']);
+    expect(launched.single.args, ['update-apply', '--target', '${dir.path}/pitwall', '--lang', 'ko']);
     expect(quits, 1);
   });
 
