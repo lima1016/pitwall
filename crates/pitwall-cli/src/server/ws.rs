@@ -771,7 +771,15 @@ async fn handle_client(
             }
             // PTY마다 있는 쓰기 스레드의 큐에 넣기만 한다 (순서는 큐가 지킨다).
             // 프로세스가 입력을 안 읽어 쓰기가 막혀도 이 연결은 멈추지 않는다.
-            match st.launcher.input(&session_id, data.as_bytes()) {
+            let start = std::time::Instant::now();
+            let sent = st.launcher.input(&session_id, data.as_bytes());
+            let dropped = sent.as_ref().err().is_some_and(input_dropped);
+            super::api::count_input(
+                start.elapsed().as_micros() as u64,
+                dropped,
+                sent.is_err() && !dropped,
+            );
+            match sent {
                 // 사용자가 친 것만 허브에 알린다(허브가 넣은 것은 이 길로 오지 않는다). 팀원이 아니면 바로 돌아온다.
                 Ok(()) => st.teams.on_user_input(&session_id, data.as_bytes()),
                 // 입력이 버려졌다(큐가 참). 사용자가 알아챌 수 있게 info로 남긴다. 내용은 남기지 않는다.
