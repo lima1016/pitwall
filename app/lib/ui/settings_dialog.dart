@@ -672,15 +672,21 @@ class _SettingsDialogState extends State<SettingsDialog> {
   Widget _claude() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      Wrap(spacing: 8, children: [
-        for (final accounts in [false, true])
-          ChoiceChip(
-            key: ValueKey(accounts ? 'agent-tab-accounts' : 'agent-tab-agents'),
-            label: Text(accounts ? L.settingsAccounts : L.agentList),
-            selected: _accountsOnly == accounts,
-            onSelected: (_) => setState(() => _accountsOnly = accounts),
+      SizedBox(
+        height: 36,
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: UnderlineTabs<bool>(
+            keyPrefix: 'agent-tab',
+            value: _accountsOnly,
+            options: [
+              SegmentOption(false, L.agentList, id: 'agents'),
+              SegmentOption(true, L.settingsAccounts, id: 'accounts'),
+            ],
+            onChanged: (accounts) => setState(() => _accountsOnly = accounts),
           ),
-      ]),
+        ),
+      ),
       const SizedBox(height: 12),
       if (!_accountsOnly) ...[
         _agent(),

@@ -475,6 +475,7 @@ void main() {
     await openSettings(tester);
     await section(tester, SettingsSection.claude);
     expect(find.text(ko.accNoServer), findsNothing);
+    expect(find.byKey(const ValueKey('agent-tab-agents-option')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('agent-tab-accounts')));
     await settle(tester);
     expect(find.text(ko.accNoServer), findsOneWidget);

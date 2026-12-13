@@ -754,23 +754,7 @@ class _SidebarState extends State<Sidebar> {
             child: body ?? CustomScrollView(
               key: _listKey,
               controller: _scroll,
-              slivers: [
-                // 긴 목록 아래로 산과 호수가 비칠 때도 세션 이름이 읽히도록 한다.
-                if (p.look.scenery)
-                  DecoratedSliver(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [p.panel.withValues(alpha: 0), p.panel.withValues(alpha: .92)],
-                        stops: const [.32, .75],
-                      ),
-                    ),
-                    sliver: menu,
-                  )
-                else
-                  menu,
-              ],
+              slivers: [menu],
             ),
           ),
           // 아래쪽: 연결 상태 한 줄 + 오른쪽 끝 펫 버튼(빠른 패널, #30). 펫은 이 줄 위에 배경 없이 얹힌다(펫 오버레이).
@@ -778,7 +762,6 @@ class _SidebarState extends State<Sidebar> {
           Container(
             padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
             decoration: BoxDecoration(
-              color: p.look.scenery ? p.panel.withValues(alpha: .94) : null,
               border: Border(top: BorderSide(color: p.line)),
             ),
             // 한 줄(23px): 연결돼 있으면 세션 수(대기·작업·준비·완료, 2026-12-05 머리에서 맨 아래로), 아니면 연결 상태.

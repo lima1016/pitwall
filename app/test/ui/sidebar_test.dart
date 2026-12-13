@@ -183,6 +183,16 @@ Future<void> openMenu(WidgetTester tester, String id) async {
 
 void main() {
   // 2026-12-02 사이드바 개편 B안.
+  testWidgets('숲 테마에서 세션 수가 늘어도 목록에 배경막이 생기지 않는다', (tester) async {
+    await pumpSidebar(
+      tester,
+      palette: Palette.forestLight,
+      sessions: List.generate(25, (i) => session('forest-$i', status: Status.idle)),
+    );
+    expect(find.byType(DecoratedSliver), findsNothing);
+    expect(row('p1'), findsOneWidget);
+  });
+
   group('사이드바 B안', () {
     testWidgets('인박스는 프로젝트 목록 아래', (tester) async {
       await pumpSidebar(
