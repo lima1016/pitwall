@@ -80,6 +80,27 @@ Session owned(String id, String tag) => Session(
 );
 
 void main() {
+  test('전달 대기량이 높을 때 입력을 늦추고 비워지거나 구독이 끝나면 해제한다', () {
+    final tasks = <void Function()>[];
+    final changes = <bool>[];
+    final hub = PtyHub(defer: tasks.add, onPressure: changes.add);
+    final stop = hub.subscribe('t', FakeView());
+    final block = Uint8List(64 * 1024);
+    for (var i = 0; i < 32; i++) {
+      hub.handleOutputBytes('t', block);
+    }
+    expect(changes, [true]);
+    while (tasks.isNotEmpty) {
+      tasks.removeAt(0)();
+    }
+    expect(changes, [true, false]);
+    for (var i = 0; i < 32; i++) {
+      hub.handleOutputBytes('t', block);
+    }
+    stop();
+    expect(changes, [true, false, true, false]);
+  });
+
   test('붙어 있는 터미널 화면 수를 센다 (뗀 것은 빼고)', () {
     final hub = PtyHub();
     expect(hub.liveViews, 0);
@@ -697,6 +718,30 @@ void main() {
 
   group('출력 박자 (2026-12-05: 출력 조각마다 그리지 않는다)', () {
     const tick = Duration(milliseconds: 40);
+    test('예정된 화면 갱신과 출력을 합치고 이전 콜백은 다음 묶음을 건드리지 않는다', () async {
+      final clock = FakeClock();
+      final frames = <void Function()>[];
+      final hub = PtyHub(
+        clock: clock.call, outputInterval: const Duration(seconds: 1),
+        windowActive: () => true, onFrame: frames.add,
+      );
+      final view = FakeView();
+      hub.subscribe('t', view);
+      hub.handleOutput('t', b64('a'));
+      clock.advance(const Duration(milliseconds: 600));
+      frames.first();
+      await pumpEventQueue();
+      expect(view.text, 'a');
+      hub.handleOutput('t', b64('b'));
+      clock.advance(const Duration(milliseconds: 600));
+      frames.first();
+      await pumpEventQueue();
+      expect(view.text, 'a');
+      frames.last();
+      await pumpEventQueue();
+      expect(view.text, 'ab');
+    });
+
     Future<void> wait() => Future<void>.delayed(tick * 2);
 
     test('평소 출력은 모았다가 박자에 한 번에 넘긴다, 분할 칸이 여럿이어도 한 박자', () async {

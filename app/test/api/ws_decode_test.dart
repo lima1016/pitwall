@@ -19,6 +19,47 @@ String label(DecodedWs d) => switch (d.event) {
 };
 
 void main() {
+  test('큰 메시지 뒤에 줄이 밀리면 수신을 멈추고 순서대로 처리한 뒤 재개한다', () async {
+    final first = Completer<DecodedWs?>();
+    final got = <String>[];
+    final d = OrderedWsDecoder((x) => got.add(label(x)), threshold: 100, offThread: (_) => first.future);
+    var resumed = 0;
+    d.onDrained = () => resumed++;
+    d.add(out('s', List.filled(200, 1)));
+    for (var i = 0; i < 127; i++) {
+      d.add(removed('s$i'));
+    }
+    expect(d.congested, isTrue);
+    first.complete(null);
+    await pumpEventQueue();
+    expect(d.congested, isFalse);
+    expect(resumed, 1);
+    expect(got, List.generate(127, (i) => 'removed:s$i'));
+  });
+
+  test('큰 메시지는 둘씩만 처리하고 닫은 뒤 대기 중인 해석을 시작하지 않는다', () async {
+    final jobs = <Completer<DecodedWs?>>[];
+    final d = OrderedWsDecoder((_) {}, threshold: 1, offThread: (_) {
+      final job = Completer<DecodedWs?>();
+      jobs.add(job);
+      return job.future;
+    });
+    for (var i = 0; i < 6; i++) {
+      d.add(removed('s$i'));
+    }
+    expect(jobs, hasLength(2));
+    jobs.first.complete(null);
+    await pumpEventQueue();
+    expect(jobs, hasLength(3));
+    d.close();
+    for (final j in jobs.skip(1)) {
+      j.complete(null);
+    }
+    await pumpEventQueue();
+    expect(jobs, hasLength(3));
+    expect(d.waiting, 0);
+  });
+
   test('작은 메시지는 바로 풀어 넘기고 pty.output은 바이트까지 푼다', () {
     final got = <DecodedWs>[];
     final d = OrderedWsDecoder(got.add, offThread: (_) => fail('작은 메시지는 다른 isolate로 보내지 않는다'));

@@ -18,6 +18,7 @@ class TerminalRelay implements PtyView {
 
   /// 숨은 탭일 때 쓸 디코더(칸이 넘겨준다).
   ByteConversionSink? _hidden;
+  int _hiddenBytes = 0;
 
   /// 숨은 탭이 다시 그려야 할 일(다시 연결)을 만났다. 남겨 둔 터미널을 버린다.
   VoidCallback? onStale;
@@ -29,7 +30,13 @@ class TerminalRelay implements PtyView {
       diag.cause(DiagCause.term);
       t.write(data);
     } else {
-      _hidden?.add(data);
+      // 숨은 동안 화면 복원 한 벌만큼 처리했다면 탭을 다시 열 때 최신 상태로 복원한다.
+      _hiddenBytes += data.length;
+      if (_hiddenBytes >= 1024 * 1024) {
+        onStale?.call();
+      } else {
+        _hidden?.add(data);
+      }
     }
   }
 
@@ -95,6 +102,7 @@ class TerminalKeep {
     _drop(tag);
     k.relay
       ..target = null
+      .._hiddenBytes = 0
       .._hidden = k.decoder
       ..onStale = () => _drop(tag);
     // 숨은 동안 키 입력은 없다. 터미널이 스스로 내는 응답(커서 위치 질의 등)은 그대로 보낸다.
@@ -127,7 +135,9 @@ class TerminalKeep {
   void _drop(String tag) {
     final k = _kept.remove(tag);
     if (k == null) return;
-    k.relay.onStale = null;
+    k.relay
+      ..onStale = null
+      .._hidden = null;
     k.unsubscribe();
   }
 }
