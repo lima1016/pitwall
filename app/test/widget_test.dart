@@ -740,6 +740,8 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('topbar-settings')));
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('settings-nav-appearance')));
+      await tester.pumpAndSettle();
       await tester.tap(find.text(ko.themeLight));
       await tester.pumpAndSettle();
       expect(theme.choice, ThemeChoice.light);

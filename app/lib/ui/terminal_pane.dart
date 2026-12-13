@@ -1181,14 +1181,15 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
                 focusNode: _focus,
                 theme: p.terminal,
                 // 글자·선택 영역은 그대로 두고 기본 바탕만 비춘다.
-                backgroundOpacity: switch (p.look) {
+                backgroundOpacity: (fonts?.showArt ?? true) ? switch (p.look) {
                   Look.mugunghwa => p.brightness == Brightness.dark ? .72 : .78,
                   Look.grandPrix => p.brightness == Brightness.dark ? .80 : .86,
                   Look.forest => p.brightness == Brightness.dark ? .82 : .86,
                   _ => 1,
-                },
+                } : 1,
                 textStyle: TerminalStyle(
                   fontSize: fontSize,
+                  height: fonts?.spacing.height ?? LineSpacing.normal.height,
                   fontFamily: F.mono,
                   fontFamilyFallback: [...F.monoFallback, 'Segoe UI Emoji'],
                 ),

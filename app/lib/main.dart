@@ -23,7 +23,9 @@ import 'state/sidebar_tree.dart';
 import 'theme/day_phase.dart';
 import 'theme/tokens.dart';
 import 'ui/theme_art.dart';
+import 'ui/beat.dart';
 import 'ui/board_view.dart';
+import 'ui/terminal_keep.dart';
 import 'ui/terminal_pane.dart' show TerminalFontScope;
 import 'ui/cleanup_offer.dart';
 import 'ui/team_channel.dart' show TeamPausedListener;
@@ -244,6 +246,8 @@ class PitwallApp extends StatelessWidget {
         // ⚙에 업데이트 점이 있으면(#273 U2) 설정 [업데이트] 칸을 바로 연다.
         void openSettingsOrUpdate(BuildContext context) =>
             openSettings(context, section: updatePending(update) ? SettingsSection.update : null);
+        Beat.idleAfter = Duration(seconds: theme.performance.seconds);
+        TerminalKeep.of(controller.pty).capacity = theme.performance.keep;
         final tree = this.tree;
         Widget body = ListenableBuilder(
           listenable: Listenable.merge([controller.shell, ?tree]),
@@ -319,12 +323,13 @@ class PitwallApp extends StatelessWidget {
                       fit: StackFit.expand,
                       children: [
                         // 바탕 층: 무궁화 그림(펼쳤을 때만), 숲 풍경(창 전체).
-                        ThemeArt(
-                          sidebarWidth: collapsed || overlay ? SidebarRail.width : Sidebar.width,
-                          collapsed: collapsed || overlay,
-                          clock: dayClock,
-                          petals: theme.petals,
-                        ),
+                        if (theme.showArt)
+                          ThemeArt(
+                            sidebarWidth: collapsed || overlay ? SidebarRail.width : Sidebar.width,
+                            collapsed: collapsed || overlay,
+                            clock: dayClock,
+                            petals: theme.petals,
+                          ),
                         row,
                         if (overlay)
                           Positioned(
@@ -380,7 +385,7 @@ class PitwallApp extends StatelessWidget {
             child: body,
           );
         }
-        if (sup != null) body = ExitGuard(supervisor: sup, child: body);
+        if (sup != null) body = ExitGuard(supervisor: sup, confirm: theme.confirmExit, child: body);
         final (light, dark) = palettesOf(theme.palette);
         applyLook(light.look);
         return MaterialApp(

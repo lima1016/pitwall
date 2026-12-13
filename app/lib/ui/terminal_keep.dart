@@ -86,7 +86,19 @@ class TerminalKeep {
   static TerminalKeep of(PtyHub hub) => _byHub[hub] ??= TerminalKeep._(hub);
 
   /// 붙여 둘 숨은 탭 수. 탭 하나에 수 MB(스크롤백), 출력이 많을 때 CPU를 조금 더 쓴다.
-  static const capacity = 6;
+  int _capacity = 6;
+
+  set capacity(int value) {
+    if (value == _capacity) return;
+    _capacity = value;
+    _trim();
+  }
+
+  void _trim() {
+    while (_kept.length > _capacity) {
+      _drop(_kept.keys.first);
+    }
+  }
 
   /// 탭이 열려 있는 tag. null이면 아무 tag나 남긴다(테스트·처음).
   bool Function(String tag)? isOpen;
@@ -109,9 +121,7 @@ class TerminalKeep {
     k.terminal.onOutput = (data) => _hub.input(tag, data);
     k.terminal.onResize = null;
     _kept[tag] = k;
-    while (_kept.length > capacity) {
-      _drop(_kept.keys.first);
-    }
+    _trim();
     return true;
   }
 

@@ -488,7 +488,7 @@ class EnStrings extends Strings {
   @override
   String hooksFailed(String m) => 'Could not change the Claude Code settings: $m';
   @override
-  final settingsClaude = 'Agents';
+  final settingsClaude = 'Agents & accounts';
   @override
   final hooksSettingsHint = 'Hooks that report session status and permission requests';
   @override
@@ -1640,7 +1640,61 @@ class EnStrings extends Strings {
   @override
   final settingsJiraHint = 'pitwall asks Jira only while the app is open.';
   @override
-  final settingsGeneralDesc = 'Theme and language';
+  final restoreTabs = 'Restore tab layout';
+  @override
+  final restoreHint = 'Restore tab order and splits for running sessions on next launch.';
+  @override
+  final confirmExit = 'Confirm before closing';
+  @override
+  final confirmHint = 'When off, closing the window leaves active sessions and their server running.';
+  @override
+  final appearance = 'Appearance';
+  @override
+  final settingsSearch = 'Search settings';
+  @override
+  final terminalSettings = 'Terminal';
+  @override
+  final lineSpacing = 'Line spacing';
+  @override
+  final spacingTight = 'Tight';
+  @override
+  final spacingNormal = 'Default';
+  @override
+  final spacingWide = 'Wide';
+  @override
+  final resetDefaults = 'Reset defaults';
+  @override
+  final backgroundArt = 'Background art';
+  @override
+  final performance = 'Performance';
+  @override
+  final modeEco = 'Eco';
+  @override
+  final modeBalanced = 'Balanced';
+  @override
+  final modeSmooth = 'Smooth';
+  @override
+  final idlePause = 'Pause when idle';
+  @override
+  String idleHint(int seconds) => 'Pet and loading animations pause after $seconds seconds without input and resume on activity.';
+  @override
+  final hiddenTabs = 'Retained terminals';
+  @override
+  final hiddenHint = 'Keeping more recent tabs speeds up switching but uses more memory and CPU. Sessions keep running.';
+  @override
+  final agentDefault = 'Default agent';
+  @override
+  final agentHint = 'Used for new sessions. Remembers your last choice.';
+  @override
+  final terminalExample = 'Session preview';
+  @override
+  final settingsAbout = 'About & updates';
+  @override
+  final settingsTestNotice = 'Test notification';
+  @override
+  final settingsBack = 'Back to settings';
+  @override
+  final settingsGeneralDesc = 'Language, startup and closing';
   @override
   final settingsNotifyDesc = 'When to show a Windows notification';
   @override

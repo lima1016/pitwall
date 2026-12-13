@@ -178,6 +178,15 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
   /// `palette`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   Future<void> savePalette(PaletteChoice choice) => _save('palette', choice.wire);
 
+  bool get confirmExit => _read()?['confirm_exit'] != false;
+  bool get restoreTabs => _read()?['restore_tabs'] != false;
+  bool get showArt => _read()?['background_art'] != false;
+  LineSpacing get spacing =>
+      LineSpacing.values.where((v) => v.name == _read()?['line_spacing']).firstOrNull ?? LineSpacing.normal;
+  PerformanceMode get performance =>
+      PerformanceMode.values.where((v) => v.name == _read()?['performance_mode']).firstOrNull ??
+      PerformanceMode.balanced;
+
   /// `terminal_font_size`. 없거나 정수가 아니거나 범위 밖이면 기본.
   int loadTerminalFontSize() => switch (_read()?['terminal_font_size']) {
     final int v when v >= terminalFontMin && v <= terminalFontMax => v,
@@ -358,11 +367,10 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
 
   /// `jira_stalled_statuses`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   @override
-  Future<void> saveJiraStalledStatuses(Map<String, List<String>> statuses) =>
-      _save('jira_stalled_statuses', {
-        for (final MapEntry(:key, :value) in statuses.entries)
-          if (!_forgottenJiraSites.contains(key)) key: value,
-      });
+  Future<void> saveJiraStalledStatuses(Map<String, List<String>> statuses) => _save('jira_stalled_statuses', {
+    for (final MapEntry(:key, :value) in statuses.entries)
+      if (!_forgottenJiraSites.contains(key)) key: value,
+  });
 
   /// `{ site_id: [T] }`. 객체가 아니면 빈 값, 배열이 아닌 사이트와 [T]가 아닌 값은 버린다. 빈 사이트는 뺀다.
   Map<String, List<T>> _perSite<T>(String key, int? max) {
@@ -384,6 +392,7 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
   /// 각 값의 모양은 [SplitLayout.fromJson]이 본다.
   @override
   Map<String, Object?> loadSplitLayouts() {
+    if (!restoreTabs) return {};
     final v = _read()?['split_layouts'];
     return v is Map ? {for (final e in v.entries) '${e.key}': e.value} : {};
   }
@@ -466,13 +475,84 @@ const terminalFontMin = 10;
 const terminalFontMax = 20;
 const terminalFontDefault = 13;
 
+enum LineSpacing {
+  tight(1.05),
+  normal(1.2),
+  wide(1.5);
+
+  const LineSpacing(this.height);
+  final double height;
+}
+
+enum PerformanceMode {
+  eco(2, 15),
+  balanced(6, 30),
+  smooth(8, 60);
+
+  const PerformanceMode(this.keep, this.seconds);
+  final int seconds;
+  final int keep;
+}
+
 /// 테마 선택 상태. 바꾸면 화면에 알리고 설정 파일에 저장한다.
 class ThemeController extends ChangeNotifier {
   ThemeController(this._store)
     : _choice = _store.loadTheme(),
       _palette = _store.loadPalette(),
       _petals = _store.loadPetals(),
-      _terminalFontSize = _store.loadTerminalFontSize();
+      _terminalFontSize = _store.loadTerminalFontSize(),
+      _spacing = _store.spacing,
+      _performance = _store.performance,
+      _showArt = _store.showArt,
+      _restoreTabs = _store.restoreTabs,
+      _confirmExit = _store.confirmExit;
+
+  bool _confirmExit;
+  bool get confirmExit => _confirmExit;
+  bool _restoreTabs;
+  bool get restoreTabs => _restoreTabs;
+
+  Future<void> setConfirmExit(bool v) async {
+    if (_confirmExit == v) return;
+    _confirmExit = v;
+    notifyListeners();
+    await _store._save('confirm_exit', v);
+  }
+
+  Future<void> setRestoreTabs(bool v) async {
+    if (_restoreTabs == v) return;
+    _restoreTabs = v;
+    notifyListeners();
+    await _store._save('restore_tabs', v);
+  }
+
+  LineSpacing _spacing;
+  LineSpacing get spacing => _spacing;
+  PerformanceMode _performance;
+  PerformanceMode get performance => _performance;
+  bool _showArt;
+  bool get showArt => _showArt;
+
+  Future<void> setSpacing(LineSpacing v) async {
+    if (v == _spacing) return;
+    _spacing = v;
+    notifyListeners();
+    await _store._save('line_spacing', v.name);
+  }
+
+  Future<void> setPerformance(PerformanceMode v) async {
+    if (v == _performance) return;
+    _performance = v;
+    notifyListeners();
+    await _store._save('performance_mode', v.name);
+  }
+
+  Future<void> setArt(bool v) async {
+    if (v == _showArt) return;
+    _showArt = v;
+    notifyListeners();
+    await _store._save('background_art', v);
+  }
 
   final SettingsStore _store;
   ThemeChoice _choice;
