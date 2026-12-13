@@ -496,6 +496,16 @@ abstract class Strings {
   String tileTerminalsSub(int exited, String uptime);
   String diskCleanSized(String size);
   String get diskPanel;
+  String diskFileCount(int count);
+  String get resourceLive;
+  String get resourceApp;
+  String get resourceGpu;
+  String get resourceMissing;
+  String get resourceDetails;
+  String get resourceKeep;
+  String get resourceRemove;
+  String get resourceSeconds;
+  String get diskLegend;
   String get diskOlderThan;
   String get diskGroupTemp;
   String get diskGroupHistory;

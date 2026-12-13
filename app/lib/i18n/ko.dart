@@ -943,9 +943,9 @@ class KoStrings extends Strings {
   @override
   String tileRemovableSub(int files, {bool approx = false}) => '체크한 항목 · 파일 ${approx ? '~' : ''}$files개';
   @override
-  final tileDisk = '디스크 사용';
+  final tileDisk = '검사한 항목 합계';
   @override
-  final tileDiskSub = 'Claude Code 폴더 + 임시 폴더';
+  final tileDiskSub = 'Claude Code · Codex · 임시 파일';
   @override
   final tileMemory = '메모리';
   @override
@@ -957,7 +957,27 @@ class KoStrings extends Strings {
   @override
   String diskCleanSized(String size) => '선택 항목 정리 · $size';
   @override
-  final diskPanel = '디스크';
+  final diskPanel = '디스크 정리';
+  @override
+  String diskFileCount(int count) => '파일 $count개';
+  @override
+  final resourceLive = '실시간 측정';
+  @override
+  final resourceApp = '앱 프로세스';
+  @override
+  final resourceGpu = '앱의 가장 바쁜 GPU 엔진';
+  @override
+  final resourceMissing = '측정할 수 없음';
+  @override
+  final resourceDetails = '정리 상세보기';
+  @override
+  final resourceKeep = '유지';
+  @override
+  final resourceRemove = '정리 대상';
+  @override
+  final resourceSeconds = '초 간격';
+  @override
+  final diskLegend = '정리 가능 / 전체 용량';
   @override
   final diskOlderThan = '수정한 지 이보다 오래된 파일';
   @override
@@ -970,20 +990,22 @@ class KoStrings extends Strings {
   String diskDaysShort(int days) => '$days일';
   @override
   String diskItem(DiskItemId id) => switch (id) {
+    DiskItemId.codexCache => 'Codex 도구 캐시',
     DiskItemId.claudeCache => 'Claude Code 캐시',
     DiskItemId.claudeCheckpoints => '되돌리기용 파일 백업',
-    DiskItemId.claudeTranscripts => '지난 대화 기록',
+    DiskItemId.claudeTranscripts => 'Claude Code 지난 대화 기록',
     DiskItemId.codexTranscripts => 'Codex 지난 대화 기록',
     DiskItemId.temp => 'Windows 임시 폴더',
     DiskItemId.pitwallBackups => 'Claude Code 설정 백업',
   };
   @override
   String diskItemHint(DiskItemId id) => switch (id) {
+    DiskItemId.codexCache => '연결된 앱의 도구 목록·서버 정보만 정리. 대화와 생성 이미지는 유지',
     DiskItemId.claudeCache => '붙여넣기·셸 스냅샷·디버그 로그 등 Claude Code가 잠깐 쓰는 파일',
     DiskItemId.claudeCheckpoints => 'Claude가 파일을 고치기 전 원본. 지우면 그 세션은 되돌리기(/rewind)를 못 함',
     DiskItemId.claudeTranscripts => '지우면 그 대화를 이어서 하기(resume)를 못 함',
     DiskItemId.codexTranscripts => '지우면 그 Codex 대화를 이어서 하기(codex resume)를 못 함',
-    DiskItemId.temp => '%TEMP%. Claude Code만이 아니라 모든 프로그램이 같이 씀',
+    DiskItemId.temp => '%TEMP%. 모든 프로그램이 함께 쓰는 임시 폴더',
     DiskItemId.pitwallBackups => 'pitwall이 hook을 연결할 때 만든 settings.json 백업. 최근 3개는 남김',
   };
   @override
@@ -994,7 +1016,7 @@ class KoStrings extends Strings {
   final diskClean = '선택 항목 정리';
   @override
   String diskConfirm(String size, int files) =>
-      '$size, 파일 $files개를 바로 삭제합니다. 되돌릴 수 없고, 지운 세션은 이어서 하기(resume)·되돌리기(rewind)를 할 수 없습니다.';
+      '$size, 파일 $files개를 바로 삭제합니다. 삭제 후에는 복구할 수 없습니다.';
   @override
   final diskConfirmOk = '삭제';
   @override

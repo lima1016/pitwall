@@ -958,9 +958,9 @@ class EnStrings extends Strings {
   String tileRemovableSub(int files, {bool approx = false}) =>
       'Checked items · ${approx ? '~' : ''}${_plural(files, '1 file', '$files files')}';
   @override
-  final tileDisk = 'Disk used';
+  final tileDisk = 'Scanned items';
   @override
-  final tileDiskSub = 'Claude Code folders + temp folder';
+  final tileDiskSub = 'Claude Code · Codex · Temp';
   @override
   final tileMemory = 'Memory';
   @override
@@ -972,7 +972,27 @@ class EnStrings extends Strings {
   @override
   String diskCleanSized(String size) => 'Free up $size';
   @override
-  final diskPanel = 'Disk';
+  final diskPanel = 'Disk cleanup';
+  @override
+  String diskFileCount(int count) => '$count files';
+  @override
+  final resourceLive = 'Live monitoring';
+  @override
+  final resourceApp = 'App process';
+  @override
+  final resourceGpu = 'Busiest app GPU engine';
+  @override
+  final resourceMissing = 'Unavailable';
+  @override
+  final resourceDetails = 'Cleanup details';
+  @override
+  final resourceKeep = 'Keep';
+  @override
+  final resourceRemove = 'Removable';
+  @override
+  final resourceSeconds = 's interval';
+  @override
+  final diskLegend = 'Removable / Total';
   @override
   final diskOlderThan = 'Files not modified for';
   @override
@@ -985,15 +1005,17 @@ class EnStrings extends Strings {
   String diskDaysShort(int days) => '${days}d';
   @override
   String diskItem(DiskItemId id) => switch (id) {
+    DiskItemId.codexCache => 'Codex tool cache',
     DiskItemId.claudeCache => 'Claude Code cache',
     DiskItemId.claudeCheckpoints => 'File backups for rewind',
-    DiskItemId.claudeTranscripts => 'Past conversations',
+    DiskItemId.claudeTranscripts => 'Past Claude Code conversations',
     DiskItemId.codexTranscripts => 'Past Codex conversations',
     DiskItemId.temp => 'Windows temp folder',
     DiskItemId.pitwallBackups => 'Claude Code settings backups',
   };
   @override
   String diskItemHint(DiskItemId id) => switch (id) {
+    DiskItemId.codexCache => 'Only cached tool lists and server details. Conversations and generated images are kept.',
     DiskItemId.claudeCache => 'Short-lived Claude Code files: pastes, shell snapshots, debug logs',
     DiskItemId.claudeCheckpoints =>
       'Originals saved before Claude edits a file. Deleting them ends /rewind for that session',
@@ -1010,7 +1032,7 @@ class EnStrings extends Strings {
   final diskClean = 'Clean selected';
   @override
   String diskConfirm(String size, int files) =>
-      'Permanently delete $files files ($size). This cannot be undone, and deleted sessions can no longer be resumed or rewound.';
+      'Permanently delete $files files ($size). This cannot be undone.';
   @override
   final diskConfirmOk = 'Delete';
   @override

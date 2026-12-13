@@ -37,14 +37,15 @@ struct Gpu {
   PDH_HQUERY query = nullptr;
   PDH_HCOUNTER engine = nullptr, dedicated = nullptr, shared = nullptr;
   std::wstring prefix = L"pid_" + std::to_wstring(::GetCurrentProcessId()) + L"_";
-  Gpu() {
+  explicit Gpu(bool engine_only = false) {
     if (PdhOpenQueryW(nullptr, 0, &query) != ERROR_SUCCESS) return;
     PdhAddEnglishCounterW(query, LR"(\GPU Engine(*)\Utilization Percentage)", 0, &engine);
+    if (engine_only) return;
     PdhAddEnglishCounterW(query, LR"(\GPU Process Memory(*)\Dedicated Usage)", 0, &dedicated);
     PdhAddEnglishCounterW(query, LR"(\GPU Process Memory(*)\Shared Usage)", 0, &shared);
   }
   ~Gpu() { if (query) PdhCloseQuery(query); }
-  int64_t Read(PDH_HCOUNTER counter, bool peak = false) const {
+  int64_t Read(PDH_HCOUNTER counter, bool peak = false, double scale = 1.0) const {
     if (!counter) return -1;
     DWORD bytes = 0, count = 0;
     if (PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &bytes, &count, nullptr)
@@ -65,7 +66,7 @@ struct Gpu {
       if (!peak) sum += v;
       else if (v > sum) sum = v;
     }
-    return found ? static_cast<int64_t>((peak ? sum : sum / kMb) + 0.5) : -1;
+    return found ? static_cast<int64_t>((peak ? sum * scale : sum / kMb) + 0.5) : -1;
   }
 };
 
@@ -413,6 +414,40 @@ EncodableValue Sample(int64_t server_pid) {
   try {
     pending = std::async(std::launch::async, Collect, server_pid, reset_next);
     reset_next = false;
+    return EncodableValue(false);
+  } catch (...) { return EncodableValue(); }
+}
+
+// 대시보드는 앱 한 개만 잰다. 프로세스 열거와 진단용 링은 시작하지 않는다.
+static std::future<EncodableValue> dashboard;
+
+EncodableValue DashboardPoll() {
+  if (!dashboard.valid()) return EncodableValue();
+  if (dashboard.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+    return EncodableValue(false);
+  try { return dashboard.get(); } catch (...) { return EncodableValue(); }
+}
+
+EncodableValue DashboardSample() {
+  if (std::holds_alternative<bool>(DashboardPoll())) return EncodableValue();
+  try {
+    dashboard = std::async(std::launch::async, [] {
+      Gpu counter(true);
+      const bool first = counter.engine && PdhCollectQueryData(counter.query) == ERROR_SUCCESS;
+      const Tick a = Take(nullptr);
+      std::this_thread::sleep_for(std::chrono::milliseconds(600));
+      const Tick b = Take(nullptr);
+      const bool valid = first && PdhCollectQueryData(counter.query) == ERROR_SUCCESS;
+      const auto total = b.kernel + b.user;
+      const auto start = a.kernel + a.user;
+      // 0.1% 단위. 실패한 값은 유휴 상태와 구별한다.
+      const int64_t cpu = start && total > start && b.app >= a.app && a.app
+          ? static_cast<int64_t>(1000.0 * static_cast<double>(b.app - a.app) /
+                                 static_cast<double>(total - start) + 0.5) : -1;
+      return EncodableValue(EncodableList{
+          EncodableValue(cpu),
+          EncodableValue(valid ? counter.Read(counter.engine, true, 10.0) : int64_t{-1})});
+    });
     return EncodableValue(false);
   } catch (...) { return EncodableValue(); }
 }

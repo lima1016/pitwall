@@ -95,6 +95,13 @@ class MaintenanceLoader extends ChangeNotifier {
   int? serverMemory;
   int appMemory = 0;
 
+  /// 실시간 갱신은 이미 아는 서버 PID만 사용한다. 디스크·상태 API를 다시 호출하지 않는다.
+  Future<(int, int?)> sampleMemory() async {
+    final state = status;
+    final pid = state is Loaded<ServerStatus> ? state.value.pid : 0;
+    return (_backend.appMemory(), pid > 0 ? await _backend.serverMemory(pid) : null);
+  }
+
   Set<DiskItemId> _checked = {...defaultChecked};
   Set<DiskItemId> get checked => Set.unmodifiable(_checked);
 
