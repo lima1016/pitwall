@@ -80,6 +80,82 @@ Session owned(String id, String tag) => Session(
 );
 
 void main() {
+  test('복원 데이터가 바이트 상한을 초과해도 화면 초기화는 잊지 않는다', () {
+    final hub = PtyHub(maxPendingBytes: 4);
+    hub.connected(Wire().send);
+    final view = FakeView();
+    hub.subscribe('tag-1', view);
+    hub.handleOutput('tag-1', b64('old'));
+    hub.handleOutput('claude-1', b64('12345'), reset: true);
+    hub.handleOutput('claude-1', b64('new'));
+    hub.noteSession(owned('claude-1', 'tag-1'));
+    expect(view.resets, 1);
+    expect(view.text, 'new');
+  });
+
+  test('빈 출력은 쌓이지 않고 초기화와 크기만 있는 복원은 유지한다', () {
+    final hub = PtyHub();
+    final view = FakeView();
+    hub.subscribe('t1', view);
+    hub.handleOutput('t1', b64('old'));
+    hub.handleOutputBytes('t1', Uint8List(0), reset: true);
+    for (var i = 0; i < 100; i++) {
+      hub.handleOutputBytes('t1', Uint8List(0));
+    }
+    expect(view.resets, 1);
+    expect(view.log, isEmpty);
+    expect(hub.bufferedChunks('t1'), 0);
+    hub.handleOutputBytes('t1', Uint8List(0), sizes: [SizeMark(offset: 0, cols: 90, rows: 30)]);
+    expect(view.log, ['size:90x30', 'done']);
+  });
+
+  test('화면 복구는 해당 세션 크기를 먼저 보내고 서버가 새 화면을 보낼 때까지 기존 화면을 보존한다', () {
+    final hub = PtyHub();
+    final wire = Wire();
+    final view = FakeView();
+    hub.connected(wire.send);
+    hub.subscribe('t1', view);
+    hub.subscribe('t2', FakeView());
+    hub.resize('t1', 79, 68);
+    hub.handleOutput('t1', b64('old'));
+    wire.sent.clear();
+    hub.refreshScreen('t1');
+    expect(wire.sent, [
+      {'type': 'pty.resize', 'session_id': 't1', 'cols': 79, 'rows': 68},
+      {'type': 'pty.attach', 'session_id': 't1'},
+    ]);
+    expect(view.text, 'old');
+    hub.handleOutput('t1', b64('restored'), reset: true);
+    expect(view.text, 'restored');
+    expect(view.resets, 1);
+    wire.sent.clear();
+    hub.refreshScreen('missing');
+    hub.disconnected();
+    hub.refreshScreen('t1');
+    expect(wire.sent, isEmpty);
+  });
+
+  test('전달 대기량이 높을 때 입력을 늦추고 비워지거나 구독이 끝나면 해제한다', () {
+    final tasks = <void Function()>[];
+    final changes = <bool>[];
+    final hub = PtyHub(defer: tasks.add, onPressure: changes.add);
+    final stop = hub.subscribe('t', FakeView());
+    final block = Uint8List(64 * 1024);
+    for (var i = 0; i < 32; i++) {
+      hub.handleOutputBytes('t', block);
+    }
+    expect(changes, [true]);
+    while (tasks.isNotEmpty) {
+      tasks.removeAt(0)();
+    }
+    expect(changes, [true, false]);
+    for (var i = 0; i < 32; i++) {
+      hub.handleOutputBytes('t', block);
+    }
+    stop();
+    expect(changes, [true, false, true, false]);
+  });
+
   test('붙어 있는 터미널 화면 수를 센다 (뗀 것은 빼고)', () {
     final hub = PtyHub();
     expect(hub.liveViews, 0);
@@ -697,6 +773,68 @@ void main() {
 
   group('출력 박자 (2026-12-05: 출력 조각마다 그리지 않는다)', () {
     const tick = Duration(milliseconds: 40);
+    test('예정된 화면 갱신과 출력을 합치고 이전 콜백은 다음 묶음을 건드리지 않는다', () async {
+      final clock = FakeClock();
+      final frames = <void Function()>[];
+      final hub = PtyHub(
+        clock: clock.call,
+        outputInterval: const Duration(seconds: 1),
+        windowActive: () => true,
+        onFrame: frames.add,
+      );
+      final view = FakeView();
+      hub.subscribe('t', view);
+      hub.handleOutput('t', b64('a'));
+      clock.advance(const Duration(milliseconds: 600));
+      frames.first();
+      await pumpEventQueue();
+      expect(view.text, 'a');
+      hub.handleOutput('t', b64('b'));
+      clock.advance(const Duration(milliseconds: 600));
+      frames.first();
+      await pumpEventQueue();
+      expect(view.text, 'a');
+      frames.last();
+      await pumpEventQueue();
+      expect(view.text, 'ab');
+    });
+
+    testWidgets('백그라운드 출력은 한 번에 모으고 복귀 즉시 변경된 세션만 보낸다', (tester) async {
+      final hub = PtyHub(outputInterval: tick, windowActive: () => true);
+      hub.connected(Wire().send);
+      final a = FakeView(), b = FakeView();
+      hub.subscribe('t1', a);
+      hub.subscribe('t2', b);
+      hub.setForeground(false);
+      hub.handleOutput('t1', b64('aa'));
+      await tester.pump(tick * 3);
+      hub.handleOutput('t1', b64('bb'));
+      expect(a.writes, isEmpty);
+      hub.setForeground(true);
+      await tester.pump(Duration.zero);
+      expect(a.writes, ['aabb']);
+      expect(b.writes, isEmpty);
+      await tester.pump(const Duration(seconds: 1));
+      expect(a.writes, hasLength(1));
+    });
+
+    testWidgets('출력이 많아 간격이 늘어도 키 입력과 응답은 즉시 전달한다', (tester) async {
+      final hub = PtyHub(outputInterval: tick, windowActive: () => true)
+        ..nextOutputInterval = () => tick * 3;
+      hub.connected(Wire().send);
+      final a = FakeView();
+      hub.subscribe('t', a);
+      hub.handleOutput('t', b64('before'));
+      await tester.pump(tick * 2);
+      expect(a.writes, isEmpty);
+      hub.input('t', 'a');
+      await tester.pump(Duration.zero);
+      hub.handleOutput('t', b64('a'));
+      expect(a.text, 'beforea');
+      await tester.pump(tick * 4);
+      expect(a.text, 'beforea');
+    });
+
     Future<void> wait() => Future<void>.delayed(tick * 2);
 
     test('평소 출력은 모았다가 박자에 한 번에 넘긴다, 분할 칸이 여럿이어도 한 박자', () async {

@@ -484,8 +484,8 @@ pub async fn team(
                 statuses: body.stalled_statuses,
             },
             priorities: &priorities,
-            today: chrono::Local::now().date_naive(),
-            now: chrono::Utc::now(),
+            today: jiff::ZonedDateTime::now().date(),
+            now: jiff::Timestamp::now(),
         };
         ops::team(http, a, s, &req)
     })

@@ -43,6 +43,7 @@ enum UpdateFailReason {
 
   /// 교체 도우미를 띄우지 못했다.
   launch,
+  stop,
 
   /// macOS에서 새 앱과 맞바꾸지 못했다. 설치된 앱은 그대로다.
   swap,
@@ -215,11 +216,56 @@ ReleaseVersion? exeFileVersion(Uint8List bytes) {
   return null;
 }
 
+/// 새 폴더만 표시한다. 기존 버전은 작업 파일 조합으로 구분한다.
+bool ownsUpdateWork(String installDir) {
+  final path = updateWorkDir(installDir);
+  try {
+    if (FileSystemEntity.typeSync(path, followLinks: false) != FileSystemEntityType.directory) return false;
+    final names = <String>{};
+    for (final entry in Directory(path).listSync(followLinks: false)) {
+      final name = entry.path.split(Platform.pathSeparator).last;
+      if (entry is Directory ? !const {'new', 'old'}.contains(name)
+          : entry is! File || !const {
+            '.pitwall-update', 'pending.json', 'result.json', 'apply.exe', 'apply.log',
+            'package.zip', 'verified.zip', 'verified.sig', 'applying',
+          }.contains(name)) {
+        return false;
+      }
+      names.add(name);
+    }
+    if (names.contains('.pitwall-update')) {
+      final marker = File('$path/.pitwall-update');
+      return marker.lengthSync() == 7 && marker.readAsStringSync() == 'pitwall';
+    }
+    return names.contains('pending.json') &&
+        (names.contains('apply.exe') || (installDir.endsWith('.app') && names.contains('new')));
+  } catch (_) {
+    return false;
+  }
+}
+
+void createUpdateWork(String installDir) {
+  if (!clearWorkDir(installDir)) throw const UpdateFailure(UpdateFailReason.files);
+  final path = updateWorkDir(installDir);
+  try {
+    if (FileSystemEntity.typeSync(path, followLinks: false) != FileSystemEntityType.notFound) {
+      throw const UpdateFailure(UpdateFailReason.files);
+    }
+    Directory(path).createSync();
+    File('$path/.pitwall-update')..createSync(exclusive: true)..writeAsStringSync('pitwall', flush: true);
+  } catch (_) {
+    throw const UpdateFailure(UpdateFailReason.files);
+  }
+}
+
 /// 작업 폴더를 지운다. 못 지우면 false(아직 끝나는 중인 `apply.exe`가 쥐고 있을 수 있다).
 bool clearWorkDir(String installDir) {
   final d = Directory(updateWorkDir(installDir));
   try {
-    if (d.existsSync()) d.deleteSync(recursive: true);
+    if (d.existsSync()) {
+      if (!ownsUpdateWork(installDir)) return false;
+      d.deleteSync(recursive: true);
+    }
     return true;
   } catch (_) {
     return false;
@@ -237,7 +283,7 @@ Future<void> stageUpdate({
 }) async {
   final sep = Platform.pathSeparator;
   final work = updateWorkDir(installDir);
-  if (!clearWorkDir(installDir)) throw const UpdateFailure(UpdateFailReason.files);
+  createUpdateWork(installDir);
   try {
     final newDir = '$work${sep}new';
     // 수십 MB를 풀고 쓰므로 UI 스레드를 막지 않게 따로 돈다.

@@ -222,13 +222,9 @@ fn id_of(v: &Value) -> Option<String> {
 
 /// Jira 시각(`2026-12-02T10:00:00.000+0900`) 또는 RFC 3339 → RFC 3339 UTC. 못 읽으면 원문.
 pub fn to_rfc3339(raw: &str) -> String {
-    chrono::DateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%.f%z")
-        .or_else(|_| chrono::DateTime::parse_from_rfc3339(raw))
-        .map(|t| {
-            t.with_timezone(&chrono::Utc)
-                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
-        })
-        .unwrap_or_else(|_| raw.to_owned())
+    super::parse_jira_time(raw)
+        .map(|t| format!("{t:.0}"))
+        .unwrap_or_else(|| raw.to_owned())
 }
 
 /// Jira 사람 JSON → [`User`]. Cloud는 accountId, Server/DC는 name.
@@ -532,7 +528,7 @@ mod tests {
     #[test]
     fn times_become_rfc3339_utc() {
         assert_eq!(
-            to_rfc3339("2026-12-02T10:00:00.000+0900"),
+            to_rfc3339("2026-12-02T10:00:00.999+0900"),
             "2026-12-02T01:00:00Z"
         );
         assert_eq!(to_rfc3339("2026-12-02T01:00:00Z"), "2026-12-02T01:00:00Z");

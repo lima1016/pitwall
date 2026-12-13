@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::Serialize;
 
 use super::TeamId;
@@ -14,6 +14,8 @@ pub const MAX_PER_TEAM: usize = 300;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeliveryState {
+    Pasted,
+    Cancelled,
     Delivered,
     Queued,
     Held,
@@ -34,8 +36,10 @@ pub enum MessageKind {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TeamMessage {
     pub id: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<u64>,
     pub team_id: TeamId,
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     pub kind: MessageKind,
     /// None = 사용자.
     pub from: Option<SessionId>,
@@ -105,8 +109,9 @@ mod tests {
     fn msg(id: u64, team: &str) -> TeamMessage {
         TeamMessage {
             id,
+            reply_to: None,
             team_id: team.to_string(),
-            at: Utc::now(),
+            at: Timestamp::now(),
             kind: MessageKind::Message,
             from: None,
             from_name: None,

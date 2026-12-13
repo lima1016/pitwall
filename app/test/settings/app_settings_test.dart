@@ -9,6 +9,19 @@ import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/settings/error_log.dart';
 
 void main() {
+  test('설정 저장 실패를 알리고 다음 저장이 성공하면 해제한다', () async {
+    final tmp = Directory.systemTemp.createTempSync('pitwall-save-');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final f = File('${tmp.path}/s.json');
+    final store = SettingsStore(f);
+    final block = Directory('${f.path}.tmp')..createSync();
+    await store.saveUpdateCheck(false);
+    expect(store.saveFailed.value, isTrue);
+    block.deleteSync();
+    await store.saveUpdateCheck(false);
+    expect(store.saveFailed.value, isFalse);
+  });
+
   late Directory dir;
   late File file;
 
@@ -72,6 +85,16 @@ void main() {
       }
     });
 
+    test('꽃잎은 기본으로 켜고 변경값과 다른 설정을 함께 보존한다', () async {
+      final t = ThemeController(SettingsStore(file));
+      expect(t.petals, isTrue);
+      await t.setPalette(PaletteChoice.mugunghwa);
+      await t.setPetals(false);
+      final restored = ThemeController(SettingsStore(file));
+      expect(restored.petals, isFalse);
+      expect(restored.palette, PaletteChoice.mugunghwa);
+    });
+
     test('palette만 바꾸고 다른 필드는 그대로 둔다', () async {
       file.parent.createSync(recursive: true);
       file.writeAsStringSync('{"theme": "dark", "server_exe": "x.exe"}');
@@ -93,6 +116,8 @@ void main() {
       await t.setPalette(PaletteChoice.forest);
       expect(jsonDecode(file.readAsStringSync())['palette'], 'forest');
       expect(SettingsStore(file).loadPalette(), PaletteChoice.forest);
+      await t.setPalette(PaletteChoice.grandPrix);
+      expect(SettingsStore(file).loadPalette(), PaletteChoice.grandPrix);
     });
   });
 

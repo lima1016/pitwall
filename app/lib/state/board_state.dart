@@ -74,6 +74,19 @@ class BoardState {
   final Map<String, Session> _byId = {};
   List<Session>? _sorted;
 
+  // 그랑프리 화면에서만 배정한다. 순위·필터·재연결이 바뀌어도 같은 세션은 번호를 유지한다.
+  Map<String, int> _numbers = {};
+  int _nextNumber = 1;
+  bool _numbersCurrent = false;
+
+  int raceNumber(Session session) {
+    if (!_numbersCurrent) {
+      _numbers = {for (final s in sessions) s.key: _numbers[s.key] ?? _nextNumber++};
+      _numbersCurrent = true;
+    }
+    return _numbers[session.key] ??= _nextNumber++;
+  }
+
   /// key(owned는 tag, observed는 id) → 세션. 목록이 바뀌면 버리고 다시 만든다.
   Map<String, Session>? _byKey;
 
@@ -82,6 +95,7 @@ class BoardState {
 
   void _changed() {
     _sorted = null;
+    _numbersCurrent = false;
     _byKey = null;
     _byProject = null;
   }

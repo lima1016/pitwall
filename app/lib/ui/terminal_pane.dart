@@ -98,7 +98,10 @@ class _TerminalSink implements Sink<String> {
 
 /// 세션 터미널 글꼴 크기를 내려 준다 (#338). 없으면 기본 크기로 그리고 Ctrl+휠도 하지 않는다.
 class TerminalFontScope extends InheritedNotifier<ThemeController> {
-  const TerminalFontScope({super.key, required ThemeController theme, required super.child}) : super(notifier: theme);
+  const TerminalFontScope({super.key, required ThemeController theme, this.openSettings, required super.child})
+      : super(notifier: theme);
+
+  final ValueChanged<BuildContext>? openSettings;
 
   static ThemeController? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<TerminalFontScope>()?.notifier;
@@ -190,6 +193,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void initState() {
     super.initState();
     _open();
+    _lifecycle = AppLifecycleListener(onResume: () => _checkSizeOnInput = true);
     _focus.addListener(_syncInput);
     _focusSoon();
     terminalDropTargets.add(this);
@@ -245,7 +249,6 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     terminal.onOutput = (data) {
       if (widget.readOnly) return;
       if (data == '\x7f') diag.backspace(toPty: true);
-      diag.inputSent();
       widget.hub.input(widget.tag, data);
     };
     terminal.onResize = (cols, rows, _, _) {
@@ -306,15 +309,29 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   /// 지금 터미널에 아직 출력이 오지 않았다. 세션을 열 때 오는 [reset]은 이 터미널을 그대로 쓴다.
   bool _blank = true;
+  bool _awaitingFrame = false;
 
   @override
   void write(Uint8List data) {
     _blank = false;
     _trace?.output(_tracePane, data);
     _decoder.add(data);
-    // 분할 화면의 다른 칸 출력은 세지 않는다(입력한 칸의 echo·화면 지우기만).
+    // 첫 출력은 PtyHub에서 이미 쟀다. 포커스된 칸만 화면 지우기와 다음 프레임을 잰다.
     if (!diag.active || !_focus.hasFocus) return;
-    diag.output(data, composing: _composing != null);
+    diag.output(data, composing: _composing != null, pane: widget.tag, matchInput: false);
+    final current = diag.current;
+    if (current != null && !_awaitingFrame) {
+      _awaitingFrame = true;
+      final start = diag.elapsed.inMilliseconds;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _awaitingFrame = false;
+        if (!mounted || !identical(current, diag.current)) return;
+        final ms = diag.elapsed.inMilliseconds - start;
+        current.timeline.stage('outputToFrame', ms * 1000);
+        if (ms > current.timeline.frameAfterOutputMax) current.timeline.frameAfterOutputMax = ms;
+        if (ms >= 100) diag.note(Incident.output, ms);
+      });
+    }
     if (_composing != null) _diagComposingSoon();
   }
 
@@ -376,6 +393,18 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     _focusSoon();
   }
 
+  late final AppLifecycleListener _lifecycle;
+  bool _checkSizeOnInput = false;
+
+  /// 창을 옮기거나 다른 앱 창에서 같은 세션을 본 뒤에는 입력보다 먼저 실제 칸 수를 보낸다.
+  /// 다른 창이 PTY를 바꿨을 수 있으므로 복귀 후 첫 입력만 같은 크기도 다시 알린다.
+  void _syncSizeBeforeInput() {
+    if (!_checkSizeOnInput && _pendingSize == null && !_terminal.resizePending) return;
+    if (widget.readOnly || _replaying || !widget.hub.isConnected) return;
+    if (_terminal.resizePending) _terminal.flushResize();
+    _sendNow(_terminal.viewWidth, _terminal.viewHeight, force: _checkSizeOnInput);
+  }
+
   /// 서버에 마지막으로 알린 크기. 같은 크기를 다시 보내지 않는다.
   (int, int)? _reported;
 
@@ -412,12 +441,13 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     if (size != null && mounted) _sendNow(size.$1, size.$2);
   }
 
-  void _sendNow(int cols, int rows) {
+  void _sendNow(int cols, int rows, {bool force = false}) {
     _sizeTimer?.cancel();
     _sizeTimer = null;
     _pendingSize = null;
-    if (_reported == (cols, rows)) return;
+    if (!force && _reported == (cols, rows)) return;
     if (widget.hub.resize(widget.tag, cols, rows)) {
+      _checkSizeOnInput = false;
       _reported = (cols, rows);
       _trace?.size(_tracePane, 'sent', cols, rows);
     }
@@ -446,6 +476,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _scroll.dispose();
     _drag.reset();
     HardwareKeyboard.instance.removeHandler(_onModifier);
@@ -607,7 +638,11 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   /// 글자는 텍스트 입력 한 통로로만 받는다: 텍스트 입력이 붙어 있으면 글자 키는 처리하지 않은 것으로
   /// 돌려 엔진이 텍스트 입력으로 넘기게 한다(TextField와 같은 경로). 둘 다 보내면 두 번 쳐진다.
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
-    if (event is! KeyUpEvent) _traceKey(event);
+    if (diag.active && event is KeyDownEvent && !widget.readOnly) diag.inputStage(widget.tag, InputStage.key);
+    if (event is! KeyUpEvent) {
+      _syncSizeBeforeInput();
+      _traceKey(event);
+    }
     if (_composing != null) {
       if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.backspace) diag.backspace(toPty: false);
       return KeyEventResult.skipRemainingHandlers;
@@ -772,6 +807,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       _sendImageKey();
       return;
     }
+    _syncSizeBeforeInput();
+    if (diag.active) diag.inputStage(widget.tag, InputStage.paste);
     _terminal.paste(text);
     _controller.clearSelection();
   }
@@ -786,6 +823,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   @override
   void receiveDrop(String text) {
     if (!mounted || widget.readOnly) return;
+    _syncSizeBeforeInput();
+    if (diag.active) diag.inputStage(widget.tag, InputStage.paste);
     _terminal.paste(text);
     if (_silentIme && _sent.isNotEmpty) _closeInput(rebuild: false); // 아래에서 다시 붙는다([_restartInput]).
     _takeFocus();
@@ -804,6 +843,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void updateEditingValue(TextEditingValue value) => diag.measure(DiagWork.input, () => _updateEditingValue(value));
 
   void _updateEditingValue(TextEditingValue value) {
+    if (diag.active && !widget.readOnly) diag.inputStage(widget.tag, InputStage.ime);
+    _syncSizeBeforeInput();
     _value = value;
     _resetTimer?.cancel();
     _resetTimer = null;
@@ -1159,8 +1200,11 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
                 scrollController: _scroll,
                 focusNode: _focus,
                 theme: p.terminal,
+                // 글자·선택 영역은 그대로 두고 기본 바탕만 비춘다.
+                backgroundOpacity: (fonts?.showArt ?? true) ? p.terminalOpacity : 1,
                 textStyle: TerminalStyle(
                   fontSize: fontSize,
+                  height: fonts?.spacing.height ?? LineSpacing.normal.height,
                   fontFamily: F.mono,
                   fontFamilyFallback: [...F.monoFallback, 'Segoe UI Emoji'],
                 ),

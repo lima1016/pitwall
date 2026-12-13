@@ -236,6 +236,7 @@ class ServerSupervisor extends ChangeNotifier {
     // 띄운 서버를 끄지 못했으면(그 사이 죽었다) runtime.json의 서버로 넘어간다. 같은 확인을 거친다.
     if (_ownedPid != null && await _stopOwnedServer()) return true;
     final rt = _loadRuntime();
+    if (rt is RuntimeMissing && _ownedPid == null) return true;
     if (rt is! RuntimeOk) return false;
     final h = await _probe(rt.info);
     if (h == null || h.pid != rt.info.pid) return false;

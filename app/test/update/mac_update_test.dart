@@ -82,7 +82,7 @@ void main() {
     });
     tearDown(() => dir.deleteSync(recursive: true));
 
-    UpdateController make({Object? swapError}) => UpdateController(
+    UpdateController make({Object? swapError, bool stopped = true, bool rollbackFails = false}) => UpdateController(
       store: SettingsStore(File('${dir.path}/app_settings.json')),
       installDir: '${dir.path}/pitwall.app',
       installable: true,
@@ -90,12 +90,19 @@ void main() {
       readZip: (_) async => Uint8List(3),
       readSum: (_) async => null,
       readSig: (_) async => null,
-      stage: ({required installDir, required zip, version, current}) async => steps.add('stage'),
+      stage: ({required installDir, required zip, version, current}) async {
+        createUpdateWork(installDir);
+        steps.add('stage');
+      },
       swapBundle: (d) {
+        if (rollbackFails && steps.contains('stop')) throw const UpdateFailure(UpdateFailReason.swap);
         steps.add('swap');
         if (swapError != null) throw swapError;
       },
-      stopServer: () async => steps.add('stop'),
+      stopServer: () async {
+        steps.add('stop');
+        return stopped;
+      },
       launch: (l) async => steps.add('launch ${l.exe}'),
       quit: () => steps.add('quit'),
     );
@@ -105,6 +112,24 @@ void main() {
       await c.prepareZip('/x/pitwall-macos-arm64.zip');
       await c.apply();
       expect(steps, ['stage', 'swap', 'stop', 'launch /bin/sh', 'quit']);
+      c.dispose();
+    });
+
+    testWidgets('종료 실패 시 원래 번들로 복구한다', variant: TargetPlatformVariant.only(TargetPlatform.macOS), (t) async {
+      final c = make(stopped: false);
+      await c.prepareZip('/x/pitwall-macos-arm64.zip');
+      await c.apply();
+      expect(steps, ['stage', 'swap', 'stop', 'swap']);
+      expect(c.installError, UpdateFailReason.stop);
+      c.dispose();
+    });
+
+    testWidgets('복구까지 실패하면 이전 번들을 자동으로 삭제하지 않는다', variant: TargetPlatformVariant.only(TargetPlatform.macOS), (t) async {
+      final c = make(stopped: false, rollbackFails: true);
+      await c.prepareZip('/x/pitwall-macos-arm64.zip');
+      await c.apply();
+      expect(c.installError, UpdateFailReason.swap);
+      expect(clearWorkDir(c.installDir), isFalse);
       c.dispose();
     });
 
@@ -161,11 +186,9 @@ void main() {
       return File('${dir.path}/new.zip').readAsBytesSync();
     }
 
-    String versionOf(String path) => '${Process.runSync('/usr/libexec/PlistBuddy', [
-      '-c',
-      'Print :CFBundleShortVersionString',
-      '$path/Contents/Info.plist',
-    ]).stdout}'.trim();
+    String versionOf(String path) =>
+        '${Process.runSync('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleShortVersionString', '$path/Contents/Info.plist']).stdout}'
+            .trim();
 
     final v1 = ReleaseVersion.parse('1.0.0')!, v2 = ReleaseVersion.parse('1.1.0')!;
 
@@ -190,7 +213,10 @@ void main() {
       await expectLater(
         stageMacUpdate(
           installDir: installed,
-          zip: zipped('1.1.0', tamper: (p) => File('$p/Contents/Info.plist').writeAsStringSync('\n', mode: FileMode.append)),
+          zip: zipped(
+            '1.1.0',
+            tamper: (p) => File('$p/Contents/Info.plist').writeAsStringSync('\n', mode: FileMode.append),
+          ),
           version: v2,
           current: v1,
         ),

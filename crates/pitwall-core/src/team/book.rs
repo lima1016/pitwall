@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -15,8 +15,8 @@ pub const MAX_TEAMS_PER_PROJECT: usize = 20;
 /// 팀 메시지 본문 바이트 상한.
 pub const TEXT_MAX_BYTES: usize = 8192;
 
-/// 팀원 얼굴 그림 수. 앱의 `assets/faces/0..7.svg`와 같다.
-pub const FACES: u8 = 8;
+/// 팀원 얼굴 그림 수. 앱의 테마별 팀원 그림 수와 같다.
+pub const FACES: u8 = 12;
 /// 맡은 일 글자 수 상한.
 pub const DUTY_MAX_CHARS: usize = 500;
 
@@ -75,13 +75,14 @@ impl MemberSpec {
 pub struct Team {
     pub id: TeamId,
     pub project_id: ProjectId,
+    pub agent: crate::agent::Agent,
     pub name: String,
     /// 멤버 세션의 owned 태그. 앱은 `Session.team`으로 소속을 안다.
     pub members: Vec<Uuid>,
     /// 멤버 tag마다 하나.
     pub profiles: BTreeMap<Uuid, Profile>,
     pub paused: bool,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -96,8 +97,8 @@ pub enum TeamError {
     TooMany,
     #[error("session is not owned by pitwall")]
     NotOwned,
-    #[error("only Claude Code sessions can join a team")]
-    NotClaude,
+    #[error("session agent does not match team")]
+    AgentMismatch,
     #[error("session has ended")]
     Ended,
     #[error("session is already in another team")]
@@ -153,7 +154,17 @@ impl TeamBook {
         &mut self,
         project_id: &str,
         name: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
+    ) -> Result<Team, TeamError> {
+        self.create_for_agent(project_id, name, Default::default(), now)
+    }
+
+    pub fn create_for_agent(
+        &mut self,
+        project_id: &str,
+        name: &str,
+        agent: crate::agent::Agent,
+        now: Timestamp,
     ) -> Result<Team, TeamError> {
         let name = team_name(name)?;
         let in_project = || self.teams.iter().filter(|t| t.project_id == project_id);
@@ -167,6 +178,7 @@ impl TeamBook {
         let team = Team {
             id,
             project_id: project_id.to_owned(),
+            agent,
             name: name.to_owned(),
             members: Vec::new(),
             profiles: BTreeMap::new(),
@@ -295,7 +307,7 @@ mod tests {
         let mut book = TeamBook::new();
         let teams = names
             .iter()
-            .map(|n| book.create("p1", n, Utc::now()).unwrap())
+            .map(|n| book.create("p1", n, Timestamp::now()).unwrap())
             .collect();
         (book, teams)
     }
@@ -303,7 +315,7 @@ mod tests {
     #[test]
     fn create_validates_name_and_limits() {
         let mut book = TeamBook::new();
-        let now = Utc::now();
+        let now = Timestamp::now();
         assert_eq!(book.create("p1", "", now), Err(TeamError::InvalidName));
         assert_eq!(
             book.create("p1", &"가".repeat(41), now),
@@ -441,7 +453,7 @@ mod tests {
     #[test]
     fn get_mut_and_list_filter() {
         let (mut book, t) = book_with(&["a"]);
-        book.create("p2", "z", Utc::now()).unwrap();
+        book.create("p2", "z", Timestamp::now()).unwrap();
         book.get_mut(&t[0].id).unwrap().paused = true;
         assert!(book.get(&t[0].id).unwrap().paused);
         assert_eq!(book.teams(Some("p1")).len(), 1);

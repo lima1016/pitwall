@@ -281,6 +281,105 @@ void main() {
     int attaches(List<Map<String, Object?>> sent, String tag) =>
         sent.where((m) => m['type'] == 'pty.attach' && m['session_id'] == tag).length;
 
+    testWidgets('열린 터미널에서 줄 간격을 바꿔도 연결과 화면은 유지한다', (tester) async {
+      windows();
+      final c = await pumpApp(tester, sessions: [owned('taga1111')]);
+      final sent = connectFakeSocket(c);
+      c.openSession(c.board.byKey('taga1111')!);
+      await tester.pump();
+      final before = tester.state(find.byType(TerminalView));
+      expect(find.descendant(of: find.byKey(const ValueKey('focus-footer')), matching: find.byTooltip(ko.terminalSettings)), findsOneWidget);
+      await tester.tap(find.byTooltip(ko.terminalSettings));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('spacing-wide')));
+      await tester.pump();
+      await typeKey(tester, LogicalKeyboardKey.keyJ, 'j');
+      expect(inputs(sent, 'taga1111'), ['j']);
+      expect(find.byKey(const ValueKey('terminal-reset')), findsOneWidget);
+      expect(tester.widget<TerminalView>(find.byType(TerminalView)).textStyle.height, 1.5);
+      expect(tester.state(find.byType(TerminalView)), same(before));
+      expect(attaches(sent, 'taga1111'), 1);
+    });
+
+    testWidgets('좁은 창의 아래 설정을 닫아도 연결과 키 입력을 유지한다', (tester) async {
+      windows();
+      final c = await pumpApp(tester, size: const Size(680, 500), sessions: [owned('taga1111')]);
+      final sent = connectFakeSocket(c);
+      c.openSession(c.board.byKey('taga1111')!);
+      await tester.pumpAndSettle();
+      final view = find.byType(TerminalView);
+      final before = tester.state(view);
+      await tester.tap(find.byTooltip(ko.terminalSettings));
+      await tester.pumpAndSettle();
+      final close = find.byKey(const ValueKey('terminal-settings-close'));
+      expect(tester.getBottomLeft(view).dy, lessThan(tester.getCenter(close).dy));
+      await typeKey(tester, LogicalKeyboardKey.keyJ, 'j');
+      await tester.tap(close);
+      await tester.pumpAndSettle();
+      await typeKey(tester, LogicalKeyboardKey.keyK, 'k');
+      expect(inputs(sent, 'taga1111'), ['j', 'k']);
+      expect(tester.state(view), same(before));
+      expect(attaches(sent, 'taga1111'), 1);
+    });
+
+    testWidgets('실제 터미널에서 입력한 뒤 설정 미리보기로 전환한다', (tester) async {
+      windows();
+      final c = await pumpApp(tester, sessions: [owned('taga1111')]);
+      final sent = connectFakeSocket(c);
+      c.openSession(c.board.byKey('taga1111')!);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip(ko.terminalSettings));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('terminal-font-up')));
+      await tester.pumpAndSettle();
+      await typeKey(tester, LogicalKeyboardKey.keyK, 'k');
+      expect(inputs(sent, 'taga1111'), ['k']);
+      await tester.tap(find.byKey(const ValueKey('open-terminal-preview')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('settings-nav-mark-terminal')), findsOneWidget);
+      expect(attaches(sent, 'taga1111'), 1);
+    });
+
+    testWidgets('성능 모드를 낮추면 가장 최근 탭만 유지하고 열린 세션은 종료하지 않는다', (tester) async {
+      windows();
+      final theme = ThemeController(SettingsStore(null));
+      final c = await pumpApp(tester,
+        theme: theme,
+        sessions: [owned('taga1111'), owned('tagb2222'), owned('tagc3333')],
+      );
+      final sent = connectFakeSocket(c);
+      for (final id in ['taga1111', 'tagb2222', 'tagc3333']) {
+        c.openSession(c.board.byKey(id)!);
+        await tester.pump();
+      }
+      final keep = TerminalKeep.of(c.pty);
+      expect(keep.keptTags, ['taga1111', 'tagb2222']);
+      await theme.setPerformance(PerformanceMode.eco);
+      await tester.pump();
+      expect(keep.keptTags, ['tagb2222']);
+      expect(c.board.sessions.length, 3);
+      await typeKey(tester, LogicalKeyboardKey.keyH, 'h');
+      expect(inputs(sent, 'tagc3333'), ['h']);
+      await theme.setPerformance(PerformanceMode.balanced);
+      await tester.pump();
+    });
+
+    testWidgets('숨은 탭의 출력이 많아지면 구독을 놓고 다시 열 때 화면을 요청한다', (tester) async {
+      windows();
+      final c = await pumpApp(tester, sessions: [owned('taga1111'), owned('tagc3333')]);
+      final sent = connectFakeSocket(c);
+      c.openSession(c.board.byKey('taga1111')!);
+      await tester.pump();
+      c.openSession(c.board.byKey('tagc3333')!);
+      await tester.pump();
+      c.pty.handleOutput('taga1111', base64Encode(List.filled(1024 * 1024, 0)));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(TerminalKeep.of(c.pty).keptTags, isEmpty);
+      c.openSession(c.board.byKey('taga1111')!);
+      await tester.pump();
+      expect(attaches(sent, 'taga1111'), 2);
+    });
+
     testWidgets('탭을 바꿨다 돌아오면 다시 attach하지 않고, 숨은 동안 온 출력도 이어서 보인다', (tester) async {
       windows();
       final c = await pumpApp(tester, sessions: [owned('taga1111'), owned('tagc3333')]);

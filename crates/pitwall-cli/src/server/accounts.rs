@@ -15,7 +15,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use pitwall_core::accounts::github::{GhRun, GhRunner, GhStatus, github_status};
 use pitwall_core::accounts::probe::{CheckError, Identity};
 use pitwall_core::accounts::{
@@ -41,11 +41,12 @@ type Outcome = Result<Identity, CheckError>;
 struct Checked {
     result: Result<(), CheckError>,
     at: Instant,
-    at_utc: DateTime<Utc>,
+    at_utc: Timestamp,
 }
 
 pub struct Accounts {
     store: AccountStore,
+    read_failed: bool,
     secrets: Arc<dyn SecretStore>,
     gh: Arc<dyn GhRunner>,
     verify: VerifyFn,
@@ -57,6 +58,8 @@ pub struct Accounts {
     gate: Arc<Semaphore>,
     inflight: Mutex<HashMap<Uuid, Arc<OnceCell<Outcome>>>>,
     save_lock: Mutex<()>,
+    // 외부 검증은 병렬로 하되 같은 계정의 토큰 쓰기와 목록 변경이 엇갈리지 않게 한다.
+    mutation: tokio::sync::Mutex<()>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -79,7 +82,12 @@ impl Accounts {
         gh: Arc<dyn GhRunner>,
         verify: VerifyFn,
     ) -> Self {
-        let loaded = store.load_all();
+        let result = store.try_load_all();
+        let read_failed = result.is_err();
+        if read_failed {
+            tracing::warn!("계정 목록을 읽지 못해 계정 변경을 중단합니다");
+        }
+        let loaded = result.unwrap_or_default();
         let list = loaded.accounts;
         if !loaded.dropped.is_empty() {
             for id in &loaded.dropped {
@@ -93,6 +101,7 @@ impl Accounts {
         }
         Accounts {
             store,
+            read_failed,
             secrets,
             gh,
             verify,
@@ -103,6 +112,7 @@ impl Accounts {
             gate: Arc::new(Semaphore::new(MAX_CONCURRENT)),
             inflight: Mutex::new(HashMap::new()),
             save_lock: Mutex::new(()),
+            mutation: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -139,6 +149,32 @@ impl Accounts {
                 false
             }
         }
+    }
+
+    /// 현재 목록을 바탕으로 저장하고 성공한 스냅샷만 공개한다.
+    fn commit_list(&self, change: impl FnOnce(&mut Vec<Account>)) -> bool {
+        let _guard = lock(&self.save_lock);
+        let mut list = lock(&self.list);
+        let mut next = list.clone();
+        change(&mut next);
+        if self.read_failed || self.store.save(&next).is_err() {
+            return false;
+        }
+        *list = next;
+        true
+    }
+
+    async fn rollback_secret(&self, id: Uuid, previous: Option<Secret>) -> Response {
+        let result = self
+            .blocking_secrets(move |s| match previous {
+                Some(token) => s.set(id, &token),
+                None => s.delete(id),
+            })
+            .await;
+        if result.is_err() {
+            tracing::error!("계정 변경 실패 후 자격 증명을 복구하지 못했습니다");
+        }
+        secret_error(SecretError::Store)
     }
 
     fn generation(&self, id: Uuid) -> u64 {
@@ -256,7 +292,7 @@ impl Accounts {
 
     /// 결과를 캐시하고, 성공이면 표시 이름·확인 시각을 목록에 적는다.
     fn record(&self, id: Uuid, outcome: &Outcome) {
-        let now = Utc::now();
+        let now = Timestamp::now();
         if let Ok(identity) = outcome {
             let changed = {
                 let mut list = lock(&self.list);
@@ -276,6 +312,11 @@ impl Accounts {
                 self.persist();
             }
         }
+        self.cache_result(id, outcome);
+    }
+
+    fn cache_result(&self, id: Uuid, outcome: &Outcome) {
+        let now = Timestamp::now();
         lock(&self.status).insert(
             id,
             Checked {
@@ -334,7 +375,7 @@ fn with_status(account: &Account, checked: Option<&Checked>) -> Value {
                     Ok(()) => "ok",
                     Err(e) => e.code(),
                 }),
-                Value::from(c.at_utc.to_rfc3339()),
+                Value::from(c.at_utc.to_string()),
             ),
             None => (Value::Null, Value::Null),
         };
@@ -378,6 +419,9 @@ fn parse_id(raw: &str) -> Option<Uuid> {
 // ---- 핸들러 ----
 
 pub async fn list(State(st): State<AppState>) -> Response {
+    if st.accounts.read_failed {
+        return secret_error(SecretError::Store);
+    }
     Json(st.accounts.overview()).into_response()
 }
 
@@ -408,6 +452,9 @@ fn blank_to_none(v: Option<String>) -> Option<String> {
 
 pub async fn add(State(st): State<AppState>, Json(body): Json<NewAccount>) -> Response {
     let accounts = &st.accounts;
+    if accounts.read_failed {
+        return secret_error(SecretError::Store);
+    }
     let base_url = match normalize_base_url(&body.base_url, body.allow_insecure) {
         Ok(u) => u,
         Err(UrlError::Invalid) => return code_error(StatusCode::BAD_REQUEST, "invalid_url"),
@@ -447,21 +494,33 @@ pub async fn add(State(st): State<AppState>, Json(body): Json<NewAccount>) -> Re
     };
     account.login = Some(identity.login.clone());
     account.display_name = Some(identity.display.clone());
-    account.verified_at = Some(Utc::now());
+    account.verified_at = Some(Timestamp::now());
     // 같은 계정이면 그 id에 토큰을 덮어쓴다. 토큰을 먼저 쓰고, 성공해야 목록에 넣는다.
+    let _mutation = accounts.mutation.lock().await;
     let found = existing_id(&lock(&accounts.list), &account);
     if let Some(id) = found {
         account.id = id;
     }
     let id = account.id;
     let token = body.token;
-    if let Err(e) = accounts.blocking_secrets(move |s| s.set(id, &token)).await {
-        return secret_error(e);
-    }
+    let previous = match accounts
+        .blocking_secrets(move |s| {
+            let old = s.get(id)?;
+            s.set(id, &token)?;
+            Ok(old)
+        })
+        .await
+    {
+        Ok(old) => old,
+        Err(e) => return secret_error(e),
+    };
     accounts.bump(id);
-    upsert(&mut lock(&accounts.list), account);
-    accounts.persist();
-    accounts.record(id, &Ok(identity));
+    if !accounts.commit_list(|list| {
+        upsert(list, account);
+    }) {
+        return accounts.rollback_secret(id, previous).await;
+    }
+    accounts.cache_result(id, &Ok(identity));
     tracing::info!(provider = ?body.provider, "account connected");
     (
         StatusCode::CREATED,
@@ -528,17 +587,34 @@ pub async fn replace_token(
     {
         return check_error(CheckError::LoginMismatch);
     }
-    let token = body.token;
-    if let Err(e) = accounts.blocking_secrets(move |s| s.set(id, &token)).await {
-        return secret_error(e);
-    }
-    // 확인하는 동안 연결 해제됐으면 방금 쓴 토큰을 지우고 없다고 답한다.
+    // 확인하는 동안 연결이 해제됐다면 자격 증명을 다시 쓰지 않는다.
+    let _mutation = accounts.mutation.lock().await;
     if !accounts.contains(id) {
-        let _ = accounts.blocking_secrets(move |s| s.delete(id)).await;
         return not_found();
     }
+    let token = body.token;
+    let previous = match accounts
+        .blocking_secrets(move |s| {
+            let old = s.get(id)?;
+            s.set(id, &token)?;
+            Ok(old)
+        })
+        .await
+    {
+        Ok(old) => old,
+        Err(e) => return secret_error(e),
+    };
     accounts.bump(id);
-    accounts.record(id, &Ok(identity));
+    if !accounts.commit_list(|list| {
+        if let Some(a) = list.iter_mut().find(|a| a.id == id) {
+            a.login = Some(identity.login.clone());
+            a.display_name = Some(identity.display.clone());
+            a.verified_at = Some(Timestamp::now());
+        }
+    }) {
+        return accounts.rollback_secret(id, previous).await;
+    }
+    accounts.cache_result(id, &Ok(identity));
     match accounts.account_json(id) {
         Some(v) => Json(v).into_response(),
         None => not_found(),
@@ -550,17 +626,28 @@ pub async fn remove(State(st): State<AppState>, Path(id): Path<String>) -> Respo
         return not_found();
     };
     let accounts = &st.accounts;
+    let mutation = accounts.mutation.lock().await;
     if !accounts.contains(id) {
         return not_found();
     }
-    match accounts.blocking_secrets(move |s| s.delete(id)).await {
-        Ok(()) | Err(SecretError::Unsupported) => {}
+    let previous = match accounts
+        .blocking_secrets(move |s| {
+            let old = s.get(id)?;
+            s.delete(id)?;
+            Ok(old)
+        })
+        .await
+    {
+        Ok(old) => old,
+        Err(SecretError::Unsupported) => None,
         Err(e) => return secret_error(e),
+    };
+    if !accounts.commit_list(|list| list.retain(|a| a.id != id)) {
+        return accounts.rollback_secret(id, previous).await;
     }
-    lock(&accounts.list).retain(|a| a.id != id);
     lock(&accounts.status).remove(&id);
     accounts.bump(id);
-    accounts.persist();
+    drop(mutation);
     // 목록에서 뺀 뒤에 지운다: 돌고 있던 확인이 그 사이트 기록을 다시 쓰지 않는다.
     super::jira::forget_site(&st, id).await;
     StatusCode::NO_CONTENT.into_response()
@@ -708,6 +795,27 @@ mod tests {
         assert_eq!(v, json!({ "github": null, "accounts": [] }));
         assert_eq!(f.calls.load(Ordering::SeqCst), 0);
         assert_eq!(f.gh.0.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn storage_failure_does_not_publish_or_forget_an_account() {
+        let f = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let st = app(&f, dir.path());
+        let path = f.accounts.store.path();
+        std::fs::create_dir(path).unwrap();
+        let (s, _) = call(&st, "POST", "/api/accounts", Some(jira("good-kim"))).await;
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(lock(&f.accounts.list).is_empty());
+        std::fs::remove_dir(path).unwrap();
+        let (_, value) = call(&st, "POST", "/api/accounts", Some(jira("good-kim"))).await;
+        let id = Uuid::parse_str(value["id"].as_str().unwrap()).unwrap();
+        std::fs::rename(path, path.with_extension("saved")).unwrap();
+        std::fs::create_dir(path).unwrap();
+        let (s, _) = call(&st, "DELETE", &format!("/api/accounts/{id}"), None).await;
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(f.accounts.contains(id));
+        assert_eq!(f.secrets.get(id).unwrap().unwrap().expose(), "good-kim");
     }
 
     #[tokio::test]
@@ -897,6 +1005,21 @@ mod tests {
         }
         let saved = AccountStore::new(f.accounts.store.path().to_owned()).load();
         assert_eq!(saved.len(), 6);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn simultaneous_connections_share_one_credential() {
+        let f = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let st = app(&f, dir.path());
+        let connect = || call(&st, "POST", "/api/accounts", Some(jira("good-kim")));
+        let (first, second, third) = tokio::join!(connect(), connect(), connect());
+        assert_eq!(first.0, StatusCode::CREATED);
+        assert_eq!(second.0, StatusCode::CREATED);
+        assert_eq!(third.0, StatusCode::CREATED);
+        assert_eq!(first.1["id"], second.1["id"]);
+        assert_eq!(first.1["id"], third.1["id"]);
+        assert_eq!(lock(&f.accounts.list).len(), 1);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

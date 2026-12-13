@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, TimeZone, Utc};
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::*;
@@ -13,8 +13,8 @@ use crate::launch::Launcher;
 use crate::session::registry::Board;
 use crate::session::{Session, Status};
 
-fn at(min: i64) -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap() + chrono::Duration::minutes(min)
+fn at(min: i64) -> Timestamp {
+    "2026-11-30T09:00:00Z".parse::<Timestamp>().unwrap() + jiff::SignedDuration::from_mins(min)
 }
 
 fn record(tag: Uuid, session_id: Option<&str>, last: i64) -> SessionRecord {
@@ -333,13 +333,13 @@ fn fixture() -> Fixture {
 
 fn hook(board: &Board, kind: HookKind, json: serde_json::Value, tag: Option<Uuid>) {
     let payload = HookPayload::parse(json.to_string().as_bytes()).unwrap();
-    board.handle_hook_tagged(kind, &payload, tag, Utc::now());
+    board.handle_hook_tagged(kind, &payload, tag, Timestamp::now());
 }
 
 fn owned(f: &Fixture, sid: &str) -> (Uuid, Session) {
     let tag = Uuid::new_v4();
     f.board
-        .register_owned(tag, f.repo.clone(), Some("main".into()), Utc::now());
+        .register_owned(tag, f.repo.clone(), Some("main".into()), Timestamp::now());
     hook(
         &f.board,
         HookKind::SessionStart,
@@ -368,7 +368,7 @@ fn observe_records_owned_sessions_only() {
     let tag = Uuid::new_v4();
     let s = f
         .board
-        .register_owned(tag, f.repo.clone(), Some("main".into()), Utc::now());
+        .register_owned(tag, f.repo.clone(), Some("main".into()), Timestamp::now());
     assert!(r.observe(&s, &f.board).unwrap(), "만들 때 쓴다");
     // observed 세션은 남기지 않는다.
     hook(
@@ -404,9 +404,12 @@ fn observe_follows_binding_worktree_and_end() {
     let wt = f.root.join("app-x");
     git::add_worktree(&f.repo, &wt, "x").unwrap();
     let tag = Uuid::new_v4();
-    let s = f
-        .board
-        .register_owned(tag, paths::normalize(&wt), Some("x".into()), Utc::now());
+    let s = f.board.register_owned(
+        tag,
+        paths::normalize(&wt),
+        Some("x".into()),
+        Timestamp::now(),
+    );
     r.observe(&s, &f.board).unwrap();
     hook(
         &f.board,
@@ -415,7 +418,7 @@ fn observe_follows_binding_worktree_and_end() {
         Some(tag),
     );
     observe_all(&r, &f.board);
-    f.board.process_exited(tag, true, Utc::now());
+    f.board.process_exited(tag, true, Timestamp::now());
     observe_all(&r, &f.board);
 
     let (store, _) = SessionStore::load(f.root.join(FILE_NAME));
@@ -449,7 +452,7 @@ fn prompts_and_tool_input_never_reach_the_file() {
     let s = f.board.sessions(None).remove(0);
     assert!(s.last_prompt.is_some() || s.current_activity.is_some());
     observe_all(&r, &f.board);
-    f.board.process_exited(tag, true, Utc::now());
+    f.board.process_exited(tag, true, Timestamp::now());
     observe_all(&r, &f.board);
     let text = std::fs::read_to_string(f.root.join(FILE_NAME)).unwrap();
     assert!(text.contains("sid-secret"));
@@ -543,7 +546,7 @@ fn sessions_failed_this_run_become_resumable() {
     prompt(&f, "this-run", tag);
     observe_all(&r, &f.board);
     assert!(r.list(&f.board).is_empty(), "살아 있는 동안은 목록에 없다");
-    f.board.process_exited(tag, false, Utc::now());
+    f.board.process_exited(tag, false, Timestamp::now());
     observe_all(&r, &f.board);
     assert_eq!(ids(&r.list(&f.board)), vec!["this-run"]);
     // 다시 켜도 그대로 하나.
@@ -562,8 +565,10 @@ fn sessions_the_user_ended_are_not_resumable() {
     let (exited, _) = owned(&f, "exited");
     prompt(&f, "exited", exited);
     observe_all(&r, &f.board);
-    f.board.stop(&stopped.to_string(), Utc::now()).unwrap();
-    f.board.process_exited(exited, true, Utc::now());
+    f.board
+        .stop(&stopped.to_string(), Timestamp::now())
+        .unwrap();
+    f.board.process_exited(exited, true, Timestamp::now());
     observe_all(&r, &f.board);
     assert!(r.list(&f.board).is_empty(), "{:?}", ids(&r.list(&f.board)));
     // 기록은 파일에 남는다(디스크 정리 보호). 목록에만 없다.
@@ -602,7 +607,7 @@ fn never_prompted_sessions_are_not_resumable() {
     let f = fixture();
     let (r, _) = Restore::open(f.root.join(FILE_NAME));
     let (tag, _) = owned(&f, "no-prompt");
-    f.board.process_exited(tag, true, Utc::now());
+    f.board.process_exited(tag, true, Timestamp::now());
     observe_all(&r, &f.board);
     assert!(r.list(&f.board).is_empty());
     let (r2, _) = Restore::open(f.root.join(FILE_NAME));
@@ -633,7 +638,7 @@ fn resumed(f: &Fixture) -> (Restore, Uuid) {
     );
     let (r, _) = Restore::open(f.root.join(FILE_NAME));
     f.board
-        .register_owned(tag, f.repo.clone(), Some("main".into()), Utc::now());
+        .register_owned(tag, f.repo.clone(), Some("main".into()), Timestamp::now());
     hook(
         &f.board,
         HookKind::SessionStart,
@@ -650,7 +655,7 @@ fn resumed(f: &Fixture) -> (Restore, Uuid) {
 fn resumed_session_keeps_prompted_and_returns_to_list() {
     let f = fixture();
     let (r, tag) = resumed(&f);
-    f.board.process_exited(tag, false, Utc::now());
+    f.board.process_exited(tag, false, Timestamp::now());
     observe_all(&r, &f.board);
     assert_eq!(ids(&r.list(&f.board)), vec![SID]);
     let (r2, _) = Restore::open(f.root.join(FILE_NAME));
@@ -662,7 +667,7 @@ fn resumed_session_keeps_prompted_and_returns_to_list() {
 fn resumed_session_stopped_by_user_leaves_the_list() {
     let f = fixture();
     let (r, tag) = resumed(&f);
-    f.board.stop(&tag.to_string(), Utc::now()).unwrap();
+    f.board.stop(&tag.to_string(), Timestamp::now()).unwrap();
     observe_all(&r, &f.board);
     assert!(r.list(&f.board).is_empty(), "{:?}", ids(&r.list(&f.board)));
     let (r2, _) = Restore::open(f.root.join(FILE_NAME));
@@ -867,8 +872,8 @@ fn failed_resume_without_binding_drops_origin() {
 
     let (r, _) = Restore::open(f.root.join(FILE_NAME));
     f.board
-        .register_owned(tag, f.repo.clone(), Some("main".into()), Utc::now());
-    f.board.process_exited(tag, false, Utc::now());
+        .register_owned(tag, f.repo.clone(), Some("main".into()), Timestamp::now());
+    f.board.process_exited(tag, false, Timestamp::now());
     observe_all(&r, &f.board);
 
     let (store, _) = SessionStore::load(f.root.join(FILE_NAME));
@@ -881,7 +886,7 @@ fn failed_session_with_binding_is_kept() {
     let f = fixture();
     let (r, _) = Restore::open(f.root.join(FILE_NAME));
     let (tag, _) = owned(&f, "sid-1");
-    f.board.process_exited(tag, false, Utc::now());
+    f.board.process_exited(tag, false, Timestamp::now());
     observe_all(&r, &f.board);
     let (store, _) = SessionStore::load(f.root.join(FILE_NAME));
     assert_eq!(store.records()[0].session_id.as_deref(), Some("sid-1"));
@@ -967,8 +972,8 @@ fn picked_past_conversation_counts_as_prompted() {
     let (picked, _) = owned(&f, "picked");
     let (fresh, _) = owned(&f, "fresh");
     observe_all(&r, &f.board);
-    f.board.process_exited(picked, false, Utc::now());
-    f.board.process_exited(fresh, false, Utc::now());
+    f.board.process_exited(picked, false, Timestamp::now());
+    f.board.process_exited(fresh, false, Timestamp::now());
     observe_all(&r, &f.board);
     assert_eq!(
         ids(&r.list(&f.board)),
@@ -1273,7 +1278,7 @@ fn resume_history_keeps_the_name_of_the_ended_session() {
     let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
     let (old, _) = owned(&f, SID);
     f.board.rename(SID, Some("내 세션")).unwrap();
-    f.board.process_exited(old, true, Utc::now());
+    f.board.process_exited(old, true, Timestamp::now());
 
     let s = r.resume_history(&launcher, SID, &f.repo).unwrap();
     assert_eq!(s.name.as_deref(), Some("내 세션"));
@@ -1288,7 +1293,7 @@ fn failed_resume_keeps_the_ended_session_on_the_board() {
     let r = r.with_transcripts(projects);
     let launcher = Launcher::with_program(f.board.clone(), "pitwall-no-such-claude");
     let (old, _) = owned(&f, SID);
-    f.board.process_exited(old, true, Utc::now());
+    f.board.process_exited(old, true, Timestamp::now());
 
     assert!(matches!(
         r.resume_history(&launcher, SID, &f.repo),
@@ -1626,7 +1631,7 @@ fn resume_history_of_ended_codex_session_runs_codex_resume() {
         f.repo.clone(),
         Some("main".into()),
         Agent::Codex,
-        Utc::now(),
+        Timestamp::now(),
     );
     hook(
         &f.board,
@@ -1634,7 +1639,7 @@ fn resume_history_of_ended_codex_session_runs_codex_resume() {
         serde_json::json!({"session_id": SID, "cwd": f.repo}),
         Some(tag),
     );
-    f.board.process_exited(tag, true, Utc::now());
+    f.board.process_exited(tag, true, Timestamp::now());
     let projects = f.root.join("claude-projects");
     std::fs::create_dir_all(&projects).unwrap();
     let (r, _) = Restore::open(f.root.join(FILE_NAME));

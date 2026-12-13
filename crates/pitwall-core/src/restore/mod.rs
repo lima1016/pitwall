@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -93,8 +93,8 @@ pub struct SessionRecord {
     pub location: LocationKind,
     #[serde(default)]
     pub branch: Option<String>,
-    pub started_at: DateTime<Utc>,
-    pub last_at: DateTime<Utc>,
+    pub started_at: Timestamp,
+    pub last_at: Timestamp,
     pub last_status: String,
     /// [이어서 하기]로 띄운 세션이면 이어 받은 `session_id`.
     #[serde(default)]
@@ -259,7 +259,7 @@ impl SessionStore {
 
     /// 깨진 파일을 `sessions.broken-<UTC 시각>.json`으로 옮긴다. 이런 백업은 최근 3개만 남긴다.
     fn back_up_broken(&self) -> Option<PathBuf> {
-        let stamp = Utc::now().format("%Y%m%dT%H%M%S%.3fZ");
+        let stamp = Timestamp::now().strftime("%Y%m%dT%H%M%S%.3fZ");
         let dir = self
             .path
             .parent()
@@ -385,8 +385,8 @@ pub struct Resumable {
     pub workspace: PathBuf,
     pub location: LocationKind,
     pub branch: Option<String>,
-    pub started_at: DateTime<Utc>,
-    pub last_at: DateTime<Utc>,
+    pub started_at: Timestamp,
+    pub last_at: Timestamp,
     pub last_status: String,
     /// 사용자가 붙인 이름. 없으면 화면이 자동 이름을 쓴다.
     pub name: Option<String>,

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use chrono::Utc;
+use jiff::Timestamp;
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -44,6 +44,14 @@ impl Location {
     }
 }
 
+/// Codex가 승인 요청을 검토할 주체. 생략하면 CLI 설정을 유지한다.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CodexReviewer {
+    User,
+    AutoReview,
+}
+
 /// `POST /api/sessions` 본문.
 #[derive(Debug, Clone, Deserialize)]
 pub struct LaunchRequest {
@@ -71,6 +79,8 @@ pub struct LaunchRequest {
     /// 띄울 에이전트 CLI. 없으면 Claude Code (DESIGN.md 4.8).
     #[serde(default)]
     pub agent: crate::agent::Agent,
+    #[serde(default)]
+    pub codex_reviewer: Option<CodexReviewer>,
 }
 
 /// 서버가 확인한 팀. 새 세션을 팀원으로 띄울 때 [`Launcher::launch_with_team`]에 넘긴다.
@@ -87,8 +97,7 @@ pub struct TeamLaunch {
 #[derive(Debug, Clone)]
 pub struct Launched {
     pub session: Session,
-    /// 팀 안내(`--append-system-prompt`)를 실행 인자로 넘겼는지. 팀원이 아니거나 `false`면
-    /// (claude가 `.cmd`/`.bat`이라 인자를 못 넘김) 부르는 쪽이 안내를 첫 입력으로 따로 보내야 한다.
+    /// 팀 안내를 실행 인자로 넘겼는지. 배치 파일이면 허브에서 안내를 따로 보낸다.
     pub brief_in_args: bool,
 }
 
@@ -355,18 +364,26 @@ impl Launcher {
         t.git_ms = ms(git_started);
         let spawn_started = Instant::now();
         // 이전 대화 열기는 팀원이 아니다(서버가 team+resume을 거절한다). 여기서는 팀 인자를 붙이지 않는다.
-        let member = team.filter(|_| !req.resume && req.agent == Agent::Claude);
+        let member = team.filter(|_| !req.resume);
         let exe = self.pitwall_exe();
         let (mut args, mut env, mut brief_in_args) = (Vec::new(), Vec::new(), false);
+        let mut first = None;
         if let Some(team) = member {
-            let (a, in_args) = team_launch_args(&program, &exe, team, name.as_deref());
-            args = a;
-            brief_in_args = in_args;
             env = team_env(&exe, &team.id);
+            match req.agent {
+                Agent::Claude => {
+                    (args, brief_in_args) = team_launch_args(&program, &exe, team, name.as_deref());
+                }
+                Agent::Codex if !is_batch(&program) => {
+                    first = Some(codex_team_prompt(&exe, team, name.as_deref(), prompt));
+                    brief_in_args = true;
+                }
+                Agent::Codex => {}
+            }
         }
         args.extend(match req.agent {
             Agent::Claude => claude_args(prompt, req.resume),
-            Agent::Codex => codex_args(prompt, req.resume),
+            Agent::Codex => codex_args(first.as_deref().or(prompt), req.resume, req.codex_reviewer),
         });
         let session = self.spawn_owned(
             Some(&project.id),
@@ -470,7 +487,7 @@ impl Launcher {
                 on_context,
             )
             .map_err(LaunchError::Spawn)?;
-        let now = Utc::now();
+        let now = Timestamp::now();
         let session = match project_id {
             Some(id) => self
                 .board
@@ -490,7 +507,7 @@ impl Launcher {
 /// 다음 실행의 [이어서 하기]에 끊긴 세션으로 나오게 한다(`failed`면 기록이 지워질 수 있다).
 fn report_exit(board: &Board, shutting_down: &AtomicBool, tag: Uuid, success: bool) {
     if !shutting_down.load(Ordering::SeqCst) {
-        board.process_exited(tag, success, Utc::now());
+        board.process_exited(tag, success, Timestamp::now());
     }
 }
 
@@ -532,7 +549,7 @@ impl ExitGate {
 impl Launcher {
     /// 중지: 상태를 `stopped`로 바꾸고 프로세스를 죽인다.
     pub fn stop(&self, id: &str) -> Result<(), StopError> {
-        let tag = self.board.stop(id, Utc::now())?;
+        let tag = self.board.stop(id, Timestamp::now())?;
         // PTY가 없거나 이미 끝났으면 죽일 것이 없다. 종료 결과는 종료 콜백이 반영한다.
         let _ = self.ptys.kill(tag);
         Ok(())
@@ -609,6 +626,27 @@ fn claude_args(prompt: Option<&str>, resume: bool) -> Vec<String> {
     }
 }
 
+// Codex는 첫 지시를 제출해야 전역 hook이 세션과 연결된다.
+fn codex_team_prompt(
+    exe: &Path,
+    team: &TeamLaunch,
+    name: Option<&str>,
+    prompt: Option<&str>,
+) -> String {
+    let mut text = team_brief(
+        exe,
+        &team.name,
+        name,
+        team.member.duty.as_deref(),
+        &team.mates,
+    );
+    if let Some(prompt) = prompt {
+        text.push('\n');
+        text.push_str(prompt);
+    }
+    text
+}
+
 /// 팀원 실행 인자와, 팀 안내(`--append-system-prompt`)까지 인자로 넘겼는지 (DESIGN.md 4.5).
 /// claude가 `.cmd`/`.bat`이면 cmd가 `" ( )`를 다시 해석하므로 안전한 `--disallowedTools`만 주고
 /// 허용 규칙과 안내는 뺀다(`false`). 그때 안내는 부르는 쪽이 첫 입력으로 보낸다.
@@ -641,6 +679,7 @@ fn team_args(exe: &Path, brief: &str, allow_rules: bool) -> Vec<String> {
         "ListAgents".to_owned(),
     ];
     if allow_rules {
+        let posix = paths::git_bash_form(exe);
         let exe = exe.display();
         args.push("--allowedTools".to_owned());
         args.push(format!("Bash(\"{exe}\" team send:*)"));
@@ -648,6 +687,11 @@ fn team_args(exe: &Path, brief: &str, allow_rules: bool) -> Vec<String> {
         // Windows의 Claude Code는 PowerShell로도 실행한다. 같은 두 명령만 허용한다.
         args.push(format!("PowerShell(& \"{exe}\" team send:*)"));
         args.push(format!("PowerShell(& \"{exe}\" team members)"));
+        // Git Bash에서는 `/c/…`로 바꿔 쓴다. Bash 규칙은 글자 그대로 맞춘다 (DESIGN.md 4.5).
+        if let Some(posix) = posix {
+            args.push(format!("Bash(\"{posix}\" team send:*)"));
+            args.push(format!("Bash(\"{posix}\" team members)"));
+        }
         args.push("--append-system-prompt".to_owned());
         args.push(brief.to_owned());
     }
@@ -669,14 +713,21 @@ const CODEX_CONTEXT_TITLE: [&str; 2] = ["-c", r#"tui.terminal_title=["context-us
 const CODEX_CHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// 새 세션의 codex 인자. 첫 지시는 `--` 뒤 한 인자, 이전 대화 열기는 `resume`(고르기 화면) (DESIGN.md 4.8).
-fn codex_args(prompt: Option<&str>, resume: bool) -> Vec<String> {
+fn codex_args(prompt: Option<&str>, resume: bool, reviewer: Option<CodexReviewer>) -> Vec<String> {
+    let mut args = Vec::new();
+    if let Some(reviewer) = reviewer {
+        let setting = match reviewer {
+            CodexReviewer::User => "approvals_reviewer=user",
+            CodexReviewer::AutoReview => "approvals_reviewer=auto_review",
+        };
+        args.extend(["--ask-for-approval", "on-request", "-c", setting].map(str::to_owned));
+    }
     if resume {
-        return vec!["resume".to_owned()];
+        args.push("resume".to_owned());
+    } else if let Some(p) = prompt {
+        args.extend(["--".to_owned(), p.to_owned()]);
     }
-    match prompt {
-        Some(p) => vec!["--".to_owned(), p.to_owned()],
-        None => Vec::new(),
-    }
+    args
 }
 
 /// 에이전트별 실행 명령. Codex는 세션 hook이 없어 `settings`를 쓰지 않는다(전역 hook + tag로 묶는다).
@@ -982,6 +1033,7 @@ mod tests {
             resume: false,
             team: None,
             member: None,
+            codex_reviewer: None,
             agent: crate::agent::Agent::Claude,
         }
     }
@@ -1014,10 +1066,34 @@ mod tests {
     }
 
     #[test]
+    fn codex_reviewer_is_explicit_and_precedes_prompt_or_resume() {
+        for value in ["user", "auto_review"] {
+            let mut json = serde_json::json!({"project_id":"p","location":"main_folder","agent":"codex","codex_reviewer":value});
+            let r: LaunchRequest = serde_json::from_value(json.clone()).unwrap();
+            let mut expected = vec![
+                "--ask-for-approval".to_owned(),
+                "on-request".into(),
+                "-c".into(),
+                format!("approvals_reviewer={value}"),
+            ];
+            let mut resume = expected.clone();
+            resume.push("resume".into());
+            expected.extend(["--".to_owned(), "--test".to_owned()]);
+            assert_eq!(
+                codex_args(Some("--test"), false, r.codex_reviewer),
+                expected
+            );
+            assert_eq!(codex_args(None, true, r.codex_reviewer), resume);
+            json["codex_reviewer"] = "--unknown".into();
+            assert!(serde_json::from_value::<LaunchRequest>(json).is_err());
+        }
+    }
+
+    #[test]
     fn codex_args_cover_prompt_resume_and_empty() {
-        assert_eq!(codex_args(Some("-x"), false), vec!["--", "-x"]);
-        assert_eq!(codex_args(None, true), vec!["resume"]);
-        assert!(codex_args(None, false).is_empty());
+        assert_eq!(codex_args(Some("-x"), false, None), vec!["--", "-x"]);
+        assert_eq!(codex_args(None, true, None), vec!["resume"]);
+        assert!(codex_args(None, false, None).is_empty());
     }
 
     /// Codex에는 세션 hook이 없다: `--settings`도 `PITWALL_SESSION_HOOKS`도 넣지 않는다. 앞붙이(codex.js)는 맨 앞.
@@ -1030,7 +1106,7 @@ mod tests {
             vec!["codex.js".into()],
             "/w".into(),
             Some(settings),
-            codex_args(Some("go"), false),
+            codex_args(Some("go"), false, None),
             Vec::new(),
         );
         assert_eq!(spec.args, vec!["codex.js", "--", "go"]);
@@ -1387,6 +1463,7 @@ mod tests {
             resume: false,
             team: None,
             member: None,
+            codex_reviewer: None,
             agent: crate::agent::Agent::Claude,
         };
         let s = launcher.launch(&r).unwrap();
@@ -1421,6 +1498,7 @@ mod tests {
             resume: false,
             team: None,
             member: None,
+            codex_reviewer: None,
             agent: crate::agent::Agent::Claude,
         };
         let s = launcher.launch(&r).unwrap();
@@ -1707,6 +1785,23 @@ mod tests {
     }
 
     #[test]
+    fn codex_team_brief_is_one_prompt_before_user_text() {
+        let team = team_named("영상");
+        let text = codex_team_prompt(
+            Path::new("/x/pitwall"),
+            &team,
+            Some("기획"),
+            Some("첫 지시"),
+        );
+        let args = codex_args(Some(&text), false, None);
+        assert_eq!(args.len(), 2);
+        assert_eq!(args[0], "--");
+        assert!(args[1].contains("팀 영상"));
+        assert!(args[1].contains("기획"));
+        assert!(args[1].ends_with("첫 지시"));
+    }
+
+    #[test]
     fn team_args_order() {
         let settings = Path::new("/h/s.json");
         let spec = team_spec(Path::new("/x/pitwall"), Some(settings), Some("go"));
@@ -1751,7 +1846,16 @@ mod tests {
             args[7],
             r#"PowerShell(& "C:\Users\홍 길동\Program Files (x86)\pitwall.exe" team members)"#
         );
-        assert_eq!(args[9], "b");
+        assert_eq!(
+            args[8],
+            r#"Bash("/c/Users/홍 길동/Program Files (x86)/pitwall.exe" team send:*)"#
+        );
+        assert_eq!(
+            args[9],
+            r#"Bash("/c/Users/홍 길동/Program Files (x86)/pitwall.exe" team members)"#
+        );
+        assert_eq!(args[10], "--append-system-prompt");
+        assert_eq!(args[11], "b");
     }
 
     #[test]

@@ -129,6 +129,59 @@ mod tests {
         pairs.iter().copied().collect()
     }
 
+    // 별도 테스트 프로세스에만 주는 경로다. 실제 세션이나 바탕 화면의 프로세스는 건드리지 않는다.
+    const PROBE_DIR: &str = "PITWALL_TEST_JOB_PROBE_DIR";
+
+    #[test]
+    fn abrupt_exit_helper() {
+        let Some(dir) = std::env::var_os(PROBE_DIR).map(std::path::PathBuf::from) else {
+            return;
+        };
+        let job = new_job().unwrap();
+        let mut child = crate::process::command(std::env::current_exe().unwrap())
+            .args(["--exact", "job_tree::tests::short_lived_child"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        job.assign_process(child.as_raw_handle() as isize).unwrap();
+        writeln!(child.stdin.as_mut().unwrap(), "ready").unwrap();
+        // 소멸자와 명시적인 세션 중지를 거치지 않는다. 부모가 끝나면 자식의 표준 입력도 닫힌다.
+        std::fs::write(dir.join("assigned"), b"ok").unwrap();
+        std::process::exit(17);
+    }
+
+    #[test]
+    fn short_lived_child() {
+        let Some(dir) = std::env::var_os(PROBE_DIR).map(std::path::PathBuf::from) else {
+            return;
+        };
+        let mut ready = String::new();
+        std::io::stdin().read_line(&mut ready).unwrap();
+        assert_eq!(ready.trim(), "ready");
+        std::io::stdin().read_line(&mut ready).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        std::fs::write(dir.join("survived"), b"ok").unwrap();
+    }
+
+    #[test]
+    fn closing_session_job_on_abrupt_exit_preserves_child() {
+        let dir = tempfile::tempdir().unwrap();
+        let result = crate::process::command(std::env::current_exe().unwrap())
+            .args(["--exact", "job_tree::tests::abrupt_exit_helper"])
+            .env(PROBE_DIR, dir.path())
+            .status()
+            .unwrap();
+        assert_eq!(result.code(), Some(17));
+        assert!(dir.path().join("assigned").exists());
+        let start = std::time::Instant::now();
+        while !dir.path().join("survived").exists() {
+            assert!(start.elapsed() < std::time::Duration::from_secs(10));
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
     const HELPER_ENV: &str = "PITWALL_TEST_BREAKAWAY_HELPER";
     const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
     /// [`breakaway_helper`]의 결과: 띄우기 성공 0, 실패 3.

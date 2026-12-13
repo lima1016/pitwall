@@ -3,10 +3,12 @@
 
 import 'package:flutter/foundation.dart' show mapEquals;
 
+import 'agent.dart';
+
 T? _as<T>(Object? v) => v is T ? v : null;
 
-/// 팀원 그림 수 (`assets/faces/0..7.svg`, 서버 `FACES`와 같다).
-const teamFaces = 8;
+/// 테마별 팀원 그림 수 (서버 `FACES`와 같다).
+const teamFaces = 12;
 
 /// 팀원 소개: 그림 번호와 맡은 일.
 class TeamProfile {
@@ -18,7 +20,8 @@ class TeamProfile {
   final bool spawned;
 
   @override
-  bool operator ==(Object other) => other is TeamProfile && other.face == face && other.duty == duty && other.spawned == spawned;
+  bool operator ==(Object other) =>
+      other is TeamProfile && other.face == face && other.duty == duty && other.spawned == spawned;
 
   @override
   int get hashCode => Object.hash(face, duty, spawned);
@@ -26,10 +29,18 @@ class TeamProfile {
 
 /// 한 프로젝트 안의 팀. 멤버는 `Session.team`으로 안다(서버 `members`(tag 목록)는 쓰지 않는다).
 class Team {
-  const Team({required this.id, required this.projectId, required this.name, this.paused = false, this.profiles = const {}});
+  const Team({
+    required this.id,
+    required this.projectId,
+    required this.name,
+    this.agent = Agent.claude,
+    this.paused = false,
+    this.profiles = const {},
+  });
   final String id;
   final String projectId;
   final String name;
+  final Agent agent;
 
   /// 반복 방지로 멈췄다 (`resume`으로만 풀린다).
   final bool paused;
@@ -46,6 +57,7 @@ class Team {
       id: id,
       projectId: _as<String>(m['project_id']) ?? '',
       name: _as<String>(m['name']) ?? '',
+      agent: Agent.parse(m['agent']),
       paused: _as<bool>(m['paused']) ?? false,
       profiles: {
         for (final e in (_as<Map>(m['profiles']) ?? const {}).entries)
@@ -59,7 +71,8 @@ class Team {
     );
   }
 
-  Team withPaused(bool v) => Team(id: id, projectId: projectId, name: name, paused: v, profiles: profiles);
+  Team withPaused(bool v) =>
+      Team(id: id, projectId: projectId, name: name, agent: agent, paused: v, profiles: profiles);
 
   @override
   bool operator ==(Object other) =>
@@ -67,11 +80,12 @@ class Team {
       other.id == id &&
       other.projectId == projectId &&
       other.name == name &&
+      other.agent == agent &&
       other.paused == paused &&
       mapEquals(other.profiles, profiles);
 
   @override
-  int get hashCode => Object.hash(id, projectId, name, paused, profiles.length);
+  int get hashCode => Object.hash(id, projectId, name, agent, paused, profiles.length);
 
   @override
   String toString() => 'Team($id, $projectId, $name${paused ? ', paused' : ''})';
@@ -81,6 +95,8 @@ List<Team> parseTeams(Object? json) => (_as<List>(json) ?? const []).map(Team.fr
 
 /// 받는 세션 하나에 대한 전달 상태. 모르는 값은 [unknown].
 enum DeliveryState {
+  pasted('pasted'),
+  cancelled('cancelled'),
   delivered('delivered'),
   queued('queued'),
   held('held'),
@@ -130,8 +146,10 @@ class TeamMessage {
     required this.to,
     required this.text,
     required this.deliveries,
+    this.replyTo,
     this.kind = TeamMessageKind.message,
   });
+  final int? replyTo;
   final int id;
   final String teamId;
   final DateTime? at;
@@ -171,6 +189,7 @@ class TeamMessage {
         for (final e in (_as<Map>(m['deliveries']) ?? const {}).entries)
           if (e.key is String) e.key as String: DeliveryState.parse(e.value),
       },
+      replyTo: _as<int>(m['reply_to']),
       kind: TeamMessageKind.parse(m['kind']),
     );
   }
@@ -178,3 +197,16 @@ class TeamMessage {
 
 List<TeamMessage> parseTeamMessages(Object? json) =>
     (_as<List>(json) ?? const []).map(TeamMessage.fromJson).whereType<TeamMessage>().toList();
+
+typedef QueueEntry = ({int id, String session, String text, bool held});
+List<QueueEntry> parseQueue(Object? json) => [
+  if (json is List)
+    for (final e in json)
+      if (e case {
+        'id': final int id,
+        'session': final String session,
+        'text': final String text,
+        'held': final bool held,
+      })
+        (id: id, session: session, text: text, held: held),
+];

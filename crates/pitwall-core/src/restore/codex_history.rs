@@ -10,21 +10,19 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde_json::Value;
 
-use super::history::{Cache, MAX_FILES, Scanned, one_line};
+use super::history::{Cache, Scanned, most_recent, one_line};
 use super::is_safe_session_id;
 use crate::agent::Agent;
 
 /// 첫 프롬프트를 찾으려고 앞에서 읽는 최대 바이트. 첫 줄에 긴 지시문이 들어 있다.
 const HEAD_BYTES: u64 = 1024 * 1024;
 
-/// `sessions` 아래 기록 파일(최근 수정 순, [`MAX_FILES`]개까지)을 읽는다. 블로킹.
+/// `sessions` 아래 기록 파일(최근 수정 순, [`super::history::MAX_FILES`]개까지)을 읽는다. 블로킹.
 pub(crate) fn scan(sessions: &Path, cache: &Cache) -> Vec<Scanned> {
-    let mut files = rollout_files(sessions);
-    files.sort_by_key(|f| std::cmp::Reverse(f.1));
-    files.truncate(MAX_FILES);
+    let files = most_recent(rollout_files(sessions));
     let out = files
         .iter()
         .filter_map(|(p, m, l)| cache.get_or_scan_with(p, *m, *l, scan_file))
@@ -40,7 +38,6 @@ pub(crate) fn find(sessions: &Path, session_id: &str) -> Option<Scanned> {
     }
     let suffix = format!("-{session_id}.jsonl");
     rollout_files(sessions)
-        .into_iter()
         .filter(|(p, _, _)| {
             p.file_name()
                 .and_then(|n| n.to_str())
@@ -51,7 +48,7 @@ pub(crate) fn find(sessions: &Path, session_id: &str) -> Option<Scanned> {
 }
 
 /// `YYYY/MM/DD/rollout-*.jsonl` (깊이 3). 링크는 따라가지 않는다.
-fn rollout_files(sessions: &Path) -> Vec<(PathBuf, SystemTime, u64)> {
+fn rollout_files(sessions: &Path) -> impl Iterator<Item = (PathBuf, SystemTime, u64)> {
     let dirs = |p: &Path| -> Vec<PathBuf> {
         std::fs::read_dir(p)
             .map(|it| {
@@ -63,9 +60,9 @@ fn rollout_files(sessions: &Path) -> Vec<(PathBuf, SystemTime, u64)> {
             .unwrap_or_default()
     };
     dirs(sessions)
-        .iter()
-        .flat_map(|y| dirs(y))
-        .flat_map(|m| dirs(&m))
+        .into_iter()
+        .flat_map(move |y| dirs(&y))
+        .flat_map(move |m| dirs(&m))
         .filter_map(|d| std::fs::read_dir(d).ok())
         .flat_map(|it| it.flatten())
         .filter_map(|e| {
@@ -77,7 +74,6 @@ fn rollout_files(sessions: &Path) -> Vec<(PathBuf, SystemTime, u64)> {
             let meta = e.metadata().ok().filter(|m| m.is_file())?;
             Some((path, meta.modified().ok()?, meta.len()))
         })
-        .collect()
 }
 
 /// 파일 하나를 읽는다. `session_meta`가 없거나, 하위 에이전트거나, 친 글이 없으면 None.
@@ -139,7 +135,7 @@ pub(crate) fn scan_file(path: &Path, modified: SystemTime) -> Option<Scanned> {
                     branch,
                     title: None,
                     first_prompt: text,
-                    last_at: DateTime::<Utc>::from(modified),
+                    last_at: Timestamp::try_from(modified).ok()?,
                     agent: Agent::Codex,
                 });
             }

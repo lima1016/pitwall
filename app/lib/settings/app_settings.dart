@@ -1,5 +1,6 @@
 // 앱 설정 (DESIGN.md 7.2). `%APPDATA%\pitwall\app_settings.json` 한 파일.
-// 필드: `theme`(앱이 읽고 쓴다), `palette`("basic" | "mugunghwa" | "forest", 색 묶음과 바탕 그림, 앱이 읽고 쓴다), `server_exe`(사용자가 직접 넣고 앱은 읽기만 한다),
+// 필드: `theme`(앱이 읽고 쓴다), `palette`(PaletteChoice의 색 묶음과 바탕 그림, 앱이 읽고 쓴다), `server_exe`(사용자가 직접 넣고 앱은 읽기만 한다),
+// `mugunghwa_petals`(무궁화 꽃잎 효과, 기본 켜짐),
 // `sidebar_expanded`(사이드바 트리에서 펼친 프로젝트 id 배열, 앱이 읽고 쓴다),
 // `sidebar_collapsed`(bool, 기본 false, 사이드바 전체 접기, 앱이 읽고 쓴다),
 // `project_order`(사이드바 프로젝트 순서, 앱이 읽고 쓴다),
@@ -55,7 +56,8 @@ enum ThemeChoice {
 enum PaletteChoice {
   basic('basic'),
   mugunghwa('mugunghwa'),
-  forest('forest');
+  forest('forest'),
+  grandPrix('grandPrix');
 
   const PaletteChoice(this.wire);
   final String wire;
@@ -99,8 +101,10 @@ File? settingsFile(Map<String, String> env, {bool? macos}) {
   return File('$dir${appDataSep(macos: macos)}app_settings.json');
 }
 
-class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore, WhatsNewStore, AgentStore {
+class SettingsStore
+    implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore, WhatsNewStore, AgentStore, CodexReviewStore {
   SettingsStore(this.file);
+  final saveFailed = ValueNotifier(false);
 
   /// 이 프로세스 환경의 기본 위치.
   factory SettingsStore.forEnvironment() => SettingsStore(settingsFile(Platform.environment));
@@ -167,11 +171,27 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
   /// 없거나 깨졌거나 모르는 값이면 시스템.
   ThemeChoice loadTheme() => ThemeChoice.parse(_read()?['theme']);
 
+  bool loadPetals() => _read()?['mugunghwa_petals'] != false;
+  Future<void> savePetals(bool value) => _save('mugunghwa_petals', value);
+
   /// `palette`. 없거나 깨졌거나 모르는 값이면 기본.
   PaletteChoice loadPalette() => PaletteChoice.parse(_read()?['palette']);
 
   /// `palette`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   Future<void> savePalette(PaletteChoice choice) => _save('palette', choice.wire);
+
+  bool get confirmExit => _read()?['confirm_exit'] != false;
+  bool get restoreTabs => _read()?['restore_tabs'] != false;
+  bool get showArt => _read()?['background_art'] != false;
+  LineSpacing get spacing {
+    final name = _read()?['line_spacing'];
+    return LineSpacing.values.where((v) => v.name == name).firstOrNull ?? LineSpacing.normal;
+  }
+
+  PerformanceMode get performance {
+    final name = _read()?['performance_mode'];
+    return PerformanceMode.values.where((v) => v.name == name).firstOrNull ?? PerformanceMode.balanced;
+  }
 
   /// `terminal_font_size`. 없거나 정수가 아니거나 범위 밖이면 기본.
   int loadTerminalFontSize() => switch (_read()?['terminal_font_size']) {
@@ -187,6 +207,29 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
       if (size != terminalFontDefault) 'terminal_font_size': size,
     },
   );
+
+  // 빈 키는 앱 기본값이다. 프로젝트 id는 비어 있지 않다.
+  @override
+  Map<String, CodexReview> loadReviews() {
+    final data = _read()?['codex_review'];
+    if (data is! Map) return {};
+    final projects = data['projects'];
+    return {
+      if (data.containsKey('default')) '': CodexReview.parse(data['default']),
+      if (projects is Map<String, dynamic>)
+        for (final e in projects.entries)
+          if (e.key.isNotEmpty) e.key: CodexReview.parse(e.value),
+    };
+  }
+
+  @override
+  Future<void> saveReviews(Map<String, CodexReview> reviews) => _save('codex_review', {
+    'default': ?reviews['']?.wire,
+    'projects': {
+      for (final e in reviews.entries)
+        if (e.key.isNotEmpty) e.key: e.value.wire,
+    },
+  });
 
   @override
   Agent loadLastAgent() => Agent.parse(_read()?['last_agent']);
@@ -285,9 +328,29 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
     };
   }
 
-  /// 알림 하나만 바꾼다. 다른 알림 값과 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
-  Future<void> saveNotifyOverride(String key, bool on) =>
-      _update('notifications', (json) => {..._notifyOverrides(json), key: on});
+  /// 앱에서 지정한 항목만 지워 config.toml 설정으로 돌아간다.
+  Future<void> resetNotifyOverrides() => replaceNotifyOverrides(const {});
+
+  Future<void> replaceNotifyOverrides(Map<String, bool> values) => _writeNotifyOverrides(Map.of(values), replace: true);
+
+  Future<void> _writeNotifyOverrides(Map<String, bool> changes, {required bool replace}) => _updateAll((old) {
+    final next = {...?old};
+    final values = next['notifications'];
+    final kept = values is Map ? Map.of(values) : <String, Object?>{};
+    if (replace) kept.removeWhere((key, _) => notifyKeys.contains(key));
+    for (final key in notifyKeys) {
+      if (changes[key] case final value?) kept[key] = value;
+    }
+    if (kept.isEmpty) {
+      next.remove('notifications');
+    } else {
+      next['notifications'] = kept;
+    }
+    return next;
+  });
+
+  /// 알림 하나만 바꾼다.
+  Future<void> saveNotifyOverride(String key, bool on) => _writeNotifyOverrides({key: on}, replace: false);
 
   /// pitwall에 저장한 Jira 보기 (`jira_views`, DESIGN.md M6.5-J2). 깨진 항목은 버리고 30개까지.
   @override
@@ -333,11 +396,10 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
 
   /// `jira_stalled_statuses`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   @override
-  Future<void> saveJiraStalledStatuses(Map<String, List<String>> statuses) =>
-      _save('jira_stalled_statuses', {
-        for (final MapEntry(:key, :value) in statuses.entries)
-          if (!_forgottenJiraSites.contains(key)) key: value,
-      });
+  Future<void> saveJiraStalledStatuses(Map<String, List<String>> statuses) => _save('jira_stalled_statuses', {
+    for (final MapEntry(:key, :value) in statuses.entries)
+      if (!_forgottenJiraSites.contains(key)) key: value,
+  });
 
   /// `{ site_id: [T] }`. 객체가 아니면 빈 값, 배열이 아닌 사이트와 [T]가 아닌 값은 버린다. 빈 사이트는 뺀다.
   Map<String, List<T>> _perSite<T>(String key, int? max) {
@@ -359,6 +421,7 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
   /// 각 값의 모양은 [SplitLayout.fromJson]이 본다.
   @override
   Map<String, Object?> loadSplitLayouts() {
+    if (!restoreTabs) return {};
     final v = _read()?['split_layouts'];
     return v is Map ? {for (final e in v.entries) '${e.key}': e.value} : {};
   }
@@ -375,6 +438,22 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
 
   /// 저장은 한 번에 하나씩 차례로 한다 (같은 임시 파일을 두 저장이 동시에 쓰지 않게, 앞 저장의 값을 지우지 않게).
   Future<void> _queue = Future.value();
+
+  Map<String, Object?> teamTemplates() {
+    final raw = _read()?['team_templates'];
+    return raw is Map<String, Object?> ? raw : {};
+  }
+
+  Future<void> writeTemplate(String name, Map<String, Object?>? value) => _update('team_templates', (old) {
+    final raw = old?['team_templates'];
+    final items = <String, Object?>{if (raw is Map<String, Object?>) ...raw};
+    if (value == null) {
+      items.remove(name);
+    } else {
+      items[name] = value;
+    }
+    return items;
+  });
 
   Future<void> _save(String key, Object value) => _update(key, (_) => value);
 
@@ -409,7 +488,10 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
     if (f == null) return Future.value();
     final next = _queue.then((_) async {
       final old = _read();
-      if (_unreadable) return;
+      if (_unreadable) {
+        saveFailed.value = true;
+        return;
+      }
       final json = change(old);
       try {
         // 깨진 파일은 덮어쓰기 전에 `.bad` 하나로 남긴다(사용자가 손으로 되살릴 수 있게). 못 남기면 쓰지 않는다.
@@ -426,8 +508,9 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
         _cacheStamp = stamp;
         _cached = true;
         _broken = false;
+        saveFailed.value = false;
       } on FileSystemException {
-        // 저장 실패는 조용히 넘어간다.
+        saveFailed.value = true;
       }
     });
     // 예상 못 한 오류가 나도 다음 저장은 이어서 한다.
@@ -441,16 +524,108 @@ const terminalFontMin = 10;
 const terminalFontMax = 20;
 const terminalFontDefault = 13;
 
+enum LineSpacing {
+  tight(1.05),
+  normal(1.2),
+  wide(1.5);
+
+  const LineSpacing(this.height);
+  final double height;
+}
+
+enum PerformanceMode {
+  eco(1, 15),
+  balanced(4, 30),
+  smooth(8, 60);
+
+  const PerformanceMode(this.keep, this.seconds);
+  final int seconds;
+  final int keep;
+
+  /// 출력 묶음만 늦춘다. 키 입력과 펫 애니메이션은 이 간격을 쓰지 않는다.
+  Duration outputDelay({required bool heavy}) {
+    final hz = switch (this) {
+      eco => heavy ? 6 : 8,
+      balanced => heavy ? 8 : 12,
+      smooth => 12,
+    };
+    return Duration(microseconds: 1000000 ~/ hz);
+  }
+}
+
 /// 테마 선택 상태. 바꾸면 화면에 알리고 설정 파일에 저장한다.
 class ThemeController extends ChangeNotifier {
   ThemeController(this._store)
     : _choice = _store.loadTheme(),
       _palette = _store.loadPalette(),
-      _terminalFontSize = _store.loadTerminalFontSize();
+      _petals = _store.loadPetals(),
+      _terminalFontSize = _store.loadTerminalFontSize(),
+      _spacing = _store.spacing,
+      _performance = _store.performance,
+      _showArt = _store.showArt,
+      _restoreTabs = _store.restoreTabs,
+      _confirmExit = _store.confirmExit;
+
+  bool _confirmExit;
+  bool get confirmExit => _confirmExit;
+  bool _restoreTabs;
+  bool get restoreTabs => _restoreTabs;
+
+  Future<void> setConfirmExit(bool v) async {
+    if (_confirmExit == v) return;
+    _confirmExit = v;
+    notifyListeners();
+    await _store._save('confirm_exit', v);
+  }
+
+  Future<void> setRestoreTabs(bool v) async {
+    if (_restoreTabs == v) return;
+    _restoreTabs = v;
+    notifyListeners();
+    await _store._save('restore_tabs', v);
+  }
+
+  LineSpacing _spacing;
+  LineSpacing get spacing => _spacing;
+  PerformanceMode _performance;
+  PerformanceMode get performance => _performance;
+  bool _showArt;
+  bool get showArt => _showArt;
+
+  Future<void> setSpacing(LineSpacing v) async {
+    if (v == _spacing) return;
+    _spacing = v;
+    notifyListeners();
+    await _store._save('line_spacing', v.name);
+  }
+
+  Future<void> setPerformance(PerformanceMode v) async {
+    if (v == _performance) return;
+    _performance = v;
+    notifyListeners();
+    await _store._save('performance_mode', v.name);
+  }
+
+  Future<void> setArt(bool v) async {
+    if (v == _showArt) return;
+    _showArt = v;
+    notifyListeners();
+    await _store._save('background_art', v);
+  }
 
   final SettingsStore _store;
   ThemeChoice _choice;
   ThemeChoice get choice => _choice;
+  bool _petals;
+  bool get petals => _petals;
+
+  Future<void> setPetals(bool value) async {
+    if (value == _petals) return;
+    _petals = value;
+    notifyListeners();
+    await _store.savePetals(value);
+  }
+
   PaletteChoice _palette;
   PaletteChoice get palette => _palette;
 

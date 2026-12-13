@@ -63,6 +63,7 @@ fn session_hooked(
 
 #[derive(Clone)]
 pub struct AppState {
+    size_owners: Arc<ws::SizeOwners>,
     pub board: Arc<Board>,
     pub launcher: Arc<Launcher>,
     /// 팀과 팀 메시지 (DESIGN.md 4.9). 메모리만. Board 이벤트는 `serve`가 띄우는 [`TeamHub::follow`]로 받는다.
@@ -85,6 +86,7 @@ pub struct AppState {
     /// Codex 사용자 폴더(`CODEX_HOME`, `~/.codex`). 폴더가 없으면 Codex hook API는 "없음" (DESIGN.md 4.8).
     /// 테스트 빌드의 기본값은 None이라 실제 `~/.codex`를 건드릴 수 없다.
     pub codex_home: Option<PathBuf>,
+    pub codex_check: fn(&AppState) -> &'static str,
     /// hook 명령에 넣는 pitwall 실행 파일. 기본은 지금 서버 실행 파일. 테스트 빌드 기본값은 None.
     pub hook_exe: Option<PathBuf>,
     /// 디스크 정리 대상 `~/.claude` (M6.9). 테스트 빌드 기본값은 None이라 실제 폴더를 건드릴 수 없다.
@@ -133,6 +135,7 @@ impl AppState {
             } else {
                 pitwall_core::paths::claude_user_settings()
             },
+            codex_check: api::check_codex,
             codex_home: if cfg!(test) {
                 None
             } else {
@@ -156,6 +159,7 @@ impl AppState {
                 std::env::temp_dir()
             },
             started_at: std::time::Instant::now(),
+            size_owners: Arc::default(),
             maintenance_busy: Arc::default(),
             disk_cache: Arc::default(),
             ws_feed: Arc::default(),
@@ -287,6 +291,11 @@ pub fn router(state: AppState) -> Router {
             "/api/teams/{id}/messages",
             get(team::messages).post(team::send_user),
         )
+        .route("/api/teams/{id}/queue", get(team::queue))
+        .route(
+            "/api/teams/{id}/queue/{message}/{session}",
+            axum::routing::delete(team::cancel),
+        )
         .route("/api/teams/{id}/resume", post(team::resume))
         .route("/api/team/send", post(team::send_session))
         .route(
@@ -347,6 +356,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/maintenance/disk", get(api::disk_scan))
         .route("/api/maintenance/disk/clean", post(api::disk_clean))
         .route("/api/status", get(api::server_status))
+        .route("/api/diag/counters", get(api::diag_counters))
         .route(
             "/api/diag/launch-timing",
             get(api::get_launch_timing).put(api::put_launch_timing),
@@ -364,6 +374,7 @@ pub fn router(state: AppState) -> Router {
             "/api/jira/notify-settings",
             get(jira::get_settings).put(jira::put_settings),
         )
+        .route("/api/codex/readiness", get(api::codex_readiness))
         .route("/api/hooks/status", get(api::hooks_status))
         .route("/api/hooks/preview", get(api::hooks_preview))
         .route("/api/hooks/install", post(api::hooks_install))
@@ -525,7 +536,7 @@ fn spawn_background(board: Arc<Board>) {
         let mut t = tokio::time::interval(STALE_CHECK_EVERY);
         loop {
             t.tick().await;
-            board.tick_stale(chrono::Utc::now());
+            board.tick_stale(jiff::Timestamp::now());
         }
     });
 }
@@ -745,7 +756,7 @@ mod tests {
         let st = AppState::new(board, launcher, TOKEN.into(), 7311);
         let tag = uuid::Uuid::new_v4();
         st.board
-            .register_owned(tag, dir.path().to_owned(), None, chrono::Utc::now());
+            .register_owned(tag, dir.path().to_owned(), None, jiff::Timestamp::now());
 
         let prompt = |session: Option<&str>, tag: Option<String>| {
             let mut r = authed("POST", "/hooks/UserPromptSubmit");
@@ -858,7 +869,7 @@ mod tests {
         let st = state(dir.path());
         let tag = uuid::Uuid::new_v4();
         st.board
-            .register_owned(tag, dir.path().to_owned(), None, chrono::Utc::now());
+            .register_owned(tag, dir.path().to_owned(), None, jiff::Timestamp::now());
 
         let hook = |session: &str, tag_value: &str| {
             authed("POST", "/hooks/SessionStart")
@@ -1008,7 +1019,7 @@ mod tests {
                 cwd: Some(dir.path().to_owned()),
                 ..Default::default()
             },
-            chrono::Utc::now(),
+            jiff::Timestamp::now(),
         );
         assert_eq!(send(&st, stop("obs")).await.0, StatusCode::BAD_REQUEST);
         assert_eq!(send(&st, stop("nope")).await.0, StatusCode::NOT_FOUND);
@@ -1043,7 +1054,7 @@ mod tests {
         let tag = uuid::Uuid::new_v4();
         let id = st
             .board
-            .register_owned(tag, repo, Some("feat/a".into()), chrono::Utc::now())
+            .register_owned(tag, repo, Some("feat/a".into()), jiff::Timestamp::now())
             .id;
         let calls = || gh.0.load(std::sync::atomic::Ordering::SeqCst);
 
@@ -1071,7 +1082,7 @@ mod tests {
                 cwd: Some(std::env::temp_dir()),
                 ..Default::default()
             },
-            chrono::Utc::now(),
+            jiff::Timestamp::now(),
         );
     }
 
@@ -1181,7 +1192,7 @@ mod tests {
                 cwd: Some(proj.clone()),
                 ..Default::default()
             },
-            chrono::Utc::now(),
+            jiff::Timestamp::now(),
         );
         st.board.rename("live", Some("로그인")).unwrap();
 
@@ -1483,7 +1494,7 @@ mod tests {
         board.handle_hook(
             pitwall_core::hooks::HookKind::Stop,
             &payload,
-            chrono::Utc::now(),
+            jiff::Timestamp::now(),
         );
         board.flush();
 
@@ -1573,7 +1584,7 @@ mod tests {
                 cwd: Some(dir.path().to_owned()),
                 ..Default::default()
             },
-            chrono::Utc::now(),
+            jiff::Timestamp::now(),
         );
         st.board.flush();
         let msg = tokio::time::timeout(Duration::from_secs(5), ws.next())
@@ -1619,7 +1630,7 @@ mod tests {
                 cwd: Some(dir.path().to_owned()),
                 ..Default::default()
             },
-            chrono::Utc::now(),
+            jiff::Timestamp::now(),
         );
         let mut ws = connect_ws(port).await;
         assert_eq!(read_snapshot(&mut ws).await, vec!["s1".to_owned()]);
@@ -1706,6 +1717,7 @@ mod tests {
                 resume: false,
                 team: None,
                 member: None,
+                codex_reviewer: None,
                 agent: Default::default(),
             })
         })
@@ -1757,7 +1769,7 @@ mod tests {
                 ..Default::default()
             },
             Some(tag),
-            chrono::Utc::now(),
+            jiff::Timestamp::now(),
         );
         let line = if cfg!(windows) {
             "set /a 1000+2345\r\n"
@@ -1795,6 +1807,7 @@ mod tests {
                 resume: false,
                 team: None,
                 member: None,
+                codex_reviewer: None,
                 agent: Default::default(),
             })
         })
@@ -1902,7 +1915,7 @@ mod tests {
                 cwd: Some(dir.path().to_owned()),
                 ..Default::default()
             },
-            chrono::Utc::now(),
+            jiff::Timestamp::now(),
         );
         st.board.flush();
         let msg = tokio::time::timeout(Duration::from_secs(5), ws.next())
@@ -2426,7 +2439,7 @@ mod tests {
             dir.path().to_owned(),
             None,
             pitwall_core::agent::Agent::Codex,
-            chrono::Utc::now(),
+            jiff::Timestamp::now(),
         );
         let r = authed("POST", "/hooks/UserPromptSubmit")
             .header(TAG_HEADER, tag.to_string())
@@ -2456,6 +2469,7 @@ mod tests {
                 launcher.launch(&pitwall_core::launch::LaunchRequest {
                     team: None,
                     member: None,
+                    codex_reviewer: None,
                     project_id,
                     location: pitwall_core::launch::Location::MainFolder,
                     branch: None,
@@ -2514,6 +2528,25 @@ mod tests {
             rows.iter().any(|r| r["id"] == ids[0].as_str()),
             "다른 탭은 그대로: {v}"
         );
+        // 같은 프로세스의 다른 대화가 빈 탭을 차지하거나 새 외부 카드로 뜨면 안 된다.
+        for (event, id, input) in [
+            ("SessionStart", "secondary", String::new()),
+            ("PostToolUse", "secondary", "x".repeat(300 * 1024)),
+            ("PermissionRequest", "secondary", String::new()),
+        ] {
+            let r = authed("POST", &format!("/hooks/{event}"))
+                .header(AGENT_HEADER, "codex")
+                .header(PID_HEADER, pid.to_string())
+                .body(json_body(json!({
+                    "session_id": id, "cwd": workspace, "source": "startup",
+                    "tool_name": "Bash", "tool_input": {"command": input}
+                })))
+                .unwrap();
+            assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
+            let after = sessions_json(&st).await;
+            assert_eq!(after.as_array().unwrap().len(), 3);
+            assert!(after.as_array().unwrap().iter().all(|row| row["id"] != id));
+        }
         st.launcher.end_all();
     }
 
@@ -2571,7 +2604,7 @@ mod tests {
             dir.path().to_owned(),
             None,
             pitwall_core::agent::Agent::Codex,
-            chrono::Utc::now(),
+            jiff::Timestamp::now(),
         );
         let r = authed("POST", "/hooks/UserPromptSubmit")
             .header(TAG_HEADER, tag.to_string())
@@ -2597,7 +2630,7 @@ mod tests {
             dir.path().to_owned(),
             None,
             pitwall_core::agent::Agent::Codex,
-            chrono::Utc::now(),
+            jiff::Timestamp::now(),
         );
         let r = authed("POST", "/hooks/UserPromptSubmit")
             .header(TAG_HEADER, tag.to_string())
@@ -3179,7 +3212,7 @@ trusted_hash = \"sha256:x\"
         // 그 worktree에서 끝나지 않은 세션이 있으면 정리 409.
         let tag = uuid::Uuid::new_v4();
         st.board
-            .register_owned(tag, done.clone(), None, chrono::Utc::now());
+            .register_owned(tag, done.clone(), None, jiff::Timestamp::now());
         let (s, _, body) = send(&st, worktree_req(&id, "remove", &done)).await;
         assert_eq!(s, StatusCode::CONFLICT, "{body}");
         assert!(done.is_dir());
@@ -3337,8 +3370,12 @@ trusted_hash = \"sha256:x\"
         let busy = worktree_with_commit(&repo, "busy", "b.txt", "b");
         git_ok(&repo, &["merge", "-q", "--no-edit", "busy"]);
         let wip = worktree_with_commit(&repo, "wip", "w.txt", "w");
-        st.board
-            .register_owned(uuid::Uuid::new_v4(), busy.clone(), None, chrono::Utc::now());
+        st.board.register_owned(
+            uuid::Uuid::new_v4(),
+            busy.clone(),
+            None,
+            jiff::Timestamp::now(),
+        );
 
         let url = format!("/api/projects/{id}/worktrees/cleanable");
         let (s, _, body) = send(&st, get(&url)).await;
@@ -3604,7 +3641,7 @@ trusted_hash = \"sha256:x\"
                 cwd: Some(work.join("seen")),
                 ..Default::default()
             },
-            chrono::Utc::now(),
+            jiff::Timestamp::now(),
         );
         let (s, _, body) = send(&st, get("/api/discover")).await;
         assert_eq!(s, StatusCode::OK, "{body}");
@@ -3787,7 +3824,7 @@ trusted_hash = \"sha256:x\"
         let project_id = st.board.add_project(&proj).unwrap().id;
         let file = dir.path().join("sessions.json");
         let mut store = SessionStore::load(file.clone()).0;
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
         // worktree 정리로 폴더가 지워진 기록은 다시 열 수 없으니 보호하지 않는다.
         for (sid, workspace) in [("keep-me", proj.clone()), ("gone", proj.join("removed"))] {
             store.upsert(SessionRecord {
@@ -3830,6 +3867,7 @@ trusted_hash = \"sha256:x\"
             ("GET", "/api/maintenance/disk"),
             ("POST", "/api/maintenance/disk/clean"),
             ("GET", "/api/status"),
+            ("GET", "/api/diag/counters"),
             ("GET", "/api/diag/launch-timing"),
             ("PUT", "/api/diag/launch-timing"),
         ] {
@@ -3851,7 +3889,8 @@ trusted_hash = \"sha256:x\"
         let v: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(v["days"], 1);
         let items = v["items"].as_array().unwrap();
-        assert_eq!(items.len(), 6);
+        assert_eq!(items.len(), 7);
+        assert!(items.iter().any(|i| i["id"] == "codex_cache"));
         assert!(items.iter().any(|i| i["id"] == "codex_transcripts"));
         let t = items.iter().find(|i| i["id"] == "temp").unwrap();
         assert_eq!(t["removable_files"], 1);
@@ -4139,7 +4178,7 @@ trusted_hash = \"sha256:x\"
         let st = state(dir.path());
         let tag = uuid::Uuid::new_v4();
         st.board
-            .register_owned(tag, dir.path().to_owned(), None, chrono::Utc::now());
+            .register_owned(tag, dir.path().to_owned(), None, jiff::Timestamp::now());
 
         // 첫 hook 전(id가 아직 tag)이어도 tag로 찾는다.
         let r = statusline_req(
@@ -4185,7 +4224,7 @@ trusted_hash = \"sha256:x\"
         let st = state(dir.path());
         let tag = uuid::Uuid::new_v4();
         st.board
-            .register_owned(tag, dir.path().to_owned(), None, chrono::Utc::now());
+            .register_owned(tag, dir.path().to_owned(), None, jiff::Timestamp::now());
         st.board
             .set_context(&tag.to_string(), Some(tag), Some(91.0));
         let (s, _, body) = send(

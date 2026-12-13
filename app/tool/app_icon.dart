@@ -4,9 +4,8 @@
 //
 // windows/runner/resources/app_icon.ico와 macOS AppIcon.appiconset의 PNG를 다시 쓴다.
 // Windows는 창·작업 표시줄·트레이 아이콘이 모두 이 리소스(IDI_APP_ICON)다.
-// 모양은 상단 바 로고(`BrandMark`, title_bar.dart)와 같은 64단위 좌표: 어두운 둥근 사각형(반경 14) 안에
-// 터미널 프롬프트 `>`와 주황 커서, 오른쪽 위 체커기.
-// ICO는 16/24/32/48/64를 32비트 BMP(DIB + AND 마스크), 256을 PNG로 담는다. 48 미만은 사각형을 픽셀 격자에 맞춘다.
+// 64단위 좌표로 서킷 모양 P와 터미널 화살표, 커서를 그린다.
+// ICO는 16/24/32/48/64를 32비트 BMP(DIB + AND 마스크), 256을 PNG로 담는다.
 // test/tool/app_icon_test.dart가 커밋된 파일들이 이 스크립트 결과와 같은지 확인한다.
 
 import 'dart:io';
@@ -18,10 +17,8 @@ const iconSizes = [16, 24, 32, 48, 64, 256];
 /// macOS AppIcon.appiconset에 있는 크기 (Contents.json).
 const macIconSizes = [16, 32, 64, 128, 256, 512, 1024];
 
-/// 바탕 #16181B, `>`·체커기 #F0F1F2, 커서 #FB923C (목업 `--hot`).
-const bgColor = 0x16181B;
-const fgColor = 0xF0F1F2;
-const hotColor = 0xFB923C;
+const fgColor = 0xFFFFFF;
+const hotColor = 0xFF7900;
 
 const iconPath = 'windows/runner/resources/app_icon.ico';
 
@@ -37,88 +34,89 @@ void main() {
   stdout.writeln('macOS: sizes $macIconSizes');
 }
 
-/// 도형 하나: 둥근 사각형, 또는 두께 [w]의 끝이 둥근 선분.
-abstract class _Shape {
-  const _Shape(this.rgb);
-  final int rgb;
-  bool inside(double px, double py);
-}
+/// 수평선과 반지름 r인 원이 만나는 지점까지의 거리.
+double _arc(double r, double dy) => math.sqrt(math.max(0, r * r - dy * dy));
 
-class _RRect extends _Shape {
-  const _RRect(this.x, this.y, this.w, this.h, this.r, int rgb) : super(rgb);
-  final double x, y, w, h, r;
-
-  @override
-  bool inside(double px, double py) {
-    if (px < x || py < y || px > x + w || py > y + h) return false;
-    final rr = r.clamp(0.0, w < h ? w / 2 : h / 2);
-    final cx = px < x + rr ? x + rr : (px > x + w - rr ? x + w - rr : px);
-    final cy = py < y + rr ? y + rr : (py > y + h - rr ? y + h - rr : py);
-    final dx = px - cx, dy = py - cy;
-    return dx * dx + dy * dy <= rr * rr;
-  }
-}
-
-class _Stroke extends _Shape {
-  const _Stroke(this.ax, this.ay, this.bx, this.by, this.w, int rgb) : super(rgb);
-  final double ax, ay, bx, by, w;
-
-  @override
-  bool inside(double px, double py) {
-    final vx = bx - ax, vy = by - ay;
-    final t = (((px - ax) * vx + (py - ay) * vy) / (vx * vx + vy * vy)).clamp(0.0, 1.0);
-    final dx = px - (ax + t * vx), dy = py - (ay + t * vy);
-    return math.sqrt(dx * dx + dy * dy) <= w / 2;
-  }
-}
-
-/// `BrandMark`와 같은 도형. [snap]이면 사각형을 픽셀 격자에 맞춘다(작은 크기).
-List<_Shape> _shapes(int size, {required bool snap}) {
-  final k = size / 64;
-  double s(double v) => snap ? (v * k).roundToDouble() : v * k;
-  _RRect rect(double x, double y, double w, double h, double r, int rgb) =>
-      _RRect(s(x), s(y), s(x + w) - s(x), s(y + h) - s(y), r * k, rgb);
-  _Stroke stroke(double ax, double ay, double bx, double by) => _Stroke(ax * k, ay * k, bx * k, by * k, 6 * k, fgColor);
-
-  return [
-    _RRect(0, 0, size.toDouble(), size.toDouble(), 14 * k, bgColor),
-    stroke(14, 22, 26, 32),
-    stroke(26, 32, 14, 42),
-    rect(30, 39, 15, 5.5, 2, hotColor),
-    for (final (x, y) in const [(39.0, 11.0), (49.0, 11.0), (44.0, 16.0), (39.0, 21.0), (49.0, 21.0)])
-      rect(x, y, 5, 5, 0, fgColor),
-  ];
-}
-
-/// RGBA(위에서 아래, 곧은 알파) 픽셀. 픽셀마다 8×8 표본으로 덮인 비율을 구해 도형을 차례로 얹는다.
+/// 가로로 한 줄씩 도형을 채운다. 작은 아이콘은 수평 획을 픽셀 경계에 맞춘다.
 Uint8List renderIcon(int size) {
   const ss = 8;
-  final shapes = _shapes(size, snap: size < 48);
+  final scale = size / 64;
   final out = Uint8List(size * size * 4);
-  for (var y = 0; y < size; y++) {
-    for (var x = 0; x < size; x++) {
-      var r = 0.0, g = 0.0, b = 0.0, a = 0.0; // 미리 곱한 알파
-      for (final s in shapes) {
-        var hit = 0;
-        for (var j = 0; j < ss; j++) {
-          for (var i = 0; i < ss; i++) {
-            if (s.inside(x + (i + 0.5) / ss, y + (j + 0.5) / ss)) hit++;
-          }
+  final row = Float64List(size * 4);
+  double snap(double v) => size <= 32 ? (v * scale).round() / scale : v;
+
+  void span(double left, double right, int rgb) {
+    final a = left * scale, b = right * scale;
+    for (var x = a.floor(); x < b.ceil(); x++) {
+      final weight = math.min(x + 1.0, b) - math.max(x.toDouble(), a);
+      final i = x * 4;
+      row[i] += weight * (rgb >> 16);
+      row[i + 1] += weight * ((rgb >> 8) & 255);
+      row[i + 2] += weight * (rgb & 255);
+      row[i + 3] += weight;
+    }
+  }
+
+  for (var py = 0; py < size; py++) {
+    row.fillRange(0, row.length, 0);
+    for (var j = 0; j < ss; j++) {
+      final y = (py + (j + 0.5) / ss) / scale;
+      final edge = 16 - _arc(16, math.max(0, (y - 32).abs() - 16));
+      final light = (1 - y / 48).clamp(0.0, 1.0);
+      final glow = light * light;
+      final bg = 0x060C13 + ((glow * 14).round() << 16) + ((glow * 28).round() << 8) + (glow * 42).round();
+      var start = edge;
+      // 각 줄에서 왼쪽부터 겹치지 않게 바탕과 로고를 번갈아 채운다.
+      void ink(double a, double b, int color) {
+        assert(start <= a && a <= b);
+        span(start, a, bg);
+        span(a, b, color);
+        start = b;
+      }
+
+      final top = snap(11), bottom = snap(41);
+      final innerTop = snap(16.5), innerBottom = snap(35.5);
+      final center = (top + bottom) / 2;
+      final outer = 42 + _arc(center - top, y - center);
+      final inner = 42 + _arc((innerBottom - innerTop) / 2, y - (innerTop + innerBottom) / 2);
+
+      // 왼쪽 차선은 코너에서 직선으로 이어진다.
+      if (y >= 29.2 && y < snap(53.5)) {
+        final x = y < 39 ? 27.864 - _arc(15.2, 44.4 - y) : 8 + (53.5 - y) * 0.39;
+        final end = math.min(26 - (y - 29.2) * 0.46, x + 5.3);
+        if (end > x) ink(x, end, fgColor);
+      }
+      if (y >= top && y < innerTop) {
+        ink(22 - (y - top) * 0.45, outer, fgColor);
+      } else if (y >= innerTop && y < innerBottom) {
+        final tip = 48 - (y - 26).abs() * 0.9;
+        if (y >= snap(19) && y < snap(23.5)) {
+          ink(13 - (y - snap(19)) * 0.45, tip, hotColor);
+        } else if (y >= snap(23.5) && y < snap(28.5)) {
+          ink(tip - 6, tip, hotColor);
+        } else if (y >= snap(28.5) && y < snap(33)) {
+          ink(28 - (y - snap(28.5)) * 0.45, tip, hotColor);
         }
-        if (hit == 0) continue;
-        final cov = hit / (ss * ss);
-        r = ((s.rgb >> 16) & 0xFF) * cov + r * (1 - cov);
-        g = ((s.rgb >> 8) & 0xFF) * cov + g * (1 - cov);
-        b = (s.rgb & 0xFF) * cov + b * (1 - cov);
-        a = cov + a * (1 - cov);
+        ink(inner, outer, fgColor);
+      } else if (y >= innerBottom && y < snap(53.5)) {
+        final x = y < 44 ? 31.902 - _arc(13, 48.5 - y) : 16 + (53.5 - y) * 0.39;
+        final end = y < 46 ? 31.5 - _arc(7.5, 48.5 - y) : x + 5.5;
+        ink(x, y < bottom ? outer : end, fgColor);
+        if (y >= snap(47.5)) {
+          final shift = (53.5 - y) * 0.5;
+          ink(26 + shift, 51 + shift, hotColor);
+        }
       }
-      final o = (y * size + x) * 4;
-      if (a > 0) {
-        out[o] = (r / a).round().clamp(0, 255);
-        out[o + 1] = (g / a).round().clamp(0, 255);
-        out[o + 2] = (b / a).round().clamp(0, 255);
-        out[o + 3] = (a * 255).round().clamp(0, 255);
+      span(start, 64 - edge, bg);
+    }
+    for (var i = 0; i < row.length; i += 4) {
+      final alpha = row[i + 3];
+      if (alpha == 0) continue;
+      final offset = py * size * 4 + i;
+      for (var c = 0; c < 3; c++) {
+        out[offset + c] = (row[i + c] / alpha).round();
       }
+      out[offset + 3] = (255 * alpha / ss).round();
     }
   }
   return out;
@@ -127,7 +125,8 @@ Uint8List renderIcon(int size) {
 /// ICO 파일 전체: 헤더(6) + 항목(16 × n) + 이미지들.
 Uint8List buildAppIcon() {
   final images = [
-    for (final size in iconSizes) size >= 256 ? encodePng(size, renderIcon(size)) : encodeIconBmp(size, renderIcon(size)),
+    for (final size in iconSizes)
+      size >= 256 ? encodePng(size, renderIcon(size)) : encodeIconBmp(size, renderIcon(size)),
   ];
   final out = BytesBuilder();
   final head = ByteData(6)

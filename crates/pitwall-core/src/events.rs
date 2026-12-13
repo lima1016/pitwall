@@ -108,13 +108,14 @@ mod tests {
             serde_json::json!({"type": "team.paused", "team_id": "ab12cd34"})
         );
         let team = Team {
+            agent: Default::default(),
             id: "ab12cd34".into(),
             project_id: "p1".into(),
             name: "리뷰".into(),
             members: vec![Uuid::nil()],
             profiles: Default::default(),
             paused: false,
-            created_at: chrono::DateTime::UNIX_EPOCH,
+            created_at: jiff::Timestamp::UNIX_EPOCH,
         };
         let v = serde_json::to_value(BoardEvent::TeamUpserted {
             team: Box::new(team),
@@ -124,9 +125,10 @@ mod tests {
         assert_eq!(v["team"]["id"], "ab12cd34");
         assert_eq!(v["team"]["members"][0], Uuid::nil().to_string());
         let message = TeamMessage {
+            reply_to: None,
             id: 1,
             team_id: "ab12cd34".into(),
-            at: chrono::DateTime::UNIX_EPOCH,
+            at: jiff::Timestamp::UNIX_EPOCH,
             kind: crate::team::MessageKind::Message,
             from: None,
             from_name: None,

@@ -14,9 +14,13 @@ import '../i18n/strings.dart';
 import '../notify/desktop_shell.dart' show ChannelDesktopShell;
 import '../theme/tokens.dart';
 import '../update/version.dart';
+import '../diag/report.dart';
+import '../state/board_controller.dart';
 import 'beat.dart';
 import 'common.dart';
 import 'dialog_kit.dart';
+
+part 'diag_dashboard.dart';
 
 /// 설정 버전 글자 누름을 센다. 누름 사이가 [gap]을 넘으면 처음부터.
 class DiagUnlock {
@@ -42,13 +46,85 @@ class DiagUnlock {
 
 /// 설정 [개발자] 탭을 여는 누름 수. 앱 전체에서 하나.
 final diagUnlock = DiagUnlock();
+final _markCount = ValueNotifier<int>(0);
+
+void _markIssue([Incident type = Incident.manual]) {
+  final timeline = diag.current?.timeline;
+  if (timeline == null) return;
+  diag.mark(type);
+  _markCount.value = timeline.marks.length + timeline.expiredMarks;
+}
 
 /// 기록을 시작한다. 요약 첫 줄의 환경도 여기서 잰다.
-void startDiag(BuildContext context) {
+void startDiag(BuildContext context, [BoardController? controller]) {
+  if (diag.active) return;
+  _markCount.value = 0;
+  final view = View.of(context);
+  diag.refreshRate = () => view.display.refreshRate;
+  final focus = FocusManager.instance;
+  KeyEventResult shortcut(KeyEvent event) {
+    final keys = HardwareKeyboard.instance;
+    if (event.logicalKey != LogicalKeyboardKey.f12 || !keys.isControlPressed || !keys.isAltPressed) {
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyDownEvent) {
+      _markIssue();
+    }
+    return KeyEventResult.handled;
+  }
+
+  focus.addEarlyKeyEventHandler(shortcut);
+  void clean() {
+    if (diag.active) return;
+    focus.removeEarlyKeyEventHandler(shortcut);
+    diag.removeListener(clean);
+    diag.procSample = null;
+    diag.refreshRate = null;
+  }
+
+  diag.addListener(clean);
   // 서버 pid는 시작할 때 한 번 읽는다(5초마다 UI 스레드에서 파일을 읽지 않게). 없으면 0: 시스템·앱 값만.
   final rt = readRuntimeFile(runtimeFile(Platform.environment));
-  final pid = rt is RuntimeOk ? rt.info.pid ?? 0 : 0;
-  diag.procSample = () => _procSample(pid);
+  var pid = controller?.connectedPid ?? (rt is RuntimeOk ? rt.info.pid ?? 0 : 0);
+  Map<String, int>? previous;
+  var asking = false;
+  Future<void> counters(DiagSummary? recording) async {
+    final api = controller?.api;
+    if (asking || api == null || recording == null) return;
+    asking = true;
+    final owner = pid;
+    try {
+      final values = await api.diagCounters();
+      if (!identical(recording, diag.current) || owner != pid) return;
+      final prev = previous;
+      previous = values;
+      if (prev == null || values.keys.any((k) => values[k]! < (prev[k] ?? 0))) return;
+      final totals = recording.timeline.server;
+      for (final e in values.entries) {
+        final delta = e.value - (prev[e.key] ?? e.value);
+        totals[e.key] = (totals[e.key] ?? 0) + delta;
+        if (delta > 0 && e.key == 'ignored') diag.note(Incident.hook, delta);
+        if (delta > 0 && e.key == 'dropped') diag.note(Incident.queue, delta);
+        if (delta > 0 && (e.key == 'failed' || e.key == 'write_errors')) diag.note(Incident.session, delta);
+      }
+    } catch (_) {
+      // 구버전 서버에서도 앱 기록은 계속한다.
+    } finally {
+      asking = false;
+    }
+  }
+
+  diag.procSample = () {
+    final next = controller?.connectedPid;
+    if (next != null && pid != next) {
+      pid = next;
+      previous = null;
+      diag.serverChanged();
+      unawaited(_runnerDiag('diagRingStart', {'pid': pid}));
+    }
+    unawaited(counters(diag.current));
+    return _procSample(pid);
+  };
   diag.procWindow = _procWindow;
   diag.start(
     DiagEnv(
@@ -70,10 +146,16 @@ Future<List<int>?> _procWindow(int fromMs, int toMs) async {
 }
 
 /// 진단 CPU·메모리 표본을 런너에 묻는다(proc_sample.h). [serverPid]가 0이면 서버·세션 값은 0.
-/// 런너 호출은 UI 스레드에서 돌므로 걸린 시간을 native로 센다.
+/// 측정은 별도 스레드에서 한다. 결과 대기 시간은 UI 지연으로 세지 않는다.
 Future<List<int>?> _procSample(int serverPid) async {
   final pid = serverPid;
-  final v = await diag.measureAsync(DiagWork.native, () => _runnerDiag('diagSample', {'pid': pid}));
+  final recording = diag.current;
+  var v = await _runnerDiag('diagSample', {'pid': pid});
+  for (var i = 0; v == false && i < 40; i++) {
+    await Future<void>.delayed(Duration(milliseconds: i < 4 ? 25 : 100));
+    if (!identical(recording, diag.current)) return null;
+    v = await _runnerDiag('diagSampleReady');
+  }
   if (v is! List || !v.every((e) => e is int)) return null;
   return v.cast<int>();
 }
@@ -82,9 +164,9 @@ Future<List<int>?> _procSample(int serverPid) async {
 Future<Object?> _runnerDiag(String method, [Object? args]) async {
   try {
     // 답이 없어도 요약은 띄운다.
-    return await const MethodChannel(
-      ChannelDesktopShell.channelName,
-    ).invokeMethod<Object?>(method, args).timeout(const Duration(seconds: 2), onTimeout: () => null);
+    return await const MethodChannel(ChannelDesktopShell.channelName)
+        .invokeMethod<Object?>(method, args)
+        .timeout(const Duration(seconds: 2), onTimeout: () => null);
   } on MissingPluginException {
     return null;
   } on PlatformException {
@@ -92,13 +174,14 @@ Future<Object?> _runnerDiag(String method, [Object? args]) async {
   }
 }
 
-/// 기록 중 위 줄 알약: ● 경과 분 · [끝내기]. 분이 바뀔 때만 다시 그린다
+/// 기록 중 위 줄 알약: ● 경과 분 · [문제 표시] · [끝내기]. 분 또는 표시 횟수가 바뀌면 갱신한다
 /// (초마다 그리면 창 전체를 다시 그려 기록이 재는 값을 바꾼다).
 class DiagPill extends StatefulWidget {
-  const DiagPill({super.key, this.stopKey = const ValueKey('diag-stop')});
+  const DiagPill({super.key, this.stopKey = const ValueKey('diag-stop'), this.showMark = true});
 
   /// [끝내기] 버튼 키. 설정 탭과 위 줄에 같이 있을 수 있어 따로 둔다.
   final Key stopKey;
+  final bool showMark;
 
   @override
   State<DiagPill> createState() => _DiagPillState();
@@ -148,10 +231,30 @@ class _DiagPillState extends State<DiagPill> {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(width: 7, height: 7, decoration: BoxDecoration(color: p.bad, shape: BoxShape.circle)),
+        Container(
+          width: 7,
+          height: 7,
+          decoration: BoxDecoration(color: p.bad, shape: BoxShape.circle),
+        ),
         const SizedBox(width: 6),
-        Text('${e.inMinutes}m', style: F.code(size: 12, color: p.muted)),
+        ValueListenableBuilder<int>(
+          valueListenable: _markCount,
+          builder: (context, n, _) =>
+              Text('${e.inMinutes}m${n == 0 ? '' : ' · #$n'}', style: F.code(size: 12, color: p.muted)),
+        ),
         const SizedBox(width: 8),
+        if (widget.showMark) ...[
+          if (MediaQuery.sizeOf(context).width < 900)
+            PwIconButton(
+              key: const ValueKey('diag-mark'),
+              icon: Icons.flag_outlined,
+              tooltip: L.diagMark,
+              onPressed: _markIssue,
+            )
+          else
+            PwButton(key: const ValueKey('diag-mark'), label: L.diagMark, onPressed: _markIssue),
+          const SizedBox(width: 6),
+        ],
         PwButton(key: widget.stopKey, label: L.diagStop, kind: ButtonKind.secondary, onPressed: _stop),
       ],
     );
@@ -167,6 +270,30 @@ Future<void> showDiagSummary(BuildContext context, DiagSummary summary) {
       width: 620,
       onClose: () => Navigator.of(context).pop(),
       actions: [
+        if (summary.tracePath != null)
+          PwButton(
+            key: const ValueKey('diag-delete'),
+            label: L.diagDelete,
+            kind: ButtonKind.secondary,
+            onPressed: () async {
+              if (!await showConfirm(
+                context,
+                title: L.diagDelete,
+                body: L.diagDeletePrompt,
+                confirmLabel: L.diagDelete,
+                danger: true,
+              )) {
+                return;
+              }
+              final deleted = await deleteTerminalTrace(summary);
+              if (!context.mounted) return;
+              if (deleted) {
+                Navigator.of(context).pop();
+              } else {
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(L.diagDeleteFailed)));
+              }
+            },
+          ),
         if (summary.tracePath case final path?)
           PwButton(
             key: const ValueKey('diag-open-folder'),
@@ -184,30 +311,37 @@ Future<void> showDiagSummary(BuildContext context, DiagSummary summary) {
           onPressed: () => Clipboard.setData(ClipboardData(text: text)),
         ),
       ],
-      child: SelectableText(text, style: F.code(size: 12, color: context.pal.fg)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ReportActions(summary: summary),
+          const SizedBox(height: 12),
+          SelectableText(text, style: F.code(size: 12, color: context.pal.fg)),
+        ],
+      ),
     ),
   );
 }
 
 /// 설정 [개발자] 탭의 진단 기록 버튼: 기록 중이 아니면 [시작], 기록 중이면 경과 시간과 [끝내기].
 class DiagSettingsControl extends StatelessWidget {
-  const DiagSettingsControl({super.key});
+  const DiagSettingsControl({super.key, this.controller});
+  final BoardController? controller;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: diag,
     builder: (context, _) => diag.active
-        ? const DiagPill(stopKey: ValueKey('settings-diag-stop'))
+        ? const DiagPill(stopKey: ValueKey('settings-diag-stop'), showMark: false)
         : PwButton(
             key: const ValueKey('diag-start'),
             label: L.diagStart,
             kind: ButtonKind.secondary,
-            onPressed: () => startDiag(context),
+            onPressed: () => startDiag(context, controller),
           ),
   );
 }
 
-/// 설정 [개발자] 탭: 펫·로딩 고리·"N초"가 같이 듣는 박자를 끄고 켠다. 같은 작업을 켜고·끄고 기록해 비교한다.
 class BeatSwitch extends StatefulWidget {
   const BeatSwitch({super.key});
 
@@ -217,11 +351,11 @@ class BeatSwitch extends StatefulWidget {
 
 class _BeatSwitchState extends State<BeatSwitch> {
   @override
-  Widget build(BuildContext context) => PwButton(
+  Widget build(BuildContext context) => SettingsSwitch(
     key: const ValueKey('diag-beat'),
-    label: Beat.off ? L.diagBeatStart : L.diagBeatStop,
-    kind: ButtonKind.secondary,
-    onPressed: () => setState(() => Beat.off = !Beat.off),
+    label: L.diagBeat,
+    on: !Beat.off,
+    change: (value) => setState(() => Beat.off = !value),
   );
 }
 
@@ -268,11 +402,13 @@ class _LaunchTimingSwitchState extends State<LaunchTimingSwitch> {
   Widget build(BuildContext context) {
     final on = _on;
     final set = widget.set;
-    return PwButton(
+    return SettingsSwitch(
       key: const ValueKey('diag-launch-timing'),
-      label: on == true ? L.diagBeatStop : L.diagBeatStart,
-      kind: ButtonKind.secondary,
-      onPressed: on == null || _busy || set == null ? null : () => _run(() => set(!on)),
+      label: L.diagLaunchTiming,
+      on: on,
+      busy: _busy,
+      reason: set == null ? L.accNoServer : null,
+      change: set == null || on == null || _busy ? null : (value) => _run(() => set(value)),
     );
   }
 }
@@ -287,6 +423,25 @@ File? defaultTraceFile() {
 
 @visibleForTesting
 File? Function() traceFile = defaultTraceFile;
+
+/// 이전 요약을 열어 둔 사이 같은 경로에 새 기록이 생겼으면 지우지 않는다.
+Future<bool> deleteTerminalTrace(DiagSummary summary) async {
+  final file = traceFile();
+  final trace = summary.trace;
+  if (file == null || trace == null || summary.tracePath != file.path) return false;
+  try {
+    if (await file.length() != trace.bytes || await file.readAsString() != trace.toJsonl()) return false;
+    await file.delete();
+    summary.trace = null;
+    summary.tracePath = null;
+    summary.traceNote = null;
+    return true;
+  } on FileSystemException {
+    return false;
+  } on FormatException {
+    return false;
+  }
+}
 
 /// 기록을 끝낼 때: 터미널 출력 기록이 있으면 파일에 덮어쓰고 요약에 경로·크기(또는 실패)를 적는다.
 Future<void> saveTerminalTrace(DiagSummary s) async {
@@ -315,11 +470,12 @@ class TraceSwitch extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: diag,
-    builder: (context, _) => PwButton(
+    builder: (context, _) => SettingsSwitch(
       key: const ValueKey('diag-trace'),
-      label: diag.traceTerminal ? L.diagTraceStop : L.diagTraceStart,
-      kind: ButtonKind.secondary,
-      onPressed: diag.active ? null : () => diag.traceTerminal = !diag.traceTerminal,
+      label: L.diagTrace,
+      on: diag.traceTerminal,
+      reason: diag.active ? L.diagTraceLocked : null,
+      change: diag.active ? null : (value) => diag.traceTerminal = value,
     ),
   );
 }

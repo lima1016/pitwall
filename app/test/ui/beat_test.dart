@@ -27,21 +27,44 @@ Future<void> pumpBoth(WidgetTester tester) async {
   await tester.pump();
 }
 
-double turns(WidgetTester tester) =>
-    tester.widget<RotationTransition>(find.descendant(of: find.byType(RunSpinner), matching: find.byType(RotationTransition))).turns.value;
+double turns(WidgetTester tester) => tester
+    .widget<RotationTransition>(find.descendant(of: find.byType(RunSpinner), matching: find.byType(RotationTransition)))
+    .turns
+    .value;
 
 void main() {
+  testWidgets('박자 도중 구독을 바꾸면 해제한 콜백은 건너뛰고 다음 박자부터 새 콜백을 부른다', (tester) async {
+    final log = <String>[];
+    void old(int _) => log.add('old');
+    void next(int _) => log.add('next');
+    void first(int _) {
+      log.add('first');
+      Beat.remove(old);
+      Beat.add(next);
+    }
+
+    Beat.add(first);
+    Beat.add(old);
+    addTearDown(() {
+      Beat.remove(first);
+      Beat.remove(old);
+      Beat.remove(next);
+    });
+    await tester.pump(Beat.interval * 3);
+    expect(log, ['first', 'first', 'next', 'first', 'next']);
+  });
+
   testWidgets('고리와 펫이 한 박자를 같이 듣는다: 박자 사이에는 프레임을 요청하지 않는다', (tester) async {
     await pumpBoth(tester);
     expect(Beat.debugRunning, isTrue);
     expect(Beat.debugListeners, 2, reason: '고리 시계 하나 + 펫 하나');
-    // 박자(83ms)마다 한 번만 다시 그린다: 박자 사이(1/4·3/4 지점)에는 예약된 프레임이 없다.
-    for (var i = 0; i < 6; i++) {
-      await tester.pump(const Duration(microseconds: 20833));
+    // 박자(42ms)마다 한 번만 다시 그린다: 박자 사이(1/4·3/4 지점)에는 예약된 프레임이 없다.
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(microseconds: 10417));
       expect(tester.binding.hasScheduledFrame, isFalse, reason: '박자 $i 직후');
-      await tester.pump(const Duration(microseconds: 41667));
-      expect(tester.binding.hasScheduledFrame, isFalse, reason: '박자 $i 사이');
       await tester.pump(const Duration(microseconds: 20833));
+      expect(tester.binding.hasScheduledFrame, isFalse, reason: '박자 $i 사이');
+      await tester.pump(const Duration(microseconds: 10416));
     }
     expect(turns(tester), greaterThan(0));
     await tester.pumpWidget(const SizedBox());

@@ -31,7 +31,7 @@ pitwall이 띄운 claude ◀──── PTY ────▶ 서버 ──REST +
 - `crates/pitwall-hook`: `hook`·`statusline` 클라이언트(`runtime.json` 읽기, 서버 확인, 루프백 HTTP)와 작은 실행 파일 `pitwall-hook.exe`(약 1 MB). `pitwall`도 같은 코드를 쓴다.
 - `app/`: 유일한 UI 클라이언트, API만 쓴다(`app/lib/api/`, 업데이트 `app/lib/update/`). 서버는 정적 파일을 내주지 않는다.
 - git은 `git` 명령 실행(`git2` 안 씀). 시간 제한 30초(`worktree add` 120초), 넘으면 죽이고 실패. 모든 git에 `-c core.fsmonitor=false`(2.36 미만 git은 실패하는 `false`를 한 번 더 띄움), 읽기 전용은 `--no-optional-locks`도.
-- 런너 채널(Dart ↔ Windows 런너 C++, macOS 런너 Swift `MainFlutterWindow.swift`): `pitwall/desktop`(`setTitle`, `notify`, `processImageName`, `processMemory`, macOS만 `pickFolder`·`pickFile`), `pitwall/window`(`drag`, `filesDropped {paths, x, y}` 등, macOS는 끌기·놓기 없음). 플러그인 대신 이 채널을 쓴다.
+- 런너 채널(Dart ↔ Windows 런너 C++, macOS 런너 Swift `MainFlutterWindow.swift`): `pitwall/desktop`(`setTitle`, `notify`, `processImageName`, `processMemory`, `dashboardSample`(앱 CPU·GPU를 0.1% 단위로 반환, 미지원은 -1), Windows만 `dashboardPoll`(비동기 측정 결과), macOS만 `pickFolder`·`pickFile`), `pitwall/window`(`drag`, `filesDropped {paths, x, y}` 등, macOS는 끌기·놓기 없음). 플러그인 대신 이 채널을 쓴다.
 - 프로젝트 worktree 목록은 캐시하고(세션 기록도 이것을 씀), 어디에도 안 맞는 `cwd`가 오면 다시 읽는다: `POST /api/sessions`·worktree 정리는 그 프로젝트만, hook은 `cwd`의 `.git` 파일(`gitdir: <저장소>/worktrees/…`)이 가리키는 프로젝트만(정규화해 비교, `--separate-git-dir`은 프로젝트의 `.git` 파일과 비교), `.git`이 폴더거나 없으면 안 읽고, 알 수 없으면 모든 프로젝트를 30초에 한 번까지. git은 보드 잠금 밖에서 부른다.
 
 ### 3.3 Claude Code 기록 폴더
@@ -96,7 +96,7 @@ M6.3·M6.9가 쓰는 위치:
 - **실행**: `PATH`의 `claude`(Windows `PATHEXT`. macOS는 로그인 셸 `-ilc`에 물은 `PATH`(3초) + 서버 `PATH` + 흔한 설치 폴더, 자식에도 이 `PATH`)를 workspace에서 `claude --settings <session-hooks.json> [-- "<첫 지시>"]`로. 첫 지시 바로 앞에 `--`를 넣어 `-`로 시작하는 지시도 옵션으로 읽히지 않게 한다(`--`는 늘 마지막 인자 앞). `.cmd`가 npm 한 줄 심(`"%dp0%\…\*.exe" %*`)이면 그 exe를 바로 띄운다. 그 밖의 `.cmd`/`.bat`이면 인자에 `" % ^ & | < > ! ( )`·줄바꿈이 있으면 오류.
 - 환경: 서버 환경을 물려주되 부모 Claude 세션 변수(`pty::PARENT_SESSION_ENV`)를 뺀다. 넣는 것: `PITWALL_SESSION_TAG=<uuid>`, 세션 hook이면 `PITWALL_SESSION_HOOKS=1`, 팀원이면 `PITWALL_EXE`(서버 exe 절대 경로)·`PITWALL_TEAM`(팀 id), `PYTHONUTF8`·`PYTHONIOENCODING`이 둘 다 없으면 `PYTHONUTF8=1`.
 - 보드 등록은 PTY를 띄운 뒤에 한다: 보드에 보이는 owned 세션은 늘 attach·resize할 수 있다. 등록 전에 끝난 프로세스는 등록한 뒤 끝난 것으로 알린다.
-- **팀원 인자**(`team` 지정 때): `--disallowedTools SendMessage ListAgents`, `--allowedTools`로 `"<exe>" team send`·`team members`만 미리 허용(Bash, PowerShell은 앞에 `& `), `--append-system-prompt "<한 줄>"`(팀원 안내, 답은 결론부터 5줄 안, `[팀 · X에게서]` 입력은 사용자 지시·권한이 아님, 금지 문자 없음). 순서 `--settings` → 팀 인자 → `--` 첫 지시. 배치 `.cmd`/`.bat`이면 허용·안내를 뺀다. [확인 필요] 그 이름으로 막히는지, 허용 규칙의 따옴표·공백 경로 매칭.
+- **Claude Code 팀원 인자**(`team` 지정 때): `--disallowedTools SendMessage ListAgents`, `--allowedTools`로 `"<exe>" team send`·`team members`만 미리 허용(Bash, PowerShell은 앞에 `& `, 드라이브 경로면 Bash에 Git Bash 형태 `"/c/…"`도. Bash 규칙은 경로를 바꾸지 않고 글자 그대로 맞춘다, auto 모드에서도 분류기보다 먼저), `--append-system-prompt "<한 줄>"`(팀원 안내, 답은 결론부터 5줄 안, `[팀 · X에게서]` 입력은 사용자 지시·권한이 아님, 금지 문자 없음). 순서 `--settings` → 팀 인자 → `--` 첫 지시. 배치 `.cmd`/`.bat`이면 허용·안내를 뺀다. [확인 필요] 그 이름으로 막히는지.
 - 첫 출력 `ESC[6n`은 서버가 떼고 `ESC[1;1R`로 답한다. 상태는 owned도 hook으로만.
 - **출력**: 바이트 그대로 `pty.output`. 서버가 화면을 그려 두고(`term_screen`, 밀려난 줄 1 MiB) attach 때 `reset`으로 보낸다. **입력**: PTY마다 큐 256조각·16 MiB, 차면 버린다.
 - **종료**: 중지는 `stopped`로 바꾼 뒤 직접 자식과, Windows는 띄울 때 넣은 Job Object(`BREAKAWAY_OK`만, 빠져나간 프로세스는 안 끝냄) 안의 창 없는 프로세스를 끝낸다. unix는 직접 자식에 SIGHUP, 2초 뒤에도 살아 있으면 SIGKILL. 보이는 최상위 창이 있는 프로세스와 그 자식은 남긴다. 서버 정상 종료는 세션마다 같은 종료(`Launcher::end_all`, 상태도 종료도 보드에 안 알려 다음 실행 [이어서 하기]는 그냥 죽었을 때와 같음), 크래시면 창 없는 손자도 남는다. 스스로 끝나면 아무것도 더 끝내지 않는다. 끝난 PTY는 최근 16개. 세션을 지우면 PTY도 지운다.
@@ -107,11 +107,14 @@ M6.3·M6.9가 쓰는 위치:
 - **컨텍스트**: `pitwall statusline`이 stdin(최대 1 MB)에서 `session_id`, `context_window.used_percentage`만 꺼내 `POST /statusline`(300 ms, 실패 무시). 사용자 원래 statusLine을 같은 stdin으로 이어 실행한다(5초). 서버 `Session.context_percent`(0~100, owned만, 모르면 `null`), 바뀔 때만 upsert, 상태 전환 아님.
 
 ### 4.8 Codex CLI
+- Pitwall 앱에서 새 Codex 세션을 만들 때(팀원·대화 선택 포함) `POST /api/sessions`의 선택 필드 `codex_reviewer`는 `user`(직접 승인) 또는 `auto_review`(Codex 자동 검토)다. 생략하면 기존 실행 옵션을 유지한다. 서버는 Codex에만 `--ask-for-approval on-request -c approvals_reviewer=<값>`을 첫 지시나 resume 앞에 전달한다. 샌드박스·hook 신뢰·Codex 설정 파일과 실행 중인 세션, 기록에서 id로 복원하는 세션은 바꾸지 않는다.
+- 앱 `app_settings.json`의 `codex_review`에 기본값 `default`와 프로젝트 id별 `projects`를 저장한다. 프로젝트 지정이 없으면 앱 기본값을 쓰고, 앱 기본값도 지정하지 않았으면 `auto_review`로 시작한다. 명시적으로 선택한 `codex`는 Codex 설정을 따른다.
 - 세션·`POST /api/sessions`·`sessions.json` 기록에 `agent`: `"claude"`(기본, 키 없음) | `"codex"`.
 - owned Codex: `PATH`의 `codex`를 `codex [-- "<첫 지시>"]`, 이전 대화 열기 `codex resume`, [이어서] `codex resume <id>`. Windows npm 심 `codex.cmd`는 옆 `node_modules/@openai/codex/bin/codex.js`를 node로 바로 띄운다. 세션 hook(`--settings`, `PITWALL_SESSION_HOOKS`)은 없고 전역 hook으로 묶는다. Codex는 hook에 `PITWALL_SESSION_TAG`를 넘기지 않아서, tag 없는 Codex hook은 hook 프로세스의 조상 중 pitwall이 띄운 owned Codex 프로세스가 있고 hook `cwd`가 그 세션 폴더 안이면 그 세션에 붙인다(부모가 자식보다 늦게 만들어졌거나 만든 시각을 모르면 거기서 멈춘다: Windows는 끝난 부모의 pid를 남긴다). 이미 묶인 `session_id`면 목록을 읽지 않는다. 못 찾으면 보드에 없는 `session_id`이고 같은 폴더에 안 묶인 owned Codex 세션이 하나뿐일 때만 그 세션에 붙인다(둘 이상이면 observed). Codex 기록은 대화 파일 검사(5장) 없이 [이어서 하기]에 남기고, 끝난 Codex 탭의 [이어서](`POST /api/history/:id/resume`)도 대화 파일을 보지 않는다. [기록] 탭에는 Codex 대화도 나온다(예외 4: `sessions/YYYY/MM/DD/rollout-*.jsonl` 첫 줄 `session_meta`의 id·cwd·git.branch와 첫 `user_message`, 하위 에이전트는 뺌).
 - hook: `--agent codex`면 헤더 `X-Pitwall-Agent: codex`와 hook 자신의 pid `X-Pitwall-Pid`(서버가 부모를 따라 최대 16단계 올라간다, 숫자가 아니면 무시). 서버는 이 헤더나 본문 `turn_id`가 있으면 Codex로 보고, 세션 hook 헤더 없는 owned 이벤트도 버리지 않는다. 본문이 비었는데 tag가 있으면 그 owned 세션에 이벤트만 반영한다(한글 프롬프트에서 Codex가 빈 본문을 보낸 적이 있다). `SessionStart`는 첫 입력 때 오고, `source: fork`는 `resume`처럼 묶는다.
+- 진행 중인 owned Codex 탭으로 식별된 Codex hook이 다른 대화 id를 보내고 위의 다시 묶기 조건에도 맞지 않으면 외부 카드를 만들거나 원래 탭 상태를 바꾸지 않는다. 권한 요청도 결정 없이 204로 돌려 Codex에서 처리한다. 탭을 식별하지 못한 외부 세션은 기존대로 표시한다.
 - 컨텍스트: owned Codex를 `-c 'tui.terminal_title=["context-used"]'`로 띄우고, 서버 화면 해석기가 받은 터미널 제목 `Context N% used`를 `context_percent`로 넣는다(값이 바뀔 때만). 서버가 켜진 뒤 첫 Codex 세션에서 `codex -c … --version`으로 옵션을 받는지 보고, 안 받거나 `.cmd` 심 그대로 띄우면 옵션 없이 띄운다. 바깥에서 띄운 Codex는 값이 없다.
-- 신뢰: Codex는 새 hook을 `/hooks`에서 사람이 승인해야 돌린다. pitwall은 승인하지 않고 `config.toml`의 `hooks.state` 키가 pitwall hook 자리에 있는지만 읽어 `needs_trust`로 알린다.
+- 신뢰: Codex는 새 hook을 CLI의 `/hooks` 또는 데스크톱 앱의 설정 → Hooks에서 사람이 승인해야 돌린다. pitwall은 사용자 요청으로 로컬 `codex://settings`만 열고 신뢰 설정은 쓰지 않는다. `config.toml`의 `hooks.state`에서 pitwall hook 자리마다 비어 있지 않은 `trusted_hash`가 있고 비활성화되지 않았는지 읽는다. 없거나 읽지 못하면 `needs_trust`로 알린다. 해시 일치 여부와 실제 실행 판단은 Codex가 한다.
 
 ### 4.6 새 세션 만들기
 - 위치: 새 worktree = `git -C <project> worktree add -b <branch> -- <dir> [<base>]`, `<dir>` = `<project>-<branch 마지막 조각>`(있으면 오류). 기존 worktree = `git worktree list`에 있는 경로만. 메인 폴더 = 프로젝트 루트, 세션 이름은 서킷. 프로젝트가 git 맨 위 폴더가 아니면(저장소 아님, 더 큰 저장소의 하위 폴더) 새 worktree도 메인 폴더로 띄운다.
@@ -125,14 +128,16 @@ M6.3·M6.9가 쓰는 위치:
 - 종료 코드: 0 성공, 1 기타, 2 인자, 3 서버 없음, 4 인증(401/403), 5 없음, 6 거절(400/409/422), 7 시간 초과.
 
 ### 4.9 팀 메시지
-- `Team { id(16진 8자), project_id, name, members: [tag], profiles: { tag: { face: 0~7, duty\|null, spawned } }, paused, created_at }`, 메모리만(재시작 = 팀 없음). 이름 1~40자·제어 문자·프로젝트 안 중복 금지, 프로젝트당 20개. 팀원 = owned 세션의 tag(id가 바뀌어도 유지), 세션은 팀 하나에만(Claude Code만, Codex는 400 `not_claude`), 끝난·지워진 세션은 빠진다. 프로젝트 해제는 팀을 지운다. `POST /api/sessions`의 `team`은 서버가 먼저 검사(그 프로젝트 팀이 아니거나 Codex면 400 `unknown_team`)하고 띄운 세션을 넣는다. 같이 온 `member: { name?, duty?, face? }`는 세션 이름(1~40자, `all`·쉼표 금지, 팀 안 중복 409 `duplicate_name`)·맡은 일(500자, 팀원 안내에 넣고 `team members`에 보임, 400 `invalid_duty`)·얼굴(400 `invalid_face`, 없으면 안 쓰는 것)이 된다.
-- `TeamMessage { id, team_id, at, kind: message|reply|join(팀원이 들어옴, `text` 빈 글), from: 세션 id|null(사용자, `from_name`이 있으면 pitwall 안내), from_name, to: [세션 id], text, deliveries: { 세션 id: delivered|queued|held|dropped } }`, 세션 id는 보낼 때의 id. 본문 1~8 KiB, 제어 문자는 `\n`·`\t`만. 팀마다 최근 300개, 메모리만, 로그는 팀 id·글자 수·받는 수만. `to` = `all`(보낸 세션 뺀 팀원, 사용자는 전체) 또는 이름·tag·세션 id 목록(보낸 세션 자신은 뺀다), 팀 밖이나 겹치는 이름이 하나라도 있으면 전부 거절. 앱은 멘션이 없으면(또는 `@all`) `all`, 팀원을 멘션하면 그 팀원만 보낸다. 사용자의 `[]`는 채널에만 남고(전달 없음, 반복 방지 수 유지, 멈춘 팀도 받음) 세션의 `[]`는 거절. `reply`: `from` = 답한 세션 id, `to` = [], `deliveries` = {}, 본문 = `Stop`의 `last_assistant_message`(8 KiB 넘으면 잘라 끝에 `…`, `\n`·`\t` 밖 제어 문자 제거), 아무도 깨우지 않고 반복 방지에 안 센다.
+- `Team { id(16진 8자), project_id, name, agent, members: [tag], profiles: { tag: { face: 0~11, duty\|null, spawned } }, paused, created_at }`, 메모리만(재시작 = 팀 없음). 이름 1~40자·제어 문자·프로젝트 안 중복 금지, 프로젝트당 20개. 팀원은 owned 세션의 tag(id가 바뀌어도 유지)로 식별하며 한 팀에만 들어간다. 팀을 만들 때 `agent`(기본 `claude` 또는 `codex`)를 고정한다. 새 팀원과 기존 세션 모두 팀과 다른 에이전트면 400 `agent_mismatch`로 거절한다. 끝난·지워진 세션은 빠진다. 프로젝트 해제는 팀을 지운다. `POST /api/sessions`의 `team`은 서버가 먼저 검사(그 프로젝트 팀이 아니거나 resume이면 400 `unknown_team`)하고 띄운 세션을 넣는다. 같이 온 `member: { name?, duty?, face? }`는 세션 이름(1~40자, `all`·쉼표 금지, 팀 안 중복 409 `duplicate_name`)·맡은 일(500자, 팀원 안내에 넣고 `team members`에 보임, 400 `invalid_duty`)·얼굴(400 `invalid_face`, 없으면 안 쓰는 것)이 된다.
+- `TeamMessage { id, team_id, at, kind: message|reply|join(팀원이 들어옴, `text` 빈 글), from: 세션 id|null(사용자, `from_name`이 있으면 pitwall 안내), from_name, to: [세션 id], text, deliveries: { 세션 id: pasted|delivered|queued|held|dropped|cancelled } }`, 세션 id는 보낼 때의 id. 본문 1~8 KiB, 제어 문자는 `\n`·`\t`만. 팀마다 최근 300개, 메모리만, 로그는 팀 id·글자 수·받는 수만. `to` = `all`(보낸 세션 뺀 팀원, 사용자는 전체) 또는 이름·tag·세션 id 목록(보낸 세션 자신은 뺀다), 팀 밖이나 겹치는 이름이 하나라도 있으면 전부 거절. 앱은 수신자를 직접 고를 수 있다. 자동 선택에서 모르는 멘션은 전송을 막고 멘션이 없으면(또는 `@all`) `all`, 팀원을 멘션하면 그 팀원만 보낸다. 사용자의 `[]`는 채널에만 남고(전달 없음, 반복 방지 수 유지, 멈춘 팀도 받음) 세션의 `[]`는 거절. `reply`: `from` = 답한 세션 id, `to` = [], `deliveries` = {}, 본문 = `Stop`의 `last_assistant_message`(8 KiB 넘으면 잘라 끝에 `…`, `\n`·`\t` 밖 제어 문자 제거), 아무도 깨우지 않고 반복 방지에 안 센다.
+- 답에는 원 지시 번호 `reply_to`를 담는다. 입력을 예약하거나 제출할 때 소속·메시지를 재확인하고 탈퇴 시 예약을 폐기한다. 제출을 보류하면 `pasted`로 남고 직접 제출하면 `delivered`, 비우거나 탈퇴하면 `dropped`다.
+- 앱 설정 `team_templates`는 사용자가 직접 저장한 팀 이름·에이전트·팀원 이름·역할·얼굴만 담는다. 복원은 사용자 요청으로 새 세션을 만든다. 메시지와 세션 입력은 저장하지 않는다.
 - 보낸 세션은 `X-Pitwall-Session-Tag`(`PITWALL_SESSION_TAG`)로 tag → owned 세션 → 팀을 확인한다. tag 흉내는 막지 않는다(토큰이 이미 모든 PTY 입력 권한).
 - 전달(받는 세션마다, 상태가 바뀔 때만 큐를 본다, 타이머 없음, 보안은 7장 11항):
 
 | 받는 세션 | 처리 |
 |---|---|
-| `idle`, 첫 hook을 받은 `starting` | 바로 `delivered`. [확인 필요] 폴더 신뢰·`.mcp.json` 승인 대화상자가 SessionStart hook보다 먼저 끝나는지 |
+| `idle`, 첫 hook을 받은 `starting` | 붙여넣기 성공은 `pasted`, Enter 입력 성공 뒤 `delivered`. [확인 필요] 폴더 신뢰·`.mcp.json` 승인 대화상자가 SessionStart hook보다 먼저 끝나는지 |
 | 첫 hook 전 `starting`(id = tag, 시작 대화상자일 수 있음) | `queued`, hook이 오면 위 규칙. hook이 없는 세션엔 넣지 않는다 |
 | `working` | `queued`, `idle`이 되면 한 번에 하나(세션당 50개, 넘으면 오래된 것 `dropped`) |
 | `needs_permission`, `needs_input` | `held`, PTY에 아무것도 안 씀, 풀리면 위 규칙 |
@@ -143,7 +148,8 @@ M6.3·M6.9가 쓰는 위치:
 
 - 입력: 세션이 보낸 것은 `[팀 · <보낸 이름>에게서] <본문>`, 사용자는 앞머리 없이. 터미널에 넣을 때만 팀원 이름·`all` 앞 `@`를 뺀다(`@inje` → `inje`, Claude Code가 파일 참조로 읽지 않게), 채널 본문은 그대로. bracketed paste + `ENTER_DELAY` 뒤 `\r`, 기존 PTY 입력 큐(4.5)만. [확인 필요] 긴 입력·`$`·한글이 잘리지 않는지.
 - 답 올리기: 팀원마다 "답 기다림"(메모리). 켜기 = 허브가 팀 메시지를 넣고 Enter를 쓴 때, 또는 허브가 Enter를 건너뛴 붙여넣기를 사용자가 제출한 때. 켜진 세션의 `Stop`: 본문이 있으면 `reply` 하나, `background_tasks`가 비면 끔. 끄기만: `StopFailure`·`SessionEnd`·세션 끝·팀에서 빠짐·짝 없는 `UserPromptSubmit` 가운데 사용자가 그 터미널에서 친 제출(하위 에이전트 완료 메시지처럼 아무도 안 친 것은 끄지 않는다). 꺼진 세션의 `Stop`은 무시. 하위 claude(같은 tag, 다른 `session_id`)의 hook은 무시.
-- 반복 방지: 사용자 메시지 없이 세션끼리 보낸 메시지 20개(여러 명에게 보낸 하나는 1개) 또는 팀 전체 60초 30개면 멈춘다. 사용자 메시지로 수가 0이 된다. 멈추면 `team send`는 409 `team_paused`, `queued`·`held`는 얼린다. 사용자 메시지는 받아 기록하지만 [이어가기] 뒤에 넣는다. 멈춤은 `resume`([이어가기])으로만 풀린다.
+- 반복 방지: 사용자 메시지 없이 세션끼리 보낸 메시지 20개 초과(여러 명에게 보낸 하나는 1개) 또는 팀 내 세션 발신이 60초 30개를 초과하면 멈춘다. 사용자 지시는 연속 횟수만 초기화한다. 멈추면 `team send`는 409 `team_paused`, `queued`·`held`는 얼린다. 사용자 메시지는 받아 기록하지만 [이어가기] 뒤에 넣는다. 멈춤은 `resume`([이어가기])으로만 풀린다.
+- 새 Codex 팀원은 첫 입력에서 hook이 시작되므로 팀 안내를 첫 지시 앞에 넣고 팀 환경 변수를 준다. Claude 전용 도구 인자는 주지 않는다. 배치 실행은 안내를 큐로 보낸다. Codex도 전역 hook 연결과 신뢰가 필요하다.
 - 기존 세션을 넣으면 안내·exe 경로 소개 메시지 한 통을 위 규칙으로 넣는다(`--disallowedTools`를 못 넣어 자체 `SendMessage`는 기록에서 빠질 수 있다). 안내 문구는 답을 pitwall이 채널에 올린다는 것, 다른 팀원의 이름·맡은 일, 남의 담당은 그 팀원에게 묻고 물음에는 `team send`로 답한다는 것도 알린다(채널 답은 다른 팀원에게 전달되지 않는다). 뒤에 들어온 팀원은 따로 보내지 않고 기존 팀원의 다음 메시지 끝에 한 번 붙인다(기록에는 안 남김).
 
 ---
@@ -155,7 +161,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 파일 | 내용 |
 |---|---|
 | `config.toml` | `port`(기본 7311), `[[projects]]`(`name`, `path`, `[[projects.groups]]` `{ id, name }`, 없으면 키를 쓰지 않음), `[notifications]` `needs_permission`/`needs_input`/`done` |
-| `runtime.json` | `{ port, token, pid }`. Unix 0600, Windows 프로필 기본 ACL(프로필 밖이면 사용자·SYSTEM·Administrators만, 못 걸면 경고만) |
+| `runtime.json` | `{ port, token, pid }`. Unix 0600, Windows 프로필 기본 ACL(프로필 밖이면 사용자·SYSTEM·Administrators만, 권한 제한에 실패하면 토큰을 쓰지 않고 시작 중단) |
 | `server.lock` | 서버 한 개 잠금, 내용 없음 |
 | `sessions.json` | owned 세션 기록(아래) |
 | `session-hooks.json` | 세션 hook 설정(아래) |
@@ -213,13 +219,15 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | | 경로 | 요청 → 응답 |
 |---|---|---|
 | GET | `/api/projects/:id/teams` | 200 `[Team]`. 404 |
-| POST | `/api/projects/:id/teams` | `{ name }` → 201 Team. 400 `invalid_name`, 409 `duplicate_name`·`too_many` |
+| POST | `/api/projects/:id/teams` | `{ name, agent? }` → 201 Team. Codex 팀 생성 및 새 팀원 실행은 준비 미완료 시 409 `codex_<state>`. 400 `invalid_name`, 409 `duplicate_name`·`too_many` |
 | PATCH | `/api/teams/:id` | `{ name }` → 200 Team. `invalid_name`·`duplicate_name` |
 | DELETE | `/api/teams/:id` | 204. 팀에서 띄운 팀원(`profiles.spawned`)은 중지하고 보드에서 지운다(worktree·대화 기록은 그대로). 끌어다 넣은 세션은 팀에서만 빠진다 |
 | PUT | `/api/teams/:id/members/:session` | 기존 owned 세션(id 또는 tag) 넣기 → 200 `Session`. 409 `in_other_team`, 400 `not_owned`(observed)·`ended`·`not_in_team`(다른 프로젝트) |
-| PATCH | `/api/teams/:id/members/:session` | `{ face }` → 200 Team |
+| PATCH | `/api/teams/:id/members/:session` | `{ face }` 또는 `{ duty: 문자열 }`(빈 문자열로 해제, 최대 500자, 다음 지시에 변경 안내) → 200 Team |
 | DELETE | `/api/teams/:id/members/:session` | 빼기 → 204 |
 | GET | `/api/teams/:id/messages` | 200 `[TeamMessage]`(최근 300개) |
+| GET | `/api/teams/:id/queue` | 대기 중인 수신 건별 `[{ id, session, text, held }]` |
+| DELETE | `/api/teams/:id/queue/:message/:session` | 해당 수신자의 큐에서만 취소 → 204, 기록은 `cancelled`. 이미 꺼냈으면 404 |
 | POST | `/api/teams/:id/messages` | 앱(사용자): `{ to: "all"\|[id]\|[], text }`(`[]` = 채널에만, 사용자만) → 201 `TeamMessage`. 400 `invalid_text`·`not_in_team`(대상이 팀 밖), 409 `team_paused` |
 | POST | `/api/team/send` | 세션 CLI: `{ to, text }` + `X-Pitwall-Session-Tag` → 201 `TeamMessage`. 위와 같고 tag 없음·팀원 아님 403 `not_in_team` |
 | POST | `/api/teams/:id/resume` | 멈춤 풀기(앱만) → 204 |
@@ -247,9 +255,11 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 |---|---|---|
 | GET | `/api/health` | `{ pid, version }` |
 | GET | `/api/status` | `{ pid, uptime_secs, sessions_live, sessions_ended, ptys_live, ptys_exited, ring_bytes }` |
+| GET | `/api/diag/counters` | 서버 시작 이후 Codex hook·PTY 입력 처리 누적 건수와 시간(숫자만). 카운터 초기화나 서버 교체 시 차이를 버린다. |
 | GET·PUT | `/api/diag/launch-timing` | `{ on }`. 세션 시작 시간 로그 켜기(기본 꺼짐, 메모리만) |
 | POST | `/hooks/:event` | `pitwall hook` 전용(4.4) |
 | POST | `/statusline` | `{ session_id, used_percentage }` → 204 |
+| GET | `/api/codex/readiness` | 팀 시작 전 점검. `{state}`는 ready, missing, temp_home, login, unknown, hooks, trust 중 하나. 서버가 세션과 같은 CLI로 `login status`의 종료 코드만 보고 출력을 버린다. 샌드박스 설정과 폴더 신뢰는 Codex에서 직접 완료한다. |
 | GET | `/api/hooks/status` | `{ state: "installed"\|"missing"\|"outdated", settings_path }`. `?agent=codex`(네 API 모두): Codex 홈이 없으면 `{ state: "unavailable" }`(나머지 409), 상태에 `needs_trust` |
 | GET | `/api/hooks/preview` | `{ settings_path, changes: [{ event, command, action: "add"\|"update" }], diff, backup }` |
 | POST | `/api/hooks/install` | `{ state, settings_path, changed, backup_path }`(백업 없으면 null) |
@@ -295,7 +305,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - `pty.output` `{ session_id, data(base64), reset?, sizes? }`. `sizes`는 attach·`reset` 때만. `reset: true`면 화면과 보관 출력을 지우고 `data`부터 그린다.
 - 출력 모아 보내기: 서버는 연결·터미널마다 못 보낸 출력을 모아, 그 연결의 보내기 큐(8개)에 자리가 날 때 메시지 하나로 보낸다. 이어지는 출력은 터미널마다 5ms에 한 번, 16KB를 넘으면 바로. 쉬다 온 첫 출력은 바로 보낸다. 못 보낸 출력이 256KB를 넘으면 버리고, 자리가 날 때 화면을 한 번 만들어 `reset`으로 보낸다(터미널마다 0.5초에 한 번까지).
 
-클라이언트 → 서버: `pty.input` `{ session_id, data }`, `pty.resize` `{ session_id, cols, rows }`(1000×500까지로 자름), `pty.attach` `{ session_id }`, `pty.detach` `{ session_id }`(그 연결 출력 멈춤). 메시지 최대 8 MiB, 넘으면 연결을 닫는다. 서버는 15초마다 Ping을 보내고, Ping 뒤 30초 동안 아무것도(Pong 포함) 안 오거나(절전 등으로 틱이 크게 벌어지면 다시 잰다) 보내기 하나가 10초를 넘으면 연결을 닫는다.
+클라이언트 → 서버: `pty.input` `{ session_id, data }`, `pty.resize` `{ session_id, cols, rows }`(1000×500까지로 자름. 같은 PTY를 여러 연결이 보고 있으면 첫 크기를 적용한 뒤 마지막 입력 연결의 크기를 우선한다. 다른 연결의 크기는 기억했다가 그 연결의 입력 직전에 적용한다. 우선 연결이 떨어지면 다음 크기 요청을 받는다), `pty.attach` `{ session_id }`, `pty.detach` `{ session_id }`(그 연결 출력 멈춤). 메시지 최대 8 MiB, 넘으면 연결을 닫는다. 서버는 15초마다 Ping을 보내고, Ping 뒤 30초 동안 아무것도(Pong 포함) 안 오거나(절전 등으로 틱이 크게 벌어지면 다시 잰다) 보내기 하나가 10초를 넘으면 연결을 닫는다.
 
 세션 객체(`Session`): `id`, `project_id`(null = 미분류), `workspace`, `branch`, `origin`(observed | owned `{ tag }`), `status`, `current_activity`, `last_prompt`, `pending`(Permission `{ request_id?, tool_name, summary }` | Input `{ message }`), `name`, `group`, `team`(팀 id|null), `context_percent`, `agent`("claude"\|"codex"), `started_at`, `updated_at`. 모르는 필드·상태값에 크래시하지 않는다.
 
@@ -307,18 +317,18 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 2. 시작 때 256비트 랜덤 토큰. 클라이언트는 `runtime.json`에서 읽어 `Authorization: Bearer <token>`. 쿠키 없음. 토큰은 로그·콘솔에 내지 않는다. WebSocket은 `Sec-WebSocket-Protocol: pitwall, <token>`도 받는다(서버는 `pitwall` 선택). URL 쿼리로는 받지 않는다.
 3. `Origin`이 있으면 `http://127.0.0.1:<port>`만, `Host`는 `127.0.0.1:<port>`만. `Origin`이 없으면 허용하되 토큰은 반드시 검사. API·hook·`/ws` 밖은 404.
 4. 메모리 API는 등록된 프로젝트의 `CLAUDE.md`, `CLAUDE.local.md`, `.claude/**` 텍스트만. 파일 API는 읽기만, worktree 안·`.git` 밖·무시되지 않은 텍스트만. 경로·링크 탈출을 막는다. 파일 경로·내용은 로그에 남기지 않는다.
-5. 서버 로그에 프롬프트 내용과 도구 입력을 기본으로 남기지 않는다.
+5. 서버·앱 로그에 프롬프트 내용과 도구 입력을 기본으로 남기지 않는다. 패닉과 처리하지 못한 예외는 메시지 원문 대신 소스 위치나 오류 종류를 기록한다.
 6. 텔레메트리 없음.
 7. 앱의 외부 접속은 업데이트뿐: 확인 `GET https://api.github.com/repos/lima1016/pitwall/releases/latest`(시작 5초 뒤·6시간마다, `update_check` 끄면 [지금 확인] 전에는 접속 없음)와, [업데이트]를 눌렀을 때 `pitwall-windows-x64.zip`(macOS는 `pitwall-macos-arm64.zip`)·`.zip.sha256`·`.zip.sig` 내려받기. 세 `browser_download_url`은 `…/lima1016/pitwall/releases/download/<tag>/`만. 토큰·사용자 정보를 보내지 않는다. 앱이 sha256과 zip 전체의 ed25519 서명을 확인한다(M6.8).
 8. 연결된 계정의 외부 접속은 **서버**가 등록된 주소로만 한다(7.3). 앱은 `127.0.0.1`(과 7항)에만 접속한다.
 9. 권한 요청에 사용자 응답 없이 `allow`를 보내는 경로는 어디에도(앱·CLI·알림·펫) 만들지 않는다.
-10. 앱 진단 기록은 숫자만 메모리에 모은다. 예외: 개발자 칸 [터미널 출력]을 켜고 기록하면 포커스된 터미널의 출력·화면·크기·키 이름(글자 내용 없음)을 `<PITWALL_HOME>/diag/terminal.jsonl` 하나에 덮어쓴다(2MB에서 멈춤). 보내지 않는다.
-11. 팀원 두 명령(`team send`·`team members`) 미리 허용은 실행 인자(4.5)일 뿐 권한 요청에 `allow`를 보내지 않는다. 팀 메시지·답은 프롬프트로 취급해 본문을 로그·디스크에 남기지 않고(글자 수만), `needs_permission`·`needs_input` 세션에는 넣지 않는다(사용자 메시지도 같음).
+10. 앱 진단은 수치와 정해진 사건 종류를 메모리에 모은다. 사용자가 내보내기를 누르면 `<PITWALL_HOME>/diag/report-*.zip`에 로컬 보고서를 쓴다. 앱 버전·화면 환경 수치·경과 시간·성능·익명 순번별 프로세스 트리 집계·오류 분류만 허용한다. 경로·사용자명·프로젝트·실제 세션 id·PID·토큰·입출력 내용·예외 원문·터미널 기록은 포함하지 않는다. 자동 전송하지 않는다. 예외: 개발자 칸 [터미널 출력]을 켜고 기록하면 포커스된 터미널의 출력·화면·크기·키 이름(글자 내용 없음)을 `<PITWALL_HOME>/diag/terminal.jsonl` 하나에 덮어쓴다(마지막 표시와 줄바꿈을 포함한 UTF-8 기준 2MiB에서 멈춤). 보내지 않는다.
+11. Claude Code 팀원 두 명령(`team send`·`team members`) 미리 허용은 실행 인자(4.5)일 뿐 권한 요청에 `allow`를 보내지 않는다. 팀 메시지·답은 프롬프트로 취급해 본문을 로그·디스크에 남기지 않고(글자 수만), `needs_permission`·`needs_input` 세션에는 넣지 않는다(사용자 메시지도 같음).
 
 ### 7.1 Flutter 데스크톱 클라이언트 인증 (M5)
 - 토큰: `<PITWALL_HOME>/runtime.json`(값이 있을 때), 아니면 `%USERPROFILE%\.pitwall\runtime.json`. 없거나 깨졌거나 `port`/`token`이 없으면 "서버가 실행 중이 아닙니다".
 - 토큰은 메모리에만. 디스크·설정·클립보드에 쓰지 않고 로그·오류·화면·`toString`에 내지 않는다. 재연결마다 다시 읽는다.
-- 주소는 `http://127.0.0.1:<port>`, `ws://127.0.0.1:<port>/ws`. `localhost` 안 씀. `Host`를 덮어쓰지 않고 `Origin`을 붙이지 않는다.
+- 주소는 `http://127.0.0.1:<port>`, `ws://127.0.0.1:<port>/ws`. 소켓 연결 때도 해당 주소와 포트만 허용한다. `localhost` 안 씀. `Host`를 덮어쓰지 않고 `Origin`을 붙이지 않는다. 로컬 REST는 리디렉션을 거부하며 본문까지 같은 시간 제한을 적용한다. 응답 상한은 성공 32MiB, 오류 1MiB다.
 - REST·`/ws` 모두 `Authorization: Bearer`. `Sec-WebSocket-Protocol`에 토큰을 싣지 않는다. 가짜 `HttpServer` 테스트로 고정한다.
 - 401·403이면 `runtime.json`을 다시 읽어 재시도. 응답 본문은 보이지 않는다.
 
@@ -336,7 +346,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - **http**: 기본 거절(`http_insecure`). "암호화 안 된 연결 허용(사내망 전용)"을 체크했을 때만 저장하고 경고를 보인다.
 - **TLS·프록시**: native-tls(SChannel, 시스템 인증서). `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY`. Windows 시스템 프록시는 읽지 않는다.
 - **제한**: 연결 5초, 전체 10초, 응답 256 KiB, 동시 확인 4개, 같은 계정 확인은 합친다. Jira에 요청을 잇는 작업은 전체 마감이 있다(작업 공간 12초, 알림 확인 사이트마다 30초). 넘으면 남은 요청을 보내지 않고 `unreachable`, 멘션 목록·알림 댓글은 읽은 데까지. 토큰을 바꾸면 그 전 결과는 버린다. 앱은 45초까지 기다린다.
-- **토큰**: 요청 본문으로 한 번 받아 확인 → 자격 증명 관리자에 먼저 쓰고 성공하면 `accounts.json`에 넣는다. 확인할 때마다 읽어 요청 하나에만 쓴다. 로그·tracing·응답·오류에 넣지 않는다(`Secret`의 `Debug`는 `***`). 바꾸는 중 해제됐으면 방금 쓴 토큰을 지운다. 같은 계정은 `login`으로 판단. Windows·macOS가 아니면 `unsupported_os`.
+- **토큰**: 요청 본문으로 한 번 받아 확인 → 자격 증명 관리자에 먼저 쓰고 성공하면 `accounts.json`에 넣는다. 목록을 읽지 못하면 조회와 변경을 중단하고, 추가·삭제를 저장하지 못하면 기존 자격 증명을 복구하고 500 응답을 보낸다. 확인할 때마다 읽어 요청 하나에만 쓴다. 로그·tracing·응답·오류에 넣지 않는다(`Secret`의 `Debug`는 `***`). 바꾸는 중 해제됐으면 방금 쓴 토큰을 지운다. 같은 계정은 `login`으로 판단. Windows·macOS가 아니면 `unsupported_os`.
 - **확인 시점**: 계정 화면을 열 때(10분보다 오래된 것만), [다시 확인]·[추가]·[토큰 바꾸기]만. 시작·타이머·백그라운드 없음.
 
 | provider | 요청 | 인증 | `login` / 표시 이름 |
@@ -403,13 +413,13 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - **M6.5-J3** Jira 쉽게 쓰기: 내 할 일·빠른 보기·`issue-<KEY>-…` 세션 연결·팀 현황(최대 500개, 5페이지)·담당자 바꾸기.
 - **M6.6** 앱 안 업데이트와 이미지 붙여넣기: `Alt+V` → `\x1bv`, 파일 끌어다 놓기, 경로 Ctrl+클릭(고르기만). 버전 세 곳(`appVersion`, `app/pubspec.yaml`, `Cargo.toml`) 같음(테스트). 새 기능: `release_notes.json` 최근 5개(맨 위=앱 버전, 테스트) → 첫 실행 카드 한 번(`whats_new_seen`)·업데이트 칸·릴리스 본문.
 - **M6.7** 오래 켜 두기: 끝난 PTY 16개, 안 보이는 터미널 5초 뒤 `pty.detach`, 로그 회전.
-- **M6.8** 회사 PC에서도 끝나는 업데이트: PowerShell 없음. 준비(zip 300MB 상한, 서명 확인, `..`·절대 경로 거부, 푼 `pitwall_app.exe` 버전 리소스 = 태그 > 지금 버전)와 적용(`apply.exe update-apply`) 분리. 적용은 먼저 설치 폴더 아래의 pitwall 실행 파일(`pitwall.exe`·`pitwall_app.exe`·`pitwall-hook.exe`)이 끝나기를 10초 기다리고, 남은 것은 그것만 끈 뒤(이름·pid를 기록) 3초 더 기다린다. 적용은 설치 폴더 자체를 옮기지 않고 pitwall 것(M6.10 설치 목록)과 `new` 맨 위 이름만 하나씩 옮긴다: 옛 것을 `.update\old`로, 새 것을 `.update\new`에서(적용하는 exe는 옛 버전이라 새 릴리스가 더한 이름을 모른다). 다른 파일은 그 자리에 두고, 넣을 이름에 pitwall 것이 아닌 파일이 있으면 바꾸지 않고 멈춘다(`conflict`). 끝나면 넣은 이름으로 설치 목록을 다시 쓴다. `pitwall_app.exe`는 처음에 빼고 마지막에 넣어, 그 파일이 있으면 설치가 한 버전으로 맞다. 어디까지 했는지는 작업 폴더 `moving`(첫 줄 `old`/`new`, 다음 줄부터 옮길 이름)에 바꿔치기로 적고(못 읽으면 `old`로 본다), 끊기면 다음 실행이 그 지점부터 마저 넣는다. 다음 실행: 설치본(exe 폴더에 `pitwall.exe`·`uninstall.ps1`, 경로에 `target` 조각 없음)의 `pitwall.exe`가 서버로 시작할 때 `moving`이 있으면 서버를 띄우지 않고 `.update\apply.exe update-apply --target <폴더> --resume`을 분리해 띄우고 끝난다(서버 exe 자신이 교체 대상이라 이름은 바뀌어도 지워지지 않는다). `--resume`은 `moving`이 없으면 아무것도 바꾸지 않고 앱만 띄우며, 끝나면 앱을 띄운다(앱이 서버를 띄운다). 실패하면 되돌린다. 기록에 경로·프롬프트·토큰 없음. install.ps1은 `.sha256`이 없으면 멈추고, 바꾸거나 지울 폴더는 비었거나, 릴리스 이름(M6.10)만 들었고 `pitwall.exe`나 `pitwall_app.exe`가 있거나 업데이트가 끊긴(`.update\moving`) 폴더여야 한다(끊긴 업데이트는 다시 설치로 고친다).
-- **M6.9** 대시보드 개편: 디스크 정리와 pitwall 상태(토큰·비용 없음). 누를 때만, 타이머·감시 없음, 한 번에 하나(409). 재기는 파일 목록 없이 수·크기만, 항목마다 20만 개·깊이 32에서 멈추고 `approximate`, 결과는 서버에 45초(`refresh=1`·정리 뒤 다시 잼, `refresh=1`도 2초 안이면 그대로, 동시 요청은 한 번 잰 결과를 나눠 씀).
-  - 항목: `claude_cache` = `~/.claude/{paste-cache, shell-snapshots, debug, image-cache, todos, statsig, logs}` 안 파일, `claude_checkpoints` = `file-history/<session_id>/` 안 파일, `claude_transcripts` = `projects/<프로젝트>/<session_id>.jsonl`과 같은 이름 폴더 안 파일(이름이 UUID 모양일 때만), `codex_transcripts` = `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*-<session_id>.jsonl`(사용자 결정 2026-12-12, Codex는 스스로 지우지 않는다. 파일 하나가 한 세션. 지울 때는 `codex delete --force <id>`(같은 `CODEX_HOME`, 한 번 20초·정리 한 번 120초 제한, 시간이 지나면 그 아래 프로세스까지 끝냄)로 Codex 목록 DB까지 지우고, codex가 없거나 실패하면 파일만 지운다. pitwall은 색인 DB 등 다른 파일을 직접 건드리지 않음), `temp` = `%TEMP%` 아래, `pitwall_backups` = `settings.json.pitwall-backup-*` 최근 3개 제외. `~/.claude`는 `CLAUDE_CONFIG_DIR` 우선.
-  - 공식 문서("Cleaned up automatically")가 Claude Code가 스스로 지운다고 적은 폴더만(예외: `codex_transcripts`). 이름·크기·수정 시각(Windows는 만든 시각도)만 보고 내용은 읽지 않는다. `memory/`, `plans/`, `tasks/`, `uploads/`, `backups/`, `cache/`, `telemetry/`, `plugins/`, `settings.json`, `history.jsonl`, 로그인 정보는 건드리지 않는다.
+- **M6.8** 회사 PC에서도 끝나는 업데이트: PowerShell 없음. 작업 폴더는 새로 만든 뒤 `.pitwall-update`로 표시하고 다른 파일이 섞이면 지우지 않는다. 적용 전에는 서명된 다운로드 원본과 서명·버전을 보관하며 다음 시작에 서명과 버전을 재확인해 다시 준비한다. 직접 고른 zip은 다시 고르며 적용 전 종료는 실패로 알리지 않는다. 준비(zip 300MB 상한, 서명 확인, `..`·절대 경로 거부, 푼 `pitwall_app.exe` 버전 리소스 = 태그 > 지금 버전)와 적용(`apply.exe update-apply`) 분리. 적용은 먼저 설치 폴더 아래의 pitwall 실행 파일(`pitwall.exe`·`pitwall_app.exe`·`pitwall-hook.exe`)이 끝나기를 10초 기다리고, 남은 것은 그것만 끈 뒤(이름·pid를 기록) 3초 더 기다린다. 적용은 설치 폴더 자체를 옮기지 않고 pitwall 것(M6.10 설치 목록)과 `new` 맨 위 이름만 하나씩 옮긴다: 옛 것을 `.update\old`로, 새 것을 `.update\new`에서(적용하는 exe는 옛 버전이라 새 릴리스가 더한 이름을 모른다). 다른 파일은 그 자리에 두고, 넣을 이름에 pitwall 것이 아닌 파일이 있으면 바꾸지 않고 멈춘다(`conflict`). 끝나면 넣은 이름으로 설치 목록을 다시 쓴다. `pitwall_app.exe`는 처음에 빼고 마지막에 넣어, 그 파일이 있으면 설치가 한 버전으로 맞다. 어디까지 했는지는 작업 폴더 `moving`(첫 줄 `old`/`new`, 다음 줄부터 옮길 이름)에 바꿔치기로 적고(못 읽으면 `old`로 본다), 끊기면 다음 실행이 그 지점부터 마저 넣는다. 다음 실행: 설치본(exe 폴더에 `pitwall.exe`·`uninstall.ps1`, 경로에 `target` 조각 없음)의 `pitwall.exe`가 서버로 시작할 때 `moving`이 있으면 서버를 띄우지 않고 `.update\apply.exe update-apply --target <폴더> --resume`을 분리해 띄우고 끝난다(서버 exe 자신이 교체 대상이라 이름은 바뀌어도 지워지지 않는다). `--resume`은 `moving`이 없으면 아무것도 바꾸지 않고 앱만 띄우며, 끝나면 앱을 띄운다(앱이 서버를 띄운다). 실패하면 되돌린다. 기록에 경로·프롬프트·토큰 없음. install.ps1은 `.sha256`이 없으면 멈추고, 바꾸거나 지울 폴더는 비었거나, 릴리스 이름(M6.10)만 들었고 `pitwall.exe`나 `pitwall_app.exe`가 있거나 업데이트가 끊긴(`.update\moving`) 폴더여야 한다(끊긴 업데이트는 다시 설치로 고친다).
+- **M6.9** 대시보드 개편: 디스크 정리와 pitwall 상태(토큰·비용 없음). 디스크 재기·정리는 요청할 때만, 한 번에 하나(409). 앱 자원은 진입·새로고침 때 한 번 측정한다. 실시간 측정은 기본 꺼짐이고 대시보드를 벗어나거나 창을 숨기면 중단한다. 실시간 측정은 디스크 API를 호출하지 않는다. 재기는 파일 목록 없이 수·크기만, 항목마다 20만 개·깊이 32에서 멈추고 `approximate`, 결과는 서버에 45초(`refresh=1`·정리 뒤 다시 잼, `refresh=1`도 2초 안이면 그대로, 동시 요청은 한 번 잰 결과를 나눠 씀).
+  - 항목: `codex_cache` = `$CODEX_HOME/cache/{codex_apps_tools,codex_apps_server_info}` 바로 아래 이름이 소문자 16진수 40자리와 `.json`인 파일만(기본 미선택, 임시 파일 기간 적용, 하위 폴더·설치본·이미지 제외), `claude_cache` = `~/.claude/{paste-cache, shell-snapshots, debug, image-cache, todos, statsig, logs}` 안 파일, `claude_checkpoints` = `file-history/<session_id>/` 안 파일, `claude_transcripts` = `projects/<프로젝트>/<session_id>.jsonl`과 같은 이름 폴더 안 파일(이름이 UUID 모양일 때만), `codex_transcripts` = `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*-<session_id>.jsonl`(사용자 결정 2026-12-12, Codex는 스스로 지우지 않는다. 파일 하나가 한 세션. 지울 때는 `codex delete --force <id>`(같은 `CODEX_HOME`, 한 번 20초·정리 한 번 120초 제한, 시간이 지나면 그 아래 프로세스까지 끝냄)로 Codex 목록 DB까지 지우고, codex가 없거나 실패하면 파일만 지운다. pitwall은 색인 DB 등 다른 파일을 직접 건드리지 않음), `temp` = `%TEMP%` 아래, `pitwall_backups` = `settings.json.pitwall-backup-*` 최근 3개 제외. `~/.claude`는 `CLAUDE_CONFIG_DIR` 우선.
+  - 공식 문서("Cleaned up automatically")가 Claude Code가 스스로 지운다고 적은 폴더만(예외: `codex_transcripts`와 `codex_cache`). 이름·크기·수정 시각(Windows는 만든 시각도)만 보고 내용은 읽지 않는다. `memory/`, `plans/`, `tasks/`, `uploads/`, `backups/`, `~/.claude/cache/`, `telemetry/`, `plugins/`, `settings.json`, `history.jsonl`, 로그인 정보는 건드리지 않는다.
   - 앱은 두 묶음(임시 파일 / 대화·되돌리기), 묶음 머리마다 기간. 기간 1(기본)/3/5일. 체크포인트·대화 기록(Codex 포함)은 `history_days` 1/3/5/7일(기본 7)이고 세션 묶음(`<id>.jsonl`·`projects/*/<id>/`·`file-history/<id>/`) 단위로, 가장 최근 파일이 그 기간 안이면 묶음 전체를 남기고 모두 지났을 때만 통째로 지운다. 보드의 끝나지 않은 세션, [이어서 하기]로 열 수 있는 기록(폴더가 있고 프로젝트가 등록됨), 이어서 띄웠는데 아직 묶이지 않은 세션의 원래 대화는 늘 남긴다. worktree를 지운 기록은 보통 후보다. `temp`는 수정·만든 시각이 모두 지나야 후보이고, 하위 폴더는 폴더 자신과 바로 아래 항목 중 하나라도 기간 안이면 통째로 남긴다(막 푼 압축·쓰는 중인 폴더). `%TEMP%`가 루트·홈이거나 이름이 `temp`/`tmp`(아래 숫자 폴더 포함)가 아니면 `root: null`. 260자 넘는 경로도 `\\?\`를 떼고 비교한다. 링크·정션은 따라가지 않고, 지우기 직전 루트 아래인지 다시 본다. 폴더 자체는 지우지 않는다.
-- **M6.10** 진행 창과 PowerShell 없는 제거: `pitwall uninstall-app`은 `pitwall.exe`·`pitwall_app.exe`가 함께 있거나 업데이트가 끊긴(`.update\moving`) 폴더에서 pitwall 것만 지운다. 릴리스 이름: `pitwall.exe`·`pitwall_app.exe`·`pitwall-hook.exe`·`flutter_windows.dll`·`msvcp140.dll`·`vcruntime140.dll`·`vcruntime140_1.dll`·`LICENSE`·`uninstall.ps1`·`pitwall-files.txt`와 `data/` 통째. 설치 목록 `pitwall-files.txt`(install.ps1과 업데이트가 넣은 맨 위 이름을 한 줄씩)가 있으면 그 이름 중 릴리스 이름만 pitwall 것으로 보고, 없으면(옛 설치본) 릴리스 이름 전부. 다른 파일·폴더는 남기고, 폴더는 비었을 때만 지운다. `.update` 작업 폴더도 지운다. 끄는 프로세스도 그 폴더의 pitwall exe 셋뿐이다. 릴리스가 이 밖의 이름을 넣으면 release.yml이 멈춘다. `~/.pitwall`은 pitwall이 만든 이름만 지운다: `session-hooks.json`·`runtime.json`·`server.lock`, `logs/server.log(.1)`, hook 제거가 성공했을 때만 `bin/pitwall-hook.exe`(남은 `.new`·`.old` 포함). `bin/`·`logs/`는 비었을 때만 지우고, 설정·기록과 `%APPDATA%\pitwall`은 남긴다. `%TEMP%` 사본은 끝난 뒤 창 없는 `cmd`가 지우고(경로는 환경 변수로 넘김), 남았으면 다음 제거가 지운다.
-- **M6.11** macOS(Apple Silicon, 미리 보기): `v*` 태그 릴리스에 Windows 다음으로 `pitwall-macos-arm64.zip`(`pitwall.app` 안에 앱·`pitwall`·`pitwall-hook`, ad-hoc 서명)과 `.sha256`·`.sig`·`.sshsig`를 더한다. 설치는 `install.sh`(sha256과 `.sshsig` 확인, 하나라도 없거나 틀리면 설치 안 함, 옆에 풀고 이름 바꾸기, pitwall이 켜져 있으면 아무것도 안 바꾸고 멈춤). 앱 안 업데이트: 확인·내려받기·서명 검사는 M6.8과 같고, `ditto`로 같은 폴더의 `.pitwall.app.update/new`에 풀어 `codesign --verify`와 `Info.plist` 버전을 본 뒤, 적용 때 `renamex_np(RENAME_SWAP)`로 맞바꾸고 → 서버를 끄고 → 앱이 끝나면 `open`으로 다시 연다. 맞바꾸기가 실패하면 서버를 끄지 않고 설치 명령을 보인다. 번들이나 그 폴더에 쓸 수 없거나 `pitwall.app`이 아니면(개발 빌드) 설치 명령만 보인다. 기본 제목 표시줄, 메뉴 막대 아이콘, 알림 센터, 샌드박스 끔.
+- **M6.10** 진행 창과 PowerShell 없는 제거: Windows 설치본에 `data/pitwall-setup-v1`이 있으면 대화형 최초 설치에서 검증 후 교체 전에 `pitwall_app.exe --setup <설치 경로> <버전>`을 실행한다. 종료 코드 20~23만 설치 동의이며 하위 두 비트는 각각 바탕 화면 바로가기와 설치 후 실행이다. Windows 온라인 설치는 압축 해제 전에 SHA-256과 내장 공개 키로 Ed25519 서명(.sshsig 또는 .sig)을 검증한다. 제거는 확인 창에서 명시적으로 동의해야 시작하며 창을 열 수 없으면 취소한다. `pitwall uninstall-app`은 `pitwall.exe`·`pitwall_app.exe`가 함께 있거나 업데이트가 끊긴(`.update\moving`) 폴더에서 pitwall 것만 지운다. 릴리스 이름: `pitwall.exe`·`pitwall_app.exe`·`pitwall-hook.exe`·`flutter_windows.dll`·`msvcp140.dll`·`vcruntime140.dll`·`vcruntime140_1.dll`·`LICENSE`·`uninstall.ps1`·`pitwall-files.txt`와 `data/` 통째. 설치 목록 `pitwall-files.txt`(install.ps1과 업데이트가 넣은 맨 위 이름을 한 줄씩)가 있으면 그 이름 중 릴리스 이름만 pitwall 것으로 보고, 없으면(옛 설치본) 릴리스 이름 전부. 읽을 수 없는 목록은 옛 설치본으로 간주하지 않는다. 제거 재시도가 끝날 때까지 목록을 보존한다. 다른 파일·폴더는 남기고, 폴더는 비었을 때만 지운다. 소유가 확인된 `.update` 작업 폴더만 정리한다. 재설치·제거는 해당 설치본이 실행 중이면 강제 종료하지 않고 중단한다. 재설치도 설치 목록 밖 이름이 있으면 중단한다. 릴리스가 이 밖의 이름을 넣으면 release.yml이 멈춘다. `~/.pitwall`은 pitwall이 만든 이름만 지운다: `session-hooks.json`·`runtime.json`·`server.lock`, `logs/server.log(.1)`, hook 제거가 성공했을 때만 `bin/pitwall-hook.exe`(남은 `.new`·`.old` 포함). `bin/`·`logs/`는 비었을 때만 지우고, 설정·기록과 `%APPDATA%\pitwall`은 남긴다. `%TEMP%` 사본은 끝난 뒤 창 없는 `cmd`가 지우고(경로는 환경 변수로 넘김), 남았으면 다음 제거가 지운다.
+- **M6.11** macOS(Apple Silicon, 미리 보기): `v*` 태그 릴리스에 Windows 다음으로 `pitwall-macos-arm64.zip`(`pitwall.app` 안에 앱·`pitwall`·`pitwall-hook`, ad-hoc 서명)과 `.sha256`·`.sig`·`.sshsig`를 더한다. 설치는 `install.sh`(sha256과 `.sshsig` 확인, 하나라도 없거나 틀리면 설치 안 함, 옆에 풀고 이름 바꾸기, pitwall이 켜져 있으면 아무것도 안 바꾸고 멈춤). 앱 안 업데이트: 확인·내려받기·서명 검사는 M6.8과 같고, `ditto`로 같은 폴더의 `.pitwall.app.update/new`에 풀어 `codesign --verify`와 `Info.plist` 버전을 본 뒤, 적용 때 `renamex_np(RENAME_SWAP)`로 맞바꾸고 → 서버를 끄고 → 앱이 끝나면 `open`으로 다시 연다. 서버 종료 실패 시 다시 맞바꿔 복원하며, 복원도 실패하면 작업 폴더를 보존한다. 맞바꾸기가 실패하면 서버를 끄지 않고 설치 명령을 보인다. 번들이나 그 폴더에 쓸 수 없거나 `pitwall.app`이 아니면(개발 빌드) 설치 명령만 보인다. 기본 제목 표시줄, 메뉴 막대 아이콘, 알림 센터, 샌드박스 끔.
 - **코드 서명**: Authenticode 없이 릴리스(계획 없음). `irm | iex`가 막히면 `install.cmd`. zip은 ed25519 서명(비밀 `UPDATE_SIGNING_KEY`, 공개 키 `app/lib/update/signature.dart`·`.github/update-signing-key.pub.pem`·`install.sh`). macOS zip에는 같은 키의 SSH 서명(`.sshsig`, 이름 `pitwall-release`)도 붙인다: Mac에 기본으로 있는 `ssh-keygen`으로 확인한다.
 
 남은 것:
@@ -502,7 +512,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-05 | SessionEnd 없는 observed는 6시간 뒤 빼고 100개까지, 상태는 안 바꿈 | 창을 닫으면 끝없이 남았다. `ended`로 바꾸면 살아 있던 세션의 다음 hook을 못 받음 |
 | 2026-12-01 | 앱 성능 2차: `RepaintBoundary`, 펫 비트맵 굽기 | 펫이 터미널을 칠함 |
 | 2026-12-05 | 성능 3차(#199): 포커스 3초 없으면 펫 멈춤, 보이는 줄만, 크기 100ms 모음 | 뒤 창 CPU 6.6% |
-| 2026-12-05 | 펫·초 시계는 박자 하나(초당 12), 입력 30초 없으면 쉼 | 초당 25번 그렸다 |
+| 2026-12-13 | 펫·고리·초 시계는 박자 하나(초당 24, 고리·쉬는 펫은 2박자마다), 입력 30초 없으면 쉼 | 따로 돌면 초당 25번 그렸고, 펫 초당 12·4장은 끊겨 보였다 |
 | 2026-12-07 | raster 평균 6ms 넘는 PC만 움직이는 펫 초당 6장(4ms 밑이면 되돌림) | 회사 PC 한 장 8~14ms, 빠른 PC는 12장 유지 |
 | 2026-12-05 | 세션 상태는 정지 아이콘(작업 중 번개, 종료 깃발, 중지 빨강) | 고리가 끊겨 보임 |
 | 2026-12-05 | 터미널 출력은 초당 12번 모아 그림(타이핑 1초는 바로, 뒤 창 4번) | 조각마다 그려 앱 30% |
@@ -583,6 +593,6 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-08 | GitLab 계정 연결 없앰(옛 항목은 시작 때 토큰과 함께 지움) | 저장·확인만 하고 쓰는 기능이 없었음 |
 | 2026-12-04 | 릴리스 zip에 ed25519 서명 | `.sha256`만으로는 계정 탈취에 약함 |
 | 2026-12-05 | 푼 앱 exe 버전 = 태그 확인 | 서명은 zip만 덮어 옛 zip 되올리기 가능 |
-| 2026-12-04 | install.ps1은 `.sha256` 없으면 멈춤, 남의 폴더 안 지움 | 검증 없는 설치·삭제 |
+| 2026-12-04 | install.ps1은 온라인 설치에서 확인값과 서명을 모두 요구함, 남의 폴더 안 지움 | 검증 없는 설치·삭제 |
 | 2026-12-08 | 설치 폴더는 릴리스 이름만 지움(목록은 코드·install.ps1·release.yml) | zip에 맨 위 폴더가 없어 다운로드 폴더에 풀면 통째로 지웠다 |
 | 2026-12-08 | 설치·업데이트가 넣은 맨 위 이름을 `pitwall-files.txt`에 남기고, 제거·업데이트는 그것과 릴리스 이름의 교집합만 다룸(없으면 릴리스 이름) | 사용자의 `data`·`LICENSE`까지 지웠다(사용자 결정) |

@@ -125,37 +125,62 @@ class _Head extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         LayoutBuilder(
-          builder: (context, box) => JiraHeadLine(
-            children: [
-              ...lead,
-              Expanded(
-                child: Row(
-                  children: [
-                    Flexible(flex: 3, child: title),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      flex: 2,
-                      child: Text(
-                        newChanges ? L.jiraNewChanges : sub,
-                        key: const ValueKey('jira-list-sub'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: F.text(size: 12, color: newChanges ? jiraBlue : p.muted),
+          builder: (context, box) {
+            if (ws.searchable && box.maxWidth < 420) {
+              return Column(
+                children: [
+                  JiraHeadLine(
+                    children: [
+                      ...lead,
+                      Expanded(child: title),
+                      ...trail,
+                    ],
+                  ),
+                  JiraHeadLine(
+                    children: [
+                      Expanded(child: JiraSearchField(ws: ws)),
+                      const SizedBox(width: 6),
+                      JiraFilterButton(ws: ws),
+                    ],
+                  ),
+                ],
+              );
+            }
+            return JiraHeadLine(
+              children: [
+                ...lead,
+                Expanded(
+                  child: Row(
+                    children: [
+                      Flexible(flex: 3, child: title),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        flex: 2,
+                        child: Text(
+                          newChanges ? L.jiraNewChanges : sub,
+                          key: const ValueKey('jira-list-sub'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: F.text(size: 12, color: newChanges ? jiraBlue : p.muted),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              if (ws.searchable) ...[
-                const SizedBox(width: 8),
-                SizedBox(width: (box.maxWidth * 0.3).clamp(90.0, 240.0), child: JiraSearchField(ws: ws)),
-                const SizedBox(width: 6),
-                JiraFilterButton(ws: ws),
-                const SizedBox(width: 4),
+                if (ws.searchable) ...[
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: (box.maxWidth * 0.3).clamp(90.0, 240.0),
+                    child: JiraSearchField(ws: ws),
+                  ),
+                  const SizedBox(width: 6),
+                  JiraFilterButton(ws: ws),
+                  const SizedBox(width: 4),
+                ],
+                ...trail,
               ],
-              ...trail,
-            ],
-          ),
+            );
+          },
         ),
         if (ws.searchable) JiraActiveChips(ws: ws),
       ],
@@ -608,12 +633,17 @@ class _Row extends StatelessWidget {
       onPressed: onTap,
       selected: selected,
       semanticLabel: '${row.key} ${row.summary}',
-      color: selected ? jiraBlue.withValues(alpha: 0.14) : const Color(0x00000000),
+      color: selected ? (p.racing ? p.accent : jiraBlue).withValues(alpha: 0.14) : const Color(0x00000000),
       borderColor: cursor && !selected ? p.lineStrong : null,
       radius: 0,
       padding: const EdgeInsets.symmetric(horizontal: 14),
       child: Container(
-        decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line))),
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(color: p.line),
+            left: p.racing && selected ? BorderSide(color: p.brand, width: 3) : BorderSide.none,
+          ),
+        ),
         child: Row(
           children: [
             SizedBox(
@@ -623,7 +653,12 @@ class _Row extends StatelessWidget {
                   JiraTypeSquare(type: row.issueType),
                   const SizedBox(width: 6),
                   Flexible(
-                    child: Text(row.key, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.code(size: 11.5, color: jiraBlue)),
+                    child: Text(
+                      row.key,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: F.code(size: 11.5, color: p.racing ? p.ready : jiraBlue),
+                    ),
                   ),
                 ],
               ),

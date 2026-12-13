@@ -135,6 +135,17 @@ final class DesktopChannel: NSObject, UNUserNotificationCenterDelegate {
         return result(FlutterError(code: "bad_args", message: "pid is required", details: nil))
       }
       result(processImageName(pid))
+    case "dashboardSample":
+      let start = DispatchTime.now()
+      let ticks = clock()
+      DispatchQueue.main.asyncAfter(deadline: start + .milliseconds(600)) {
+        let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1e9
+        let count = Double(ProcessInfo.processInfo.activeProcessorCount)
+        let end = clock()
+        let cpu = ticks >= 0 && end >= ticks && elapsed > 0 && count > 0
+          ? Int((Double(end - ticks) * 1000 / Double(CLOCKS_PER_SEC) / elapsed / count).rounded()) : -1
+        result([cpu, -1])
+      }
     case "processMemory":
       guard let pid = (args?["pid"] as? NSNumber)?.int32Value else {
         return result(FlutterError(code: "bad_args", message: "pid is required", details: nil))

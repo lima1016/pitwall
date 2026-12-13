@@ -25,12 +25,16 @@ class TeamController extends BoardController {
   final created = <(String, String)>[];
   final requests = <CreateSessionRequest>[];
   Object? createTeamError;
+  String readiness = 'ready';
 
   @override
-  Future<Team> createTeam(String projectId, String name) async {
+  Future<String> checkCodex() async => readiness;
+
+  @override
+  Future<Team> createTeam(String projectId, String name, {Agent agent = Agent.claude}) async {
     if (createTeamError case final e?) throw e;
     created.add((projectId, name));
-    final t = Team(id: 'new', projectId: projectId, name: name);
+    final t = Team(id: 'new', projectId: projectId, name: name, agent: agent);
     teams.apply(TeamUpserted(t));
     return t;
   }
@@ -228,6 +232,18 @@ void main() {
     expect(block, findsOneWidget);
   });
 
+  testWidgets('팀원 추가에서 기존 세션을 고르면 새로 띄우지 않는다', (tester) async {
+    final c = await pumpApp(tester, sessions);
+    await tester.tap(find.byKey(const ValueKey('team-add-t1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('team-existing')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('team-existing-s3')));
+    await tester.pumpAndSettle();
+    expect(c.added, [('t1', 's3')]);
+    expect(c.requests, isEmpty);
+  });
+
   testWidgets('new_session_dialog_carries_team', (tester) async {
     final c = await pumpApp(tester, sessions);
     c.rememberAgent(Agent.codex);
@@ -235,6 +251,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('${ko.teamMemberTitle} · 결제 개편'), findsOneWidget);
     expect(find.byKey(const ValueKey('new-prompt')), findsNothing);
+    expect(find.byKey(const ValueKey('new-agent-codex')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('team-role-2')));
     await tester.tap(find.byKey(const ValueKey('team-face-5')));
     await tester.pumpAndSettle();
@@ -243,7 +260,7 @@ void main() {
     expect(c.teamChannel, 't1', reason: '팀 채널에 머문다');
     expect(c.focused, isNull);
     expect(c.requests.single.team, 't1');
-    expect(c.requests.single.agent, Agent.claude, reason: '팀원은 Claude Code만');
+    expect(c.requests.single.agent, Agent.claude);
     expect(c.lastAgent, Agent.codex, reason: '사용자가 고른 것은 그대로');
     final (name, duty) = ko.teamRoles[2];
     expect(c.requests.single.member!.toJson(), {'name': name, 'duty': duty, 'face': 5});
@@ -312,15 +329,32 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(ko.teamNameInvalid), findsOneWidget);
     expect(c.created, isEmpty);
+    c.readiness = 'login';
+    await tester.tap(find.byKey(const ValueKey('new-agent-codex')));
+    await tester.pumpAndSettle();
+    expect(find.text(ko.codexLogin), findsOneWidget);
+    expect(find.text(ko.codexStartSetup), findsOneWidget);
     await tester.enterText(field, ' 온보딩 ');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(c.created, isEmpty);
+    c.readiness = 'ready';
+    await tester.tap(find.text(ko.codexRecheck));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('team-name-save')));
     await tester.pumpAndSettle();
     expect(c.created, [('p1', '온보딩')]);
+    expect(c.teams.team('new')?.agent, Agent.codex);
     expect(field, findsNothing);
     expect(c.teamChannel, 'new', reason: '만들면 바로 채널');
     await tester.tap(find.byKey(const ValueKey('team-chat-add')));
     await tester.pumpAndSettle();
     expect(find.text('${ko.teamMemberTitle} · 온보딩'), findsOneWidget);
+    expect(find.byKey(const ValueKey('new-agent-claude')), findsNothing);
+    expect(find.byKey(const ValueKey('team-existing')), findsNothing);
+    await tester.tap(find.text(ko.teamMemberAdd));
+    await tester.pumpAndSettle();
+    expect(c.requests.single.agent, Agent.codex);
   });
 
   testWidgets('member_context_menu_removes_from_team', (tester) async {

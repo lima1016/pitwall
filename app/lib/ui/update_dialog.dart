@@ -12,10 +12,14 @@ import '../theme/tokens.dart';
 import '../update/installer.dart';
 import '../update/update_controller.dart';
 import 'common.dart';
+import 'jira_view.dart' show openInBrowser;
+import 'setup.dart';
 
 /// 서버가 꺼지면 끝나는 세션 수: 끝나지 않은 owned 세션(모르는 origin도 센다). 종료 확인(7.2 "세션 보호")과 같은 기준.
-int liveOwnedSessions(Iterable<Session> sessions) =>
-    sessions.where((s) => s.origin is! ObservedOrigin && !s.status.isFinished).length;
+Iterable<Session> _ending(Iterable<Session> sessions) =>
+    sessions.where((s) => s.origin is! ObservedOrigin && !s.status.isFinished);
+
+int liveOwnedSessions(Iterable<Session> sessions) => _ending(sessions).length;
 
 /// 찾은 새 버전을 백그라운드로 내려받아 준비한다. 세션은 건드리지 않으므로 확인창이 없다.
 Future<void> startUpdate(BuildContext context, UpdateController update) async {
@@ -48,16 +52,20 @@ Future<void> confirmApply(BuildContext context, UpdateController update, BoardCo
   final version = staged.version;
   final ok = await showDialog<bool>(
     context: context,
-    builder: (_) => UpdateConfirmDialog(
-      body: version != null
-          ? L.updateConfirmBody(version.tag)
-          : L.updateZipConfirmBody(staged.zipName ?? ''),
-      // 맞는 서명(.sig) 없이 고른 zip은 한 줄 경고를 따로 보인다.
-      warning: staged.verified ? null : L.updateZipUnverified,
-      liveSessions: liveOwnedSessions(board.board.sessions),
+    builder: (_) => ListenableBuilder(
+      listenable: board,
+      builder: (context, _) => UpdateConfirmDialog(
+        versions: version == null ? null : '${update.current.tag}   →   ${version.tag}',
+        release: version?.tag,
+        ending: _ending(board.board.sessions).toList(),
+        body: version != null ? L.updateConfirmBody(version.tag) : L.updateZipConfirmBody(staged.zipName ?? ''),
+        // 맞는 서명(.sig) 없이 고른 zip은 한 줄 경고를 따로 보인다.
+        warning: staged.verified ? null : L.updateZipUnverified,
+        liveSessions: liveOwnedSessions(board.board.sessions),
+      ),
     ),
   );
-  if (ok != true) return;
+  if (ok != true || !identical(staged, update.staged)) return;
   await update.apply();
   _reportFailure(notices, update);
 }
@@ -65,7 +73,9 @@ Future<void> confirmApply(BuildContext context, UpdateController update, BoardCo
 void _reportFailure(NoticeCenter? notices, UpdateController update) {
   final e = update.installError;
   if (e != null) {
-    notices?.show(AppNotice(id: 'update-failed', title: L.updateInstallFailed(updateFailText(e)), tone: NoticeTone.bad));
+    notices?.show(
+      AppNotice(id: 'update-failed', title: L.updateInstallFailed(updateFailText(e)), tone: NoticeTone.bad),
+    );
   }
 }
 
@@ -78,6 +88,7 @@ String updateFailText(UpdateFailReason r) => switch (r) {
   UpdateFailReason.version => L.updateFailVersion,
   UpdateFailReason.files => L.updateFailFiles,
   UpdateFailReason.launch => L.updateFailLaunch,
+  UpdateFailReason.stop => L.updateFailStop,
   UpdateFailReason.swap => L.updateFailSwap,
 };
 
@@ -101,9 +112,18 @@ String notFinishedHint(UpdateNotFinished r) {
 }
 
 class UpdateConfirmDialog extends StatelessWidget {
-  const UpdateConfirmDialog({super.key, required this.body, required this.liveSessions, this.warning});
+  const UpdateConfirmDialog({
+    super.key,
+    required this.body,
+    required this.liveSessions,
+    this.warning,
+    this.versions,
+    this.release,
+    this.ending = const [],
+  });
   final String body;
-  final String? warning;
+  final String? warning, versions, release;
+  final List<Session> ending;
   final int liveSessions;
 
   static const installKey = ValueKey('update-confirm-install');
@@ -113,27 +133,86 @@ class UpdateConfirmDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.pal;
     return AlertDialog(
+      scrollable: true,
+      clipBehavior: Clip.antiAlias,
+      titlePadding: EdgeInsets.zero,
       backgroundColor: p.surface,
-      surfaceTintColor: const Color(0x00000000),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(R.lg),
-        side: BorderSide(color: p.line),
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: DecoratedBox(
+        decoration: const BoxDecoration(
+          image: DecorationImage(
+            image: AssetImage('assets/theme/circuit/dusk.webp'),
+            fit: BoxFit.cover,
+            alignment: Alignment.centerRight,
+          ),
+        ),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(26, 30, 26, 23),
+          decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xdd06112b), Color(0x0006112b)])),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(L.updateConfirmTitle, style: F.title(size: 24, weight: 700, color: Colors.white)),
+              if (versions != null) Text(versions!, style: F.text(size: 14, weight: 600, color: Colors.white)),
+            ],
+          ),
+        ),
       ),
-      title: Text(L.updateConfirmTitle, style: F.title(size: 15, weight: 590, color: p.fg)),
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
+      content: SizedBox(
+        width: 472,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            const SizedBox(height: 16),
+            if (warning == null)
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 6,
+                children: [
+                  Icon(Icons.verified_outlined, color: p.ok, size: 17),
+                  Text(L.updateVerified, style: F.text(size: 13, color: p.ok)),
+                  if (release != null)
+                    TextButton(
+                      onPressed: () => openInBrowser(
+                        'https://github.com/lima1016/pitwall/releases/tag/${Uri.encodeComponent(release!)}',
+                      ),
+                      child: Text(L.updateChanges),
+                    ),
+                ],
+              ),
             Text(body, style: F.text(size: 13, color: p.fg2, height: 1.5)),
             if (warning case final w?) ...[
-              const SizedBox(height: S.s2),
+              const SizedBox(height: 8),
               Text(w, style: F.text(size: 13, weight: 550, color: p.bad, height: 1.5)),
             ],
             if (liveSessions > 0) ...[
-              const SizedBox(height: S.s2),
-              Text(L.updateSessionsEnd(liveSessions), style: F.text(size: 13, weight: 550, color: p.bad, height: 1.5)),
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(color: p.bad.withValues(alpha: .08), borderRadius: BorderRadius.circular(10)),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      L.updateSessionsEnd(liveSessions),
+                      style: F.text(size: 13, weight: 550, color: p.bad, height: 1.5),
+                    ),
+                    for (final session in ending)
+                      Padding(
+                        key: ValueKey('ending-${session.id}'),
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(
+                          '•  ${session.name}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: F.text(size: 13, color: p.fg),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
             ],
           ],
         ),
@@ -141,11 +220,11 @@ class UpdateConfirmDialog extends StatelessWidget {
       actions: [
         PwButton(
           key: cancelKey,
-          label: L.permCancel,
+          label: L.noticeLater,
           kind: ButtonKind.secondary,
           onPressed: () => Navigator.of(context).pop(false),
         ),
-        PwButton(key: installKey, label: L.updateInstall, onPressed: () => Navigator.of(context).pop(true)),
+        SetupAction(L.updateApply, () => Navigator.of(context).pop(true), key: installKey, primary: true),
       ],
     );
   }
@@ -171,7 +250,11 @@ class _RecoveredUpdateNoticeState extends State<RecoveredUpdateNotice> {
       final text = recoveredText(outcome);
       if (text == null) return;
       NoticeScope.read(context)?.show(
-        AppNotice(id: 'update-recovered', title: text, tone: outcome is UpdateSucceeded ? NoticeTone.ok : NoticeTone.bad),
+        AppNotice(
+          id: 'update-recovered',
+          title: text,
+          tone: outcome is UpdateSucceeded ? NoticeTone.ok : NoticeTone.bad,
+        ),
       );
     });
   }

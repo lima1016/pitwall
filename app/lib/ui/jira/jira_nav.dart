@@ -58,88 +58,84 @@ class JiraNavPane extends StatelessWidget {
       onTap: () => ws.selectNav(JiraNavMine(m)),
     );
     // 바탕은 사이드바 틀(무궁화 테마면 ThemeArt 층)이 칠한다. 여기서 칠하면 그림이 가려진다.
-    return SizedBox.expand(
-      child: ListView(
-        padding: padding,
-        children: [
-          ...header,
-          _SitePicker(ws: ws),
-          const SizedBox(height: 8),
-          _NavItem(
-            id: 'mywork',
-            icon: Icons.person_outline,
-            label: L.jiraNavMyWork,
-            on: ws.nav is JiraNavMyWork,
-            onTap: () => ws.selectNav(const JiraNavMyWork()),
-          ),
-          ListenableBuilder(
-            listenable: notices,
-            builder: (context, _) => _NavItem(
-              id: 'notices',
-              icon: Icons.notifications_none,
-              label: L.jiraNavNotices,
-              count: notices.unread > 0 ? notices.unread : null,
-              dot: notices.unread > 0,
-              on: ws.nav is JiraNavNotices,
-              onTap: () => ws.selectNav(const JiraNavNotices()),
-            ),
-          ),
-          JiraSection(L.jiraMyIssues),
-          mine(JiraMine.assigned, Icons.radio_button_checked, L.jiraMineAssigned, c.assigned),
-          mine(JiraMine.reported, Icons.edit_outlined, L.jiraMineReported, c.reported),
-          mine(
-            JiraMine.mentioned,
-            Icons.alternate_email,
-            L.jiraMineMentioned,
-            ws.nav == const JiraNavMine(JiraMine.mentioned) && !ws.loading ? ws.rows.length : null,
-          ),
-          mine(JiraMine.watching, Icons.visibility_outlined, L.jiraMineWatching, c.watching),
-          if (team case final t?)
-            ListenableBuilder(
-              listenable: t,
-              builder: (context, _) => Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  JiraSection(L.jiraNavTeam),
-                  for (final id in t.selectedBoards)
-                    _NavItem(
-                      id: 'team-$id',
-                      icon: Icons.groups_outlined,
-                      label: teamBoardName(t, id),
-                      on: ws.nav == JiraNavTeam(id),
-                      onTap: () => onTeam?.call(id),
-                      trailing: PwIconButton(
-                        key: ValueKey('jira-team-remove-$id'),
-                        icon: Icons.close,
-                        tooltip: L.jiraTeamRemove,
-                        onPressed: () => t.removeBoard(id),
-                      ),
-                    ),
-                  _NavItem(
-                    id: 'team-pick',
-                    icon: Icons.add,
-                    label: L.jiraTeamPick,
-                    faint: true,
-                    onTap: () => onPickBoards?.call(),
-                  ),
-                ],
-              ),
-            ),
-          if (ws.filters.isNotEmpty) ...[
-            JiraSection(L.jiraFavFilters),
-            for (final f in ws.filters)
-              _NavItem(
-                id: 'filter-${f.id}',
-                icon: Icons.star,
-                iconColor: p.hot,
-                label: f.name,
-                on: ws.nav == JiraNavFilter(f),
-                onTap: () => ws.selectNav(JiraNavFilter(f)),
-              ),
-          ],
-        ],
+    final items = <Widget>[
+      ...header,
+      _SitePicker(ws: ws),
+      const SizedBox(height: 8),
+      _NavItem(
+        id: 'mywork',
+        icon: Icons.person_outline,
+        label: L.jiraNavMyWork,
+        on: ws.nav is JiraNavMyWork,
+        onTap: () => ws.selectNav(const JiraNavMyWork()),
       ),
-    );
+      ListenableBuilder(
+        listenable: notices,
+        builder: (context, _) => _NavItem(
+          id: 'notices',
+          icon: Icons.notifications_none,
+          label: L.jiraNavNotices,
+          count: notices.unread > 0 ? notices.unread : null,
+          dot: notices.unread > 0,
+          on: ws.nav is JiraNavNotices,
+          onTap: () => ws.selectNav(const JiraNavNotices()),
+        ),
+      ),
+      JiraSection(L.jiraMyIssues),
+      mine(JiraMine.assigned, Icons.radio_button_checked, L.jiraMineAssigned, c.assigned),
+      mine(JiraMine.reported, Icons.edit_outlined, L.jiraMineReported, c.reported),
+      mine(
+        JiraMine.mentioned,
+        Icons.alternate_email,
+        L.jiraMineMentioned,
+        ws.nav == const JiraNavMine(JiraMine.mentioned) && !ws.loading ? ws.rows.length : null,
+      ),
+      mine(JiraMine.watching, Icons.visibility_outlined, L.jiraMineWatching, c.watching),
+      if (team case final t?)
+        ListenableBuilder(
+          listenable: t,
+          builder: (context, _) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              JiraSection(L.jiraNavTeam),
+              for (final id in t.selectedBoards)
+                _NavItem(
+                  id: 'team-$id',
+                  icon: Icons.groups_outlined,
+                  label: teamBoardName(t, id),
+                  on: ws.nav == JiraNavTeam(id),
+                  onTap: () => onTeam?.call(id),
+                  trailing: PwIconButton(
+                    key: ValueKey('jira-team-remove-$id'),
+                    icon: Icons.close,
+                    tooltip: L.jiraTeamRemove,
+                    onPressed: () => t.removeBoard(id),
+                  ),
+                ),
+              _NavItem(
+                id: 'team-pick',
+                icon: Icons.add,
+                label: L.jiraTeamPick,
+                faint: true,
+                onTap: () => onPickBoards?.call(),
+              ),
+            ],
+          ),
+        ),
+      if (ws.filters.isNotEmpty) ...[
+        JiraSection(L.jiraFavFilters),
+        for (final f in ws.filters)
+          _NavItem(
+            id: 'filter-${f.id}',
+            icon: Icons.star,
+            iconColor: p.hot,
+            label: f.name,
+            on: ws.nav == JiraNavFilter(f),
+            onTap: () => ws.selectNav(JiraNavFilter(f)),
+          ),
+      ],
+    ];
+    return SizedBox.expand(child: ListView(padding: padding, children: items));
   }
 }
 
@@ -289,7 +285,7 @@ class _NavItem extends StatelessWidget {
         onPressed: onTap,
         selected: on,
         semanticLabel: label,
-        color: on ? jiraBlue.withValues(alpha: 0.14) : const Color(0x00000000),
+        color: on ? (p.racing ? p.accent : jiraBlue).withValues(alpha: 0.14) : const Color(0x00000000),
         radius: R.sm,
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
         child: Row(

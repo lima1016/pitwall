@@ -1,15 +1,14 @@
-// 설정 창. 상단 바 ⚙에서 연다.
-// 왼쪽 목록 [일반] [Claude Code] [알림] [연결된 계정] [업데이트], 오른쪽 내용(칸 제목·설명 + 묶음 카드).
-// 목록 맨 아래에는 늘 앱 버전이 있다. 바꾸면 바로 적용·저장된다. 모양은 8.1 "설정 창 개편", "설정 창 칸 나누기".
-// 펫 설정은 여기 없고 사이드바 아래쪽 줄의 펫 빠른 패널에 있다 (8.1 "펫 (앱)" 빠른 패널, #30).
-// 알림 켬/끔은 앱 설정(`app_settings.json`)에 저장한다. config.toml은 읽기만 한다. 연결된 계정은 accounts_section.dart (M6.5).
-
+// 일반 설정은 대화상자에, 터미널 설정은 작업 화면 옆에 표시한다.
 import 'dart:io';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show mapEquals;
+import 'package:flutter/services.dart' show KeyDownEvent, LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/agent.dart';
 import '../api/jira_types.dart';
+import 'codex_trust.dart';
 import '../i18n/strings.dart';
 import '../notify/notify_prefs.dart';
 import '../notify/notify_rules.dart' show NotifyPrefs;
@@ -17,6 +16,7 @@ import '../platform.dart';
 import '../settings/app_settings.dart';
 import '../state/board_controller.dart';
 import '../state/notices.dart';
+import '../theme/day_phase.dart';
 import '../theme/tokens.dart';
 import '../update/installer.dart';
 import '../update/release.dart' show macInstallCommand;
@@ -25,12 +25,16 @@ import '../update/update_controller.dart';
 import '../update/version.dart';
 import 'accounts_section.dart';
 import 'common.dart';
+import 'codex_review_settings.dart';
 import 'diag_controls.dart';
 import 'hooks_connect.dart';
 import 'update_dialog.dart';
 import 'whats_new.dart';
 
-enum SettingsSection { general, claude, notify, accounts, update, developer }
+part 'settings_appearance.dart';
+part 'terminal_settings.dart';
+
+enum SettingsSection { general, appearance, terminal, claude, notify, performance, update, developer }
 
 Future<void> showSettingsDialog(
   BuildContext context, {
@@ -45,6 +49,7 @@ Future<void> showSettingsDialog(
   Set<String>? expandVersions,
 }) => showDialog<void>(
   context: context,
+  barrierColor: const Color(0x00000000),
   builder: (_) => SettingsDialog(
     controller: controller,
     theme: theme,
@@ -104,26 +109,151 @@ class _SettingsDialogState extends State<SettingsDialog> {
   late final SettingsStore _store = widget.settings ?? SettingsStore(null);
   late NotifyPrefs _notifyPrefs = effectiveNotifyPrefs(_store, widget.notifyFile);
 
+  late final Map<SettingsSection, VoidCallback> _undo;
+  late final Map<SettingsSection, bool Function()> _changed;
+  late final Map<SettingsSection, bool Function()> _canReset;
+  late Map<String, bool> _overrides;
+  late final (int, LineSpacing) _initialTerminal;
+
+  @override
+  void initState() {
+    super.initState();
+    // 기본값과 달리 창을 열기 전의 사용자 선택과 알림 상속 여부까지 기억한다.
+    final t = widget.theme;
+    _initialTerminal = (t.terminalFontSize, t.spacing);
+    final general = (t.confirmExit, t.restoreTabs, widget.language?.choice);
+    final appearance = (t.choice, t.palette, t.showArt, t.petals);
+    final performance = t.performance;
+    final notifications = _store.loadNotifyOverrides();
+    final prefs = _notifyPrefs;
+    _overrides = {...notifications};
+    _changed = {
+      SettingsSection.general: () => general != (t.confirmExit, t.restoreTabs, widget.language?.choice),
+      SettingsSection.appearance: () => appearance != (t.choice, t.palette, t.showArt, t.petals),
+      SettingsSection.performance: () => performance != t.performance,
+      SettingsSection.notify: () => !mapEquals(notifications, _overrides),
+    };
+    _canReset = {
+      SettingsSection.general: () => !t.confirmExit || !t.restoreTabs ||
+          (widget.language?.choice ?? LanguageChoice.system) != LanguageChoice.system,
+      SettingsSection.appearance: () => t.choice != ThemeChoice.system || t.palette != PaletteChoice.basic ||
+          !t.showArt || !t.petals,
+      SettingsSection.performance: () => t.performance != PerformanceMode.balanced,
+      SettingsSection.notify: () => _overrides.isNotEmpty,
+    };
+    _undo = {
+      SettingsSection.general: () {
+        t.setConfirmExit(general.$1);
+        t.setRestoreTabs(general.$2);
+        if (general.$3 case final choice?) widget.language?.setChoice(choice);
+      },
+      SettingsSection.appearance: () {
+        t.setChoice(appearance.$1);
+        t.setPalette(appearance.$2);
+        t.setArt(appearance.$3);
+        t.setPetals(appearance.$4);
+      },
+      SettingsSection.performance: () => t.setPerformance(performance),
+      SettingsSection.notify: () {
+        _overrides = {...notifications};
+        _store.replaceNotifyOverrides(notifications);
+        setState(() => _notifyPrefs = prefs);
+      },
+    };
+  }
+
+  final _search = TextEditingController();
+  final _searchFocus = FocusNode();
+  final DayClock _clock = DayClock();
+  // 미리보기는 설정 창 안에서만 유지하며 세션의 입력 스트림과 연결하지 않는다.
+  final _previewInput = TextEditingController();
+  final _previewLines = <String>[];
+  bool _sampleVisible = true;
+
+  void _submitPreview(String text) {
+    _previewInput.clear();
+    if (text.trim().isEmpty) return;
+    setState(() {
+      if (text.trim() == 'clear') {
+        _previewLines.clear();
+        _sampleVisible = false;
+      } else {
+        _previewLines.add(text);
+        if (_previewLines.length > 2) _previewLines.removeAt(0);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _previewInput.dispose();
+    _search.dispose();
+    _searchFocus.dispose();
+    _clock.dispose();
+    super.dispose();
+  }
+
+  static final _space = RegExp(r'\s+');
+
+  bool _matches(SettingsSection s) {
+    final query = _search.text.trim();
+    if (query.isEmpty) return true;
+    final words = switch (s) {
+      SettingsSection.general => '${L.languageLabel} ${L.restoreTabs} ${L.confirmExit}',
+      SettingsSection.appearance => [
+        L.themeLabel,
+        L.settingsGroupAppearance,
+        L.paletteLabel,
+        L.paletteBasic,
+        L.paletteForest,
+        L.paletteMugunghwa,
+        L.mugunghwaPetals,
+        L.paletteGrandPrix,
+        L.backgroundArt,
+        L.themeDark,
+        L.themeLight,
+        L.themeSystem,
+      ].join(' '),
+      SettingsSection.terminal => '${L.terminalFontLabel} ${L.lineSpacing}',
+      SettingsSection.claude =>
+        'Claude Code Codex GitHub GitLab Jira ${L.settingsAccounts} ${L.agentDefault} ${L.codexReviewTitle}',
+      SettingsSection.notify =>
+        '${L.settingsNotifyPermission} ${L.settingsNotifyInput} ${L.settingsNotifyDone} ${L.settingsTestNotice} ${L.settingsJiraNotify}',
+      SettingsSection.performance => '${L.modeEco} ${L.modeBalanced} ${L.modeSmooth} ${L.hiddenTabs} ${L.idlePause}',
+      SettingsSection.update => '${L.updateAuto} ${L.whatsNewTitle}',
+      _ => '',
+    };
+    final searchable = '${_label(s)} ${_desc(s)} $words'.toLowerCase().replaceAll(_space, '');
+    return query.toLowerCase().split(_space).every(searchable.contains);
+  }
+
   /// 업데이트 컨트롤러가 없으면(테스트 셸) 업데이트 칸은 없다.
   List<SettingsSection> get _sections => [
     for (final s in SettingsSection.values)
-      if ((s != SettingsSection.update || widget.update != null) && (s != SettingsSection.developer || diagUnlock.unlocked)) s,
+      if (_matches(s) &&
+          (s != SettingsSection.update || widget.update != null) &&
+          (s != SettingsSection.developer || diagUnlock.unlocked))
+        s,
   ];
 
   String _label(SettingsSection s) => switch (s) {
     SettingsSection.general => L.settingsGeneral,
     SettingsSection.claude => L.settingsClaude,
     SettingsSection.notify => L.settingsNotify,
-    SettingsSection.accounts => L.settingsAccounts,
-    SettingsSection.update => L.settingsUpdate,
+    SettingsSection.appearance => L.appearance,
+    SettingsSection.terminal => L.terminalSettings,
+    SettingsSection.performance => L.performance,
+    SettingsSection.update => L.settingsAbout,
     SettingsSection.developer => L.settingsDeveloper,
   };
 
   IconData _icon(SettingsSection s) => switch (s) {
     SettingsSection.general => Icons.tune,
-    SettingsSection.claude => Icons.terminal,
+    SettingsSection.claude => Icons.link,
     SettingsSection.notify => Icons.notifications_none,
-    SettingsSection.accounts => Icons.link,
+    SettingsSection.appearance => Icons.desktop_windows_outlined,
+    SettingsSection.terminal => Icons.terminal,
+    SettingsSection.performance => Icons.speed,
     SettingsSection.update => Icons.system_update_alt,
     SettingsSection.developer => Icons.bug_report_outlined,
   };
@@ -132,12 +262,22 @@ class _SettingsDialogState extends State<SettingsDialog> {
     SettingsSection.general => L.settingsGeneralDesc,
     SettingsSection.claude => L.settingsClaudeDesc,
     SettingsSection.notify => L.settingsNotifyDesc,
-    SettingsSection.accounts => L.settingsAccountsDesc,
+    SettingsSection.appearance || SettingsSection.terminal || SettingsSection.performance => '',
     SettingsSection.update => L.settingsUpdateDesc,
     SettingsSection.developer => L.settingsDeveloperDesc,
   };
 
+  bool _accountsOnly = false;
+
   void _select(SettingsSection s) {
+    if (s == SettingsSection.claude) {
+      final query = _search.text.trim().toLowerCase();
+      if (query.isNotEmpty) {
+        _accountsOnly = query.split(_space).any('jira github gitlab ${L.settingsAccounts}'.toLowerCase().contains);
+      }
+    }
+    _search.clear();
+    _searchFocus.unfocus();
     setState(() => _section = s);
     // 업데이트 칸을 열면 새 기능을 본 것이다 (카드·점이 사라진다).
     if (s == SettingsSection.update) widget.whatsNew?.dismiss();
@@ -146,10 +286,31 @@ class _SettingsDialogState extends State<SettingsDialog> {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    return ListenableBuilder(
+      listenable: Listenable.merge([widget.theme, ?widget.language, _clock]),
+      builder: (context, _) {
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            const IgnorePointer(child: ColoredBox(color: Color(0x66000000))),
+            _dialog(context, p),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _dialog(BuildContext context, Palette p) {
+    final sections = _sections;
     final screen = MediaQuery.sizeOf(context);
-    final width = (screen.width - 32).clamp(280.0, 760.0);
-    final height = (screen.height - 32).clamp(240.0, 540.0);
-    final navWidth = width < 560 ? 136.0 : 176.0;
+    final width = (screen.width - 32).clamp(280.0, 1000.0);
+    final height = (screen.height - 32).clamp(240.0, 738.0);
+    final circuitLight = p.racing && p.brightness == Brightness.light && widget.theme.showArt;
+    final navWidth = width < 560
+        ? 136.0
+        : width < 800
+        ? 180.0
+        : 220.0;
     return Dialog(
       insetPadding: const EdgeInsets.all(16),
       backgroundColor: p.surface,
@@ -169,88 +330,163 @@ class _SettingsDialogState extends State<SettingsDialog> {
               width: navWidth,
               padding: const EdgeInsets.fromLTRB(10, 16, 10, 14),
               decoration: BoxDecoration(
-                color: p.panel,
-                border: Border(right: BorderSide(color: p.line)),
+                color: circuitLight ? null : p.panel,
+                gradient: circuitLight
+                    ? LinearGradient(colors: [const Color(0xFFF2F5F8), p.surface], stops: const [.68, 1])
+                    : null,
+                border: circuitLight ? null : Border(right: BorderSide(color: p.line)),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+              child: Stack(
+                clipBehavior: circuitLight ? Clip.none : Clip.hardEdge,
+                fit: StackFit.expand,
                 children: [
-                  Expanded(
-                    child: ListView(
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(8, 0, 8, 14),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 22,
-                                height: 22,
-                                decoration: BoxDecoration(color: p.runBg, borderRadius: BorderRadius.circular(R.sm)),
-                                child: Icon(Icons.settings_outlined, size: 14, color: p.brand),
+                  if (widget.theme.showArt && height > 540)
+                    Positioned(
+                      left: -10,
+                      right: -10,
+                      bottom: -14,
+                      height: height - 485,
+                      child: _art(widget.theme.palette, fade: true),
+                    ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        child: ListView(
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(8, 0, 8, 14),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 22,
+                                    height: 22,
+                                    decoration: BoxDecoration(
+                                      color: p.runBg,
+                                      borderRadius: BorderRadius.circular(R.sm),
+                                    ),
+                                    child: Icon(Icons.settings_outlined, size: 14, color: p.brand),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      L.settingsTitle,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: F.text(size: 14, weight: 590, color: p.fg),
+                                    ),
+                                  ),
+                                ],
                               ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  L.settingsTitle,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: F.text(size: 14, weight: 590, color: p.fg),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 12),
+                              child: TextField(
+                                key: const ValueKey('settings-search'),
+                                controller: _search,
+                                focusNode: _searchFocus,
+                                onChanged: (_) => setState(() {}),
+                                onSubmitted: (_) {
+                                  if (_sections.isNotEmpty) _select(_sections.first);
+                                },
+                                style: F.text(size: 13, color: p.fg),
+                                decoration: InputDecoration(
+                                  isDense: true,
+                                  hintText: L.settingsSearch,
+                                  prefixIcon: const Icon(Icons.search, size: 17),
+                                  prefixIconConstraints: const BoxConstraints(minWidth: 30),
+                                  suffixIcon: _search.text.isEmpty
+                                      ? null
+                                      : IconButton(
+                                          icon: const Icon(Icons.clear, size: 16),
+                                          onPressed: () => setState(_search.clear),
+                                        ),
+                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                                  contentPadding: const EdgeInsets.symmetric(vertical: 12),
                                 ),
                               ),
-                            ],
+                            ),
+                            if (sections.isEmpty) _Muted(L.addNoMatchTitle),
+                            for (final s in sections)
+                              _NavItem(
+                                key: ValueKey('settings-nav-${s.name}'),
+                                id: s.name,
+                                label: _label(s),
+                                icon: _icon(s),
+                                selected: s == _section,
+                                onTap: () => _select(s),
+                                // 새 버전이 있으면 "업데이트" 옆에 점.
+                                dot: s == SettingsSection.update ? _updateDot() : null,
+                              ),
+                          ],
+                        ),
+                      ),
+                      ColoredBox(
+                        color: circuitLight ? const Color(0x00000000) : p.panel.withValues(alpha: .83),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(8, 5, 8, 3),
+                          // 10번 이어 누르면 [개발자] 탭이 생긴다 (lib/ui/diag_controls.dart).
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () {
+                              final was = diagUnlock.unlocked;
+                              if (diagUnlock.tap(DateTime.now()) && !was) _select(SettingsSection.developer);
+                            },
+                            child: Text(
+                              L.settingsVersionFooter(appVersion),
+                              key: const ValueKey('settings-nav-version'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: F.code(size: 11, color: circuitLight ? p.fg2 : p.faint),
+                            ),
                           ),
                         ),
-                        for (final s in _sections)
-                          _NavItem(
-                            key: ValueKey('settings-nav-${s.name}'),
-                            id: s.name,
-                            label: _label(s),
-                            icon: _icon(s),
-                            selected: s == _section,
-                            onTap: () => _select(s),
-                            // 새 버전이 있으면 "업데이트" 옆에 점.
-                            dot: s == SettingsSection.update ? _updateDot() : null,
-                          ),
-                      ],
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
-                    // 10번 이어 누르면 [개발자] 탭이 생긴다 (lib/ui/diag_controls.dart).
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () {
-                        final was = diagUnlock.unlocked;
-                        if (diagUnlock.tap(DateTime.now()) && !was) _select(SettingsSection.developer);
-                      },
-                      child: Text(
-                        L.settingsVersionFooter(appVersion),
-                        key: const ValueKey('settings-nav-version'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: F.code(size: 11, color: p.faint),
                       ),
-                    ),
+                    ],
                   ),
                 ],
               ),
             ),
             Expanded(
-              child: Stack(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Positioned.fill(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(28, 24, 28, 28),
-                      child: _body(context),
+                  Container(
+                    key: const ValueKey('settings-header'),
+                    decoration: BoxDecoration(
+                      border: circuitLight ? null : Border(bottom: BorderSide(color: p.line)),
+                    ),
+                    child: Stack(
+                      children: [
+                        if (widget.theme.showArt) Positioned.fill(child: _art(widget.theme.palette, header: true)),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(22, 16, 12, 16),
+                          child: Row(
+                            children: [
+                              Expanded(child: _SectionTitle(_label(_section), _desc(_section))),
+                              if (_section == SettingsSection.terminal)
+                                _TerminalRestore(theme: widget.theme, initial: _initialTerminal)
+                              else if (_undo[_section] case final undo?)
+                                _RestoreActions(
+                                  undo: _changed[_section]!() ? undo : null,
+                                  reset: _canReset[_section]!() ? _reset : null,
+                                ),
+                              PwIconButton(
+                                icon: Icons.close,
+                                tooltip: L.windowClose,
+                                onPressed: () => Navigator.of(context).pop(),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  Positioned(
-                    top: 10,
-                    right: 10,
-                    child: PwIconButton(
-                      icon: Icons.close,
-                      tooltip: L.windowClose,
-                      onPressed: () => Navigator.of(context).pop(),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      key: ValueKey(_section),
+                      padding: EdgeInsets.all(width < 700 ? 12 : 22),
+                      child: _body(context),
                     ),
                   ),
                 ],
@@ -262,90 +498,138 @@ class _SettingsDialogState extends State<SettingsDialog> {
     );
   }
 
+  void _reset() {
+    final theme = widget.theme;
+    switch (_section) {
+      case SettingsSection.general:
+        theme.setConfirmExit(true);
+        theme.setRestoreTabs(true);
+        widget.language?.setChoice(LanguageChoice.system);
+      case SettingsSection.notify:
+        _overrides.clear();
+        _store.resetNotifyOverrides();
+        setState(() => _notifyPrefs = readNotifyPrefs(widget.notifyFile));
+      case SettingsSection.performance:
+        theme.setPerformance(PerformanceMode.balanced);
+      case SettingsSection.appearance:
+        theme.setChoice(ThemeChoice.system);
+        theme.setPalette(PaletteChoice.basic);
+        theme.setArt(true);
+        theme.setPetals(true);
+      default:
+        break;
+    }
+  }
+
   Widget _body(BuildContext context) {
-    final title = _SectionTitle(_label(_section), _desc(_section));
-    final content = switch (_section) {
+    return switch (_section) {
       SettingsSection.general => _general(),
       SettingsSection.claude => _claude(),
       SettingsSection.notify => _notify(),
-      SettingsSection.accounts => _accounts(),
+      SettingsSection.appearance => _appearance(),
+      SettingsSection.terminal => _terminal(),
+      SettingsSection.performance => _performance(),
       SettingsSection.update => _updateSection(widget.update!),
       SettingsSection.developer => _developer(),
     };
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [title, content]);
   }
 
   Widget _general() {
     final lang = widget.language;
-    return ListenableBuilder(
-      listenable: Listenable.merge([widget.theme, ?lang]),
-      builder: (context, _) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _SettingGroup(
-            key: const ValueKey('settings-group-appearance'),
-            title: L.settingsGroupAppearance,
-            children: [
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _SettingGroup(
+          title: L.settingsGeneral,
+          children: [
+            if (lang != null)
               _SettingRow(
                 first: true,
-                icon: Icons.contrast,
-                title: L.themeLabel,
-                hint: L.settingsThemeHint,
-                control: Segmented<ThemeChoice>(
-                  keyPrefix: 'theme',
-                  semanticPrefix: L.themeLabel,
-                  value: widget.theme.choice,
-                  onChanged: widget.theme.setChoice,
+                icon: Icons.translate,
+                title: L.languageLabel,
+                hint: L.settingsLanguageHint,
+                control: Segmented<LanguageChoice>(
+                  keyPrefix: 'language',
+                  semanticPrefix: L.languageLabel,
+                  value: lang.choice,
+                  onChanged: lang.setChoice,
                   options: [
-                    SegmentOption(ThemeChoice.system, L.themeSystem, id: 'system'),
-                    SegmentOption(ThemeChoice.light, L.themeLight, id: 'light'),
-                    SegmentOption(ThemeChoice.dark, L.themeDark, id: 'dark'),
+                    SegmentOption(LanguageChoice.system, L.languageSystem, id: LanguageChoice.system.wire),
+                    SegmentOption(LanguageChoice.ko, L.languageKo, id: LanguageChoice.ko.wire),
+                    SegmentOption(LanguageChoice.en, L.languageEn, id: LanguageChoice.en.wire),
                   ],
                 ),
               ),
-              _SettingRow(
-                icon: Icons.local_florist_outlined,
-                title: L.paletteLabel,
-                control: Segmented<PaletteChoice>(
-                  keyPrefix: 'palette',
-                  semanticPrefix: L.paletteLabel,
-                  value: widget.theme.palette,
-                  onChanged: widget.theme.setPalette,
-                  options: [
-                    SegmentOption(PaletteChoice.basic, L.paletteBasic, id: 'basic'),
-                    SegmentOption(PaletteChoice.mugunghwa, L.paletteMugunghwa, id: 'mugunghwa'),
-                    SegmentOption(PaletteChoice.forest, L.paletteForest, id: 'forest'),
-                  ],
-                ),
-              ),
-              _SettingRow(
-                icon: Icons.text_fields,
-                title: L.terminalFontLabel,
-                control: _TerminalFontStepper(theme: widget.theme),
-              ),
-              if (lang != null)
-                _SettingRow(
-                  icon: Icons.translate,
-                  title: L.languageLabel,
-                  hint: L.settingsLanguageHint,
-                  control: Segmented<LanguageChoice>(
-                    keyPrefix: 'language',
-                    semanticPrefix: L.languageLabel,
-                    value: lang.choice,
-                    onChanged: lang.setChoice,
-                    options: [
-                      SegmentOption(LanguageChoice.system, L.languageSystem, id: LanguageChoice.system.wire),
-                      SegmentOption(LanguageChoice.ko, L.languageKo, id: LanguageChoice.ko.wire),
-                      SegmentOption(LanguageChoice.en, L.languageEn, id: LanguageChoice.en.wire),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-        ],
-      ),
+            _option(
+              'restore',
+              L.restoreTabs,
+              L.restoreHint,
+              widget.theme.restoreTabs,
+              widget.theme.setRestoreTabs,
+              first: lang == null,
+            ),
+            _option('confirm', L.confirmExit, L.confirmHint, widget.theme.confirmExit, widget.theme.setConfirmExit),
+          ],
+        ),
+      ],
     );
   }
+
+  Widget _option(String key, String title, String hint, bool value, ValueChanged<bool> change, {bool first = false}) =>
+      _SettingRow(
+        first: first,
+        title: title,
+        hint: hint,
+        control: SettingsSwitch(
+          key: ValueKey('$key-switch'),
+          label: title,
+          on: value,
+          change: change,
+        ),
+      );
+
+  Widget _agent() => _SettingRow(
+    first: true,
+    title: L.agentDefault,
+    hint: L.agentHint,
+    icon: Icons.terminal,
+    control: Segmented<Agent>(
+      keyPrefix: 'agent-default',
+      semanticPrefix: L.agentDefault,
+      value: widget.controller.lastAgent,
+      onChanged: (a) => setState(() => widget.controller.rememberAgent(a)),
+      options: [
+        SegmentOption(Agent.codex, 'Codex', id: 'codex'),
+        SegmentOption(Agent.claude, 'Claude Code', id: 'claude'),
+      ],
+    ),
+  );
+
+  Widget _performance() => _SettingGroup(
+    title: L.performance,
+    children: [
+      _SettingRow(
+        first: true,
+        title: L.hiddenTabs,
+        hint: L.hiddenHint,
+        control: Segmented<PerformanceMode>(
+          keyPrefix: 'speed',
+          semanticPrefix: L.performance,
+          value: widget.theme.performance,
+          onChanged: widget.theme.setPerformance,
+          options: [
+            for (final m in PerformanceMode.values)
+              SegmentOption(m, '${[L.modeEco, L.modeBalanced, L.modeSmooth][m.index]} · ${m.keep}', id: m.name),
+          ],
+        ),
+      ),
+      _SettingRow(
+        title: L.idlePause,
+        hint: L.idleHint(widget.theme.performance.seconds),
+        control: Icon(Icons.timer_outlined, color: context.pal.brand, size: 19),
+      ),
+    ],
+  );
 
   Widget _developer() => _SettingGroup(
     key: const ValueKey('settings-group-diag'),
@@ -356,20 +640,11 @@ class _SettingsDialogState extends State<SettingsDialog> {
         icon: Icons.monitor_heart_outlined,
         title: L.settingsGroupDiag,
         hint: L.diagHint,
-        control: const DiagSettingsControl(),
+        control: DiagSettingsControl(controller: widget.controller),
       ),
-      _SettingRow(
-        icon: Icons.terminal,
-        title: L.diagTrace,
-        hint: L.diagTraceHint,
-        control: const TraceSwitch(),
-      ),
-      _SettingRow(
-        icon: Icons.animation,
-        title: L.diagBeat,
-        hint: L.diagBeatHint,
-        control: const BeatSwitch(),
-      ),
+      const DiagDashboard(),
+      _SettingRow(icon: Icons.terminal, title: L.diagTrace, hint: L.diagTraceHint, control: const TraceSwitch()),
+      _SettingRow(icon: Icons.animation, title: L.diagBeat, hint: L.diagBeatHint, control: const BeatSwitch()),
       _SettingRow(
         icon: Icons.timer_outlined,
         title: L.diagLaunchTiming,
@@ -394,21 +669,45 @@ class _SettingsDialogState extends State<SettingsDialog> {
     ],
   );
 
-  // 에이전트마다 한 묶음. 이름은 제품 이름이라 번역하지 않는다 (DESIGN.md 4.8).
   Widget _claude() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      _SettingGroup(
-        key: const ValueKey('settings-group-claude'),
-        title: 'Claude Code',
-        children: [HooksSettingsSection(controller: widget.controller)],
+      SizedBox(
+        height: 36,
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: UnderlineTabs<bool>(
+            keyPrefix: 'agent-tab',
+            value: _accountsOnly,
+            options: [
+              SegmentOption(false, L.agentList, id: 'agents'),
+              SegmentOption(true, L.settingsAccounts, id: 'accounts'),
+            ],
+            onChanged: (accounts) => setState(() => _accountsOnly = accounts),
+          ),
+        ),
       ),
-      const SizedBox(height: S.s4),
-      _SettingGroup(
-        key: const ValueKey('settings-group-codex'),
-        title: 'Codex',
-        children: [HooksSettingsSection(controller: widget.controller, agent: Agent.codex)],
-      ),
+      const SizedBox(height: 12),
+      if (!_accountsOnly) ...[
+        _agent(),
+        for (final agent in [Agent.claude, Agent.codex]) ...[
+          const SizedBox(height: 12),
+          _SettingGroup(
+            key: ValueKey('settings-group-${agent.wire}'),
+            title: agent == Agent.codex ? 'Codex' : 'Claude Code',
+            children: [
+              if (agent == Agent.codex)
+                Padding(padding: const EdgeInsets.symmetric(horizontal: 14), child: CodexReadiness(controller: widget.controller)),
+              HooksSettingsSection(controller: widget.controller, agent: agent),
+              if (agent == Agent.codex) CodexReviewSettings(controller: widget.controller),
+            ],
+          ),
+        ],
+      ] else ...[
+        _Muted(L.settingsAccountsDesc),
+        const SizedBox(height: 8),
+        _accounts(),
+      ],
     ],
   );
 
@@ -581,15 +880,11 @@ class _SettingsDialogState extends State<SettingsDialog> {
                 icon: Icons.autorenew,
                 title: L.updateAuto,
                 hint: L.updateAutoHint,
-                control: Segmented<bool>(
-                  keyPrefix: 'update-auto',
-                  semanticPrefix: L.updateAuto,
-                  value: u.autoCheck,
-                  onChanged: u.setAutoCheck,
-                  options: [
-                    SegmentOption(true, L.settingsOn, id: 'on'),
-                    SegmentOption(false, L.settingsOff, id: 'off'),
-                  ],
+                control: SettingsSwitch(
+                  key: ValueKey('update-auto-switch'),
+                  label: L.updateAuto,
+                  on: u.autoCheck,
+                  change: u.setAutoCheck,
                 ),
               ),
               if (u.canInstall)
@@ -629,6 +924,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
           done: key == 'done' ? on : prefs.done,
         ),
       );
+      _overrides[key] = on;
       _store.saveNotifyOverride(key, on);
     }
 
@@ -637,15 +933,11 @@ class _SettingsDialogState extends State<SettingsDialog> {
       first: first,
       icon: icon,
       title: title,
-      control: Segmented<bool>(
-        keyPrefix: 'notify-$key',
-        semanticPrefix: title,
-        value: on,
-        onChanged: (v) => set(key, v),
-        options: [
-          SegmentOption(true, L.settingsOn, id: 'on'),
-          SegmentOption(false, L.settingsOff, id: 'off'),
-        ],
+      control: SettingsSwitch(
+        key: ValueKey('notify-$key-switch'),
+        label: title,
+        on: on,
+        change: (v) => set(key, v),
       ),
     );
     return Column(
@@ -655,12 +947,29 @@ class _SettingsDialogState extends State<SettingsDialog> {
           key: const ValueKey('settings-group-notify'),
           title: L.settingsGroupNotify,
           children: [
-            row('needs_permission', Icons.shield_outlined, L.settingsNotifyPermission, prefs.needsPermission, first: true),
+            row(
+              'needs_permission',
+              Icons.shield_outlined,
+              L.settingsNotifyPermission,
+              prefs.needsPermission,
+              first: true,
+            ),
             row('needs_input', Icons.chat_bubble_outline, L.settingsNotifyInput, prefs.needsInput),
             row('done', Icons.check_circle_outline, L.settingsNotifyDone, prefs.done),
           ],
         ),
         _Muted(L.settingsNotifyHint),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: PwButton(
+            label: L.settingsTestNotice,
+            kind: ButtonKind.secondary,
+            onPressed: () {
+              NoticeScope.read(context)
+                  ?.show(AppNotice(id: 'settings-preview', title: L.settingsTestNotice, tone: NoticeTone.ok));
+            },
+          ),
+        ),
         if (widget.controller.jira.hasJira && widget.controller.api != null) ...[
           const SizedBox(height: S.s3),
           _JiraNotifyGroup(api: widget.controller.api!),
@@ -681,6 +990,33 @@ class _SettingsDialogState extends State<SettingsDialog> {
   );
 }
 
+class _RestoreActions extends StatelessWidget {
+  const _RestoreActions({required this.undo, required this.reset, this.prefix = 'settings'});
+  final VoidCallback? undo;
+  final VoidCallback? reset;
+  final String prefix;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      if (undo != null) ...[
+        PwIconButton(key: ValueKey('$prefix-undo'), icon: Icons.undo, tooltip: L.undoSettings, onPressed: undo),
+        const SizedBox(width: 6),
+      ],
+      Flexible(
+        child: PwButton(
+          key: ValueKey('$prefix-reset'),
+          label: L.resetDefaults,
+          kind: ButtonKind.secondary,
+          onPressed: reset,
+        ),
+      ),
+      const SizedBox(width: 6),
+    ],
+  );
+}
+
 class _SectionTitle extends StatelessWidget {
   const _SectionTitle(this.text, this.desc);
   final String text;
@@ -691,13 +1027,13 @@ class _SectionTitle extends StatelessWidget {
     final p = context.pal;
     return Padding(
       // 오른쪽 위 [닫기] 자리를 비워 둔다.
-      padding: const EdgeInsets.only(bottom: 20, right: 28),
+      padding: EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(text, style: F.title(size: 18, weight: 590, color: p.fg)),
-          const SizedBox(height: 4),
-          Text(desc, style: F.text(size: 12.5, color: p.muted, height: 1.4)),
+          if (desc.isNotEmpty) const SizedBox(height: 4),
+          if (desc.isNotEmpty) Text(desc, style: F.text(size: 12.5, color: p.muted, height: 1.4)),
         ],
       ),
     );
@@ -761,11 +1097,14 @@ class _JiraNotifyGroupState extends State<_JiraNotifyGroup> {
   @override
   void initState() {
     super.initState();
-    widget.api.jiraSettings().then((v) {
-      if (mounted) setState(() => _s = v);
-    }, onError: (Object _) {
-      if (mounted) setState(() => _s = JiraNotifySettings.defaults);
-    });
+    widget.api.jiraSettings().then(
+      (v) {
+        if (mounted) setState(() => _s = v);
+      },
+      onError: (Object _) {
+        if (mounted) setState(() => _s = JiraNotifySettings.defaults);
+      },
+    );
   }
 
   Future<void> _put(JiraNotifySettings next) async {
@@ -792,15 +1131,11 @@ class _JiraNotifyGroupState extends State<_JiraNotifyGroup> {
               first: true,
               icon: Icons.diamond_outlined,
               title: L.settingsJiraNotify,
-              control: Segmented<bool>(
-                keyPrefix: 'notify-jira',
-                semanticPrefix: L.settingsJiraNotify,
-                value: s.enabled,
-                onChanged: (v) => _put(JiraNotifySettings(enabled: v, intervalMinutes: s.intervalMinutes)),
-                options: [
-                  SegmentOption(true, L.settingsOn, id: 'on'),
-                  SegmentOption(false, L.settingsOff, id: 'off'),
-                ],
+              control: SettingsSwitch(
+                key: ValueKey('notify-jira-switch'),
+                label: L.settingsJiraNotify,
+                on: s.enabled,
+                change: (v) => _put(JiraNotifySettings(enabled: v, intervalMinutes: s.intervalMinutes)),
               ),
             ),
             _SettingRow(
@@ -826,14 +1161,7 @@ class _JiraNotifyGroupState extends State<_JiraNotifyGroup> {
 }
 
 class _SettingRow extends StatelessWidget {
-  const _SettingRow({
-    super.key,
-    required this.title,
-    required this.control,
-    this.hint,
-    this.icon,
-    this.first = false,
-  });
+  const _SettingRow({super.key, required this.title, required this.control, this.hint, this.icon, this.first = false});
   final String title;
   final IconData? icon;
   final String? hint;
@@ -856,7 +1184,10 @@ class _SettingRow extends StatelessWidget {
         : Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Padding(padding: const EdgeInsets.only(top: 1), child: Icon(icon, size: 16, color: p.muted)),
+              Padding(
+                padding: const EdgeInsets.only(top: 1),
+                child: Icon(icon, size: 16, color: p.muted),
+              ),
               const SizedBox(width: 10),
               Flexible(child: text),
             ],
@@ -867,20 +1198,28 @@ class _SettingRow extends StatelessWidget {
         border: first ? null : Border(top: BorderSide(color: p.line)),
       ),
       child: LayoutBuilder(
-        builder: (context, box) => box.maxWidth < 420
+        builder: (context, box) => box.maxWidth < (control is SettingsSwitch ? 280 : 420)
             ? Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   label,
                   const SizedBox(height: S.s2),
-                  FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: control),
+                  // 한 줄에 놓인 다른 줄의 컨트롤처럼 오른쪽 끝에 맞춘다.
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerRight, child: control),
+                  ),
                 ],
               )
             : Row(
                 children: [
                   Expanded(child: label),
                   const SizedBox(width: 20),
-                  control,
+                  // 칸이 많은 컨트롤(스타일)이 넘치면 제목 자리를 남기고 살짝 줄인다.
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: math.max(0, box.maxWidth - 28 - 160)),
+                    child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerRight, child: control),
+                  ),
                 ],
               ),
       ),
@@ -917,10 +1256,15 @@ class _NavItem extends StatelessWidget {
         selected: selected,
         child: HoverSurface(
           onTap: onTap,
-          color: selected ? p.fillHover : const Color(0x00000000),
+          color: selected ? p.brand.withValues(alpha: .13) : const Color(0x00000000),
           noBorder: true,
           radius: 7,
-          padding: const EdgeInsets.fromLTRB(0, 7, 8, 7),
+          padding: EdgeInsets.fromLTRB(
+            0,
+            MediaQuery.sizeOf(context).height > 700 ? 11 : 7,
+            8,
+            MediaQuery.sizeOf(context).height > 700 ? 11 : 7,
+          ),
           child: Row(
             children: [
               // 고른 칸 표시: 왼쪽 brand 막대.
@@ -940,7 +1284,7 @@ class _NavItem extends StatelessWidget {
                   label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: F.text(size: 13, weight: selected ? 550 : 400, color: selected ? p.fg : p.fg2),
+                  style: F.text(size: 13, weight: selected ? 550 : 400, color: selected ? p.brand : p.fg2),
                 ),
               ),
               ?dot,
@@ -967,9 +1311,7 @@ void sendTestNotices(NoticeCenter? notices) {
     ),
   );
   notices.show(AppNotice(id: 'test-done', title: L.updateDone('v9.9.9'), tone: NoticeTone.ok));
-  notices.show(
-    AppNotice(id: 'test-failed', title: L.updateInstallFailed(L.updateFailDownload), tone: NoticeTone.bad),
-  );
+  notices.show(AppNotice(id: 'test-failed', title: L.updateInstallFailed(L.updateFailDownload), tone: NoticeTone.bad));
 }
 
 /// 세션 터미널 글꼴 크기 `[−] 13 [+]` (#338). 범위 끝이면 그쪽 버튼을 끈다. 터미널 위 Ctrl+휠과 같은 값.

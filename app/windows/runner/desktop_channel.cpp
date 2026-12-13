@@ -329,6 +329,14 @@ void DesktopChannel::HandleMethodCall(
     result->Success();
   } else if (method == "diagMessagesStop") {
     result->Success(msg_watch::Stop());
+  } else if (method == "dashboardSample") {
+    if (::IsIconic(window_)) {
+      result->Success();
+    } else {
+      result->Success(proc_sample::DashboardSample());
+    }
+  } else if (method == "dashboardPoll") {
+    result->Success(proc_sample::DashboardPoll());
   } else if (method == "diagSample") {
     // pid가 없거나 숫자가 아니면 0: 시스템·앱 값만 잰다.
     int64_t pid = 0;
@@ -340,6 +348,8 @@ void DesktopChannel::HandleMethodCall(
       }
     }
     result->Success(proc_sample::Sample(pid));
+  } else if (method == "diagSampleReady") {
+    result->Success(proc_sample::Poll());
   } else if (method == "diagRingStart") {
     int64_t pid = 0;
     if (const auto* map = std::get_if<EncodableMap>(call.arguments())) {

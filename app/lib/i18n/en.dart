@@ -18,6 +18,156 @@ String _plural(int n, String one, String many) => n == 1 ? one : many;
 
 class EnStrings extends Strings {
   const EnStrings();
+  @override
+  String get diagEventManual => 'Manual mark';
+  @override
+  String get diagEventIme => 'IME';
+  @override
+  String get diagEventScreen => 'Display issue';
+  @override
+  String get diagEventInput => 'Input latency';
+  @override
+  String get diagEventMissing => 'No output';
+  @override
+  String get diagEventStall => 'UI stall';
+  @override
+  String get diagEventRender => 'Slow frame';
+  @override
+  String get diagEventCpu => 'CPU load';
+  @override
+  String get diagEventMemory => 'Memory growth';
+  @override
+  String get diagEventSession => 'Session error';
+  @override
+  String get diagEventReconnect => 'Reconnect';
+  @override
+  String get diagEventReset => 'Terminal reset';
+  @override
+  String get diagEventDuplicate => 'Possible duplicate';
+  @override
+  String get diagEventDiverged => 'IME mismatch';
+  @override
+  String get diagEventDropped => 'Input disconnected';
+  @override
+  String get diagEventJump => 'Cursor jump';
+  @override
+  String get diagEventMismatch => 'Size mismatch';
+  @override
+  String get diagEventFramework => 'Flutter error';
+  @override
+  String get diagEventAsyncError => 'Async error';
+  @override
+  String get diagEventApi => 'Request failed';
+  @override
+  String get diagEventSlowApi => 'Slow request';
+  @override
+  String get diagEventRestart => 'Server changed';
+  @override
+  String get diagEventGap => 'Sample gap';
+  @override
+  String get diagEventHook => 'Ignored hook';
+  @override
+  String get diagEventQueue => 'Input queue full';
+  @override
+  String get diagEventFocus => 'Focus changed';
+  @override
+  String get diagEventResize => 'Window resized';
+  @override
+  String get diagEventLaunch => 'Session started';
+  @override
+  String get diagEventExit => 'Session ended';
+  @override
+  String get diagEventObserved => 'External session';
+  @override
+  String get diagEventOutput => 'Slow output frame';
+  @override
+  String get diagReplay => 'Replay';
+  @override
+  String get diagDetail => 'Detailed';
+  @override
+  String get diagDaily => 'Daily';
+  @override
+  String get diagUnknown => 'Unavailable';
+  @override
+  String get diagDetailRate => 'Detailed · 1s';
+  @override
+  String get diagDailyRate => 'Daily · 5s';
+  @override
+  String get diagReplayHelp => 'Replay · 1s · Saves raw output separately when stopped.';
+  @override
+  String get diagModeHelp => 'Use daily for long runs or detailed to reproduce an issue. Turn on terminal output below for replay.';
+  @override
+  String get diagShortcut => 'Click Mark issue in the top bar to capture 30 seconds before and 15 seconds after. In narrow windows, click the flag.';
+  @override
+  String get diagWaiting => 'Waiting for the second sample. Unavailable metrics are omitted.';
+  @override
+  String get diagAppCpu => 'App CPU';
+  @override
+  String get diagAppMem => 'App memory';
+  @override
+  String get diagGpu => 'App GPU';
+  @override
+  String get diagServerCpu => 'Server CPU';
+  @override
+  String get diagTreeCpu => 'Child CPU';
+  @override
+  String get diagTreeMem => 'Child memory';
+  @override
+  String get diagUnits => 'Last 30s · busiest GPU engine · private memory';
+  @override
+  String diagSlow(Object a, Object b, Object c, Object d) => 'Slow frames $a/$b · stalls $c · longest wait for output $d ms';
+  @override
+  String diagInput(Object a, Object b, Object c) => 'IME conflicts $a · size mismatches $b · reconnects $c';
+  @override
+  String get diagMark => 'Mark issue';
+  @override
+  String diagMarkHint(Object a) => 'Ctrl + Alt + F12 · $a marks · keep recording for 15s after marking.';
+  @override
+  String diagSaved(Object a) => 'Saved · $a';
+  @override
+  String get diagSaveFail => 'Check folder permissions and free space.';
+  @override
+  String get diagNotice => 'The ZIP excludes terminal contents. Comparison metrics are saved alongside it.';
+  @override
+  String get diagSaving => 'Saving';
+  @override
+  String get diagExport => 'Export ZIP';
+  @override
+  String get diagOpen => 'Open folder';
+  @override
+  String diagOpenFail(Object a) => 'Cannot open folder $a';
+  @override
+  String get diagCpuDelta => 'App CPU (pp)';
+  @override
+  String get diagMemoryDelta => 'Peak memory (MB)';
+  @override
+  String get diagFrameDelta => 'Slow frames (pp)';
+  @override
+  String get diagEchoDelta => 'First output p95 (ms)';
+  @override
+  String get diagStallDelta => 'Longest stall (ms)';
+  @override
+  String diagPrevious(Object a, Object b) => 'Previous export $a → $b · Workload and duration may differ.';
+  @override
+  String diagSessionSummary(Object a, Object b, Object c) => 'Duration $a · marks $b · events $c';
+  @override
+  String diagEchoSummary(Object a, Object b, Object c, Object d) => 'First output $a times · maximum $b ms · over 2s $c · next frame up to $d ms';
+  @override
+  String diagAvgCpu(Object a) => 'Average app CPU $a%';
+  @override
+  String get diagNoGpu => 'GPU unavailable';
+  @override
+  String diagOmitted(Object a, Object b) => 'Older samples and events omitted $a · marks omitted $b';
+  @override
+  String diagMarker(Object a, Object b, Object c) => '$a  $b · samples $c';
+  @override
+  String get diagStallHint => 'Check app CPU and UI work during the stall.';
+  @override
+  String get diagResizeHint => 'Check for overlapping resize and terminal reset events.';
+  @override
+  String get diagEchoHint => 'First output can include unrelated activity and does not confirm that input was applied.';
+  @override
+  String get diagReportHint => 'Times are relative to the recording start. Missing metrics use -1. GPU shows the busiest app engine. Each group starts at a direct child of the server and may differ from a session.';
 
   @override
   final connConnecting = 'Connecting…';
@@ -102,6 +252,8 @@ class EnStrings extends Strings {
   @override
   final focusFinished = 'The session has ended. This is its last screen.';
   @override
+  final focusRestart = 'Start fresh';
+  @override
   final answerInIde = 'Answer in your IDE terminal.';
   @override
   final answerInTerminal = 'Open the session and answer in its terminal.';
@@ -136,7 +288,7 @@ class EnStrings extends Strings {
   @override
   final permSending = 'Sending…';
   @override
-  final permGone = 'This request was already answered or handed to the terminal. If it is still asking, answer there.';
+  final permGone = 'Already handled. If it is still asking, answer in the terminal.';
   @override
   String permFailed(String m) => 'Could not send the answer: $m';
 
@@ -193,7 +345,7 @@ class EnStrings extends Strings {
   @override
   String teamDeleteConfirm(String name, List<String> ended) => ended.isEmpty
       ? 'Delete team "$name".'
-      : 'Delete team "$name" and end Claude Code for ${ended.join(', ')}.';
+      : 'Delete team "$name" and end sessions for ${ended.join(', ')}.';
   @override
   final teamLeave = 'Remove from team';
   @override
@@ -219,12 +371,78 @@ class EnStrings extends Strings {
   @override
   final teamMe = 'You';
   @override
-  final teamSendHint = 'Message everyone (one member: @name)';
-  @override
   final teamSend = 'Send';
   @override
+  String get teamSeparate => 'New worktree for each member';
+  @override
+  String get teamPausedReason => 'Message limit exceeded';
+  @override
+  String get routeAll => 'Everyone';
+  @override
+  String get routeNote => 'Channel only';
+  @override
+  String get routeChoose => 'Recipients';
+  @override
+  String get routeAuto => 'Auto by mention';
+  @override
+  String get routeFixed => 'Fixed target';
+  @override
+  String get routeInvalid => 'Check recipients';
+  @override
+  String get routeHelp => 'Fix the mention or choose recipients';
+  @override
+  String get routePlaceholder => 'Write a message or mention a teammate with @';
+  @override
+  String get routeKeys => 'Enter to send    Shift + Enter for a new line';
+  @override
+  String get teamFind => 'Search messages';
+  @override
+  String get teamRetry => 'Could not load messages. Retry';
+  @override
+  String get teamRoster => 'Team status';
+  @override
+  String get teamConflict => 'Editing the same file';
+  @override
+  String get teamQueue => 'Delivery queue';
+  @override
+  String get teamEmptyQueue => 'No queued messages';
+  @override
+  String get teamSaveTemplate => 'Save team template';
+  @override
+  String get teamRestoreTemplate => 'Use saved team';
+  @override
+  String get teamSaveInfo => 'Save names, roles and avatars locally. Replaces a template with the same name.';
+  @override
+  String get teamSaved => 'Team template saved';
+  @override
+  String get teamRoleEdit => 'Edit role';
+  @override
+  String get teamInline => 'Open terminal here';
+  @override
+  String teamWaitingCount(int count) => 'Queued: $count';
+  @override
+  String get teamRestoreInfo => 'Starts new sessions without previous conversations.';
+  @override
+  String get teamNext => 'Changes are shared with the next instruction.';
+  @override
+  String get teamSource => 'Original instruction';
+  @override
+  String get teamNeeds => 'Needs attention';
+  @override
+  String get teamSaveFailed => 'Could not save template';
+  @override
+  String get teamQueueFail => 'Queue changed or could not be loaded.';
+  @override
+  String get teamNoHits => 'No matches';
+  @override
+  String get teamTemplateDelete => 'Delete saved team';
+  @override
+  String get teamUnsent => 'Check input';
+  @override
   String teamDelivery(DeliveryState s) => switch (s) {
-    DeliveryState.delivered => 'received',
+    DeliveryState.pasted => 'Not submitted',
+    DeliveryState.cancelled => 'Cancelled',
+    DeliveryState.delivered => 'Submitted',
     DeliveryState.queued => 'queued',
     DeliveryState.held => 'held',
     DeliveryState.dropped => 'not delivered',
@@ -256,7 +474,7 @@ class EnStrings extends Strings {
   @override
   final teamMemberDuty = 'Job';
   @override
-  final teamMemberFace = 'Helmet';
+  final teamMemberFace = 'Avatar';
   @override
   final teamMemberAdd = 'Add';
   @override
@@ -486,7 +704,7 @@ class EnStrings extends Strings {
   @override
   String hooksFailed(String m) => 'Could not change the Claude Code settings: $m';
   @override
-  final settingsClaude = 'Agents';
+  final settingsClaude = 'Agents & accounts';
   @override
   final hooksSettingsHint = 'Hooks that report session status and permission requests';
   @override
@@ -509,13 +727,19 @@ class EnStrings extends Strings {
   @override
   final hooksStateUnavailable = 'Not installed';
   @override
-  final codexTrustLine = 'Approve in Codex with /hooks';
+  final codexTrustLine = 'Approve the pitwall hooks under Settings → Hooks in Codex. In the CLI, use the command below.';
+  @override
+  final codexTrustPending = 'Awaiting approval';
+  @override
+  final codexOpenSettings = 'Open Codex settings';
+  @override
+  final codexOpenFailed = 'Could not open settings. Run /hooks in the Codex CLI.';
   @override
   final codexPreviewTitle = 'Add hooks to Codex';
   @override
   final codexBackupNote = 'The current file is backed up as hooks.json.pitwall-backup-<time>.';
   @override
-  final codexDone = 'Added. Approve them in Codex with /hooks.';
+  final codexDone = 'Added the pitwall hooks to Codex.';
   @override
   String codexFailed(String m) => "Couldn't change the Codex settings: $m";
   @override
@@ -555,7 +779,13 @@ class EnStrings extends Strings {
   @override
   final paletteMugunghwa = 'Mugunghwa';
   @override
+  final mugunghwaPetals = 'Drifting petals';
+  @override
   final paletteForest = 'Forest';
+  @override
+  final paletteGrandPrix = 'Grand Prix';
+  @override
+  final raceSystem = 'System overview';
 
   // 언어. 한국어 이름은 한국어 사전의 것을 그대로 쓴다.
   @override
@@ -776,9 +1006,9 @@ class EnStrings extends Strings {
   String tileRemovableSub(int files, {bool approx = false}) =>
       'Checked items · ${approx ? '~' : ''}${_plural(files, '1 file', '$files files')}';
   @override
-  final tileDisk = 'Disk used';
+  final tileDisk = 'Scanned items';
   @override
-  final tileDiskSub = 'Claude Code folders + temp folder';
+  final tileDiskSub = 'Claude Code · Codex · Temp';
   @override
   final tileMemory = 'Memory';
   @override
@@ -790,7 +1020,27 @@ class EnStrings extends Strings {
   @override
   String diskCleanSized(String size) => 'Free up $size';
   @override
-  final diskPanel = 'Disk';
+  final diskPanel = 'Disk cleanup';
+  @override
+  String diskFileCount(int count) => '$count files';
+  @override
+  final resourceLive = 'Live monitoring';
+  @override
+  final resourceApp = 'App process';
+  @override
+  final resourceGpu = 'Busiest app GPU engine';
+  @override
+  final resourceMissing = 'Unavailable';
+  @override
+  final resourceDetails = 'Cleanup details';
+  @override
+  final resourceKeep = 'Keep';
+  @override
+  final resourceRemove = 'Removable';
+  @override
+  final resourceSeconds = 's interval';
+  @override
+  final diskLegend = 'Removable / Total';
   @override
   final diskOlderThan = 'Files not modified for';
   @override
@@ -803,15 +1053,17 @@ class EnStrings extends Strings {
   String diskDaysShort(int days) => '${days}d';
   @override
   String diskItem(DiskItemId id) => switch (id) {
+    DiskItemId.codexCache => 'Codex tool cache',
     DiskItemId.claudeCache => 'Claude Code cache',
     DiskItemId.claudeCheckpoints => 'File backups for rewind',
-    DiskItemId.claudeTranscripts => 'Past conversations',
+    DiskItemId.claudeTranscripts => 'Past Claude Code conversations',
     DiskItemId.codexTranscripts => 'Past Codex conversations',
     DiskItemId.temp => 'Windows temp folder',
     DiskItemId.pitwallBackups => 'Claude Code settings backups',
   };
   @override
   String diskItemHint(DiskItemId id) => switch (id) {
+    DiskItemId.codexCache => 'Only cached tool lists and server details. Conversations and generated images are kept.',
     DiskItemId.claudeCache => 'Short-lived Claude Code files: pastes, shell snapshots, debug logs',
     DiskItemId.claudeCheckpoints =>
       'Originals saved before Claude edits a file. Deleting them ends /rewind for that session',
@@ -828,7 +1080,7 @@ class EnStrings extends Strings {
   final diskClean = 'Clean selected';
   @override
   String diskConfirm(String size, int files) =>
-      'Permanently delete $files files ($size). This cannot be undone, and deleted sessions can no longer be resumed or rewound.';
+      'Permanently delete $files files ($size). This cannot be undone.';
   @override
   final diskConfirmOk = 'Delete';
   @override
@@ -1096,11 +1348,41 @@ class EnStrings extends Strings {
   @override
   final newSession = 'New session';
   @override
+  final codexStartSetup = 'Open a standalone Codex session';
+  @override
+  final teamWaitingStart = 'Waiting for connection. Check sign-in and setup in the terminal. Messages will follow once connected.';
+  @override
+  final agentList = 'Agents';
+  @override
+  final codexLogin = 'Sign in to Codex in a terminal, then check again.';
+  @override
+  final codexTemp = 'Restart the server with the default Codex home outside the Windows temporary folder.';
+  @override
+  final codexCheckFailed = 'Could not check Codex. Try again.';
+  @override
+  final codexReady = 'Signed in and hooks approved';
+  @override
+  final codexSetupHint = 'Run codex once in the working folder to complete trust and sandbox setup.';
+  @override
+  final codexRecheck = 'Check again';
+  @override
+  final teamCodexHooks = 'Connect Codex in Settings and approve its hooks to receive team messages.';
+  @override
+  final teamAgentHint = 'All members use this agent. You cannot change it after creating the team.';
+  @override
+  final teamExisting = 'Add existing session';
+  @override
+  final approvalEmpty = 'No pending requests.';
+  @override
+  final approvalTitle = 'Approvals';
+  @override
   final inboxTitle = 'Waiting for you';
   @override
   String inboxWaiting(int n) => '$n waiting';
   @override
   String contextTip(int percent) => 'Context $percent% used';
+  @override
+  final refreshTerminalScreen = 'Refresh terminal screen';
   @override
   final detailContext = 'Context';
   @override
@@ -1112,7 +1394,7 @@ class EnStrings extends Strings {
   @override
   String inboxOpenTip(int n) => n == 1
       ? '1 session is waiting for a permission or your input — click to open'
-      : '$n sessions are waiting for a permission or your input — click to open the first';
+      : '$n sessions are waiting for a permission or your input — click to open approvals';
   @override
   final settingsTitle = 'Settings';
   @override
@@ -1218,6 +1500,7 @@ class EnStrings extends Strings {
     AccountCheck.invalidUrl => 'Enter an address like https://host',
     AccountCheck.invalidInput => 'Fill in the empty fields',
     AccountCheck.unsupportedOs => 'Tokens cannot be stored securely on this OS',
+    AccountCheck.storage => 'Could not save the account. Check file and credential store permissions.',
     AccountCheck.loginMismatch => "This token belongs to another user. Disconnect, then add it again",
     AccountCheck.other => 'Could not connect',
   };
@@ -1602,7 +1885,67 @@ class EnStrings extends Strings {
   @override
   final settingsJiraHint = 'pitwall asks Jira only while the app is open.';
   @override
-  final settingsGeneralDesc = 'Theme and language';
+  final restoreTabs = 'Restore tab layout';
+  @override
+  final restoreHint = 'Restore tab order and splits for running sessions on next launch.';
+  @override
+  final confirmExit = 'Confirm before closing';
+  @override
+  final confirmHint = 'When off, closing the window leaves active sessions and their server running.';
+  @override
+  final appearance = 'Appearance';
+  @override
+  final settingsSearch = 'Search settings';
+  @override
+  final terminalSettings = 'Terminal';
+  @override
+  final lineSpacing = 'Line spacing';
+  @override
+  final spacingTight = 'Tight';
+  @override
+  final spacingNormal = 'Default';
+  @override
+  final spacingWide = 'Wide';
+  @override
+  final resetDefaults = 'Reset defaults';
+  @override
+  final undoSettings = 'Undo changes';
+  @override
+  final backgroundArt = 'Background art';
+  @override
+  final performance = 'Performance';
+  @override
+  final modeEco = 'Eco';
+  @override
+  final modeBalanced = 'Balanced';
+  @override
+  final modeSmooth = 'Smooth';
+  @override
+  final idlePause = 'Pause when idle';
+  @override
+  String idleHint(int seconds) => 'Pet and loading animations pause after $seconds seconds without input and resume on activity.';
+  @override
+  final hiddenTabs = 'Retained terminals';
+  @override
+  final hiddenHint = 'Keeping more tabs speeds up switching and uses more memory. Eco and Balanced slow output refresh under load. Keystrokes are sent immediately.';
+  @override
+  final agentDefault = 'Default agent';
+  @override
+  final agentHint = 'Used for new sessions. Remembers your last choice.';
+  @override
+  final terminalExample = 'Terminal preview';
+  @override
+  final terminalSamplePassed = '3 tests passed';
+  @override
+  final terminalSampleHint = 'Type and press Enter to preview';
+  @override
+  final terminalSampleNotice = 'Text stays in this preview. Type clear or close settings to erase it. Commands never run.';
+  @override
+  final settingsAbout = 'About & updates';
+  @override
+  final settingsTestNotice = 'Test notification';
+  @override
+  final settingsGeneralDesc = 'Language, startup and closing';
   @override
   final settingsNotifyDesc = 'When to show a Windows notification';
   @override
@@ -1614,7 +1957,23 @@ class EnStrings extends Strings {
   @override
   final settingsUpdateDesc = 'Your pitwall version and new releases';
   @override
-  final settingsClaudeDesc = 'The hooks Claude Code and Codex use to report session status to pitwall';
+  final codexReviewTitle = 'Approval review';
+  @override
+  final codexReviewDefault = 'All projects';
+  @override
+  final codexReviewInherit = 'Use default';
+  @override
+  final codexReviewCli = 'Use Codex settings';
+  @override
+  final codexReviewUser = 'Ask me';
+  @override
+  final codexReviewAuto = 'Auto-review';
+  @override
+  final codexReviewHint = 'Applies to new Codex sessions. Auto-review lets Codex approve or deny eligible requests without changing sandbox permissions.';
+  @override
+  final codexReviewScope = 'Applies to';
+  @override
+  final settingsClaudeDesc = 'Default agent, connection status and linked accounts';
   @override
   String settingsVersionFooter(String version) => 'pitwall v$version';
   @override
@@ -1624,7 +1983,7 @@ class EnStrings extends Strings {
   @override
   final settingsGroupDiag = 'Diagnostics';
   @override
-  final diagHint = 'Counts only, nothing saved';
+  final diagHint = 'In memory by default · export after recording';
   @override
   final diagNoticeTest = 'Notice bubble test';
   @override
@@ -1640,9 +1999,7 @@ class EnStrings extends Strings {
   @override
   final diagBeatHint = 'Freezes pet and loading spinners, for comparison';
   @override
-  final diagBeatStop = 'Turn off';
-  @override
-  final diagBeatStart = 'Turn on';
+  final diagTraceLocked = 'Stop recording to change this setting.';
   @override
   final diagStart = 'Start';
   @override
@@ -1654,13 +2011,15 @@ class EnStrings extends Strings {
   @override
   final diagTrace = 'Terminal output';
   @override
-  final diagTraceHint = 'When on, saves the focused terminal output to a file while recording';
-  @override
-  final diagTraceStart = 'Turn on';
-  @override
-  final diagTraceStop = 'Turn off';
+  final diagTraceHint = 'Saves the focused terminal screen and output to a file. It may contain passwords or other sensitive data.';
   @override
   final diagOpenFolder = 'Open folder';
+  @override
+  final diagDelete = 'Delete trace';
+  @override
+  final diagDeletePrompt = 'Delete the terminal output file saved for this recording?';
+  @override
+  final diagDeleteFailed = 'The trace has changed or could not be deleted.';
   @override
   final settingsGroupNotify = 'Notify me when';
   @override
@@ -1678,9 +2037,33 @@ class EnStrings extends Strings {
   @override
   String updateAvailable(String tag) => '$tag is available';
   @override
-  final updateFailed = 'Could not check';
+  final updateFailed = 'Check your connection and try again';
   @override
   final updateCheckNow = 'Check now';
+  @override
+  final setupTitle = 'Install pitwall';
+  @override
+  final setupPath = 'Install location';
+  @override
+  final setupDesktop = 'Create a desktop shortcut';
+  @override
+  final setupLaunch = 'Launch pitwall after installation';
+  @override
+  final setupInstall = 'Install';
+  @override
+  final setupHint = 'Only for your Windows account.';
+  @override
+  final setupTools = 'Connect your tools';
+  @override
+  final setupLater = 'Connect later';
+  @override
+  final setupBoard = 'Open board';
+  @override
+  final setupNote = 'Review changes before connecting. Existing settings files are backed up.';
+  @override
+  final updateVerified = 'Signature verified';
+  @override
+  final updateChanges = 'View release notes';
   @override
   final updateInstall = 'Update';
   @override
@@ -1697,9 +2080,9 @@ class EnStrings extends Strings {
   @override
   String updateSessionsEnd(int n) => _plural(n, '1 running session will end', '$n running sessions will end');
   @override
-  String updateReady(String tag) => '$tag is downloaded. Restart to apply it';
+  String updateReady(String tag) => '$tag is ready. Select “Restart to update” to install it';
   @override
-  final updateReadyZip = 'The zip is ready. Restart to apply it';
+  final updateReadyZip = 'The zip is ready. If you quit, select it again next time';
   @override
   final updateApply = 'Restart to update';
   @override
@@ -1711,17 +2094,21 @@ class EnStrings extends Strings {
   @override
   final updateFailDownload = 'download failed';
   @override
-  final updateFailChecksum = 'the sha256 check did not match';
+  final updateFailChecksum = 'checksum mismatch. Download the zip again';
   @override
-  final updateFailSignature = 'the signature did not match';
+  final updateFailSignature = 'signature mismatch. Download the zip and signature from the same release';
   @override
   final updateFailArchive = 'the zip file is not valid';
   @override
   final updateFailVersion = 'the version inside the zip does not match';
   @override
-  final updateFailFiles = 'could not prepare the files';
+  final updateFailFiles = 'check free disk space and look for unrelated files in the adjacent .update folder';
   @override
   final updateFailLaunch = 'could not start the update helper';
+  @override
+  final updateFailStop = 'Could not confirm server shutdown. Check your sessions and try again.';
+  @override
+  final settingsSaveFailed = 'Could not save settings. Check available space and folder permissions.';
   @override
   final updateFailSwap = "couldn't swap in the new version";
   @override

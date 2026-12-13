@@ -14,6 +14,156 @@ const ko = KoStrings();
 
 class KoStrings extends Strings {
   const KoStrings();
+  @override
+  String get diagEventManual => '직접 표시';
+  @override
+  String get diagEventIme => '한글 입력';
+  @override
+  String get diagEventScreen => '화면 깨짐';
+  @override
+  String get diagEventInput => '입력 지연';
+  @override
+  String get diagEventMissing => '미응답';
+  @override
+  String get diagEventStall => '화면 멈춤';
+  @override
+  String get diagEventRender => '렌더링 지연';
+  @override
+  String get diagEventCpu => 'CPU 부하';
+  @override
+  String get diagEventMemory => '메모리 증가';
+  @override
+  String get diagEventSession => '세션 오류';
+  @override
+  String get diagEventReconnect => '재연결';
+  @override
+  String get diagEventReset => '터미널 초기화';
+  @override
+  String get diagEventDuplicate => '중복 전송 의심';
+  @override
+  String get diagEventDiverged => '조합 불일치';
+  @override
+  String get diagEventDropped => '입력 연결 해제';
+  @override
+  String get diagEventJump => '커서 줄 이동';
+  @override
+  String get diagEventMismatch => '크기 불일치';
+  @override
+  String get diagEventFramework => '화면 예외';
+  @override
+  String get diagEventAsyncError => '비동기 예외';
+  @override
+  String get diagEventApi => '서버 요청 실패';
+  @override
+  String get diagEventSlowApi => '서버 요청 지연';
+  @override
+  String get diagEventRestart => '서버 교체';
+  @override
+  String get diagEventGap => '측정 공백';
+  @override
+  String get diagEventHook => '무시한 Codex 이벤트';
+  @override
+  String get diagEventQueue => '입력 큐 초과';
+  @override
+  String get diagEventFocus => '포커스 변경';
+  @override
+  String get diagEventResize => '창 크기 변경';
+  @override
+  String get diagEventLaunch => '세션 시작';
+  @override
+  String get diagEventExit => '세션 종료';
+  @override
+  String get diagEventObserved => '외부 세션';
+  @override
+  String get diagEventOutput => '출력 후 프레임 지연';
+  @override
+  String get diagReplay => '터미널 재현';
+  @override
+  String get diagDetail => '정밀';
+  @override
+  String get diagDaily => '일상';
+  @override
+  String get diagUnknown => '측정 불가';
+  @override
+  String get diagDetailRate => '정밀 · 1초';
+  @override
+  String get diagDailyRate => '일상 · 5초';
+  @override
+  String get diagReplayHelp => '터미널 재현 · 1초 간격 · 종료 시 원본 출력 별도 저장';
+  @override
+  String get diagModeHelp => '장시간은 일상, 짧은 재현은 정밀을 사용하세요. 아래 터미널 출력을 켜면 재현 모드로 바뀝니다.';
+  @override
+  String get diagShortcut => '기록 중 상단의 [문제 표시]를 누르면 전 30초와 후 15초를 함께 기록합니다. 좁은 창에서는 깃발을 누르세요.';
+  @override
+  String get diagWaiting => '두 번째 표본을 기다리는 중 · 이 PC에서 사용할 수 없는 항목은 제외됩니다.';
+  @override
+  String get diagAppCpu => '앱 CPU';
+  @override
+  String get diagAppMem => '앱 메모리';
+  @override
+  String get diagGpu => '앱 GPU';
+  @override
+  String get diagServerCpu => '서버 CPU';
+  @override
+  String get diagTreeCpu => '하위 CPU';
+  @override
+  String get diagTreeMem => '하위 메모리';
+  @override
+  String get diagUnits => '최근 30초 · GPU는 가장 바쁜 엔진 · 메모리는 전용 할당량';
+  @override
+  String diagSlow(Object a, Object b, Object c, Object d) => '느린 프레임 $a/$b · 멈춤 $c · 첫 출력 최대 ${d}ms';
+  @override
+  String diagInput(Object a, Object b, Object c) => '한글 조합 불일치 $a · 크기 불일치 $b · 재연결 $c';
+  @override
+  String get diagMark => '문제 표시';
+  @override
+  String diagMarkHint(Object a) => 'Ctrl + Alt + F12 · 표시 $a건 · 이후 15초까지 기록을 유지하세요.';
+  @override
+  String diagSaved(Object a) => '저장 완료 · $a';
+  @override
+  String get diagSaveFail => '저장 실패 · 폴더 권한과 디스크 공간을 확인하세요.';
+  @override
+  String get diagNotice => 'ZIP에는 익명 수치와 사건 분류만 담습니다. 원본 출력은 제외하며 다음 비교용 수치를 같은 폴더에 저장합니다.';
+  @override
+  String get diagSaving => '저장 중';
+  @override
+  String get diagExport => '진단 ZIP 내보내기';
+  @override
+  String get diagOpen => '저장 폴더 열기';
+  @override
+  String diagOpenFail(Object a) => '폴더를 열 수 없습니다. $a';
+  @override
+  String get diagCpuDelta => '앱 CPU(%p)';
+  @override
+  String get diagMemoryDelta => '최대 메모리(MB)';
+  @override
+  String get diagFrameDelta => '느린 프레임(%p)';
+  @override
+  String get diagEchoDelta => '첫 출력 p95(ms)';
+  @override
+  String get diagStallDelta => '최대 멈춤(ms)';
+  @override
+  String diagPrevious(Object a, Object b) => '이전 내보내기 $a → $b · 작업량과 기록 시간이 다를 수 있음';
+  @override
+  String diagSessionSummary(Object a, Object b, Object c) => '기록 $a · 문제 표시 $b건 · 자동 사건 $c건';
+  @override
+  String diagEchoSummary(Object a, Object b, Object c, Object d) => '첫 출력 $a회 · 최대 ${b}ms · 2초 이상 $c회 · 출력 후 다음 프레임 최대 ${d}ms';
+  @override
+  String diagAvgCpu(Object a) => '전체 앱 CPU 평균 $a%';
+  @override
+  String get diagNoGpu => '앱 GPU 측정 불가';
+  @override
+  String diagOmitted(Object a, Object b) => '보관 한도 초과 · 이전 표본과 사건 $a개 · 이전 표시 $b개 제외';
+  @override
+  String diagMarker(Object a, Object b, Object c) => '$a  $b · 표본 $c개';
+  @override
+  String get diagStallHint => '멈춤 구간의 앱 CPU 시간과 UI 작업 시간을 함께 확인하세요.';
+  @override
+  String get diagResizeHint => '크기 변경과 터미널 초기화가 겹쳤는지 확인하세요.';
+  @override
+  String get diagEchoHint => '첫 출력은 입력 반영을 보장하지 않습니다. 다른 출력이나 무응답도 가능합니다.';
+  @override
+  String get diagReportHint => '시각은 기록 시작부터의 경과 시간입니다. 측정할 수 없는 수치는 -1입니다. GPU는 앱에서 가장 바쁜 엔진의 사용률입니다. 프로세스 묶음은 서버 직계 자식 기준으로 세션과 일치하지 않을 수 있습니다.';
 
   @override
   final connConnecting = '연결 중…';
@@ -97,6 +247,8 @@ class KoStrings extends Strings {
   @override
   final focusFinished = '세션이 끝났습니다. 마지막 화면입니다.';
   @override
+  final focusRestart = '새로 시작';
+  @override
   final answerInIde = 'IDE 터미널에서 답하세요.';
   @override
   final answerInTerminal = '세션을 열어 터미널에서 답하세요.';
@@ -131,7 +283,7 @@ class KoStrings extends Strings {
   @override
   final permSending = '보내는 중…';
   @override
-  final permGone = '이미 처리됐거나 터미널로 넘어간 요청입니다. 터미널에서 아직 묻고 있으면 거기서 답하세요.';
+  final permGone = '이미 처리된 요청입니다. 아직 묻고 있으면 터미널에서 답하세요.';
   @override
   String permFailed(String m) => '응답을 보내지 못했습니다: $m';
 
@@ -187,7 +339,7 @@ class KoStrings extends Strings {
   @override
   String teamDeleteConfirm(String name, List<String> ended) => ended.isEmpty
       ? '"$name" 팀을 지웁니다.'
-      : '"$name" 팀을 지우고 팀원 ${ended.length}명(${ended.join(', ')})의 Claude Code를 끝냅니다.';
+      : '"$name" 팀을 지우고 팀원 ${ended.length}명(${ended.join(', ')})의 세션을 끝냅니다.';
   @override
   final teamLeave = '팀에서 빼기';
   @override
@@ -213,14 +365,80 @@ class KoStrings extends Strings {
   @override
   final teamMe = '나';
   @override
-  final teamSendHint = '모두에게 보내기 (한 명만: @이름)';
-  @override
   final teamSend = '보내기';
   @override
+  String get teamSeparate => '팀원마다 별도 worktree 만들기';
+  @override
+  String get teamPausedReason => '연속 20건 또는 60초 30건 초과';
+  @override
+  String get routeAll => '전체';
+  @override
+  String get routeNote => '채널에만 기록';
+  @override
+  String get routeChoose => '받는 사람 선택';
+  @override
+  String get routeAuto => '멘션 자동 선택';
+  @override
+  String get routeFixed => '대상 고정';
+  @override
+  String get routeInvalid => '받는 사람 확인';
+  @override
+  String get routeHelp => '멘션을 수정하거나 수신자를 직접 선택하세요';
+  @override
+  String get routePlaceholder => '지시를 입력하세요. @로 팀원을 부를 수 있어요.';
+  @override
+  String get routeKeys => 'Enter 보내기    Shift + Enter 줄바꿈';
+  @override
+  String get teamFind => '대화 검색';
+  @override
+  String get teamRetry => '대화를 불러오지 못했습니다. 다시 시도';
+  @override
+  String get teamRoster => '팀원 상태';
+  @override
+  String get teamConflict => '같은 파일 편집 중';
+  @override
+  String get teamQueue => '대기 목록';
+  @override
+  String get teamEmptyQueue => '대기 중인 메시지가 없습니다';
+  @override
+  String get teamSaveTemplate => '팀 구성 저장';
+  @override
+  String get teamRestoreTemplate => '저장한 구성으로 시작';
+  @override
+  String get teamSaveInfo => '이름, 역할, 프로필을 이 기기에 저장합니다. 같은 이름은 덮어씁니다.';
+  @override
+  String get teamSaved => '팀 구성을 저장했습니다';
+  @override
+  String get teamRoleEdit => '역할 변경';
+  @override
+  String get teamInline => '채널에서 터미널 열기';
+  @override
+  String teamWaitingCount(int count) => '전달 대기 $count건';
+  @override
+  String get teamRestoreInfo => '팀원마다 새 세션을 엽니다. 이전 대화는 복원되지 않습니다.';
+  @override
+  String get teamNext => '다음 지시부터 변경 사항을 알려요.';
+  @override
+  String get teamSource => '원래 지시';
+  @override
+  String get teamNeeds => '확인 필요';
+  @override
+  String get teamSaveFailed => '구성을 저장하지 못했습니다';
+  @override
+  String get teamQueueFail => '대기 목록이 변경됐거나 불러올 수 없습니다.';
+  @override
+  String get teamNoHits => '일치하는 메시지가 없습니다';
+  @override
+  String get teamTemplateDelete => '저장한 구성 삭제';
+  @override
+  String get teamUnsent => '입력 확인';
+  @override
   String teamDelivery(DeliveryState s) => switch (s) {
-    DeliveryState.delivered => '받음',
+    DeliveryState.pasted => '미제출',
+    DeliveryState.cancelled => '취소',
+    DeliveryState.delivered => '제출 완료',
     DeliveryState.queued => '대기',
-    DeliveryState.held => '멈춤',
+    DeliveryState.held => '응답 대기',
     DeliveryState.dropped => '못 받음',
     DeliveryState.unknown => '',
   };
@@ -250,7 +468,7 @@ class KoStrings extends Strings {
   @override
   final teamMemberDuty = '맡을 일';
   @override
-  final teamMemberFace = '헬멧';
+  final teamMemberFace = '프로필 그림';
   @override
   final teamMemberAdd = '추가';
   @override
@@ -475,7 +693,7 @@ class KoStrings extends Strings {
   @override
   String hooksFailed(String m) => 'Claude Code 설정을 바꾸지 못했습니다: $m';
   @override
-  final settingsClaude = '에이전트';
+  final settingsClaude = '에이전트 및 계정';
   @override
   final hooksSettingsHint = '세션 상태와 권한 요청을 받는 hook';
   @override
@@ -497,13 +715,19 @@ class KoStrings extends Strings {
   @override
   final hooksStateUnavailable = '설치되지 않음';
   @override
-  final codexTrustLine = 'Codex에서 /hooks로 승인하세요';
+  final codexTrustLine = 'Codex 설정의 Hooks에서 pitwall 항목을 승인하세요. CLI에서는 아래 명령을 사용하세요.';
+  @override
+  final codexTrustPending = '승인 대기';
+  @override
+  final codexOpenSettings = 'Codex 설정 열기';
+  @override
+  final codexOpenFailed = '설정을 열 수 없습니다. Codex CLI에서 /hooks를 실행하세요.';
   @override
   final codexPreviewTitle = 'Codex에 hook 추가';
   @override
   final codexBackupNote = '기존 파일은 hooks.json.pitwall-backup-<시각>으로 백업합니다.';
   @override
-  final codexDone = '추가했습니다. Codex에서 /hooks로 승인하세요.';
+  final codexDone = 'Codex에 pitwall 훅을 추가했습니다.';
   @override
   String codexFailed(String m) => 'Codex 설정을 바꾸지 못했습니다: $m';
   @override
@@ -543,7 +767,13 @@ class KoStrings extends Strings {
   @override
   final paletteMugunghwa = '무궁화';
   @override
+  final mugunghwaPetals = '흩날리는 꽃잎';
+  @override
   final paletteForest = '숲';
+  @override
+  final paletteGrandPrix = '그랑프리';
+  @override
+  final raceSystem = '시스템 현황';
 
   // 언어
   @override
@@ -761,9 +991,9 @@ class KoStrings extends Strings {
   @override
   String tileRemovableSub(int files, {bool approx = false}) => '체크한 항목 · 파일 ${approx ? '~' : ''}$files개';
   @override
-  final tileDisk = '디스크 사용';
+  final tileDisk = '검사한 항목 합계';
   @override
-  final tileDiskSub = 'Claude Code 폴더 + 임시 폴더';
+  final tileDiskSub = 'Claude Code · Codex · 임시 파일';
   @override
   final tileMemory = '메모리';
   @override
@@ -775,7 +1005,27 @@ class KoStrings extends Strings {
   @override
   String diskCleanSized(String size) => '선택 항목 정리 · $size';
   @override
-  final diskPanel = '디스크';
+  final diskPanel = '디스크 정리';
+  @override
+  String diskFileCount(int count) => '파일 $count개';
+  @override
+  final resourceLive = '실시간 측정';
+  @override
+  final resourceApp = '앱 프로세스';
+  @override
+  final resourceGpu = '앱의 가장 바쁜 GPU 엔진';
+  @override
+  final resourceMissing = '측정할 수 없음';
+  @override
+  final resourceDetails = '정리 상세보기';
+  @override
+  final resourceKeep = '유지';
+  @override
+  final resourceRemove = '정리 대상';
+  @override
+  final resourceSeconds = '초 간격';
+  @override
+  final diskLegend = '정리 가능 / 전체 용량';
   @override
   final diskOlderThan = '수정한 지 이보다 오래된 파일';
   @override
@@ -788,20 +1038,22 @@ class KoStrings extends Strings {
   String diskDaysShort(int days) => '$days일';
   @override
   String diskItem(DiskItemId id) => switch (id) {
+    DiskItemId.codexCache => 'Codex 도구 캐시',
     DiskItemId.claudeCache => 'Claude Code 캐시',
     DiskItemId.claudeCheckpoints => '되돌리기용 파일 백업',
-    DiskItemId.claudeTranscripts => '지난 대화 기록',
+    DiskItemId.claudeTranscripts => 'Claude Code 지난 대화 기록',
     DiskItemId.codexTranscripts => 'Codex 지난 대화 기록',
     DiskItemId.temp => 'Windows 임시 폴더',
     DiskItemId.pitwallBackups => 'Claude Code 설정 백업',
   };
   @override
   String diskItemHint(DiskItemId id) => switch (id) {
+    DiskItemId.codexCache => '연결된 앱의 도구 목록·서버 정보만 정리. 대화와 생성 이미지는 유지',
     DiskItemId.claudeCache => '붙여넣기·셸 스냅샷·디버그 로그 등 Claude Code가 잠깐 쓰는 파일',
     DiskItemId.claudeCheckpoints => 'Claude가 파일을 고치기 전 원본. 지우면 그 세션은 되돌리기(/rewind)를 못 함',
     DiskItemId.claudeTranscripts => '지우면 그 대화를 이어서 하기(resume)를 못 함',
     DiskItemId.codexTranscripts => '지우면 그 Codex 대화를 이어서 하기(codex resume)를 못 함',
-    DiskItemId.temp => '%TEMP%. Claude Code만이 아니라 모든 프로그램이 같이 씀',
+    DiskItemId.temp => '%TEMP%. 모든 프로그램이 함께 쓰는 임시 폴더',
     DiskItemId.pitwallBackups => 'pitwall이 hook을 연결할 때 만든 settings.json 백업. 최근 3개는 남김',
   };
   @override
@@ -812,7 +1064,7 @@ class KoStrings extends Strings {
   final diskClean = '선택 항목 정리';
   @override
   String diskConfirm(String size, int files) =>
-      '$size, 파일 $files개를 바로 삭제합니다. 되돌릴 수 없고, 지운 세션은 이어서 하기(resume)·되돌리기(rewind)를 할 수 없습니다.';
+      '$size, 파일 $files개를 바로 삭제합니다. 삭제 후에는 복구할 수 없습니다.';
   @override
   final diskConfirmOk = '삭제';
   @override
@@ -1069,11 +1321,41 @@ class KoStrings extends Strings {
   @override
   final newSession = '새 세션';
   @override
+  final codexStartSetup = 'Codex 단독 세션 열기';
+  @override
+  final teamWaitingStart = '연결 대기 중 · 터미널에서 로그인이나 초기 설정을 확인하세요. 연결 후 메시지가 전달됩니다.';
+  @override
+  final agentList = '에이전트';
+  @override
+  final codexLogin = '먼저 터미널에서 Codex에 로그인하고 다시 확인하세요.';
+  @override
+  final codexTemp = 'Codex 홈이 임시 폴더라 Windows 설정을 마칠 수 없습니다. 기본 홈으로 서버를 다시 시작하세요.';
+  @override
+  final codexCheckFailed = 'Codex 상태를 확인하지 못했습니다. 다시 확인하세요.';
+  @override
+  final codexReady = '로그인 및 훅 승인 완료';
+  @override
+  final codexSetupHint = '처음에는 작업 폴더에서 codex를 한 번 실행해 폴더 신뢰와 샌드박스 설정을 마치세요.';
+  @override
+  final codexRecheck = '다시 확인';
+  @override
+  final teamCodexHooks = '팀 메시지를 받으려면 설정에서 Codex를 연결하고 훅을 승인하세요.';
+  @override
+  final teamAgentHint = '모든 팀원이 이 에이전트를 사용합니다. 팀을 만든 뒤에는 변경할 수 없습니다.';
+  @override
+  final teamExisting = '기존 세션 추가';
+  @override
+  final approvalEmpty = '대기 중인 요청이 없습니다.';
+  @override
+  final approvalTitle = '승인함';
+  @override
   final inboxTitle = '나를 기다림';
   @override
   String inboxWaiting(int n) => '대기 $n';
   @override
   String contextTip(int percent) => '컨텍스트 $percent% 사용';
+  @override
+  final refreshTerminalScreen = '터미널 화면 다시 맞추기';
   @override
   final detailContext = '컨텍스트';
   @override
@@ -1083,7 +1365,7 @@ class KoStrings extends Strings {
   @override
   String chipDone(int n) => '완료 $n';
   @override
-  String inboxOpenTip(int n) => '권한·입력을 기다리는 세션 $n개 — 눌러서 열기';
+  String inboxOpenTip(int n) => '승인함 열기 · 권한이나 입력을 기다리는 세션 $n개';
   @override
   final settingsTitle = '설정';
   @override
@@ -1185,6 +1467,7 @@ class KoStrings extends Strings {
     AccountCheck.invalidUrl => 'https://host 형식의 주소를 넣으세요',
     AccountCheck.invalidInput => '빈 칸을 채우세요',
     AccountCheck.unsupportedOs => '이 OS에서는 토큰을 안전하게 저장할 수 없습니다',
+    AccountCheck.storage => '계정 정보를 저장하지 못했습니다. 저장 위치와 자격 증명 관리자 접근 권한을 확인하세요.',
     AccountCheck.loginMismatch => '다른 사용자의 토큰입니다. 연결을 해제한 뒤 새로 추가하세요',
     AccountCheck.other => '연결하지 못했습니다',
   };
@@ -1566,7 +1849,67 @@ class KoStrings extends Strings {
   @override
   final settingsJiraHint = 'pitwall이 켜져 있을 때만 Jira에 묻습니다.';
   @override
-  final settingsGeneralDesc = '화면 테마와 언어';
+  final restoreTabs = '이전 탭 배치 복원';
+  @override
+  final restoreHint = '다음 시작 시 실행 중인 세션의 탭 순서와 화면 분할을 복원합니다.';
+  @override
+  final confirmExit = '종료 전 확인';
+  @override
+  final confirmHint = '끄면 실행 중인 세션과 서버를 유지하고 창만 닫습니다.';
+  @override
+  final appearance = '화면 및 테마';
+  @override
+  final settingsSearch = '설정 검색';
+  @override
+  final terminalSettings = '터미널';
+  @override
+  final lineSpacing = '줄 간격';
+  @override
+  final spacingTight = '좁게';
+  @override
+  final spacingNormal = '기본';
+  @override
+  final spacingWide = '넓게';
+  @override
+  final resetDefaults = '기본값 복원';
+  @override
+  final undoSettings = '이전 설정으로 되돌리기';
+  @override
+  final backgroundArt = '배경 그림';
+  @override
+  final performance = '성능';
+  @override
+  final modeEco = '절전';
+  @override
+  final modeBalanced = '균형';
+  @override
+  final modeSmooth = '부드럽게';
+  @override
+  final idlePause = '유휴 상태에서 정지';
+  @override
+  String idleHint(int seconds) => '입력이 $seconds초 동안 없으면 펫과 로딩 애니메이션을 멈춥니다. 입력하면 다시 움직입니다.';
+  @override
+  final hiddenTabs = '숨은 터미널 유지';
+  @override
+  final hiddenHint = '최근 탭을 많이 유지하면 전환이 빠르고 메모리를 더 씁니다. 절전과 균형에서는 부하가 높을 때 출력 갱신을 늦춥니다. 키 입력은 바로 전달합니다.';
+  @override
+  final agentDefault = '기본 에이전트';
+  @override
+  final agentHint = '다음 새 세션에 사용할 에이전트입니다. 마지막 선택을 기억합니다.';
+  @override
+  final terminalExample = '터미널 미리보기';
+  @override
+  final terminalSamplePassed = '테스트 3개 통과';
+  @override
+  final terminalSampleHint = '입력 후 Enter로 미리 보기';
+  @override
+  final terminalSampleNotice = '입력한 문장은 여기에만 표시됩니다. clear로 비우거나 설정 창을 닫으면 지워집니다. 명령은 실행되지 않습니다.';
+  @override
+  final settingsAbout = '앱 정보 및 업데이트';
+  @override
+  final settingsTestNotice = '알림 테스트';
+  @override
+  final settingsGeneralDesc = '언어와 시작·종료 동작';
   @override
   final settingsNotifyDesc = '어떤 상황에서 Windows 알림을 띄울지';
   @override
@@ -1578,7 +1921,23 @@ class KoStrings extends Strings {
   @override
   final settingsUpdateDesc = 'pitwall 버전과 새 버전 확인';
   @override
-  final settingsClaudeDesc = 'Claude Code·Codex가 세션 상태를 pitwall에 알려 주는 hook 연결';
+  final codexReviewTitle = '승인 요청 검토';
+  @override
+  final codexReviewDefault = '전체 기본값';
+  @override
+  final codexReviewInherit = '기본값 사용';
+  @override
+  final codexReviewCli = 'Codex 설정 따르기';
+  @override
+  final codexReviewUser = '직접 승인';
+  @override
+  final codexReviewAuto = '자동 검토';
+  @override
+  final codexReviewHint = '새 Codex 세션에 적용됩니다. 자동 검토를 선택하면 Codex가 검토 가능한 요청을 승인하거나 거절합니다. 샌드박스 권한은 유지됩니다.';
+  @override
+  final codexReviewScope = '적용 대상';
+  @override
+  final settingsClaudeDesc = '기본 에이전트, 연결 상태 및 외부 계정';
   @override
   String settingsVersionFooter(String version) => 'pitwall v$version';
   @override
@@ -1588,7 +1947,7 @@ class KoStrings extends Strings {
   @override
   final settingsGroupDiag = '진단 기록';
   @override
-  final diagHint = '숫자만 모으고 파일은 남기지 않음';
+  final diagHint = '기본은 메모리 기록 · 종료 후 선택해서 내보내기';
   @override
   final diagNoticeTest = '알림 말풍선 시험';
   @override
@@ -1604,9 +1963,7 @@ class KoStrings extends Strings {
   @override
   final diagBeatHint = '펫·로딩 표시 멈춤, 비교 측정용';
   @override
-  final diagBeatStop = '끄기';
-  @override
-  final diagBeatStart = '켜기';
+  final diagTraceLocked = '기록을 끝낸 뒤 변경할 수 있습니다.';
   @override
   final diagStart = '시작';
   @override
@@ -1618,13 +1975,15 @@ class KoStrings extends Strings {
   @override
   final diagTrace = '터미널 출력';
   @override
-  final diagTraceHint = '켜면 기록 중 보고 있는 터미널 출력을 파일로 남김';
-  @override
-  final diagTraceStart = '켜기';
-  @override
-  final diagTraceStop = '끄기';
+  final diagTraceHint = '보고 있는 터미널 화면과 출력을 파일에 저장합니다. 비밀번호 등 민감한 내용이 포함될 수 있습니다.';
   @override
   final diagOpenFolder = '폴더 열기';
+  @override
+  final diagDelete = '기록 삭제';
+  @override
+  final diagDeletePrompt = '이번에 저장한 터미널 출력 파일을 삭제할까요?';
+  @override
+  final diagDeleteFailed = '기록이 변경됐거나 삭제할 수 없습니다.';
   @override
   final settingsGroupNotify = '알림 받을 상황';
   @override
@@ -1642,9 +2001,33 @@ class KoStrings extends Strings {
   @override
   String updateAvailable(String tag) => '$tag 버전을 설치할 수 있습니다';
   @override
-  final updateFailed = '확인하지 못했습니다';
+  final updateFailed = '연결을 확인하고 다시 시도하세요';
   @override
   final updateCheckNow = '지금 확인';
+  @override
+  final setupTitle = 'pitwall 설치';
+  @override
+  final setupPath = '설치 위치';
+  @override
+  final setupDesktop = '바탕 화면에 바로가기 만들기';
+  @override
+  final setupLaunch = '설치 후 pitwall 실행';
+  @override
+  final setupInstall = '설치하기';
+  @override
+  final setupHint = '현재 Windows 계정에만 설치합니다.';
+  @override
+  final setupTools = '사용할 도구를 연결하세요';
+  @override
+  final setupLater = '나중에 연결';
+  @override
+  final setupBoard = '보드로 이동';
+  @override
+  final setupNote = '변경할 내용을 먼저 보여 드립니다. 기존 설정 파일은 백업합니다.';
+  @override
+  final updateVerified = '서명 확인 완료';
+  @override
+  final updateChanges = '변경 사항 보기';
   @override
   final updateInstall = '업데이트';
   @override
@@ -1660,9 +2043,9 @@ class KoStrings extends Strings {
   @override
   String updateSessionsEnd(int n) => '실행 중인 세션 $n개가 끝납니다';
   @override
-  String updateReady(String tag) => '$tag 버전을 받아 두었습니다. 다시 시작하면 바뀝니다';
+  String updateReady(String tag) => '$tag 버전 준비 완료. ‘다시 시작해서 업데이트’를 누르면 적용됩니다';
   @override
-  final updateReadyZip = 'zip 파일을 준비했습니다. 다시 시작하면 바뀝니다';
+  final updateReadyZip = 'zip 준비 완료. 지금 적용하지 않으면 다음 실행 때 다시 선택하세요';
   @override
   final updateApply = '다시 시작해서 업데이트';
   @override
@@ -1674,17 +2057,21 @@ class KoStrings extends Strings {
   @override
   final updateFailDownload = '내려받지 못했습니다';
   @override
-  final updateFailChecksum = '파일 확인(sha256)이 맞지 않습니다';
+  final updateFailChecksum = '파일 확인값이 맞지 않습니다. zip을 다시 받으세요';
   @override
-  final updateFailSignature = '서명이 맞지 않습니다';
+  final updateFailSignature = '서명이 맞지 않습니다. 같은 릴리스의 zip과 서명 파일을 다시 받으세요';
   @override
   final updateFailArchive = 'zip 파일이 올바르지 않습니다';
   @override
   final updateFailVersion = 'zip 안 버전이 맞지 않습니다';
   @override
-  final updateFailFiles = '설치 파일을 준비하지 못했습니다';
+  final updateFailFiles = '디스크 여유 공간과 설치 폴더 옆 .update 폴더에 다른 파일이 있는지 확인하세요';
   @override
   final updateFailLaunch = '교체 도우미를 실행하지 못했습니다';
+  @override
+  final updateFailStop = '서버 종료를 확인하지 못했습니다. 세션을 확인한 후 다시 시도하세요.';
+  @override
+  final settingsSaveFailed = '설정을 저장하지 못했습니다. 저장 공간과 폴더 권한을 확인하세요.';
   @override
   final updateFailSwap = '새 버전으로 바꾸지 못했습니다';
   @override

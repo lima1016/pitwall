@@ -4,6 +4,7 @@
 // 애니메이션 줄이기면 정지.
 
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -33,6 +34,8 @@ Future<void> pumpFigure(
   PetArt? art,
   double size = 96,
   bool reduce = false,
+  bool builtin = false,
+  bool visible = true,
 }) async {
   // 테스트 공통 설정은 플랫폼 "애니메이션 줄이기"를 켜 둔다(flutter_test_config.dart). 켜져 있으면
   // AnimationController가 forward를 빨리 끝내므로 실제 앱처럼 시간을 재려면 플랫폼 값도 맞춘다.
@@ -42,7 +45,10 @@ Future<void> pumpFigure(
       theme: themeFor(Palette.dark),
       home: MediaQuery(
         data: MediaQueryData(disableAnimations: reduce),
-        child: Center(child: PetFigure(mood: mood, art: art, size: size)),
+        child: TickerMode(
+          enabled: visible,
+          child: Center(child: PetFigure(mood: mood, art: art, size: size, builtin: builtin)),
+        ),
       ),
     ),
   );
@@ -51,6 +57,31 @@ Future<void> pumpFigure(
 void setLife(WidgetTester tester, AppLifecycleState s) => tester.binding.handleAppLifecycleStateChanged(s);
 
 void main() {
+  for (final mood in [PetMood.idle, PetMood.waiting]) {
+    testWidgets('기본 펫 ${mood.name}의 재킷과 발을 그릴 때 기존 움직임을 유지한다', (tester) async {
+      final path = mood == PetMood.idle ? 'assets/pets/default.svg' : 'assets/pets/default-waiting.svg';
+      final svg = File(path).readAsStringSync();
+      expect(svg, contains('fill="url(#jacket)"'));
+      final art = buildPetArt(svg);
+      await pumpFigure(tester, mood: mood, art: art, builtin: true);
+      await tester.pump();
+      final layers = find.byWidgetPredicate((w) => w is Transform && w.key.toString().contains('pet-layer-'));
+      expect(layers, findsWidgets);
+      final initial = tester.widgetList<Transform>(layers).map((w) => w.transform.clone()).toList();
+      await tester.pump(const Duration(milliseconds: 800));
+      expect(tester.widgetList<Transform>(layers).map((w) => w.transform), isNot(orderedEquals(initial)));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  test('내장 펫은 호흡만 느리게 그리고 눈과 귀가 움직일 때 매 박자 그린다', () {
+    expect(peteDetailMoving(1), isFalse);
+    expect(peteDetailMoving(2.34), isTrue);
+    expect(peteDetailMoving(3.13), isTrue);
+    expect(peteDetailMoving(6.25), isTrue);
+    expect(peteDetailMoving(9.34), isTrue);
+  });
+
   group('상태 움직임 값', () {
     test('idle도 눈에 보이게 숨쉰다: 위아래 크기의 3%, 0.95~1.0배, 불투명도 0.9', () {
       final low = petPose(PetMood.idle, 0, size: 100);
@@ -81,8 +112,7 @@ void main() {
       expect(petPeakRise(PetMood.idle, 100), near(3));
     });
 
-    // 초당 장 수는 그대로 두고(노트북 부담 그대로) 한 장 사이에 튀는 폭을 줄인다. 무거운 PC(초당 6장)는
-    // 폭을 반으로 줄여 한 장 사이 이동이 빠른 PC(초당 12장)와 같다.
+    // 한 장 사이에 튀는 폭을 작게 둔다. 무거운 PC(초당 6장)는 폭을 반으로 줄인다.
     test('한 장 사이에 움직이는 폭은 크기의 2.5% 이하 (무거운 PC 포함)', () {
       const size = 152.0;
       for (final heavy in [false, true]) {
@@ -280,6 +310,11 @@ void main() {
       // a로 돌아오면 첫 프레임부터 구워 둔 a 비트맵(다시 굽지 않는다).
       await pumpFigure(tester, art: a, mood: PetMood.working);
       expect(identical(shown(), imgA), isTrue);
+      tester.binding.handleMemoryPressure();
+      await tester.pump();
+      expect(imgB.debugDisposed, isTrue);
+      expect(imgA.debugDisposed, isFalse);
+      expect(identical(shown(), imgA), isTrue);
       expect(find.descendant(of: figure, matching: find.byType(SvgPicture)), findsNothing);
     });
 
@@ -292,24 +327,24 @@ void main() {
   });
 
   group('끊어 그리기 (Orca처럼, vsync마다 그리지 않는다)', () {
-    test('간격: 고리와 같은 박자. 움직이는 SVG나 idle이 아니면 매 박자(약 83ms, 12fps), 움직이는 SVG 없는 idle은 3박자(250ms)', () {
-      const beat = Duration(microseconds: 83333);
+    test('간격: 움직이는 SVG나 idle이 아니면 매 박자(약 42ms, 24fps), 움직이는 SVG 없는 idle은 2박자(약 83ms, 고리와 같은 12fps)', () {
+      const beat = Duration(microseconds: 41666);
       for (final m in PetMood.values) {
         expect(petFrameInterval(m, animatedSvg: true), beat, reason: '$m');
       }
       expect(petFrameInterval(PetMood.working, animatedSvg: false), beat);
       expect(petFrameInterval(PetMood.waiting, animatedSvg: false), beat);
       expect(petFrameInterval(PetMood.done, animatedSvg: false), beat);
-      expect(petFrameInterval(PetMood.idle, animatedSvg: false), beat * 3);
+      expect(petFrameInterval(PetMood.idle, animatedSvg: false), beat * 2);
     });
 
-    test('그리기가 무거운 PC면 움직이는 장은 2박자마다(초당 6장), 정지 idle은 그대로 3박자', () {
-      const beat = Duration(microseconds: 83333);
+    test('그리기가 무거운 PC면 예전처럼: 움직이는 장은 4박자마다(초당 6장), 정지 idle은 6박자(초당 4장)', () {
+      const beat = Duration(microseconds: 41666);
       for (final m in PetMood.values) {
-        expect(petFrameInterval(m, animatedSvg: true, heavy: true), beat * 2, reason: '$m');
+        expect(petFrameInterval(m, animatedSvg: true, heavy: true), beat * 4, reason: '$m');
       }
-      expect(petFrameInterval(PetMood.working, animatedSvg: false, heavy: true), beat * 2);
-      expect(petFrameInterval(PetMood.idle, animatedSvg: false, heavy: true), beat * 3);
+      expect(petFrameInterval(PetMood.working, animatedSvg: false, heavy: true), beat * 4);
+      expect(petFrameInterval(PetMood.idle, animatedSvg: false, heavy: true), beat * 6);
     });
 
     /// vsync(60Hz)마다 한 번씩 [total] 동안 그려 보고, 펫 자세가 바뀐 장 수를 센다.
@@ -326,28 +361,40 @@ void main() {
       return frames;
     }
 
-    testWidgets('움직이는 SVG는 1초에 12장 안팎만 그린다 (60장이 아니라)', (tester) async {
+    testWidgets('기본 펫은 호흡만 천천히 그리고 깜빡일 때와 작업·대기 상태는 부드럽게 그린다', (tester) async {
+      final art = buildPetArt(animatedPetSvg);
+      await pumpFigure(tester, art: art, builtin: true);
+      await tester.pump();
+      expect(await framesOver(tester, const Duration(seconds: 2)), inInclusiveRange(21, 26));
+      expect(await framesOver(tester, const Duration(milliseconds: 500)), inInclusiveRange(9, 13));
+      for (final mood in [PetMood.working, PetMood.waiting]) {
+        await pumpFigure(tester, art: art, mood: mood, builtin: true);
+        expect(await framesOver(tester, const Duration(seconds: 1)), inInclusiveRange(21, 26));
+      }
+    });
+
+    testWidgets('움직이는 SVG는 1초에 24장 안팎만 그린다 (60장이 아니라)', (tester) async {
       await pumpFigure(tester, art: buildPetArt(animatedPetSvg), mood: PetMood.working);
       await tester.pump();
       final frames = await framesOver(tester, const Duration(seconds: 1));
-      expect(frames, inInclusiveRange(10, 14));
+      expect(frames, inInclusiveRange(21, 26));
     });
 
-    testWidgets('움직이는 SVG 없는 idle은 1초에 4장 안팎', (tester) async {
+    testWidgets('움직이는 SVG 없는 idle은 1초에 12장 안팎', (tester) async {
       await pumpFigure(tester);
       await tester.pump();
       final frames = await framesOver(tester, const Duration(seconds: 2));
-      expect(frames, inInclusiveRange(7, 10));
+      expect(frames, inInclusiveRange(21, 26));
     });
 
     testWidgets('장 사이에는 그림이 그대로이고, 간격이 지나면 바뀐다', (tester) async {
       await pumpFigure(tester, mood: PetMood.working);
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 90));
+      await tester.pump(const Duration(milliseconds: 45));
       final a = moodMatrix(tester).clone();
-      await tester.pump(const Duration(milliseconds: 40));
-      expect(moodMatrix(tester), a, reason: '한 박자(83ms) 안에서는 다시 그리지 않는다');
-      await tester.pump(const Duration(milliseconds: 60));
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(moodMatrix(tester), a, reason: '한 박자(42ms) 안에서는 다시 그리지 않는다');
+      await tester.pump(const Duration(milliseconds: 30));
       expect(moodMatrix(tester), isNot(a));
     });
 
@@ -364,15 +411,24 @@ void main() {
       }
     });
 
-    testWidgets('idle(250ms 간격)에서 working으로 바뀌면 남은 250ms를 기다리지 않고 67ms 간격으로 움직인다', (tester) async {
-      await pumpFigure(tester); // 내장 펫 idle: 250ms
+    testWidgets('idle(83ms 간격)에서 working으로 바뀌면 남은 간격을 기다리지 않고 바로 움직인다', (tester) async {
+      await pumpFigure(tester); // 내장 펫 idle: 83ms
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 20));
       await pumpFigure(tester, mood: PetMood.working);
       final a = moodMatrix(tester).clone();
-      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 50));
       await tester.pump();
-      expect(moodMatrix(tester), isNot(a), reason: '바뀐 뒤 100ms 안에 한 장은 그려야 한다');
+      expect(moodMatrix(tester), isNot(a), reason: '바뀐 뒤 50ms 안에 한 장은 그려야 한다');
+    });
+
+    testWidgets('가려진 화면의 펫은 멈췄다가 보이면 다시 움직인다', (tester) async {
+      await pumpFigure(tester, mood: PetMood.working);
+      expect(debugPetClocksRunning, 1);
+      await pumpFigure(tester, mood: PetMood.working, visible: false);
+      expect(debugPetClocksRunning, 0);
+      await pumpFigure(tester, mood: PetMood.working);
+      expect(debugPetClocksRunning, 1);
     });
 
     testWidgets('펫을 없애면 시계도 멈춘다', (tester) async {
@@ -410,81 +466,18 @@ void main() {
       expect(layerMatrix(tester, 1), isNot(frozen));
     });
 
-    testWidgets('inactive가 3초 이어지면 멈추고, resumed가 되면 바로 다시 움직인다', (tester) async {
+    testWidgets('대기 30초가 지나거나 다른 창을 봐도 보이는 펫은 계속 움직인다', (tester) async {
       addTearDown(() => setLife(tester, AppLifecycleState.resumed));
-      await pumpFigure(tester, art: buildPetArt(animatedPetSvg));
-      expect(petInactiveGrace, const Duration(seconds: 3));
+      await pumpFigure(tester, mood: PetMood.idle);
+      await tester.pump(const Duration(seconds: 31));
+      expect(debugPetClocksRunning, greaterThan(0));
       setLife(tester, AppLifecycleState.inactive);
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 2));
-      expect(debugPetClocksRunning, greaterThan(0), reason: '3초 전에는 움직인다');
-      await tester.pump(const Duration(seconds: 2));
-      await tester.pump();
-      final frozen = layerMatrix(tester, 1).clone();
-      final pose = moodMatrix(tester).clone();
+      await tester.pump(const Duration(seconds: 5));
+      final before = moodMatrix(tester).clone();
       await tester.pump(const Duration(milliseconds: 500));
-      expect(layerMatrix(tester, 1), frozen);
-      expect(moodMatrix(tester), pose);
-      expect(debugPetClocksRunning, 0, reason: '뒤에 깔린 창이 프레임을 요청하지 않는다');
-
-      setLife(tester, AppLifecycleState.resumed);
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(layerMatrix(tester, 1), isNot(frozen));
-      // resumed에서는 시간이 지나도 멈추지 않는다.
-      await tester.pump(const Duration(seconds: 15));
-      expect(debugPetClocksRunning, greaterThan(0));
-    });
-
-    testWidgets('inactive로 멈춘 뒤 펫 상태가 바뀌면 바로 움직이고, 다시 3초 뒤 멈춘다', (tester) async {
-      addTearDown(() => setLife(tester, AppLifecycleState.resumed));
-      await pumpFigure(tester, mood: PetMood.idle);
-      setLife(tester, AppLifecycleState.inactive);
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 4));
-      expect(debugPetClocksRunning, 0);
-
-      await pumpFigure(tester, mood: PetMood.waiting);
-      final pose = moodMatrix(tester).clone();
-      await tester.pump(const Duration(milliseconds: 200));
-      expect(moodMatrix(tester), isNot(pose), reason: '상태가 바뀌면 바로 움직인다');
-      await tester.pump(const Duration(seconds: 4));
-      await tester.pump();
-      expect(debugPetClocksRunning, 0, reason: '다시 3초 뒤 멈춘다');
-    });
-
-    testWidgets('쉬는(idle) 상태가 30초 이어지면 창이 앞이어도 멈추고, 상태가 바뀌면 다시 움직인다 (#199)', (tester) async {
-      await pumpFigure(tester, mood: PetMood.idle);
-      expect(petIdleRest, const Duration(seconds: 30));
-      await tester.pump(const Duration(seconds: 29));
-      expect(debugPetClocksRunning, greaterThan(0), reason: '30초 전에는 숨쉰다');
-      await tester.pump(const Duration(seconds: 2));
-      await tester.pump();
-      expect(debugPetClocksRunning, 0);
-      final frozen = moodMatrix(tester).clone();
-      await tester.pump(const Duration(seconds: 1));
-      expect(moodMatrix(tester), frozen);
-
-      await pumpFigure(tester, mood: PetMood.working);
-      final pose = moodMatrix(tester).clone();
-      await tester.pump(const Duration(milliseconds: 200));
-      expect(moodMatrix(tester), isNot(pose), reason: '상태가 바뀌면 바로 움직인다');
-      await tester.pump(const Duration(seconds: 40));
-      expect(debugPetClocksRunning, greaterThan(0), reason: '작업 중에는 쉬지 않는다');
-    });
-
-    testWidgets('쉬다 멈춘 펫은 창이 다시 활성이 되면 잠깐 움직였다 30초 뒤 다시 멈춘다', (tester) async {
-      addTearDown(() => setLife(tester, AppLifecycleState.resumed));
-      await pumpFigure(tester, mood: PetMood.idle);
-      await tester.pump(const Duration(seconds: 31));
-      await tester.pump();
-      expect(debugPetClocksRunning, 0);
-      setLife(tester, AppLifecycleState.inactive);
-      setLife(tester, AppLifecycleState.resumed);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(debugPetClocksRunning, greaterThan(0));
-      await tester.pump(const Duration(seconds: 31));
+      expect(moodMatrix(tester), isNot(before));
+      setLife(tester, AppLifecycleState.hidden);
       await tester.pump();
       expect(debugPetClocksRunning, 0);
     });

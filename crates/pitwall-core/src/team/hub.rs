@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::book::check_member_name;
@@ -52,6 +52,13 @@ pub enum To {
 }
 
 /// 큐에 든 전달 하나. `sid`는 보낼 때의 세션 id(기록의 `deliveries` 키).
+#[derive(serde::Serialize)]
+pub struct Waiting {
+    pub id: u64,
+    pub session: String,
+    pub text: String,
+    pub held: bool,
+}
 struct Item {
     team: TeamId,
     msg: u64,
@@ -65,7 +72,7 @@ enum Busy {
     /// 붙여넣기를 썼고 Enter를 기다린다.
     Writing,
     /// 이 시각에 Enter를 썼다(또는 사용자가 Enter를 쳤다). 그 차례가 시작되거나 끝난 것을 볼 때까지 다음 것을 넣지 않는다.
-    Awaiting(DateTime<Utc>),
+    Awaiting(Timestamp),
 }
 
 #[derive(Default)]
@@ -75,6 +82,9 @@ struct Slot {
     queue: VecDeque<Item>,
     typing: bool,
     busy: Option<Busy>,
+    paste: Option<(u64, SessionId)>,
+    parent: Option<u64>,
+    duties: std::collections::BTreeMap<Uuid, String>,
     /// 채널에서 시킨 차례의 답을 기다린다(DESIGN.md 4.9 "답 올리기"). 팀에서 빠지면 슬롯과 함께 사라진다.
     reply: ReplyWait,
     /// 아직 알리지 않은 새 팀원. 따로 보내면 모두가 한 차례씩 일하게 되니 다음 메시지 끝에 붙인다.
@@ -97,6 +107,9 @@ impl Slot {
         for (_, old, new) in &self.renames {
             out += &format!("\n\n(pitwall 알림: 팀원 이름이 {old}에서 {new}(으)로 바뀌었다)");
         }
+        for note in self.duties.values() {
+            out.push_str(note);
+        }
         out
     }
 }
@@ -108,6 +121,8 @@ struct State {
     limiter: Limiter,
     /// 팀원 tag마다 하나.
     slots: HashMap<Uuid, Slot>,
+    // 탈퇴해도 터미널 입력 줄은 남는다. 다른 팀에 들어가면 보호를 이어 간다.
+    blocked: HashMap<Uuid, SessionId>,
 }
 
 impl State {
@@ -162,9 +177,10 @@ impl State {
             }
         }
         let message = TeamMessage {
+            reply_to: None,
             id,
             team_id: team.to_owned(),
-            at: Utc::now(),
+            at: Timestamp::now(),
             kind: MessageKind::Message,
             from: from.0,
             from_name: from.1,
@@ -195,7 +211,7 @@ impl State {
         &mut self,
         bus: &EventBus,
         team: &str,
-        kind: MessageKind,
+        note: (MessageKind, Option<u64>),
         sid: SessionId,
         name: String,
         text: String,
@@ -203,8 +219,9 @@ impl State {
         let message = TeamMessage {
             id: self.log.next_id(),
             team_id: team.to_owned(),
-            at: Utc::now(),
-            kind,
+            at: Timestamp::now(),
+            kind: note.0,
+            reply_to: note.1,
             from: Some(sid),
             from_name: Some(name),
             to: Vec::new(),
@@ -274,8 +291,20 @@ impl TeamHub {
     // ---- 팀 ----
 
     pub fn create(&self, project_id: &str, name: &str) -> Result<Team, TeamError> {
+        self.create_for_agent(project_id, name, Default::default())
+    }
+
+    pub fn create_for_agent(
+        &self,
+        project_id: &str,
+        name: &str,
+        agent: crate::agent::Agent,
+    ) -> Result<Team, TeamError> {
         self.board.project(project_id).ok_or(TeamError::NotFound)?;
-        let team = self.lock().book.create(project_id, name, Utc::now())?;
+        let team = self
+            .lock()
+            .book
+            .create_for_agent(project_id, name, agent, Timestamp::now())?;
         self.publish_team(&team);
         Ok(team)
     }
@@ -297,28 +326,28 @@ impl TeamHub {
 
     /// 팀을 지우고 세션에서 팀을 뺀다. 팀에서 띄운 세션의 tag를 돌려준다(끝내는 것은 부르는 쪽).
     pub fn delete(&self, team_id: &str) -> Result<Vec<Uuid>, TeamError> {
-        let (members, spawned) = {
+        let spawned = {
             let mut st = self.lock();
             let team = st.book.delete(team_id)?;
             for m in &team.members {
-                st.slots.remove(m);
+                if let Some(slot) = st.slots.remove(m)
+                    && (slot.paste.is_some() || slot.typing)
+                {
+                    st.blocked.insert(*m, slot.sid);
+                }
+                self.board.set_team(*m, None);
             }
             st.log.drop_team(team_id);
             st.limiter.reset(team_id);
             self.bus.publish(BoardEvent::TeamRemoved {
                 team_id: team_id.to_owned(),
             });
-            let spawned = team
-                .profiles
+            team.profiles
                 .iter()
                 .filter(|(_, p)| p.spawned)
                 .map(|(tag, _)| *tag)
-                .collect();
-            (team.members, spawned)
+                .collect()
         };
-        for tag in members {
-            self.board.set_team(tag, None);
-        }
         Ok(spawned)
     }
 
@@ -353,6 +382,76 @@ impl TeamHub {
         for tag in &team.members {
             self.pump(*tag);
         }
+        Ok(team)
+    }
+
+    pub fn queue(&self, id: &str) -> Result<Vec<Waiting>, TeamError> {
+        let st = self.lock();
+        let t = st.book.get(id).ok_or(TeamError::NotFound)?;
+        let mut out = Vec::new();
+        for tag in &t.members {
+            if let Some(slot) = st.slots.get(tag) {
+                for i in &slot.queue {
+                    out.push(Waiting {
+                        id: i.msg,
+                        session: i.sid.clone(),
+                        text: i.text.clone(),
+                        held: slot.asking,
+                    });
+                }
+            }
+        }
+        out.sort_by_key(|i| i.id);
+        Ok(out)
+    }
+
+    pub fn cancel(&self, id: &str, msg: u64, sid: &str) -> Result<(), TeamError> {
+        let mut st = self.lock();
+        let tags = st.book.get(id).ok_or(TeamError::NotFound)?.members.clone();
+        for tag in tags {
+            if let Some(slot) = st.slots.get_mut(&tag)
+                && let Some(i) = slot
+                    .queue
+                    .iter()
+                    .position(|i| i.team == id && i.msg == msg && i.sid == sid)
+            {
+                slot.queue.remove(i);
+                st.set_delivery(&self.bus, id, msg, sid, DeliveryState::Cancelled);
+                return Ok(());
+            }
+        }
+        Err(TeamError::NotFound)
+    }
+
+    pub fn set_duty(&self, id: &str, sid: &str, duty: &str) -> Result<Team, TeamError> {
+        let tag = self.board.owned_tag(sid).ok_or(TeamError::NotFound)?;
+        let duty = MemberSpec {
+            duty: Some(duty.into()),
+            ..Default::default()
+        }
+        .checked()?
+        .duty;
+        let session = self.session_of(tag).ok_or(TeamError::NotFound)?;
+        let name = session.name.unwrap_or(session.id);
+        let mut st = self.lock();
+        let team = st.book.get_mut(id).ok_or(TeamError::NotFound)?;
+        team.profiles
+            .get_mut(&tag)
+            .ok_or(TeamError::NotInTeam)?
+            .duty = duty.clone();
+        let team = team.clone();
+        for member in &team.members {
+            if let Some(slot) = st.slots.get_mut(member) {
+                slot.duties.insert(
+                    tag,
+                    format!(
+                        "\n\n(pitwall 알림: {name} 담당 변경 — {})",
+                        duty.as_deref().unwrap_or("없음")
+                    ),
+                );
+            }
+        }
+        self.publish_team(&team);
         Ok(team)
     }
 
@@ -423,30 +522,33 @@ impl TeamHub {
     ) -> Result<Session, TeamError> {
         let session = session.ok_or(TeamError::NotFound)?;
         let tag = session.origin.tag().ok_or(TeamError::NotOwned)?;
-        // 팀 안내·허용 규칙과 답 올리기가 Claude Code 것이다.
-        if session.agent != crate::agent::Agent::Claude {
-            return Err(TeamError::NotClaude);
-        }
         if session.status.is_terminal() {
             return Err(TeamError::Ended);
         }
-        let (team, added) = {
+        let (team, added, updated) = {
             let mut st = self.lock();
-            let project = &st.book.get(team_id).ok_or(TeamError::NotFound)?.project_id;
-            if session.project_id.as_ref() != Some(project) {
+            let group = st.book.get(team_id).ok_or(TeamError::NotFound)?;
+            if session.agent != group.agent {
+                return Err(TeamError::AgentMismatch);
+            }
+            if session.project_id.as_ref() != Some(&group.project_id) {
                 // 팀은 한 프로젝트의 세션만 묶는다.
                 return Err(TeamError::NotInTeam);
             }
             let already = st.book.team_of(tag).is_some_and(|t| t.id == team_id);
             st.book.add_member(team_id, tag, spec)?;
-            st.slots.entry(tag).or_default().sid = session.id.clone();
+            let blocked = st.blocked.remove(&tag).is_some();
+            let slot = st.slots.entry(tag).or_default();
+            slot.sid = session.id.clone();
+            slot.typing |= blocked;
+            slot.asking = matches!(session.status, Status::NeedsInput | Status::NeedsPermission);
             let team = st.book.get(team_id).cloned().ok_or(TeamError::NotFound)?;
             if !already {
                 self.publish_team(&team);
             }
-            (team, !already)
+            (team, !already, self.board.set_team(tag, Some(team_id)))
         };
-        let Some(session) = self.board.set_team(tag, Some(team_id)) else {
+        let Some(session) = updated else {
             // 그 사이 세션이 보드에서 빠졌다.
             self.leave(tag);
             return Err(TeamError::NotFound);
@@ -463,11 +565,14 @@ impl TeamHub {
             self.mates(team_id).into_iter().partition(|m| m.tag == tag);
         {
             let mut st = self.lock();
+            if st.book.team_of(tag).is_none_or(|t| t.id != team.id) {
+                return Err(TeamError::NotInTeam);
+            }
             let name = session.name.clone().unwrap_or_else(|| session.id.clone());
             st.push_note(
                 &self.bus,
                 team_id,
-                MessageKind::Join,
+                (MessageKind::Join, None),
                 session.id.clone(),
                 name,
                 String::new(),
@@ -494,13 +599,18 @@ impl TeamHub {
                 spec.duty.as_deref(),
                 &others,
             );
-            self.lock().enqueue(
+            let mut st = self.lock();
+            if st.book.team_of(tag).is_none_or(|t| t.id != team.id) {
+                return Err(TeamError::NotInTeam);
+            }
+            st.enqueue(
                 &self.bus,
                 &team.id,
                 (None, Some(INTRO_FROM.to_owned())),
                 &[(tag, session.clone())],
                 &text,
             );
+            drop(st);
             self.pump(tag);
         }
         Ok(session)
@@ -508,15 +618,7 @@ impl TeamHub {
 
     pub fn remove_member(&self, team_id: &str, id_or_tag: &str) -> Result<(), TeamError> {
         let tag = self.board.owned_tag(id_or_tag).ok_or(TeamError::NotFound)?;
-        {
-            let st = self.lock();
-            st.book.get(team_id).ok_or(TeamError::NotFound)?;
-            if st.book.team_of(tag).is_none_or(|t| t.id != team_id) {
-                return Err(TeamError::NotInTeam);
-            }
-        }
-        self.leave(tag);
-        Ok(())
+        self.leave_team(tag, Some(team_id))
     }
 
     /// 팀원 소개 목록 (들어온 순서).
@@ -599,32 +701,51 @@ impl TeamHub {
 
     /// tag를 팀에서 빼고 큐를 `dropped`로 버린다. 팀에 있었으면 세션의 `team`도 비운다.
     fn leave(&self, tag: Uuid) {
-        let left = {
-            let mut st = self.lock();
-            let team_id = st.book.remove_member(tag);
-            for slot in st.slots.values_mut() {
-                slot.news.retain(|m| m.tag != tag);
-                slot.renames.retain(|r| r.0 != tag);
+        let _ = self.leave_team(tag, None);
+    }
+
+    fn leave_team(&self, tag: Uuid, expected: Option<&str>) -> Result<(), TeamError> {
+        let mut st = self.lock();
+        if let Some(id) = expected {
+            st.book.get(id).ok_or(TeamError::NotFound)?;
+            if st.book.team_of(tag).is_none_or(|t| t.id != id) {
+                return Err(TeamError::NotInTeam);
             }
-            if let Some(slot) = st.slots.remove(&tag) {
-                for item in slot.queue {
-                    st.set_delivery(
-                        &self.bus,
-                        &item.team,
-                        item.msg,
-                        &item.sid,
-                        DeliveryState::Dropped,
-                    );
-                }
+        }
+        let team_id = st.book.remove_member(tag);
+        for slot in st.slots.values_mut() {
+            slot.duties.remove(&tag);
+            slot.news.retain(|m| m.tag != tag);
+            slot.renames.retain(|r| r.0 != tag);
+        }
+        if let Some(slot) = st.slots.remove(&tag) {
+            if (slot.paste.is_some() || slot.typing)
+                && self
+                    .session_of(tag)
+                    .is_some_and(|s| !s.status.is_terminal())
+            {
+                st.blocked.insert(tag, slot.sid);
             }
-            if let Some(team) = team_id.as_deref().and_then(|id| st.book.get(id)) {
-                self.publish_team(team);
+            if let (Some(id), Some((msg, sid))) = (&team_id, slot.paste) {
+                st.set_delivery(&self.bus, id, msg, &sid, DeliveryState::Dropped);
             }
-            team_id.is_some()
-        };
-        if left {
+            for item in slot.queue {
+                st.set_delivery(
+                    &self.bus,
+                    &item.team,
+                    item.msg,
+                    &item.sid,
+                    DeliveryState::Dropped,
+                );
+            }
+        }
+        if let Some(team) = team_id.as_deref().and_then(|id| st.book.get(id)) {
+            self.publish_team(team);
+        }
+        if team_id.is_some() {
             self.board.set_team(tag, None);
         }
+        Ok(())
     }
 
     // ---- 메시지 ----
@@ -687,6 +808,9 @@ impl TeamHub {
             let mut st = self.lock();
             let st = &mut *st;
             let t = st.book.get_mut(&team.id).ok_or(TeamError::NotFound)?;
+            if t.members != team.members {
+                return Err(TeamError::NotInTeam);
+            }
             if t.paused && from != Sender::User {
                 return Err(TeamError::Paused);
             }
@@ -787,6 +911,7 @@ impl TeamHub {
 
     /// 세션이 보드에서 빠졌다. id만 바뀐 것(같은 tag가 보드에 남음)이면 그대로 둔다.
     fn on_removed(&self, session_id: &str) {
+        self.lock().blocked.retain(|_, sid| sid != session_id);
         let as_tag = Uuid::parse_str(session_id).ok();
         let tag = self
             .lock()
@@ -820,6 +945,10 @@ impl TeamHub {
         let as_tag = Uuid::parse_str(session_id).ok();
         let (tag, wake) = {
             let mut st = self.lock();
+            if !st.blocked.is_empty() && !typing_after(true, data) {
+                st.blocked
+                    .retain(|t, sid| sid != session_id && Some(*t) != as_tag);
+            }
             let Some((tag, slot)) = st
                 .slots
                 .iter_mut()
@@ -827,7 +956,7 @@ impl TeamHub {
             else {
                 return;
             };
-            let prev = slot.typing;
+            let prev = slot.typing || slot.paste.is_some() && (data == b"\r" || data == b"\x03");
             // 줄에 글이 있었거나 `\r` 앞에 글이 있으면 제출이다(붙여넣기 안의 `\r`는 아니다).
             let submitted = !data.starts_with(b"\x1b[200~")
                 && data
@@ -844,6 +973,19 @@ impl TeamHub {
             } else {
                 typing_after(prev, data)
             };
+
+            let done = if submitted || (prev && !slot.typing) {
+                slot.paste.take()
+            } else {
+                None
+            };
+            if let Some((msg, _)) = &done {
+                slot.busy = None;
+                if submitted {
+                    slot.parent = Some(*msg);
+                    slot.reply.paste_left();
+                }
+            }
             if submitted {
                 slot.reply.user_submit();
             } else if prev && !slot.typing {
@@ -851,7 +993,7 @@ impl TeamHub {
             }
             let wake = if submitted {
                 if slot.busy.is_none() {
-                    slot.busy = Some(Busy::Awaiting(Utc::now()));
+                    slot.busy = Some(Busy::Awaiting(Timestamp::now()));
                 }
                 false
             } else if prev && !slot.typing {
@@ -859,7 +1001,23 @@ impl TeamHub {
             } else {
                 false
             };
-            (*tag, wake)
+            let tag = *tag;
+            if let Some((msg, sid)) = done
+                && let Some(team) = st.book.team_of(tag).map(|t| t.id.clone())
+            {
+                st.set_delivery(
+                    &self.bus,
+                    &team,
+                    msg,
+                    &sid,
+                    if submitted {
+                        DeliveryState::Delivered
+                    } else {
+                        DeliveryState::Dropped
+                    },
+                );
+            }
+            (tag, wake)
         };
         if wake {
             self.pump(tag);
@@ -894,6 +1052,7 @@ impl TeamHub {
             let Some(slot) = st.slots.get_mut(&tag) else {
                 return;
             };
+            let parent = slot.parent;
             match kind {
                 HookKind::UserPromptSubmit => slot.reply.prompt_submitted(),
                 HookKind::StopFailure | HookKind::SessionEnd => slot.reply.off(),
@@ -920,7 +1079,14 @@ impl TeamHub {
             };
             let chars = text.chars().count();
             let name = session.name.clone().unwrap_or_else(|| session.id.clone());
-            st.push_note(&self.bus, &team, MessageKind::Reply, session.id, name, text);
+            st.push_note(
+                &self.bus,
+                &team,
+                (MessageKind::Reply, parent),
+                session.id,
+                name,
+                text,
+            );
             (team, chars)
         };
         tracing::info!(team = %posted.0, chars = posted.1, "team reply");
@@ -950,88 +1116,73 @@ impl TeamHub {
 
     /// 팀원 세션 이름들(붙여넣기에서 `@이름`의 `@`를 빼는 데 쓴다).
     fn member_names(&self, team: &str) -> Vec<String> {
-        let members = self
+        let tags = self
             .lock()
             .book
             .get(team)
             .map(|t| t.members.clone())
             .unwrap_or_default();
-        self.member_sessions(&members)
+        self.member_sessions(&tags)
             .into_iter()
             .filter_map(|(_, s)| s.name)
             .collect()
     }
-
     /// tag의 큐 맨 앞을 넣을 수 있으면 넣는다. 붙여넣기는 바로, Enter는 [`ENTER_DELAY`] 뒤에 쓴다.
     fn pump(self: &Arc<Self>, tag: Uuid) {
         loop {
+            let mut st = self.lock();
             let Some(session) = self.session_of(tag) else {
                 return;
             };
-            let (item, news, renames, notes) = {
-                let mut st = self.lock();
-                let st = &mut *st;
-                let Some(slot) = st.slots.get_mut(&tag) else {
-                    return;
-                };
-                if slot.sid != session.id {
-                    slot.sid = session.id.clone();
-                }
-                let Some(head) = slot.queue.front() else {
-                    return;
-                };
-                if slot.busy.is_some() {
-                    return;
-                }
-                match st.book.get(&head.team).map(|t| t.paused) {
-                    Some(true) => return,
-                    Some(false) => {}
-                    None => {
-                        // 팀이 사라졌다.
-                        slot.queue.pop_front();
-                        continue;
-                    }
-                }
-                if action_for(tag, &session, slot.typing) != Action::Deliver {
-                    return;
-                }
-                let item = slot.queue.pop_front().expect("head가 있다");
-                slot.busy = Some(Busy::Writing);
-                (item, slot.news.clone(), slot.renames.clone(), slot.notes())
+            let Some(team) = st.book.team_of(tag) else {
+                return;
             };
-            let names = self.member_names(&item.team);
-            let names: Vec<&str> = names.iter().map(String::as_str).collect();
-            let text = format!("{}{notes}", item.text);
+            if team.paused {
+                return;
+            }
+            let team = team.id.clone();
+            let Some(slot) = st.slots.get_mut(&tag) else {
+                return;
+            };
+            if slot.busy.is_some()
+                || slot.queue.is_empty()
+                || action_for(tag, &session, slot.typing) != Action::Deliver
+            {
+                return;
+            }
+            let item = slot.queue.pop_front().unwrap();
+            if item.team != team {
+                continue;
+            }
+            slot.sid = session.id.clone();
+            let text = format!("{}{}", item.text, slot.notes());
+            let members = st.book.get(&team).unwrap().members.clone();
+            let names = self
+                .member_sessions(&members)
+                .into_iter()
+                .filter_map(|(_, s)| s.name)
+                .collect::<Vec<_>>();
+            let names = names.iter().map(String::as_str).collect::<Vec<_>>();
             let data = render_input(item.from_name.as_deref(), &text, &names);
-            if let Err(e) = self.input.input(&session.id, data.as_bytes()) {
-                tracing::warn!(team = %item.team, error = %e, "team delivery failed");
-                let mut st = self.lock();
-                if let Some(slot) = st.slots.get_mut(&tag) {
-                    slot.busy = None;
-                }
+            // 소속 변경과 PTY 큐 쓰기를 같은 잠금으로 직렬화한다.
+            if self.input.input(&session.id, data.as_bytes()).is_err() {
                 st.set_delivery(
                     &self.bus,
-                    &item.team,
+                    &team,
                     item.msg,
                     &item.sid,
                     DeliveryState::Dropped,
                 );
                 continue;
             }
-            {
-                let mut st = self.lock();
-                if let Some(slot) = st.slots.get_mut(&tag) {
-                    slot.news.retain(|m| !news.iter().any(|n| n.tag == m.tag));
-                    slot.renames.retain(|r| !renames.contains(r));
-                }
-                st.set_delivery(
-                    &self.bus,
-                    &item.team,
-                    item.msg,
-                    &item.sid,
-                    DeliveryState::Delivered,
-                );
-            }
+            let slot = st.slots.get_mut(&tag).unwrap();
+            slot.news.clear();
+            slot.renames.clear();
+            slot.duties.clear();
+            slot.busy = Some(Busy::Writing);
+            slot.paste = Some((item.msg, item.sid.clone()));
+            st.set_delivery(&self.bus, &team, item.msg, &item.sid, DeliveryState::Pasted);
+            drop(st);
             let hub = Arc::clone(self);
             let sid = session.id;
             after_delay(move || hub.enter(tag, &sid, item));
@@ -1041,57 +1192,42 @@ impl TeamHub {
 
     /// 붙여넣기 뒤의 Enter. 그 사이 세션이 답을 기다리게 됐거나 사용자가 글을 쳤으면 쓰지 않는다.
     fn enter(self: &Arc<Self>, tag: Uuid, sid: &str, item: Item) {
-        let writable = self.session_of(tag).is_some_and(|s| {
-            s.id == sid
-                && !s.status.is_terminal()
-                && !matches!(s.status, Status::NeedsPermission | Status::NeedsInput)
-        });
-        let typing = self.lock().slots.get(&tag).is_some_and(|s| s.typing);
-        let at = Utc::now();
-        let mut failed = false;
-        let written = writable
-            && !typing
-            && match self.input.input(sid, b"\r") {
-                Ok(()) => true,
-                Err(e) => {
-                    tracing::warn!(team = %item.team, error = %e, "team delivery failed");
-                    failed = true;
-                    false
-                }
-            };
-        let wake = {
-            let mut st = self.lock();
-            if failed {
-                st.set_delivery(
-                    &self.bus,
-                    &item.team,
-                    item.msg,
-                    &item.sid,
-                    DeliveryState::Dropped,
-                );
-            }
-            let Some(slot) = st.slots.get_mut(&tag) else {
-                return;
-            };
-            if written {
-                slot.busy = Some(Busy::Awaiting(at));
-                slot.reply.entered();
-                false
-            } else if failed {
-                slot.busy = None;
-                true
-            } else {
-                // Enter를 건너뛰었다: 붙여넣은 글이 입력 줄에 남아 있다(`delivered` 그대로). 입력 중으로 보고
-                // 사용자가 제출하거나 비울 때까지 더 넣지 않는다(뒤에 이어 붙지 않게).
-                slot.typing = true;
-                slot.busy = None;
-                slot.reply.paste_left();
-                false
-            }
+        let mut st = self.lock();
+        let Some(team) = st.book.team_of(tag) else {
+            return;
         };
-        if wake {
-            self.pump(tag);
+        if team.id != item.team {
+            return;
         }
+        let paused = team.paused;
+        let Some(slot) = st.slots.get_mut(&tag) else {
+            return;
+        };
+        if !matches!(slot.busy, Some(Busy::Writing))
+            || slot.paste.as_ref().map(|p| p.0) != Some(item.msg)
+        {
+            return;
+        }
+        let writable = self
+            .session_of(tag)
+            .is_some_and(|s| s.id == sid && action_for(tag, &s, slot.typing) == Action::Deliver);
+        if paused || !writable || self.input.input(sid, b"\r").is_err() {
+            slot.busy = None;
+            slot.typing = true;
+            slot.reply.paste_left();
+            return;
+        }
+        slot.paste = None;
+        slot.busy = Some(Busy::Awaiting(Timestamp::now()));
+        slot.parent = Some(item.msg);
+        slot.reply.entered();
+        st.set_delivery(
+            &self.bus,
+            &item.team,
+            item.msg,
+            &item.sid,
+            DeliveryState::Delivered,
+        );
     }
 }
 
@@ -1154,7 +1290,7 @@ mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use chrono::Utc;
+    use jiff::Timestamp;
     use uuid::Uuid;
 
     use super::*;
@@ -1220,7 +1356,7 @@ mod tests {
             };
             f(&mut p);
             self.board
-                .handle_hook_tagged(kind, &p, Some(tag), Utc::now());
+                .handle_hook_tagged(kind, &p, Some(tag), Timestamp::now());
             self.board.flush();
         }
 
@@ -1228,7 +1364,7 @@ mod tests {
         fn session(&self, sid: &str, name: Option<&str>) -> Uuid {
             let tag = Uuid::new_v4();
             self.board
-                .register_owned(tag, self.proj.clone(), None, Utc::now());
+                .register_owned(tag, self.proj.clone(), None, Timestamp::now());
             self.hook(HookKind::SessionStart, sid, tag, |_| {});
             self.hook(HookKind::Stop, sid, tag, |_| {});
             if let Some(n) = name {
@@ -1309,7 +1445,7 @@ mod tests {
             };
             f(&mut p);
             self.board
-                .handle_hook_tagged(kind, &p, Some(tag), Utc::now());
+                .handle_hook_tagged(kind, &p, Some(tag), Timestamp::now());
             self.board.flush();
             self.hub.on_hook(tag, kind, &p);
         }
@@ -1370,7 +1506,7 @@ mod tests {
         assert_eq!(m.from.as_deref(), Some("sa"));
         assert_eq!(m.from_name.as_deref(), Some("monza"));
         assert_eq!(m.to, vec!["sb".to_string()]);
-        assert_eq!(m.deliveries["sb"], DeliveryState::Delivered);
+        assert_eq!(m.deliveries["sb"], DeliveryState::Pasted);
         assert_eq!(e.writes(), vec![("sb".into(), pasted(Some("monza"), "hi"))]);
         after_enter().await;
         assert_eq!(
@@ -1595,7 +1731,7 @@ mod tests {
         e.member("sb", "spa");
         e.hub.on_user_input("sb", b"[I");
         let m = e.user(&["sb"], "hi").unwrap();
-        assert_eq!(m.deliveries["sb"], DeliveryState::Delivered);
+        assert_eq!(m.deliveries["sb"], DeliveryState::Pasted);
     }
 
     #[tokio::test(start_paused = true)]
@@ -1616,7 +1752,7 @@ mod tests {
         let b = e.member("sb", "spa");
         let m1 = e.user(&["sb"], "one").unwrap();
         let m2 = e.user(&["sb"], "two").unwrap();
-        assert_eq!(m1.deliveries["sb"], DeliveryState::Delivered);
+        assert_eq!(m1.deliveries["sb"], DeliveryState::Pasted);
         assert_eq!(m2.deliveries["sb"], DeliveryState::Queued);
         // Enter 전이나, 넣기 전의 낡은 idle은 다음 것을 넣지 않는다.
         e.hub.on_session(&e.get("sb"));
@@ -1894,7 +2030,7 @@ mod tests {
             ..Default::default()
         };
         e.board
-            .handle_hook(HookKind::SessionStart, &observed, Utc::now());
+            .handle_hook(HookKind::SessionStart, &observed, Timestamp::now());
         assert_eq!(e.hub.add_member(&e.team, "obs"), Err(TeamError::NotOwned));
         let codex = Uuid::new_v4();
         e.board.register_owned_as(
@@ -1902,12 +2038,26 @@ mod tests {
             e.proj.clone(),
             None,
             crate::agent::Agent::Codex,
-            Utc::now(),
+            Timestamp::now(),
         );
         assert_eq!(
             e.hub.add_member(&e.team, &codex.to_string()),
-            Err(TeamError::NotClaude)
+            Err(TeamError::AgentMismatch)
         );
+        let group = e
+            .hub
+            .create_for_agent(
+                &e.hub.snapshot()[0].project_id,
+                "코덱스",
+                crate::agent::Agent::Codex,
+            )
+            .unwrap();
+        e.hub.add_member(&group.id, &codex.to_string()).unwrap();
+        assert_eq!(
+            e.hub.team_of(codex).unwrap().agent,
+            crate::agent::Agent::Codex
+        );
+        e.hub.remove_member(&group.id, &codex.to_string()).unwrap();
         let t = e.session("sd", None);
         e.hook(HookKind::SessionEnd, "sd", t, |_| {});
         assert_eq!(e.hub.add_member(&e.team, "sd"), Err(TeamError::Ended));
@@ -1969,7 +2119,7 @@ mod tests {
         // 다음 것은 막히지 않는다.
         e.input.fail.store(false, Ordering::SeqCst);
         let m = e.user(&["sb"], "again").unwrap();
-        assert_eq!(m.deliveries["sb"], DeliveryState::Delivered);
+        assert_eq!(m.deliveries["sb"], DeliveryState::Pasted);
     }
 
     #[tokio::test(start_paused = true)]
@@ -2071,7 +2221,8 @@ mod tests {
         let e = Env::new();
         // 띄웠지만 첫 hook 전: id가 아직 tag이고 화면이 시작 대화상자일 수 있다.
         let b = Uuid::new_v4();
-        e.board.register_owned(b, e.proj.clone(), None, Utc::now());
+        e.board
+            .register_owned(b, e.proj.clone(), None, Timestamp::now());
         e.hub
             .join_spawned(&e.team, b, true, &MemberSpec::default(), &[])
             .unwrap();
@@ -2129,7 +2280,7 @@ mod tests {
         let other = e._dir.path().join("elsewhere");
         std::fs::create_dir_all(&other).unwrap();
         let tag = Uuid::new_v4();
-        e.board.register_owned(tag, other, None, Utc::now());
+        e.board.register_owned(tag, other, None, Timestamp::now());
         assert_eq!(
             e.hub.add_member(&e.team, &tag.to_string()),
             Err(TeamError::NotInTeam)
@@ -2202,7 +2353,7 @@ mod tests {
         e.hub.on_session(&e.get("sb"));
         assert!(drain(&mut rx).is_empty(), "바뀐 것이 없으면 알리지 않는다");
         e.status("sb", b, Status::Idle);
-        assert_eq!(e.state(m1.id, "sb"), DeliveryState::Delivered);
+        assert_eq!(e.state(m1.id, "sb"), DeliveryState::Pasted);
         assert_eq!(e.state(m2.id, "sb"), DeliveryState::Queued);
     }
 
@@ -2420,5 +2571,52 @@ mod tests {
             })
             .collect();
         assert_eq!(replies.len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn leave_during_paste_cancels_enter() {
+        let e = Env::new();
+        e.member("sb", "spa");
+        let m = e.user(&["sb"], "one").unwrap();
+        e.hub.remove_member(&e.team, "sb").unwrap();
+        after_enter().await;
+        assert_eq!(e.writes().len(), 1);
+        assert_eq!(e.state(m.id, "sb"), DeliveryState::Dropped);
+    }
+    #[tokio::test(start_paused = true)]
+    async fn move_during_paste_protects_the_old_line() {
+        let e = Env::new();
+        e.member("sb", "spa");
+        e.user(&["sb"], "one").unwrap();
+        e.hub.remove_member(&e.team, "sb").unwrap();
+        let team = e
+            .hub
+            .create(&e.get("sb").project_id.unwrap(), "다음")
+            .unwrap();
+        e.hub.add_member(&team.id, "sb").unwrap();
+        after_enter().await;
+        assert_eq!(e.writes().len(), 1);
+        e.hub.on_user_input("sb", b"\x03");
+        after_enter().await;
+        assert_eq!(e.writes().len(), 3);
+    }
+    #[tokio::test(start_paused = true)]
+    async fn cancel_and_change_duty() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.status("sb", b, Status::Working);
+        let m = e.user(&["sb"], "one").unwrap();
+        assert_eq!(e.hub.queue(&e.team).unwrap().len(), 1);
+        e.hub.cancel(&e.team, m.id, "sb").unwrap();
+        assert_eq!(e.state(m.id, "sb"), DeliveryState::Cancelled);
+        assert!(e.hub.cancel(&e.team, m.id, "sb").is_err());
+        e.hub.set_duty(&e.team, "sb", "검토").unwrap();
+        e.status("sb", b, Status::Idle);
+        assert!(e.writes().is_empty());
+        let next = e.user(&["sb"], "two").unwrap();
+        assert!(e.writes()[0].1.contains("검토"));
+        after_enter().await;
+        e.stop("sb", b, Some("끝"), 0);
+        assert_eq!(e.replies()[0].reply_to, Some(next.id));
     }
 }

@@ -31,7 +31,7 @@ on:
         default: release
 
 permissions:
-  contents: write
+  contents: read
 
 # 같은 ref에서 다시 돌면 앞 실행을 취소한다(main 캐시 데우기가 쌓이지 않게).
 concurrency:
@@ -47,7 +47,7 @@ jobs:
     runs-on: windows-latest
     steps:
       # 태그 실행은 main 조상인지 보려고 전체 기록을 받는다. 문자열 '0'은 참이라 && || 식에서 그대로 나온다.
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: ${{ startsWith(github.ref, 'refs/tags/v') && '0' || '1' }}
 
@@ -72,14 +72,14 @@ jobs:
           $cargo = [regex]::Match((Get-Content -Raw Cargo.toml), '(?ms)^\[workspace\.package\].*?^version\s*=\s*"([^"]+)"').Groups[1].Value
           $pub = [regex]::Match((Get-Content -Raw app/pubspec.yaml), '(?m)^version:\s*([0-9.]+)\+').Groups[1].Value
           if ($tag -ne $cargo -or $tag -ne $pub) { throw "tag $tag != Cargo.toml $cargo / pubspec $pub" }
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       # 캐시 저장은 main에서만. 태그·수동 실행은 main 캐시를 읽기만 한다(태그 캐시는 다음 태그가 못 읽는다).
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: server build
-        run: cargo build --profile dist -p pitwall-cli -p pitwall-hook
-      - uses: actions/upload-artifact@v4
+        run: cargo build --locked --profile dist -p pitwall-cli -p pitwall-hook
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: github.ref != 'refs/heads/main'
         with:
           name: server
@@ -92,8 +92,8 @@ jobs:
   app:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: subosito/flutter-action@v2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           channel: stable
           flutter-version: 3.50.1
@@ -102,7 +102,7 @@ jobs:
         if: github.ref != 'refs/heads/main'
         working-directory: app
         run: flutter build windows --${{ inputs.mode == 'profile' && 'profile' || 'release' }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: github.ref != 'refs/heads/main'
         with:
           name: app
@@ -111,17 +111,21 @@ jobs:
           retention-days: 1
 
   windows:
+    permissions:
+      contents: write
     needs: [server, app]
     if: github.ref != 'refs/heads/main'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
       # 앱 Runner 폴더 내용과 pitwall.exe·pitwall-hook.exe를 dist\pitwall 한곳에 받는다.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: app
           path: dist/pitwall
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: server
           path: dist/pitwall
@@ -147,7 +151,7 @@ jobs:
       - name: upload unsigned files for signing
         id: unsigned
         if: startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: pitwall-unsigned
           path: dist/pitwall/
@@ -155,7 +159,7 @@ jobs:
 
       - name: sign (SignPath, waits for manual approval)
         if: steps.unsigned.outcome == 'success'
-        uses: signpath/github-action-submit-signing-request@v3
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
@@ -213,6 +217,8 @@ jobs:
             [IO.File]::WriteAllText($key, $env:UPDATE_SIGNING_KEY)
             & $openssl pkeyutl -sign -rawin -inkey $key -in $zip -out $raw
             if ($LASTEXITCODE -ne 0) { throw "signing failed" }
+            python .github/sshsig.py $openssl $key $zip
+            if ($LASTEXITCODE -ne 0) { throw "SSH signing failed" }
           } finally {
             Remove-Item -Force -ErrorAction SilentlyContinue $key
           }
@@ -246,33 +252,38 @@ jobs:
           }
           $notes = Join-Path $env:RUNNER_TEMP "release-notes.md"
           Set-Content -Encoding utf8 $notes ($md -join "`n")
-          gh release create "${{ github.ref_name }}" dist\pitwall-windows-x64.zip dist\pitwall-windows-x64.zip.sha256 dist\pitwall-windows-x64.zip.sig `
+          gh release create "${{ github.ref_name }}" dist\pitwall-windows-x64.zip dist\pitwall-windows-x64.zip.sha256 dist\pitwall-windows-x64.zip.sig dist\pitwall-windows-x64.zip.sshsig `
             --title "pitwall ${{ github.ref_name }}" --notes-file $notes --generate-notes
 
       - name: upload artifact (manual runs)
         if: "!startsWith(github.ref, 'refs/tags/v')"
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: pitwall-windows-x64${{ inputs.mode == 'profile' && '-profile' || '' }}
           # .sig는 비밀이 있을 때만 생긴다.
           path: |
             dist\pitwall-windows-x64.zip
             dist\pitwall-windows-x64.zip.sig
+            dist\pitwall-windows-x64.zip.sshsig
 
   macos:
+    permissions:
+      contents: write
     # server의 "tag is on main" 확인을 거친 태그만 올린다. windows가 릴리스를 만든 뒤에 더한다.
     needs: [server, windows]
     if: github.ref != 'refs/heads/main'
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           save-if: false
       - name: server build
-        run: cargo build --profile dist -p pitwall-cli -p pitwall-hook
-      - uses: subosito/flutter-action@v2
+        run: cargo build --locked --profile dist -p pitwall-cli -p pitwall-hook
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           channel: stable
           flutter-version: 3.50.1
@@ -338,7 +349,7 @@ jobs:
 
       - name: upload artifact (manual runs)
         if: "!startsWith(github.ref, 'refs/tags/v')"
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: pitwall-macos-arm64${{ inputs.mode == 'profile' && '-profile' || '' }}
           path: |

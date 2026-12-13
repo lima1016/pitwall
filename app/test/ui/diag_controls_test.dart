@@ -12,7 +12,6 @@ import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/main.dart' show themeFor;
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/beat.dart';
-import 'package:pitwall_app/ui/common.dart' show PwButton;
 import 'package:pitwall_app/ui/diag_controls.dart';
 
 import '../widget_test.dart' show pumpApp;
@@ -98,6 +97,12 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('diag-start')));
     await settle();
     expect(diag.active, isTrue);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.f12);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    expect(diag.current!.timeline.marks.length, 1);
     expect(find.byKey(const ValueKey('settings-diag-stop')), findsOneWidget);
     expect(find.byKey(const ValueKey('diag-start')), findsNothing);
 
@@ -106,7 +111,21 @@ void main() {
     await settle();
     expect(find.byKey(const ValueKey('diag-stop')), findsOneWidget);
     // 경과 시간은 분까지만 보인다(1초마다 창 전체를 다시 그리지 않게). 실제 시계라 모양만 본다.
-    expect(find.textContaining(RegExp(r'^\d+m$')), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^\d+m · #1$')), findsOneWidget);
+    final mark = find.byKey(const ValueKey('diag-mark'));
+    expect(find.descendant(of: mark, matching: find.text(const KoStrings().diagMark)), findsOneWidget);
+    await tester.tap(mark);
+    await tester.pump();
+    expect(diag.current!.timeline.marks.length, 2);
+    expect(find.textContaining(RegExp(r'^\d+m · #2$')), findsOneWidget);
+    final size = tester.view.physicalSize;
+    tester.view.physicalSize = const Size(640, 480);
+    await settle();
+    await tester.tap(mark);
+    await tester.pump();
+    expect(diag.current!.timeline.marks.length, 3);
+    tester.view.physicalSize = size;
+    await settle();
     await openSettings();
     await tester.tap(find.byKey(devNav));
     await settle();
@@ -138,11 +157,11 @@ void main() {
     addTearDown(() => Beat.off = false);
     await tester.pumpWidget(MaterialApp(theme: themeFor(Palette.dark), home: const Material(child: BeatSwitch())));
     const ko = KoStrings();
-    expect(find.text(ko.diagBeatStop), findsOneWidget);
+    expect(find.text(ko.settingsOn), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('diag-beat')));
     await tester.pump();
     expect(Beat.off, isTrue);
-    expect(find.text(ko.diagBeatStart), findsOneWidget);
+    expect(find.text(ko.settingsOff), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('diag-beat')));
     await tester.pump();
     expect(Beat.off, isFalse);
@@ -161,20 +180,20 @@ void main() {
       },
     ));
     await tester.pump();
-    expect(find.text(ko.diagBeatStart), findsOneWidget);
+    expect(find.text(ko.settingsOff), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('diag-launch-timing')));
     await tester.pump();
     expect(sent, [true]);
-    expect(find.text(ko.diagBeatStop), findsOneWidget);
+    expect(find.text(ko.settingsOn), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('diag-launch-timing')));
     await tester.pump();
     expect(sent, [true, false]);
-    expect(find.text(ko.diagBeatStart), findsOneWidget);
+    expect(find.text(ko.settingsOff), findsOneWidget);
 
     await pump(LaunchTimingSwitch(key: const ValueKey('fail'), load: () async => throw StateError('x'), set: (on) async => on));
     await tester.pump();
-    final button = tester.widget<PwButton>(find.byKey(const ValueKey('diag-launch-timing')));
-    expect(button.onPressed, isNull);
+    expect(find.text(ko.diagUnknown), findsOneWidget);
+    expect(find.text(ko.settingsOff), findsNothing);
   });
 
   testWidgets('[터미널 출력] 버튼이 다음 기록의 터미널 출력 기록을 켜고 끈다. 기록 중에는 못 바꾼다', (tester) async {
@@ -184,11 +203,11 @@ void main() {
     });
     await tester.pumpWidget(MaterialApp(theme: themeFor(Palette.dark), home: const Material(child: TraceSwitch())));
     const ko = KoStrings();
-    expect(find.text(ko.diagTraceStart), findsOneWidget);
+    expect(find.text(ko.settingsOff), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('diag-trace')));
     await tester.pump();
     expect(diag.traceTerminal, isTrue);
-    expect(find.text(ko.diagTraceStop), findsOneWidget);
+    expect(find.text(ko.settingsOn), findsOneWidget);
 
     diag.start(const DiagEnv(appVersion: 't', os: 't', locale: 't', dpr: 1));
     await tester.pump();
@@ -237,6 +256,26 @@ void main() {
       expect(text, startsWith('{"k":"env"'));
       expect(text, contains('c2Vjb25k')); // base64("second")
       expect(text, isNot(contains('Zmlyc3Q'))); // base64("first")
+    });
+
+    test('저장한 진단 기록만 지우고 다른 경로면 거부한다', () async {
+      final s = summaryWith('test');
+      await saveTerminalTrace(s);
+      final path = s.tracePath!;
+      s.tracePath = dir.path;
+      expect(await deleteTerminalTrace(s), isFalse);
+      s.tracePath = path;
+      expect(await deleteTerminalTrace(s), isTrue);
+      expect(await File(path).exists(), isFalse);
+      expect(s.tracePath, isNull);
+    });
+
+    test('같은 경로에 새로 쓴 기록은 이전 요약에서 삭제하지 않는다', () async {
+      final old = summaryWith('old');
+      await saveTerminalTrace(old);
+      await saveTerminalTrace(summaryWith('new'));
+      expect(await deleteTerminalTrace(old), isFalse);
+      expect(await traceFile()!.exists(), isTrue);
     });
 
     test('기록을 켜지 않았으면 아무것도 쓰지 않는다', () async {

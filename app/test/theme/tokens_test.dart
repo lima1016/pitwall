@@ -55,19 +55,28 @@ void main() {
     expect(Palette.light.termBg, const Color(0xFFFFFFFF));
   });
 
-  test('다크는 Dracula 색이다 (DESIGN.md 8.1 "다크 = Dracula")', () {
-    const d = Palette.dark;
-    expect(d.bg, const Color(0xFF282A36));
-    expect(d.panel, const Color(0xFF21222C));
-    expect(d.fg, const Color(0xFFF8F8F2));
-    expect(d.brand, const Color(0xFFBD93F9));
-    expect(d.onBrand, const Color(0xFF282A36));
-    expect(d.hot, const Color(0xFFFFB86C));
-    expect(d.ok, const Color(0xFF50FA7B));
-    expect(d.bad, const Color(0xFFFF5555));
-    expect(d.ready, const Color(0xFF8BE9FD));
+  test('기본 테마는 흑연색과 라벤더를 쓰고 터미널 색을 유지한다', () {
+    const d = Palette.dark, l = Palette.light;
+    expect(d.bg, const Color(0xFF1E1F24));
+    expect(d.panel, const Color(0xFF18191D));
+    expect(d.surface, const Color(0xFF27292F));
+    expect(d.brand, const Color(0xFFB39AF8));
+    expect(d.hot, const Color(0xFFFFB663));
+    expect(d.ok, const Color(0xFF68C9A0));
+    expect(l.bg, const Color(0xFFF8F8F6));
+    expect(l.panel, const Color(0xFFEFEFEC));
+    expect(l.surface, const Color(0xFFFFFFFF));
+    expect(l.brand, const Color(0xFF694DBB));
+    expect(l.hot, const Color(0xFFA85209));
+    expect(l.ok, const Color(0xFF24785B));
+    for (final p in [d, l]) {
+      expect(p.sidebarSelection, p.accent.withValues(alpha: .12));
+      expect(p.sidebarSelection, isNot(p.fillHover));
+    }
     expect(d.terminal.background, const Color(0xFF282A36));
     expect(d.terminal.magenta, const Color(0xFFFF79C6));
+    expect(l.terminal.background, const Color(0xFFFFFFFF));
+    expect(l.terminal.blue, const Color(0xFF1D4ED8));
   });
 
   test('준비됨(starting)과 작업 중(working)은 다른 색이다', () {
@@ -90,17 +99,28 @@ void main() {
     return (math.max(x, y) + 0.05) / (math.min(x, y) + 0.05);
   }
 
+  test('기본 테마의 보조 글자와 상태 색은 패널·카드·배경 위에서 대비가 4.5 이상이다', () {
+    for (final p in [Palette.dark, Palette.light]) {
+      for (final bg in [p.panel, p.surface, p.bg]) {
+        for (final fg in [p.faint, p.muted, p.brand, p.ready, p.hot, p.ok, p.bad]) {
+          expect(contrast(fg, bg), greaterThanOrEqualTo(4.5), reason: '$fg / $bg');
+        }
+      }
+      expect(contrast(p.onBrand, p.brand), greaterThanOrEqualTo(4.5));
+    }
+  });
+
   group('무궁화 테마 (색은 dancheong.nvim)', () {
-    test('배경·글자·터미널은 dancheong night/dawn 원본 값', () {
+    test('한지와 먹 바탕에 단청의 터미널 색을 유지한다', () {
       const d = Palette.mugunghwaDark, l = Palette.mugunghwaLight;
       expect(d.brightness, Brightness.dark);
       expect(l.brightness, Brightness.light);
-      expect(d.bg, const Color(0xFF16181F));
-      expect(d.fg, const Color(0xFFD8DAE5));
+      expect(d.bg, const Color(0xFF222222));
+      expect(d.fg, const Color(0xFFE8E4DD));
       expect(d.terminal.red, const Color(0xFFE05A4E));
       expect(d.terminal.brightWhite, const Color(0xFFF0F1F7));
-      expect(l.bg, const Color(0xFFF6F3EA));
-      expect(l.fg, const Color(0xFF393D56));
+      expect(l.bg, const Color(0xFFF6F1E6));
+      expect(l.fg, const Color(0xFF393632));
       expect(l.terminal.blue, const Color(0xFF2C71B0));
       expect(l.terminal.red, const Color(0xFFCE3224));
     });
@@ -108,7 +128,7 @@ void main() {
     test('글자와 상태 색은 배경·사이드바·카드 위에서 4.5:1 이상', () {
       for (final p in [Palette.mugunghwaDark, Palette.mugunghwaLight]) {
         for (final (name, c) in [
-          ('fg', p.fg), ('muted', p.muted), ('brand', p.brand), ('ready', p.ready),
+          ('fg', p.fg), ('muted', p.muted), ('brand', p.brand), ('ready', p.ready), ('입력 대기', p.question),
           ('hot', p.hot), ('ok', p.ok), ('bad', p.bad),
         ]) {
           for (final (where, bg) in [('bg', p.bg), ('panel', p.panel), ('surface', p.surface)]) {
@@ -122,6 +142,7 @@ void main() {
     test('작업 중·준비됨·완료는 서로 다른 색, 목업 단계 토큰 규칙도 같다', () {
       for (final p in [Palette.mugunghwaDark, Palette.mugunghwaLight]) {
         expect(p.run, p.accent);
+        expect(p.question, isNot(p.hot));
         expect(p.ready, isNot(p.run));
         expect(p.ready, isNot(p.ok));
         expect(p.surface2, isNot(p.surface));
@@ -171,9 +192,9 @@ void main() {
       for (final p in [Palette.dark, Palette.light]) {
         expect((p.sidebarFill, p.panelFill, p.mainFill), (p.panel, p.panel, p.bg));
       }
-      // 무궁화 그림은 펼친 사이드바에만 있다: 접힌 띠와 가운데는 그대로 칠한다.
+      // 한지와 꽃잎은 가운데까지 이어진다.
       for (final p in [Palette.mugunghwaDark, Palette.mugunghwaLight]) {
-        expect((p.sidebarFill, p.panelFill, p.mainFill), (null, p.panel, p.bg));
+        expect((p.sidebarFill, p.panelFill, p.mainFill), (null, p.panel, null));
       }
       // 숲 풍경은 창 전체에 깔린다(Jira 화면 포함).
       for (final p in [Palette.forestDark, Palette.forestLight]) {
@@ -181,9 +202,9 @@ void main() {
       }
     });
 
-    test('로고: 기본 터미널, 무궁화 태극, 숲 나무', () {
+    test('로고: 기본 터미널, 무궁화 다섯 꽃잎, 숲 나무', () {
       expect(Look.basic.mark, BrandMarkStyle.terminal);
-      expect(Look.mugunghwa.mark, BrandMarkStyle.taegeuk);
+      expect(Look.mugunghwa.mark, BrandMarkStyle.flower);
       expect(Look.forest.mark, BrandMarkStyle.tree);
     });
 
@@ -208,21 +229,18 @@ void main() {
     });
   });
 
-  group('숲 테마 (색은 sainnhe/everforest medium)', () {
-    test('다크 바탕·글자·터미널은 원본 값, 라이트는 바탕과 터미널 글자가 원본 값', () {
+  group('숲 테마 (호숫가)', () {
+    test('다크·라이트 배경과 터미널 색이 어울리고 질문과 승인을 구분한다', () {
       const d = Palette.forestDark, l = Palette.forestLight;
       expect(d.brightness, Brightness.dark);
       expect(l.brightness, Brightness.light);
-      expect(d.bg, const Color(0xFF2D353B));
-      expect(d.panel, const Color(0xFF232A2E));
-      expect(d.fg, const Color(0xFFD3C6AA));
-      expect(d.ok, const Color(0xFFA7C080));
-      expect(d.terminal.background, const Color(0xFF2D353B));
-      expect(d.terminal.red, const Color(0xFFE67E80));
-      expect(d.terminal.cyan, const Color(0xFF83C092));
-      expect(l.bg, const Color(0xFFFDF6E3));
-      expect(l.panel, const Color(0xFFEFEBD4));
-      expect(l.terminal.foreground, const Color(0xFF5C6A72));
+      expect(d.bg, const Color(0xFF122725));
+      expect(l.bg, const Color(0xFFF3F4E8));
+      for (final p in [d,l]) {
+        expect(p.terminal.background, p.termBg);
+        expect(p.status(Status.needsInput), isNot(p.status(Status.needsPermission)));
+        expect(contrast(p.question, p.surface), greaterThanOrEqualTo(4.5));
+      }
     });
 
     test('글자와 상태 색은 배경·사이드바·카드 위에서 4.5:1 이상', () {

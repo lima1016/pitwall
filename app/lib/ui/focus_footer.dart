@@ -8,13 +8,15 @@ import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../theme/tokens.dart';
+import 'common.dart' show PwIconButton;
 import 'context_chip.dart';
 import 'live_session.dart';
 import 'pr_chip.dart';
 
 class FocusFooter extends StatelessWidget {
-  const FocusFooter({super.key, required this.session, this.controller, this.loadPr});
+  const FocusFooter({super.key, required this.session, this.controller, this.loadPr, this.onSettings});
   final Session session;
+  final VoidCallback? onSettings;
 
   /// 있으면 사용률만 바뀐 갱신에도 다시 그린다 (M6.7: 그런 갱신은 크게 보기를 다시 빌드하지 않는다).
   final BoardController? controller;
@@ -63,10 +65,24 @@ class FocusFooter extends StatelessWidget {
                   ],
                 ),
               ),
+              if (controller case final c? when s.isOwned && !s.status.isFinished && c.pty.isConnected)
+                PwIconButton(
+                  key: const ValueKey('refresh-terminal-screen'),
+                  icon: Icons.refresh,
+                  tooltip: L.refreshTerminalScreen,
+                  onPressed: () => c.pty.refreshScreen(s.key),
+                ),
               if (load != null && s.branch != null) ...[
                 const SizedBox(width: S.s4),
                 PrChipView(sessionId: s.id, load: load),
               ],
+              if (onSettings != null)
+                PwIconButton(
+                  key: const ValueKey('terminal-settings-footer'),
+                  icon: Icons.tune,
+                  tooltip: L.terminalSettings,
+                  onPressed: onSettings!,
+                ),
             ],
           );
         },

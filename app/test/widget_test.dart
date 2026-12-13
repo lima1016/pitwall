@@ -36,6 +36,10 @@ class FakeController extends BoardController {
     hooksPromptEnabled = false;
   }
   int retries = 0;
+  Future<void> Function()? onTrustCheck;
+
+  @override
+  Future<void> refreshCodexTrust() async => onTrustCheck?.call();
   final answers = <(String, Decision, String?)>[];
   final stops = <String>[];
   final dismissals = <String>[];
@@ -242,6 +246,7 @@ const defaultBranch = '\u0000';
 
 Session session(
   String id, {
+  Agent agent = Agent.claude,
   String? project = 'p1',
   Status status = Status.working,
   String? branch = defaultBranch,
@@ -255,6 +260,7 @@ Session session(
   String? name,
 }) => Session(
   id: id,
+  agent: agent,
   projectId: project,
   workspace: workspace,
   branch: branch == defaultBranch ? 'feat/$id' : branch,
@@ -360,7 +366,7 @@ void main() {
 
   // M6.0 카: 마지막 지시는 카드에서 빠지고(크게 보기에 있다)
   // 현재 활동은 "도구"와 "대상"으로 나눠 보인다. 완료 묶음은 목록 줄이다(board_test).
-  testWidgets('카드: 이름, 프로젝트, 브랜치. 상태 글자·현재 활동은 없다(2026-12-02)', (tester) async {
+  testWidgets('카드에 현재 작업을 보이고 프로젝트 이름과 마지막 지시는 반복하지 않는다', (tester) async {
     await pumpApp(
       tester,
       sessions: [
@@ -369,9 +375,9 @@ void main() {
     );
     final card = find.byKey(const ValueKey('card-abcdef1234'));
     expect(find.descendant(of: card, matching: find.text('feat/abcdef1234')), findsOneWidget, reason: '이름이 브랜치면 브랜치 줄은 없다');
-    expect(find.descendant(of: card, matching: find.text('app')), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text('app')), findsNothing);
     expect(find.descendant(of: card, matching: find.text(ko.status(Status.working))), findsNothing);
-    expect(find.descendant(of: card, matching: find.textContaining('cargo test')), findsNothing);
+    expect(find.descendant(of: card, matching: find.textContaining('cargo test')), findsOneWidget);
     // 2026-12-01: 마지막 지시는 카드에 글자로 보이지 않는다(툴팁에만, session_hint_test).
     expect(find.descendant(of: card, matching: find.text('테스트 돌려줘')), findsNothing);
   });
@@ -517,6 +523,18 @@ void main() {
       final term = tester.getRect(find.byType(TerminalView));
       expect(term.contains(card.topLeft) && term.contains(card.bottomRight), isTrue, reason: '터미널 안 오른쪽 위');
       expect(card.right, greaterThan(term.center.dx));
+    });
+
+    testWidgets('대화 ID가 없는 Codex 종료 화면에서 새로 시작하거나 이전 대화를 고른다', (tester) async {
+      final c = await pumpApp(tester, sessions: [
+        session('cx', tag: 'cx', agent: Agent.codex, status: Status.ended),
+      ]);
+      c.openSession(c.board.sessions.single);
+      await tester.pump();
+      for (final key in ['focus-restart-cx', 'focus-pick-cx']) {
+        expect(tester.widget<PwButton>(find.byKey(ValueKey(key))).onPressed, isNotNull);
+      }
+      expect(find.byKey(const ValueKey('focus-resume-cx')), findsNothing);
     });
 
     testWidgets('끝난 owned 세션: 읽기 전용 안내, 중지 버튼 없음', (tester) async {
@@ -725,6 +743,8 @@ void main() {
       expect(paletteOf(tester), same(Palette.dark), reason: '기본은 시스템(다크)');
 
       await tester.tap(find.byKey(const ValueKey('topbar-settings')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('settings-nav-appearance')));
       await tester.pumpAndSettle();
       await tester.tap(find.text(ko.themeLight));
       await tester.pumpAndSettle();

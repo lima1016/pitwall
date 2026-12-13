@@ -32,6 +32,7 @@ Future<(FakeWorkspaceApi, JiraNotices)> pumpJira(
   JiraNotices? notices,
   Size size = const Size(1280, 800),
   bool light = false,
+  Palette? palette,
   void Function(JiraIssueDetail)? onStart,
   bool? mine,
   JiraSessionSource? sessions,
@@ -45,7 +46,7 @@ Future<(FakeWorkspaceApi, JiraNotices)> pumpJira(
   final j = notices ?? (JiraNotices()..hasJira = true);
   await tester.pumpWidget(
     MaterialApp(
-      theme: themeFor(light ? Palette.light : Palette.dark),
+      theme: themeFor(palette ?? (light ? Palette.light : Palette.dark)),
       home: Scaffold(
         // 앱 셸처럼: 사이드바 자리(240)에 Jira 메뉴, 옆에 가운데 | 상세. 같은 화면 상태를 같이 본다.
         body: JiraScreenScope(
@@ -73,6 +74,11 @@ Future<(FakeWorkspaceApi, JiraNotices)> pumpJira(
 }
 
 void main() {
+  testWidgets('세로 창에서도 검색과 새로고침을 누를 수 있다', (t) async {
+    await pumpJira(t, size: const Size(480, 960));
+    expect(find.byKey(const ValueKey('jira-search')).hitTestable(), findsOneWidget);
+    expect(find.byKey(const ValueKey('jira-refresh')).hitTestable(), findsOneWidget);
+  });
   testWidgets('서버에 다시 붙어 API가 바뀌면 Jira 화면 상태를 새 API로 다시 만든다', (tester) async {
     final j = JiraNotices()..hasJira = true;
     final first = FakeWorkspaceApi(), second = FakeWorkspaceApi();

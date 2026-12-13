@@ -91,7 +91,9 @@ typedef PtySend = bool Function(Map<String, Object?> msg);
 /// 출력 조각마다 화면을 그리면 작업 중 터미널 하나가 창 전체를 초당 수십 번 다시 그린다(2026-12-05 측정 앱 30%).
 /// 막 타이핑한 터미널([urgent])의 출력과 다시 그리기(크기 표시가 붙은 보관 출력)는 지금처럼 바로 넘긴다.
 class _Feed {
-  _Feed(this.view, this.slice, this.defer, {required this.urgent, required this.onHold});
+  _Feed(this.view, this.slice, this.defer, {required this.urgent, required this.onHold, required this.account});
+  final void Function(int) account;
+  int _bytes = 0;
   final PtyView view;
   final int slice;
   final void Function(void Function()) defer;
@@ -102,12 +104,44 @@ class _Feed {
   /// 모아 두기 시작했다. 허브가 다음 박자에 [release]를 부른다.
   final void Function(_Feed) onHold;
   bool _held = false;
+
   /// 바이트, 크기([SizeMark]), 다시 그리기 끝([_replayEnd]).
   final _queue = ListQueue<Object>();
   bool _scheduled = false;
   bool _closed = false;
 
-  void add(Uint8List bytes) => addAll([bytes]);
+  bool get _canHold => !_scheduled && (_held || _queue.isEmpty) && !urgent();
+
+  void add(Uint8List bytes) {
+    if (_closed) return;
+    if (_marks[bytes] != null) {
+      addAll([bytes]);
+    } else if (_canHold) {
+      _enqueueSlices(bytes);
+      _hold();
+    } else if (_queue.isEmpty && !_scheduled && bytes.length <= slice) {
+      _deliver(bytes);
+    } else {
+      _enqueueSlices(bytes);
+      _pump();
+    }
+  }
+
+  void _hold() {
+    if (_held || _queue.isEmpty) return;
+    _held = true;
+    onHold(this);
+  }
+
+  void _enqueueSlices(Uint8List bytes) {
+    if (bytes.length <= slice) {
+      if (bytes.isNotEmpty) _enqueue(bytes);
+      return;
+    }
+    for (var i = 0; i < bytes.length; i += slice) {
+      _enqueue(Uint8List.sublistView(bytes, i, i + slice < bytes.length ? i + slice : bytes.length));
+    }
+  }
 
   /// 여러 조각(화면을 다시 열 때의 보관 출력)을 한 묶음으로. 합이 [slice] 이하이고 줄이 비어 있으면 바로 넘긴다.
   /// 크기 표시가 붙은 조각이 있으면 다시 그리기다: 구간마다 그 크기로 그리고 끝을 알린다 (DESIGN.md 4.5).
@@ -116,16 +150,9 @@ class _Feed {
     final marked = _replayItems(chunks);
     final Iterable<Object> items = marked ?? chunks;
     // 평소 출력: 박자까지 모아 둔다. 이미 넘기는 중(_scheduled)이면 그 뒤에 붙여 같이 넘긴다.
-    if (marked == null && !_scheduled && (_held || _queue.isEmpty) && !urgent()) {
-      for (final c in chunks) {
-        for (var i = 0; i < c.length; i += slice) {
-          _enqueue(Uint8List.sublistView(c, i, i + slice < c.length ? i + slice : c.length));
-        }
-      }
-      if (!_held && _queue.isNotEmpty) {
-        _held = true;
-        onHold(this);
-      }
+    if (marked == null && _canHold) {
+      chunks.forEach(_enqueueSlices);
+      _hold();
       return;
     }
     final total = items.fold<int>(0, (n, c) => n + (c is Uint8List ? c.length : 0));
@@ -138,9 +165,7 @@ class _Feed {
         _queue.add(item);
         continue;
       }
-      for (var i = 0; i < item.length; i += slice) {
-        _enqueue(Uint8List.sublistView(item, i, i + slice < item.length ? i + slice : item.length));
-      }
+      _enqueueSlices(item);
     }
     _pump();
   }
@@ -166,16 +191,13 @@ class _Feed {
   /// 작은 조각은 앞 조각에 붙여 한 차례에 [slice]까지 넘긴다(작은 조각 수천 개를 한 차례씩 넘기지 않게).
   void _enqueue(Uint8List piece) {
     final tail = _queue.isEmpty ? null : _queue.last;
-    if (tail is Uint8List && tail.length + piece.length <= slice) {
-      final last = _queue.removeLast() as Uint8List;
-      _queue.add(
-        Uint8List(last.length + piece.length)
-          ..setRange(0, last.length, last)
-          ..setRange(last.length, last.length + piece.length, piece),
-      );
+    if (tail is BytesBuilder && tail.length + piece.length <= slice) {
+      tail.add(piece);
     } else {
-      _queue.add(piece);
+      _queue.add(BytesBuilder(copy: false)..add(piece));
     }
+    _bytes += piece.length;
+    account(piece.length);
   }
 
   /// 박자가 왔다: 모아 둔 출력을 넘긴다.
@@ -192,20 +214,29 @@ class _Feed {
       _scheduled = false;
       if (_closed || _queue.isEmpty) return;
       // 크기·끝 표시는 바로 다음 바이트와 같은 차례에 넘긴다(표시만 한 차례를 쓰지 않게).
-      while (_queue.isNotEmpty && _queue.first is! Uint8List) {
+      while (_queue.isNotEmpty && _queue.first is! BytesBuilder) {
         _deliver(_queue.removeFirst());
       }
-      if (_queue.isNotEmpty) _deliver(_queue.removeFirst());
+      if (_queue.isNotEmpty) {
+        final chunk = (_queue.removeFirst() as BytesBuilder).takeBytes();
+        _bytes -= chunk.length;
+        account(-chunk.length);
+        _deliver(chunk);
+      }
       _pump();
     });
   }
 
   /// 아직 넘기지 않은 출력을 버린다 (화면을 지울 때, 뗄 때).
-  void clear() => _queue.clear();
+  void clear() {
+    _queue.clear();
+    account(-_bytes);
+    _bytes = 0;
+  }
 
   void close() {
     _closed = true;
-    _queue.clear();
+    clear();
   }
 
   int get queuedChunks => _queue.length;
@@ -226,6 +257,8 @@ class _Entry {
 
 class PtyHub {
   PtyHub({
+    this.onPressure,
+    this.onFrame,
     this.outputInterval = Duration.zero,
     this.backgroundOutputInterval = const Duration(milliseconds: 250),
     this.typingWindow = const Duration(seconds: 1),
@@ -248,6 +281,33 @@ class PtyHub {
 
   /// 평소 출력을 모아 화면에 넘기는 간격. 0이면 모으지 않는다.
   final Duration outputInterval;
+
+  /// 묶음을 시작할 때 한 번만 그리기 부하를 확인한다. 키 입력과 복원은 기다리지 않는다.
+  Duration Function()? nextOutputInterval;
+  bool? _foreground;
+  bool get _active => _foreground ?? _windowActive();
+
+  /// 창 상태를 구독한 앱은 뒤에 있는 동안 짧은 타이머로 활성 여부를 확인할 필요가 없다.
+  void setForeground(bool active) {
+    _foreground = active;
+    if (!active || _flushTimer == null) return;
+    _flushTimer!.cancel();
+    _flushHeld();
+  }
+
+  final void Function(bool)? onPressure;
+  final void Function(void Function())? onFrame;
+  int _queuedBytes = 0;
+  bool _pressured = false;
+
+  // 모든 칸의 전달 대기량을 합산한다. 크기 표시와 출력은 버리지 않는다.
+  void _account(int delta) {
+    _queuedBytes += delta;
+    final high = _pressured ? _queuedBytes > 512 * 1024 : _queuedBytes >= 2 * 1024 * 1024;
+    if (_pressured == high) return;
+    _pressured = high;
+    onPressure?.call(high);
+  }
 
   /// 창이 뒤에 있거나 숨었을 때의 간격(그래도 해석은 해 둔다: 돌아오면 바로 최신 화면).
   final Duration backgroundOutputInterval;
@@ -278,7 +338,17 @@ class PtyHub {
   void _hold(_Feed feed) {
     _heldFeeds.add(feed);
     _heldSince ??= _clock();
-    _flushTimer ??= Timer(outputInterval, _flushHeld);
+    if (_flushTimer != null) return;
+    final delay = _foreground == false ? backgroundOutputInterval : nextOutputInterval?.call() ?? outputInterval;
+    final timer = _flushTimer = Timer(delay, _flushHeld);
+    // 이미 움직이는 화면만 이용한다. 박자가 쉬어도 원래 타이머가 전달을 보장한다.
+    if (onFrame == null || !_active || delay > outputInterval) return;
+    onFrame!(() {
+      if (_flushTimer != timer || !_active || _heldSince == null) return;
+      if (_clock().difference(_heldSince!) < outputInterval ~/ 2) return;
+      timer.cancel();
+      _flushHeld();
+    });
   }
 
   /// 모든 터미널의 모아 둔 출력을 한 박자에 넘긴다(분할 칸이 여럿이어도 프레임 하나로 모이게).
@@ -287,8 +357,9 @@ class PtyHub {
   void _flushHeld() {
     _flushTimer = null;
     final since = _heldSince;
-    if (!_windowActive() && since != null && _clock().difference(since) < backgroundOutputInterval) {
-      _flushTimer = Timer(outputInterval, _flushHeld);
+    if (!_active && since != null && _clock().difference(since) < backgroundOutputInterval) {
+      final remaining = backgroundOutputInterval - _clock().difference(since);
+      _flushTimer = Timer(_foreground == false ? remaining : outputInterval, _flushHeld);
       return;
     }
     _heldSince = null;
@@ -428,14 +499,19 @@ class PtyHub {
   /// [handleOutput]과 같고, base64를 이미 푼 바이트를 받는다(큰 메시지는 다른 isolate에서 푼다, `ws_decode.dart`).
   void handleOutputBytes(String sessionId, Uint8List bytes, {bool reset = false, List<SizeMark> sizes = const []}) {
     if (diag.launching) diag.launchOutput(_idToTag[sessionId] ?? sessionId);
-    final marks = [
-      for (final m in sizes)
-        if (m.offset <= bytes.length) m,
-    ]..sort((a, b) => a.offset.compareTo(b.offset));
-    if (marks.isNotEmpty) _marks[bytes] = marks;
+    if (sizes.isNotEmpty) {
+      final marks = [
+        for (final m in sizes)
+          if (m.offset <= bytes.length) m,
+      ]..sort((a, b) => a.offset.compareTo(b.offset));
+      if (marks.isNotEmpty) _marks[bytes] = marks;
+    } else if (bytes.isEmpty && !reset) {
+      return;
+    }
     _sweep();
     final tag = _entries.containsKey(sessionId) ? sessionId : _idToTag[sessionId];
     if (tag != null) {
+      if (diag.active && !reset && bytes.isNotEmpty) diag.arrived(tag);
       if (reset) _clear(tag);
       _append(tag, bytes);
       return;
@@ -443,9 +519,15 @@ class PtyHub {
     if (_detached.contains(sessionId)) return;
     if (reset) {
       _takePending(sessionId);
-      _pendingReset.add(sessionId);
+      _pendingReset.remove(sessionId);
     }
-    if (_pendingCount >= maxPending || _pendingBytes + bytes.length > maxPendingBytes) return;
+    if (_pendingCount >= maxPending) return;
+    if (_pendingBytes + bytes.length > maxPendingBytes) {
+      if (!reset) return;
+      // 데이터가 너무 커도 초기화는 한 칸에 보관한다. 초기화 표지만 무한히 쌓이지 않게 한다.
+      bytes = Uint8List(0);
+    }
+    if (reset) _pendingReset.add(sessionId);
     (_pending[sessionId] ??= []).add(bytes);
     _pendingCount++;
     _pendingBytes += bytes.length;
@@ -468,6 +550,7 @@ class PtyHub {
       _defer,
       urgent: () => outputInterval == Duration.zero || _typing(tag),
       onHold: _hold,
+      account: _account,
     );
     entry.views[view]?.close();
     entry.views[view] = feed;
@@ -494,13 +577,32 @@ class PtyHub {
     for (final f in [...?_entries[tag]?.views.values]) {
       if (_heldFeeds.remove(f)) f.release();
     }
-    return _send?.call({'type': 'pty.input', 'session_id': tag, 'data': data}) ?? false;
+    final sent = _send?.call({'type': 'pty.input', 'session_id': tag, 'data': data}) ?? false;
+    if (diag.active) {
+      if (sent) {
+        diag.inputSent(pane: tag);
+      } else {
+        diag.note(Incident.session);
+      }
+    }
+    return sent;
   }
 
   /// 그 터미널 화면에 포커스를 옮긴다. 화면이 없으면 아무것도 하지 않는다.
   void focus(String tag) {
     for (final v in [...?_entries[tag]?.views.keys]) {
       v.focus();
+    }
+  }
+
+  /// 다른 창의 폭으로 그려진 출력이 남았을 때 현재 칸에 맞춘 화면을 다시 받는다.
+  /// 새 스냅샷이 도착하기 전에는 보관 출력과 화면을 지우지 않는다.
+  void refreshScreen(String tag) {
+    final entry = _entries[tag];
+    final size = entry?.lastSize;
+    if (entry == null || !entry.attached || entry.views.isEmpty || size == null) return;
+    if (resize(tag, size.$1, size.$2)) {
+      _send?.call({'type': 'pty.attach', 'session_id': tag});
     }
   }
 
@@ -574,6 +676,7 @@ class PtyHub {
   void _append(String tag, Uint8List bytes) {
     final entry = _entries[tag];
     if (entry == null) return;
+    if (bytes.isEmpty && _marks[bytes] == null) return;
     entry.chunks.add(bytes);
     entry.size += bytes.length;
     SizeMark? dropped;
@@ -587,6 +690,11 @@ class PtyHub {
       final start = Uint8List(0);
       _marks[start] = [SizeMark(offset: 0, cols: dropped.cols, rows: dropped.rows)];
       entry.chunks.addFirst(start);
+    }
+    if (entry.views.isEmpty) return;
+    if (entry.views.length == 1) {
+      entry.views.values.first.add(bytes);
+      return;
     }
     for (final feed in entry.views.values.toList()) {
       feed.add(bytes);

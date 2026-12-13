@@ -188,8 +188,10 @@ void main() {
 
     test('만들기·이름 바꾸기: 경로·본문, 응답은 Team', () async {
       status = HttpStatus.created;
-      reply = teamJson();
-      expect((await api.createTeam('p 1', '리뷰')).id, 'ab12cd34');
+      reply = {...teamJson(), 'agent': 'codex'};
+      final made = await api.createTeam('p 1', '리뷰', agent: Agent.codex);
+      expect(made.id, 'ab12cd34');
+      expect(made.withPaused(true).agent, Agent.codex);
       status = HttpStatus.ok;
       reply = teamJson(name: '새 이름');
       expect((await api.renameTeam('ab12cd34', '새 이름')).name, '새 이름');
@@ -200,7 +202,7 @@ void main() {
       expect(
         [for (final r in seen) r.$3],
         [
-          {'name': '리뷰'},
+          {'name': '리뷰', 'agent': 'codex'},
           {'name': '새 이름'},
         ],
       );
@@ -234,7 +236,7 @@ void main() {
         },
       };
       final t = await api.setMemberFace('t1', 's 1', 6);
-      expect(t.profiles, {'s 1': const TeamProfile(face: 6, duty: '화면만'), 's2': const TeamProfile(face: 7)});
+      expect(t.profiles, {'s 1': const TeamProfile(face: 6, duty: '화면만'), 's2': const TeamProfile(face: 11)});
       expect((seen.single.$1, seen.single.$2), ('PATCH', '/api/teams/t1/members/s%201'));
       expect(seen.single.$3, {'face': 6});
     });

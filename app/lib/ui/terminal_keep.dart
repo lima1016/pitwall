@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 
 import '../api/pty.dart';
 import '../diag/diag_recorder.dart';
+import '../settings/app_settings.dart' show PerformanceMode;
 import 'terminal_faint.dart';
 
 /// 허브에 붙는 화면. 칸이 있으면 칸에 넘기고, 없으면(숨은 탭) 남겨 둔 터미널에 바로 쓴다.
@@ -18,6 +19,7 @@ class TerminalRelay implements PtyView {
 
   /// 숨은 탭일 때 쓸 디코더(칸이 넘겨준다).
   ByteConversionSink? _hidden;
+  int _hiddenBytes = 0;
 
   /// 숨은 탭이 다시 그려야 할 일(다시 연결)을 만났다. 남겨 둔 터미널을 버린다.
   VoidCallback? onStale;
@@ -29,7 +31,13 @@ class TerminalRelay implements PtyView {
       diag.cause(DiagCause.term);
       t.write(data);
     } else {
-      _hidden?.add(data);
+      // 숨은 동안 화면 복원 한 벌만큼 처리했다면 탭을 다시 열 때 최신 상태로 복원한다.
+      _hiddenBytes += data.length;
+      if (_hiddenBytes >= 1024 * 1024) {
+        onStale?.call();
+      } else {
+        _hidden?.add(data);
+      }
     }
   }
 
@@ -79,7 +87,19 @@ class TerminalKeep {
   static TerminalKeep of(PtyHub hub) => _byHub[hub] ??= TerminalKeep._(hub);
 
   /// 붙여 둘 숨은 탭 수. 탭 하나에 수 MB(스크롤백), 출력이 많을 때 CPU를 조금 더 쓴다.
-  static const capacity = 6;
+  int _capacity = PerformanceMode.balanced.keep;
+
+  set capacity(int value) {
+    if (value == _capacity) return;
+    _capacity = value;
+    _trim();
+  }
+
+  void _trim() {
+    while (_kept.length > _capacity) {
+      _drop(_kept.keys.first);
+    }
+  }
 
   /// 탭이 열려 있는 tag. null이면 아무 tag나 남긴다(테스트·처음).
   bool Function(String tag)? isOpen;
@@ -95,15 +115,14 @@ class TerminalKeep {
     _drop(tag);
     k.relay
       ..target = null
+      .._hiddenBytes = 0
       .._hidden = k.decoder
       ..onStale = () => _drop(tag);
     // 숨은 동안 키 입력은 없다. 터미널이 스스로 내는 응답(커서 위치 질의 등)은 그대로 보낸다.
     k.terminal.onOutput = (data) => _hub.input(tag, data);
     k.terminal.onResize = null;
     _kept[tag] = k;
-    while (_kept.length > capacity) {
-      _drop(_kept.keys.first);
-    }
+    _trim();
     return true;
   }
 
@@ -127,7 +146,9 @@ class TerminalKeep {
   void _drop(String tag) {
     final k = _kept.remove(tag);
     if (k == null) return;
-    k.relay.onStale = null;
+    k.relay
+      ..onStale = null
+      .._hidden = null;
     k.unsubscribe();
   }
 }

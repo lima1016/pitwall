@@ -25,7 +25,9 @@ import 'focus_screen.dart';
 import 'hooks_connect.dart';
 import 'live_session.dart';
 import 'permission_actions.dart';
+import 'approval_inbox.dart';
 import 'project_home.dart';
+import 'race_standings.dart' show RaceHeading;
 import 'session_card.dart';
 import 'team_channel.dart' show TeamChannelScreen;
 import 'terminal_keep.dart' show TerminalKeep;
@@ -136,7 +138,9 @@ class MainArea extends StatelessWidget {
       body = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          WindowTopRow(child: ProjectHomeHeader(project: pr, controller: controller)),
+          WindowTopRow(
+            child: ProjectHomeHeader(project: pr, controller: controller),
+          ),
           Expanded(
             child: ProjectHome(key: ValueKey('home-${pr.id}'), controller: controller, project: pr),
           ),
@@ -174,8 +178,13 @@ class MainArea extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (leading != null) TopBar(leading: leading),
-          if (error != null) ErrorBanner(message: error, onClose: controller.clearActionError),
-          Expanded(child: body),
+          Expanded(
+            child: ErrorBannerHost(
+              message: error,
+              onClose: controller.clearActionError,
+              child: ApprovalPopupHost(controller: controller, child: body),
+            ),
+          ),
         ],
       ),
     );
@@ -193,7 +202,9 @@ class TopBar extends StatelessWidget {
     return Container(
       height: S.topbarH,
       padding: const EdgeInsets.symmetric(horizontal: S.s3),
-      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line))),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: p.line)),
+      ),
       child: Row(children: [Expanded(child: leading)]),
     );
   }
@@ -241,7 +252,6 @@ class ServerDownView extends StatelessWidget {
     );
   }
 }
-
 
 /// 보: 머리줄(제목·요약·필터·보기 전환) + 상태 묶음
 /// (나를 기다림 / 작업 중 / 완료). 카드 보기에서는 대기·작업 중이 카드, 완료가 목록 줄. 목록 보기는 모두 줄.
@@ -299,7 +309,7 @@ class BoardGrid extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: p.surface,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(p.look.scenery ? R.lg : 10),
         border: Border.all(color: p.line),
       ),
       child: Column(
@@ -328,10 +338,9 @@ class BoardGrid extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, box) {
         final width = box.maxWidth - _padX * 2;
-        final cols = ((width + _gap) / (_minCard + _gap)).floor().clamp(1, 6);
+        final cols = ((width + _gap) / (_minCard + _gap)).floor().clamp(1, p.look.scenery ? 2 : 6);
         final cardWidth = ((width - _gap * (cols - 1)) / cols).floorToDouble();
-        // 프로젝트별로 묶는다. 상태 필터는 먼저 적용한다.
-        final projects = groupByProject(only == null ? list : groups[only]!, [for (final pr in board.projects) pr.id]);
+        // 그랑프리는 응답이 필요한 세션을 프로젝트와 관계없이 한 묶음으로 올린다.
         // 보이는 줄만 만든다(#199): 머리줄·프로젝트 머리줄·카드 한 줄·완료 목록을 각각 한 항목으로 두고 ListView가 필요한 것만 짓는다.
         // 제목 줄은 화면 맨 위 줄([BoardHead])에 있다. 본문은 상태 탭부터.
         final items = <Widget Function()>[
@@ -344,22 +353,18 @@ class BoardGrid extends StatelessWidget {
             ),
           ),
         ];
-        for (final pg in projects) {
-          // 카드 보기: 대기·작업 중·준비됨은 카드, 완료는 그 아래 줄 목록(지금까지의 완료 묶음과 같은 밀도).
-          final active = [for (final s in pg.sessions) if (statusGroupOf(s.status) != StatusGroup.done) s];
-          final done = [for (final s in pg.sessions) if (statusGroupOf(s.status) == StatusGroup.done) s];
-          items.add(
-            () => Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: _ProjectHeader(
-                key: ValueKey('board-project-${pg.projectId ?? '-'}'),
-                name: board.projectName(pg.projectId) ?? L.projectsUnclassified,
-                sessions: pg.sessions,
-              ),
-            ),
-          );
+        void section(Widget header, List<Session> sessions) {
+          final active = [
+            for (final s in sessions)
+              if (statusGroupOf(s.status) != StatusGroup.done) s,
+          ];
+          final done = [
+            for (final s in sessions)
+              if (statusGroupOf(s.status) == StatusGroup.done) s,
+          ];
+          items.add(() => Padding(padding: const EdgeInsets.only(bottom: 10), child: header));
           if (listMode) {
-            items.add(() => rows(pg.sessions));
+            items.add(() => rows(sessions));
           } else {
             // 카드는 줄마다 한 항목. 한 줄의 높이는 그 줄에서 가장 큰 카드(전의 Wrap과 같다).
             for (var i = 0; i < active.length; i += cols) {
@@ -384,6 +389,95 @@ class BoardGrid extends StatelessWidget {
           }
           items.add(() => const SizedBox(height: 22));
         }
+
+        if (p.look.scenery) {
+          Widget heading(StatusGroup group) {
+            final (title, icon, color) = switch (group) {
+              StatusGroup.waiting => (L.inboxTitle, Icons.notifications_none, p.hot),
+              StatusGroup.working => (L.groupWorking, Icons.spa_outlined, p.run),
+              StatusGroup.ready => (L.groupReady, Icons.grass_rounded, p.ready),
+              StatusGroup.done => (L.groupDone, Icons.eco_outlined, p.ok),
+            };
+            return Align(
+              alignment: Alignment.centerLeft,
+              child: DecoratedBox(
+                decoration: BoxDecoration(color: p.bg.withValues(alpha: .91), borderRadius: BorderRadius.circular(R.md)),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 6),
+                  child: Row(
+                    key: ValueKey('forest-group-${group.name}'),
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(icon, size: 18, color: color),
+                      const SizedBox(width: 8),
+                      Text(title, style: F.title(size: 16, weight: 600, color: p.fg)),
+                      const SizedBox(width: 8),
+                      Text('${groups[group]!.length}', style: F.code(size: 13, color: color)),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }
+
+          bool visible(StatusGroup g) => (only == null || only == g) && groups[g]!.isNotEmpty;
+          if (visible(StatusGroup.waiting)) {
+            section(heading(StatusGroup.waiting), groups[StatusGroup.waiting]!);
+          }
+          final rest = [for (final g in StatusGroup.values) if (g != StatusGroup.waiting && visible(g)) g];
+          Widget column(StatusGroup g) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [heading(g), const SizedBox(height: 10), rows(groups[g]!)],
+          );
+          if (!listMode && rest.length == 2 && width >= 800) {
+            items.add(() => Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [Expanded(child: column(rest.first)), const SizedBox(width: 16), Expanded(child: column(rest.last))],
+            ));
+          } else {
+            for (final g in rest) {
+              items.add(() => Padding(padding: const EdgeInsets.only(bottom: 18), child: column(g)));
+            }
+          }
+        } else if (p.racing) {
+          for (final group in StatusGroup.values) {
+            final sessions = groups[group]!;
+            if (sessions.isEmpty || (only != null && only != group)) continue;
+            final (title, color) = switch (group) {
+              StatusGroup.waiting => (L.inboxTitle, p.hot),
+              StatusGroup.working => (L.groupWorking, p.run),
+              StatusGroup.ready => (L.groupReady, p.ready),
+              StatusGroup.done => (L.groupDone, p.ok),
+            };
+            section(
+              Align(
+                alignment: Alignment.centerLeft,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(color: p.panelFill, borderRadius: BorderRadius.circular(R.xs)),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(6, 3, 10, 3),
+                    child: RaceHeading('$title   ${sessions.length}', key: ValueKey('race-group-${group.name}'), color: color),
+                  ),
+                ),
+              ),
+              sessions,
+            );
+          }
+        } else {
+          final projects = groupByProject(only == null ? list : groups[only]!, [
+            for (final pr in board.projects) pr.id,
+          ]);
+          for (final pg in projects) {
+            section(
+              _ProjectHeader(
+                key: ValueKey('board-project-${pg.projectId ?? '-'}'),
+                name: board.projectName(pg.projectId) ?? L.projectsUnclassified,
+                sessions: pg.sessions,
+              ),
+              pg.sessions,
+            );
+          }
+        }
         return ListView.builder(
           padding: const EdgeInsets.fromLTRB(_padX, 18, _padX, 28),
           itemCount: items.length,
@@ -392,20 +486,21 @@ class BoardGrid extends StatelessWidget {
       },
     );
   }
-
 }
 
 /// 지금 범위에 끝난 세션이 있으면 [끝난 세션 지우기] (확인 후 하나씩 기존 DELETE).
 Widget? _clearFinished(BuildContext context, BoardController controller, List<Session> scope) {
-  final finished = [for (final s in scope) if (s.status.isFinished) s];
+  final finished = [
+    for (final s in scope)
+      if (s.status.isFinished) s,
+  ];
   if (finished.isEmpty) return null;
   final p = context.pal;
   return HoverSurface(
     key: const ValueKey('clear-finished'),
-    // 버튼으로 보이게: worktree [모두 정리]와 같은 옅은 보라 바탕·테두리.
-    color: p.accent.withValues(alpha: 0.10),
-    hoverColor: p.accent.withValues(alpha: 0.18),
-    borderColor: p.accent.withValues(alpha: 0.35),
+    color: const Color(0x00000000),
+    hoverColor: p.fillHover,
+    noBorder: true,
     radius: R.sm,
     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
     onTap: () async {
@@ -421,9 +516,9 @@ Widget? _clearFinished(BuildContext context, BoardController controller, List<Se
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(Icons.delete_sweep_outlined, size: 14, color: p.accent),
+        Icon(Icons.delete_sweep_outlined, size: 14, color: p.muted),
         const SizedBox(width: 4),
-        Text(L.clearFinished, style: F.text(size: 12, weight: 600, color: p.accent)),
+        Text(L.clearFinished, style: F.text(size: 12, weight: 510, color: p.muted)),
       ],
     ),
   );
@@ -455,36 +550,56 @@ class BoardHead extends StatelessWidget {
         SegmentOption(true, L.viewList, id: 'list', icon: Icons.view_list_rounded, iconOnly: true),
       ],
     );
-    return Row(
-      key: const ValueKey('board-head'),
-      children: [
-        const SizedBox(width: 14),
-        // 제목·요약은 누를 수 없다: 끌기·두 번 누르기가 아래 창 끌기 층으로 간다.
-        Expanded(
-          child: IgnorePointer(
-            child: Row(
-              children: [
-                Flexible(
-                  child: Text(
-                    _title(),
-                    key: const ValueKey('board-title'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: F.title(size: 14, weight: 650, color: p.fg),
+    return LayoutBuilder(
+      builder: (context, box) => Row(
+        key: const ValueKey('board-head'),
+        children: [
+          const SizedBox(width: 14),
+          // 제목·요약은 누를 수 없다: 끌기·두 번 누르기가 아래 창 끌기 층으로 간다.
+          Expanded(
+            child: IgnorePointer(
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      _title(),
+                      key: const ValueKey('board-title'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: F.title(size: 14, weight: 650, color: p.fg),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
-        ),
-        // 좁으면 버튼이 줄어든다(넘치지 않게).
-        if (action != null) ...[
-          const SizedBox(width: 12),
-          Flexible(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerRight, child: action)),
+          if (list.isNotEmpty && box.maxWidth < 315)
+            MenuAnchor(
+              menuChildren: [
+                MenuItemButton(onPressed: () => controller.setBoardList(false), child: Text(L.viewCards)),
+                MenuItemButton(onPressed: () => controller.setBoardList(true), child: Text(L.viewList)),
+                ?action,
+              ],
+              builder: (context, menu, _) => PwIconButton(
+                key: const ValueKey('board-more'),
+                icon: Icons.more_horiz,
+                tooltip: MaterialLocalizations.of(context).moreButtonTooltip,
+                onPressed: () {
+                  if (menu.isOpen) {
+                    menu.close();
+                  } else {
+                    menu.open();
+                  }
+                },
+              ),
+            )
+          else ...[
+            if (list.isNotEmpty) ...[const SizedBox(width: 8), view],
+            if (action != null) ...[const SizedBox(width: 12), action],
+          ],
+          const SizedBox(width: 8),
         ],
-        if (list.isNotEmpty) ...[const SizedBox(width: 8), view],
-        const SizedBox(width: 8),
-      ],
+      ),
     );
   }
 }
@@ -507,13 +622,14 @@ class _BoardStatusTabs extends StatelessWidget {
       (StatusGroup.done, 'done', L.groupDone, counts[StatusGroup.done] ?? 0, p.ok),
     ];
     return DecoratedBox(
-      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line))),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: p.line)),
+      ),
+      child: LayoutBuilder(
+        builder: (context, box) => Wrap(
+          spacing: box.maxWidth < 420 ? 10 : 22,
           children: [
-            for (final (i, (group, id, label, n, dot)) in tabs.indexed) ...[
-              if (i > 0) const SizedBox(width: 22),
+            for (final (group, id, label, n, dot) in tabs)
               _StatusTab(
                 key: ValueKey('board-filter-$id'),
                 label: label,
@@ -522,7 +638,6 @@ class _BoardStatusTabs extends StatelessWidget {
                 selected: controller.boardGroup == group,
                 onTap: () => controller.setBoardGroup(group),
               ),
-            ],
           ],
         ),
       ),
@@ -532,7 +647,14 @@ class _BoardStatusTabs extends StatelessWidget {
 
 /// 상태 탭 하나: (색 점) 이름 수. 고르면 굵게 + 밑줄, 0개면 흐리게.
 class _StatusTab extends StatelessWidget {
-  const _StatusTab({super.key, required this.label, required this.count, required this.selected, required this.onTap, this.dot});
+  const _StatusTab({
+    super.key,
+    required this.label,
+    required this.count,
+    required this.selected,
+    required this.onTap,
+    this.dot,
+  });
   final String label;
   final int count;
   final Color? dot;
@@ -568,12 +690,12 @@ class _StatusTab extends StatelessWidget {
                   ),
                   const SizedBox(width: 7),
                 ],
-                Text(label, style: F.text(size: 13, weight: selected ? 600 : 400, color: fg)),
-                const SizedBox(width: 5),
                 Text(
-                  '$count',
-                  style: tabular(F.text(size: 13, weight: 500, color: selected ? p.fg2 : p.faint)),
+                  label,
+                  style: F.text(size: 13, weight: selected ? 600 : 400, color: fg),
                 ),
+                const SizedBox(width: 5),
+                Text('$count', style: tabular(F.text(size: 13, weight: 500, color: selected ? p.fg2 : p.faint))),
               ],
             ),
           ),
@@ -615,7 +737,12 @@ class _ProjectHeader extends StatelessWidget {
         const SizedBox(width: 8),
         Flexible(
           flex: 0,
-          child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.title(size: 12.5, weight: 590, color: p.fg2)),
+          child: Text(
+            name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: F.title(size: 12.5, weight: 590, color: p.fg2),
+          ),
         ),
         const SizedBox(width: 8),
         Text('$count', style: F.text(size: 12.5, weight: 500, color: p.faint)),
@@ -662,13 +789,21 @@ class FocusView extends StatelessWidget {
         border: Border.all(color: color.withValues(alpha: 0.35)),
         boxShadow: shadow,
       ),
-      child: Row(
+      child: Column(
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          Icon(icon, size: 14, color: color),
-          const SizedBox(width: S.s2),
-          Flexible(child: Text(text, style: F.text(size: 12, color: color))),
-          if (action != null) ...[const SizedBox(width: S.s3), action],
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 14, color: color),
+              const SizedBox(width: S.s2),
+              Flexible(
+                child: Text(text, style: F.text(size: 12, color: color)),
+              ),
+            ],
+          ),
+          if (action != null) ...[const SizedBox(height: S.s2), action],
         ],
       ),
     );
@@ -700,6 +835,7 @@ class FocusView extends StatelessWidget {
       // 한 칸은 카드·여백 없이 탭 줄 아래부터 오른쪽 패널 선까지 꽉 (2026-12-05). 키 안내는 아래 줄 아이콘 툴팁.
       // 분할 칸은 칸 테두리 안에 작은 여백.
       // 권한 요청·안내는 터미널 오른쪽 위에 겹쳐 띄운다. 터미널을 줄이면 Claude Code가 화면 전체를 다시 그린다(2026-12-08).
+      final ready = connected && !controller.isResuming(s.id);
       final banners = [
         ?permission,
         if (finished)
@@ -707,12 +843,33 @@ class FocusView extends StatelessWidget {
             Icons.info_outline,
             L.focusFinished,
             p.muted,
-            action: controller.canResumeEnded(s)
-                ? PwButton(
-                    key: ValueKey('focus-resume-${s.key}'),
-                    label: L.resumeAction,
-                    icon: Icons.play_arrow,
-                    onPressed: connected && !controller.isResuming(s.id) ? () => controller.resumeEnded(s) : null,
+            action: controller.canRestartEnded(s)
+                ? Wrap(
+                    spacing: S.s2,
+                    runSpacing: S.s1,
+                    alignment: WrapAlignment.end,
+                    children: [
+                      PwButton(
+                        key: ValueKey('focus-restart-${s.key}'),
+                        label: L.focusRestart,
+                        icon: Icons.add,
+                        onPressed: ready ? () => controller.restartEnded(s) : null,
+                      ),
+                      if (controller.canResumeEnded(s))
+                        PwButton(
+                          key: ValueKey('focus-resume-${s.key}'),
+                          label: L.resumeAction,
+                          icon: Icons.play_arrow,
+                          onPressed: ready ? () => controller.resumeEnded(s) : null,
+                        )
+                      else if (s.agent == Agent.codex)
+                        PwButton(
+                          key: ValueKey('focus-pick-${s.key}'),
+                          label: L.projectsPastConversationMenu,
+                          icon: Icons.history,
+                          onPressed: ready ? () => controller.restartEnded(s, pickConversation: true) : null,
+                        ),
+                    ],
                   )
                 : null,
           ),
@@ -723,7 +880,7 @@ class FocusView extends StatelessWidget {
       final terminal = Container(
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
-          color: p.terminal.background,
+          color: p.hanji || p.look.scenery || p.racing ? null : p.terminal.background,
           borderRadius: compact ? BorderRadius.circular(R.sm) : null,
         ),
         child: TerminalPane(
@@ -769,7 +926,10 @@ class FocusView extends StatelessWidget {
         children: [
           SizedBox(width: 96, child: Label(label)),
           Expanded(
-            child: SelectableText(value, style: mono ? F.code(size: 12, color: p.fg2) : F.text(size: 13, color: p.fg2)),
+            child: SelectableText(
+              value,
+              style: mono ? F.code(size: 12, color: p.fg2) : F.text(size: 13, color: p.fg2),
+            ),
           ),
         ],
       ),
@@ -803,11 +963,15 @@ class FocusView extends StatelessWidget {
                   children: [
                     Icon(Icons.open_in_new, size: 16, color: p.muted),
                     const SizedBox(width: S.s2),
-                    Expanded(child: Text(L.focusObserved, style: F.text(size: 13, color: p.fg2))),
+                    Expanded(
+                      child: Text(L.focusObserved, style: F.text(size: 13, color: p.fg2)),
+                    ),
                   ],
                 ),
-                const SizedBox(height: S.s1 + 2),
-                Text(L.answerInIde, style: F.text(size: 13, weight: 510, color: p.hot)),
+                if (s.status == Status.needsInput) ...[
+                  const SizedBox(height: S.s1 + 2),
+                  Text(L.answerInIde, style: F.text(size: 13, weight: 510, color: p.hot)),
+                ],
               ],
             ),
           ),

@@ -17,14 +17,14 @@ workspace = true
 anyhow = "1.0.104"
 axum = { version = "0.8.9", features = ["ws"] }
 base64 = "0.23.1"
-chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+jiff = { version = "1.1.1", features = ["serde"] }
 clap = { version = "4.6.7", features = ["derive"] }
 getrandom = "0.4.3"
 pitwall-core = { path = "../pitwall-core" }
 # hook·statusline 클라이언트. 작은 `pitwall-hook.exe`와 같은 코드 (DESIGN.md 4.1).
 pitwall-hook = { path = "../pitwall-hook" }
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.154", features = ["preserve_order"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
 similar = "3.2.1"
 thiserror = "2.0.21"
 # Codex hook 신뢰 상태(`config.toml` hooks.state 키)를 읽기만 한다 (DESIGN.md 4.8).
@@ -37,6 +37,7 @@ ureq = { version = "3.5.1", default-features = false }
 uuid = "1.29.2"
 
 [target.'cfg(windows)'.dependencies]
+png = "0.18"
 # 업데이트·제거 진행 창 (DESIGN.md M6.10). unsafe를 감싼 안전한 Win32 래퍼라 이 크레이트에는 unsafe가 없다.
 winsafe = { version = "0.0.29", features = ["gui", "kernel", "advapi", "dwm", "uxtheme", "shell"] }
 

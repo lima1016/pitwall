@@ -2,10 +2,13 @@
 // 상단 바의 테마·언어 전환은 여기로 옮겨 왔다. 펫 설정은 사이드바 아래쪽 빠른 패널에 있다(#30, test/pet/pet_quick_test.dart).
 
 import 'dart:io';
+import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/api/agent.dart';
 import 'package:pitwall_app/i18n/en.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/i18n/strings.dart';
@@ -17,7 +20,8 @@ import 'package:pitwall_app/pet/pet_settings.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/theme/tokens.dart';
-import 'package:pitwall_app/ui/common.dart' show Segmented;
+import 'package:pitwall_app/ui/beat.dart';
+import 'package:pitwall_app/ui/common.dart' show PwButton;
 import 'package:pitwall_app/ui/diag_controls.dart' show diagUnlock;
 import 'package:pitwall_app/ui/settings_dialog.dart';
 import 'package:pitwall_app/ui/terminal_pane.dart' show TerminalFontScope;
@@ -25,6 +29,7 @@ import 'package:pitwall_app/ui/terminal_pane.dart' show TerminalFontScope;
 import '../pet/fakes.dart' show FakeBoard;
 import '../pet/pet_widget_test.dart' show MemoryStore;
 import '../widget_test.dart' show FakeController, paletteOf, projects, pumpApp;
+import 'focus_split_test.dart' show owned, connectFakeSocket;
 import 'language_test.dart' show expectClean, hangulTexts;
 
 void main() {
@@ -52,17 +57,49 @@ void main() {
     await settle(tester);
   }
 
+  testWidgets('Codex 자동 검토를 선택하고 프로젝트별로 직접 승인과 기본값 복귀를 지정한다', (tester) async {
+    final c = await pumpApp(tester, size: const Size(640, 920));
+    await openSettings(tester);
+    await section(tester, SettingsSection.claude);
+    expect(find.byKey(const ValueKey('settings-group-claude')), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings-group-codex')), findsOneWidget);
+    await settle(tester);
+    Future<void> tap(String key) async {
+      final f = find.byKey(ValueKey(key));
+      await tester.ensureVisible(f);
+      await tester.pumpAndSettle();
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+    expect(c.reviewFor('p1').wire, 'auto_review');
+    await tap('codex-review-user');
+    expect(c.reviewFor('p1').wire, 'user');
+    await tap('codex-review-auto_review');
+    expect(c.reviewFor('p1').wire, 'auto_review');
+    await tap('codex-scope');
+    await tap('codex-project-p1');
+    await tap('codex-review-user');
+    expect(c.reviewFor('p1').wire, 'user');
+    expect(c.reviewFor('p2').wire, 'auto_review');
+    await tap('codex-review-inherit');
+    expect(c.reviewFor('p1').wire, 'auto_review');
+  });
+
   testWidgets('⚙를 누르면 설정 창: 왼쪽 목록(업데이트 컨트롤러가 없으면 업데이트 칸 없음), 처음은 일반. Esc로 닫힌다', (tester) async {
     await pumpApp(tester);
     expect(find.byType(SettingsDialog), findsNothing);
     await openSettings(tester);
     expect(find.byType(SettingsDialog), findsOneWidget);
     expect(find.byKey(const ValueKey('settings-nav-update')), findsNothing);
-    for (final label in [ko.settingsGeneral, ko.settingsClaude, ko.settingsNotify, ko.settingsAccounts]) {
-      expect(find.descendant(of: find.byKey(const ValueKey('settings-nav')), matching: find.text(label)), findsOneWidget);
+    for (final label in [ko.settingsGeneral, ko.settingsClaude, ko.settingsNotify, ko.appearance, ko.performance]) {
+      expect(
+        find.descendant(of: find.byKey(const ValueKey('settings-nav')), matching: find.text(label)),
+        findsOneWidget,
+      );
     }
     // 바꿀 것이 없던 서버 칸은 없다.
     expect(find.byKey(const ValueKey('settings-nav-server')), findsNothing);
+    await section(tester, SettingsSection.appearance);
     expect(find.text(ko.themeLabel), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
@@ -74,6 +111,7 @@ void main() {
     await openSettings(tester);
     expect(find.text(ko.settingsGeneralDesc), findsOneWidget);
     Finder inGroup(String g, Finder f) => find.descendant(of: find.byKey(ValueKey('settings-group-$g')), matching: f);
+    await section(tester, SettingsSection.appearance);
     expect(inGroup('appearance', find.text(ko.themeLabel)), findsOneWidget);
     // 일반에는 화면 설정만 있다. Claude Code 연결은 따로 된 칸이다.
     expect(find.byKey(const ValueKey('settings-claude')), findsNothing);
@@ -108,6 +146,7 @@ void main() {
     addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
     await pumpApp(tester, theme: theme);
     await openSettings(tester);
+    await section(tester, SettingsSection.appearance);
     expect(paletteOf(tester), same(Palette.dark));
     await tester.tap(find.byKey(const ValueKey('theme-light')));
     await tester.pumpAndSettle();
@@ -122,11 +161,122 @@ void main() {
     expect(paletteOf(tester), same(Palette.light));
   });
 
+  testWidgets('홀수 크기 창에서 그랑프리 라이트 사진 위에 어두운 한 줄이 생기지 않는다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    await theme.setPalette(PaletteChoice.grandPrix);
+    await theme.setChoice(ThemeChoice.light);
+    await pumpApp(tester, theme: theme, size: const Size(1081, 801));
+    await openSettings(tester);
+    final art = find.byKey(const ValueKey('settings-circuit-light')).first;
+    final image = tester.widget<Image>(find.descendant(of: art, matching: find.byType(Image)));
+    await tester.runAsync(() => precacheImage(image.image, tester.element(art)));
+    await tester.pumpAndSettle();
+    final boundary = tester.renderObject<RenderRepaintBoundary>(
+      find.ancestor(of: art, matching: find.byType(RepaintBoundary)).last,
+    );
+    final top = tester.getTopLeft(art) - boundary.localToGlobal(Offset.zero);
+    await tester.runAsync(() async {
+      final frame = await boundary.toImage();
+      try {
+        final pixels = (await frame.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+        final x = top.dx.floor() + 80;
+        int green(int y) => pixels.getUint8(4 * (y * frame.width + x) + 1);
+        final y = top.dy.floor();
+        for (var row = y; row <= y + 4; row++) {
+          expect((green(row) - green(y - 1)).abs(), lessThan(5), reason: '사진 위쪽 경계 $row');
+        }
+      } finally {
+        frame.dispose();
+      }
+    });
+  });
+
+  testWidgets('그랑프리 라이트만 서킷 배경을 밝게 섞고 그림을 끄면 숨긴다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    await theme.setPalette(PaletteChoice.grandPrix);
+    await theme.setChoice(ThemeChoice.light);
+    await pumpApp(tester, theme: theme, size: const Size(1280, 900));
+    await openSettings(tester);
+    final art = find.byKey(const ValueKey('settings-circuit-light'));
+    expect(art, findsNWidgets(2));
+    BoxDecoration panel(String key) =>
+        tester.widget<Container>(find.byKey(ValueKey(key))).decoration! as BoxDecoration;
+    expect(panel('settings-nav').border, isNull);
+    expect(panel('settings-header').border, isNull);
+    final footer = find.ancestor(
+      of: find.byKey(const ValueKey('settings-nav-version')),
+      matching: find.byType(ColoredBox),
+    ).first;
+    expect(tester.widget<ColoredBox>(footer).color.a, 0);
+    await section(tester, SettingsSection.appearance);
+    expect(find.byKey(const ValueKey('circuit-card-fade')), findsOneWidget);
+    await theme.setChoice(ThemeChoice.dark);
+    await settle(tester);
+    expect(art, findsNothing);
+    expect(panel('settings-nav').border, isNotNull);
+    expect(panel('settings-header').border, isNotNull);
+    expect(find.byKey(const ValueKey('circuit-card-fade')), findsNothing);
+    await theme.setChoice(ThemeChoice.light);
+    await theme.setArt(false);
+    await settle(tester);
+    expect(art, findsNothing);
+  });
+
+  testWidgets('터미널 설정에서 창과 메뉴를 유지하고 미리보기 입력을 세션에 보내지 않는다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    await theme.setPalette(PaletteChoice.grandPrix);
+    final session = owned('preview');
+    final c = await pumpApp(tester, theme: theme, sessions: [session], size: const Size(540, 960));
+    final sent = connectFakeSocket(c);
+    c.openSession(session);
+    await tester.pumpAndSettle();
+    await openSettings(tester);
+    final nav = find.byKey(const ValueKey('settings-nav'));
+    final before = tester.getRect(nav);
+    await section(tester, SettingsSection.terminal);
+    expect(tester.getRect(nav), before);
+    final input = find.byKey(const ValueKey('terminal-preview-input'));
+    await tester.enterText(input, '한글 test 123');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('terminal-font-up')));
+    await tester.tap(find.byKey(const ValueKey('spacing-wide')));
+    await tester.pumpAndSettle();
+    final field = tester.widget<TextField>(input);
+    expect(field.controller!.text, isEmpty);
+    expect(find.text('한글 test 123'), findsOneWidget);
+    expect(field.style!.fontSize, 14);
+    expect(field.style!.height, LineSpacing.wide.height);
+    expect(sent.where((m) => m['type'] == 'pty.input'), isEmpty);
+    await section(tester, SettingsSection.general);
+    expect(input, findsNothing);
+    await section(tester, SettingsSection.terminal);
+    expect(find.text('한글 test 123'), findsOneWidget);
+    await tester.enterText(input, 'clear');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(find.text('한글 test 123'), findsNothing);
+    expect(find.text('flutter test'), findsNothing);
+    expect(sent.where((m) => m['type'] == 'pty.input'), isEmpty);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsDialog), findsNothing);
+    final shortcut = find.byWidgetPredicate((w) => w.key.toString().contains('terminal-settings-'));
+    await tester.tap(shortcut.first);
+    await tester.pumpAndSettle();
+    expect(nav, findsNothing);
+    await tester.tap(find.byKey(const ValueKey('open-terminal-preview')));
+    await tester.pumpAndSettle();
+    expect(nav, findsOneWidget);
+    expect(tester.widget<TextField>(input).controller!.text, isEmpty);
+  });
+
   testWidgets('일반: 터미널 글꼴 [−] [+]는 1씩 바꾸고 범위 끝에서 멈춘다 (#338)', (tester) async {
     final theme = ThemeController(SettingsStore(null));
     await pumpApp(tester, theme: theme);
     expect(find.byType(TerminalFontScope), findsOneWidget, reason: '앱 전체가 이 값으로 터미널을 그린다');
     await openSettings(tester);
+    await section(tester, SettingsSection.terminal);
     expect(find.byKey(const ValueKey('terminal-font-size')), findsOneWidget);
     expect(find.text('13'), findsOneWidget);
 
@@ -153,9 +303,16 @@ void main() {
     await pumpApp(tester, theme: theme);
     expect(find.byKey(const ValueKey('mugunghwa-art')), findsNothing);
     await openSettings(tester);
+    await section(tester, SettingsSection.appearance);
     await tester.tap(find.byKey(const ValueKey('palette-mugunghwa')));
     await tester.pumpAndSettle();
     expect(theme.palette, PaletteChoice.mugunghwa);
+    final off = find.byKey(const ValueKey('petals-switch'));
+    expect(off, findsOneWidget);
+    await tester.tap(off);
+    await tester.pumpAndSettle();
+    expect(theme.petals, isFalse);
+    expect(find.byKey(const ValueKey('hanji-petal-0')), findsNothing);
     expect(paletteOf(tester), same(Palette.mugunghwaDark));
     expect(find.byKey(const ValueKey('mugunghwa-art')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('theme-light')));
@@ -164,6 +321,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('palette-basic')));
     await tester.pumpAndSettle();
     expect(paletteOf(tester), same(Palette.light));
+    expect(off, findsNothing);
     expect(find.byKey(const ValueKey('mugunghwa-art')), findsNothing);
   });
 
@@ -173,10 +331,16 @@ void main() {
     addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
     await pumpApp(tester, theme: theme);
     await openSettings(tester);
+    await section(tester, SettingsSection.appearance);
     await tester.tap(find.byKey(const ValueKey('palette-forest')));
     await tester.pumpAndSettle();
     expect(theme.palette, PaletteChoice.forest);
     expect(paletteOf(tester), same(Palette.forestDark));
+    await tester.tap(find.byKey(const ValueKey('palette-grandPrix')));
+    await tester.pumpAndSettle();
+    expect(paletteOf(tester), same(Palette.grandPrixDark));
+    await tester.tap(find.byKey(const ValueKey('palette-forest')));
+    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('mugunghwa-art')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('theme-light')));
     await tester.pumpAndSettle();
@@ -198,6 +362,23 @@ void main() {
     expect(find.text(en.settingsGeneral), findsWidgets);
     expect(find.text(en.projectsAll), findsOneWidget);
     expect(hangulTexts(tester), ['한국어'], reason: '언어 이름 말고는 한글이 남지 않는다');
+  });
+
+  testWidgets('스타일은 화면 모드 아래 두 열로 정렬한다', (tester) async {
+    for (final size in const [Size(1400, 900), Size(640, 480)]) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pumpApp(tester);
+      await openSettings(tester);
+      await section(tester, SettingsSection.appearance);
+      final theme = tester.getRect(find.byKey(const ValueKey('theme-dark')));
+      final palette = tester.getRect(find.byKey(const ValueKey('palette-grandPrix')));
+      expect(palette.top, greaterThan(theme.bottom));
+      expect(palette.left, greaterThan(tester.getRect(find.byKey(const ValueKey('palette-forest'))).left));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    }
   });
 
   testWidgets('언어 컨트롤러가 없으면(테스트 셸) 언어 줄이 없다', (tester) async {
@@ -225,9 +406,12 @@ void main() {
     expect(find.byKey(const ValueKey('settings-nav-pet')), findsNothing);
     expect(SettingsSection.values.map((s) => s.name), isNot(contains('pet')));
     // 개발자 칸은 버전을 10번 눌러야 보인다 (diag_controls_test).
-    for (final s in SettingsSection.values.where((s) => s != SettingsSection.update && s != SettingsSection.developer)) {
+    for (final s in SettingsSection.values.where(
+      (s) => s != SettingsSection.update && s != SettingsSection.developer,
+    )) {
       await section(tester, s);
       expect(find.descendant(of: find.byType(SettingsDialog), matching: find.byType(PetSettingsPane)), findsNothing);
+      expect(find.byKey(const ValueKey('settings-nav')), findsOneWidget);
     }
   });
 
@@ -247,31 +431,177 @@ void main() {
     );
     await tester.pumpAndSettle();
     await section(tester, SettingsSection.notify);
-    Segmented<bool> seg(String key) =>
-        tester.widget<Segmented<bool>>(find.descendant(of: find.byKey(ValueKey('notify-$key')), matching: find.byType(Segmented<bool>)));
-    expect(seg('needs_permission').value, isFalse);
-    expect(seg('needs_input').value, isTrue, reason: '없으면 기본값(켬)');
-    expect(seg('done').value, isTrue);
+    Switch toggle(String key) => tester.widget<Switch>(
+      find.descendant(of: find.byKey(ValueKey('notify-$key')), matching: find.byType(Switch)),
+    );
+    expect(toggle('needs_permission').value, isFalse);
+    expect(toggle('needs_input').value, isTrue, reason: '없으면 기본값(켬)');
+    expect(toggle('done').value, isTrue);
     expect(find.text(ko.settingsNotifyHint), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('notify-done-off')));
+    await tester.tap(find.byKey(const ValueKey('notify-done-switch')));
     await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('notify-needs_permission-on')));
+    await tester.tap(find.byKey(const ValueKey('notify-needs_permission-switch')));
     await tester.pump();
-    expect(seg('done').value, isFalse);
-    expect(seg('needs_permission').value, isTrue);
+    expect(toggle('done').value, isFalse);
+    expect(toggle('needs_permission').value, isTrue);
     // 앱 설정이 config.toml보다 앞선다. config.toml은 고치지 않는다.
     expect(store.loadNotifyOverrides(), {'done': false, 'needs_permission': true});
     expect(config.readAsStringSync(), contains('needs_permission = false'));
     expect(effectiveNotifyPrefs(store, config).done, isFalse);
     expect(effectiveNotifyPrefs(store, config).needsPermission, isTrue);
+    await tester.tap(find.byKey(const ValueKey('settings-undo')));
+    await tester.pumpAndSettle();
+    expect(store.loadNotifyOverrides(), isEmpty);
+    expect(toggle('needs_permission').value, isFalse);
+    expect(toggle('done').value, isTrue);
+  });
+
+  testWidgets('기본 에이전트로 열리고 계정 검색은 기본값을 바꾸지 않는다', (tester) async {
+    final c = await pumpApp(tester);
+    c.rememberAgent(Agent.codex);
+    await openSettings(tester);
+    await section(tester, SettingsSection.claude);
+    expect(find.byKey(const ValueKey('settings-group-codex')), findsOneWidget);
+    await tester.enterText(find.byKey(const ValueKey('settings-search')), 'Jira');
+    await tester.pump();
+    await section(tester, SettingsSection.claude);
+    expect(find.text(ko.accNoServer), findsOneWidget);
+    expect(c.lastAgent, Agent.codex);
   });
 
   testWidgets('연결된 계정: 서버에 연결되지 않으면 안내만 (화면은 accounts_section_test)', (tester) async {
     await pumpApp(tester);
     await openSettings(tester);
-    await section(tester, SettingsSection.accounts);
+    await section(tester, SettingsSection.claude);
+    expect(find.text(ko.accNoServer), findsNothing);
+    expect(find.byKey(const ValueKey('agent-tab-agents-option')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('agent-tab-accounts')));
+    await settle(tester);
     expect(find.text(ko.accNoServer), findsOneWidget);
+  });
+
+  test('알림 복원은 사용자가 지정한 앱 알림 값만 제거한다', () async {
+    final file = File('${dir.path}/app_settings.json')
+      ..writeAsStringSync('{"notifications":{"done":false,"other":true}}');
+    final store = SettingsStore(file);
+    await store.resetNotifyOverrides();
+    expect(store.loadNotifyOverrides(), isEmpty);
+    expect(file.readAsStringSync(), contains('other'));
+  });
+
+  testWidgets('여러 낱말 검색과 일반 기본값 복원은 다른 메뉴를 유지한다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    await theme.setConfirmExit(false);
+    await theme.setSpacing(LineSpacing.wide);
+    await pumpApp(tester, theme: theme);
+    await openSettings(tester);
+    await tester.enterText(find.byKey(const ValueKey('settings-search')), '  종료   일반 ');
+    await tester.pump();
+    expect(find.byKey(const ValueKey('settings-nav-notify')), findsNothing);
+    await section(tester, SettingsSection.general);
+    expect(find.byKey(const ValueKey('settings-undo')), findsNothing);
+    await tester.tap(find.text(ko.resetDefaults));
+    await tester.pumpAndSettle();
+    expect(theme.confirmExit, isTrue);
+    expect(tester.widget<PwButton>(find.byKey(const ValueKey('settings-reset'))).onPressed, isNull);
+    await tester.tap(find.byKey(const ValueKey('settings-undo')));
+    await tester.pumpAndSettle();
+    expect(theme.confirmExit, isFalse);
+    expect(find.byKey(const ValueKey('settings-undo')), findsNothing);
+    expect(theme.spacing, LineSpacing.wide);
+  });
+
+  test('새 화면 옵션은 앱 설정에서 다시 읽는다', () async {
+    final file = File('${dir.path}/app_settings.json');
+    final theme = ThemeController(SettingsStore(file));
+    await theme.setConfirmExit(false);
+    await theme.setRestoreTabs(false);
+    await SettingsStore(file).saveSplitLayouts({
+      'p1': {'id': 1},
+    });
+    expect(SettingsStore(file).loadSplitLayouts(), isEmpty);
+    await theme.setSpacing(LineSpacing.wide);
+    await theme.setPerformance(PerformanceMode.eco);
+    await theme.setArt(false);
+    final saved = ThemeController(SettingsStore(file));
+    expect(saved.confirmExit, isFalse);
+    expect(saved.restoreTabs, isFalse);
+    expect(saved.spacing, LineSpacing.wide);
+    expect(saved.performance, PerformanceMode.eco);
+    expect(saved.showArt, isFalse);
+  });
+
+  testWidgets('검색과 그림 전환, 터미널 간격 복원 및 성능 모드 저장', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    await pumpApp(tester, theme: theme);
+    await openSettings(tester);
+    await tester.enterText(find.byKey(const ValueKey('settings-search')), ko.paletteLabel);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('settings-nav-notify')), findsNothing);
+    await section(tester, SettingsSection.appearance);
+    await tester.tap(find.byKey(const ValueKey('palette-forest')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('art-switch')));
+    await tester.tap(find.byKey(const ValueKey('art-switch')));
+    await tester.pumpAndSettle();
+    expect(theme.showArt, isFalse);
+    await section(tester, SettingsSection.performance);
+    await tester.tap(find.byKey(const ValueKey('speed-eco')));
+    await tester.pumpAndSettle();
+    await section(tester, SettingsSection.terminal);
+    await tester.tap(find.byKey(const ValueKey('spacing-wide')));
+    await tester.pumpAndSettle();
+    final restored = theme;
+    expect(restored.showArt, isFalse);
+    expect(restored.performance.keep, 1);
+    expect(PerformanceMode.balanced.keep, 4);
+    expect(PerformanceMode.smooth.keep, 8);
+    expect(Beat.idleAfter, const Duration(seconds: 15));
+    addTearDown(() => Beat.idleAfter = const Duration(seconds: 30));
+    expect(restored.spacing.height, greaterThan(1.2));
+    await tester.tap(find.byKey(const ValueKey('terminal-reset')));
+    await tester.pumpAndSettle();
+    expect(theme.spacing.height, 1.2);
+  });
+
+  testWidgets('외형과 성능은 각 칸을 열기 전 값으로 따로 되돌린다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    await pumpApp(tester, theme: theme);
+    await openSettings(tester);
+    await section(tester, SettingsSection.appearance);
+    await tester.tap(find.byKey(const ValueKey('palette-forest')));
+    await tester.pumpAndSettle();
+    await section(tester, SettingsSection.performance);
+    await tester.tap(find.byKey(const ValueKey('speed-eco')));
+    await tester.pumpAndSettle();
+    final undo = find.byKey(const ValueKey('settings-undo'));
+    await tester.tap(undo);
+    await tester.pumpAndSettle();
+    expect(theme.performance, PerformanceMode.balanced);
+    expect(theme.palette, PaletteChoice.forest);
+    await section(tester, SettingsSection.appearance);
+    await tester.tap(undo);
+    await tester.pumpAndSettle();
+    expect(theme.palette, PaletteChoice.basic);
+  });
+
+  testWidgets('터미널 기본값 복원과 변경 취소는 크기와 줄 간격을 함께 바꾼다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    await theme.setTerminalFontSize(17);
+    await theme.setSpacing(LineSpacing.wide);
+    await pumpApp(tester, theme: theme);
+    await openSettings(tester);
+    await section(tester, SettingsSection.terminal);
+    await tester.tap(find.byKey(const ValueKey('terminal-reset')));
+    await tester.pumpAndSettle();
+    expect(theme.terminalFontSize, terminalFontDefault);
+    expect(theme.spacing, LineSpacing.normal);
+    await tester.ensureVisible(find.byKey(const ValueKey('terminal-undo')));
+    await tester.tap(find.byKey(const ValueKey('terminal-undo')));
+    await tester.pumpAndSettle();
+    expect(theme.terminalFontSize, 17);
+    expect(theme.spacing, LineSpacing.wide);
   });
 
   group('넘치지 않는다', () {
@@ -303,7 +633,9 @@ void main() {
             await openSettings(tester);
             // 업데이트 칸은 업데이트 컨트롤러가 있어야 보인다 (넘침은 update_ui_test가 본다).
             for (final s in SettingsSection.values.where((s) => s != SettingsSection.update)) {
+              await tester.ensureVisible(find.byKey(ValueKey('settings-nav-${s.name}')));
               await section(tester, s);
+              expect(find.byKey(const ValueKey('settings-nav')), findsOneWidget);
               expectClean(tester, reason: s.name);
             }
             if (lang == AppLanguage.en) expect(hangulTexts(tester), isEmpty);
@@ -317,6 +649,11 @@ void main() {
 /// 알림 켬/끔을 메모리에만 두는 앱 설정.
 class _MemoryStore extends SettingsStore {
   _MemoryStore() : super(null);
+
+  @override
+  Future<void> replaceNotifyOverrides(Map<String, bool> values) async {
+    _notify..clear()..addAll(values);
+  }
   final _notify = <String, bool>{};
 
   @override

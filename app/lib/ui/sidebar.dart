@@ -51,6 +51,7 @@ class Sidebar extends StatefulWidget {
     super.key,
     required this.controller,
     this.onOpenPanels,
+    this.onNavigate,
     this.now,
     this.tree,
     this.jira,
@@ -59,6 +60,7 @@ class Sidebar extends StatefulWidget {
     this.update,
   });
   final BoardController controller;
+  final VoidCallback? onNavigate;
 
   /// 업데이트를 기다리면 아래 줄 ⚙에 점 (#273 U2).
   final UpdateController? update;
@@ -240,15 +242,23 @@ class _SidebarState extends State<Sidebar> {
     // Jira 화면: 화면 메뉴 아래 Jira 메뉴 (사이드바 옆에 칸이 하나 더 생기지 않는다).
     final jira = widget.jira;
     if (jira != null && jira.ws != null) {
-      return _frame(context, const [], body: JiraScreenNav(screen: jira, header: [_ViewMenu(controller: controller)]));
+      return _frame(
+        context,
+        const [],
+        body: JiraScreenNav(
+          screen: jira,
+          header: [_ViewMenu(controller: controller, onNavigate: widget.onNavigate)],
+        ),
+      );
     }
     final board = controller.board;
     final filter = controller.filter;
     final error = controller.sidebarError;
     final tree = _tree;
-    // 크게 보기·빈 화면이 아닐 때만 범위 줄(전체·미분류·거른 프로젝트)을 강조한다.
-    final focusKey = controller.focusKey;
-    final scoped = focusKey == null && controller.teamChannel == null;
+    // 세션 보드에서 개별 세션이나 팀을 열지 않았을 때만 범위 줄(전체·미분류·거른 프로젝트)을 강조한다.
+    final onBoard = controller.view == AppView.board;
+    final focusKey = onBoard ? controller.focusKey : null;
+    final scoped = onBoard && focusKey == null && controller.teamChannel == null;
     final layout = controller.split;
     final openKeys = layout == null ? const <String>{} : {...layout.visibleKeys};
     final inbox = inboxSessions(board.sessions);
@@ -261,10 +271,13 @@ class _SidebarState extends State<Sidebar> {
         id: key,
         name: name,
         icon: icon,
-        live: counts.live,
+        live: counts.live + counts.finished,
         waiting: counts.waiting,
         selected: scoped && filter == f,
-        onTap: () => controller.setFilter(f),
+        onTap: () {
+          controller.setFilter(f);
+          widget.onNavigate?.call();
+        },
       );
     }
 
@@ -290,7 +303,7 @@ class _SidebarState extends State<Sidebar> {
       );
       // 놓일 자리 선: 그 묶음 위(맨 끝이면 마지막 묶음 아래)에 2px accent. 줄 높이를 바꾸지 않게 위에 그린다.
       // 위젯 구조는 끌기 전후로 같게 둔다(바뀌면 끌기 제스처가 끊긴다).
-      final line = BorderSide(color: p.accent, width: 2);
+      final line = BorderSide(color: p.navigation, width: 2);
       final mark = slot == index
           ? Border(top: line)
           : (slot == ordered.length && index == ordered.length - 1 ? Border(bottom: line) : null);
@@ -320,7 +333,7 @@ class _SidebarState extends State<Sidebar> {
     return _frame(context, [
       SliverList.list(
         children: [
-          _ViewMenu(controller: controller),
+          _ViewMenu(controller: controller, onNavigate: widget.onNavigate),
           _SectionHeader(
             first: true,
             title: L.projectsTitle,
@@ -358,7 +371,10 @@ class _SidebarState extends State<Sidebar> {
                 session: s,
                 projectName: board.projectName(s.projectId) ?? L.projectsUnclassified,
                 clock: _now,
-                onTap: () => controller.openSession(s),
+                onTap: () {
+                  controller.openSession(s);
+                  widget.onNavigate?.call();
+                },
               ),
           ],
         ],
@@ -381,7 +397,7 @@ class _SidebarState extends State<Sidebar> {
     final p = context.pal;
     final board = controller.board;
     final filter = controller.filter;
-    final focusedProject = scoped ? null : controller.focused?.projectId;
+    final focusedProject = focusKey == null ? null : controller.focused?.projectId;
     final tint = projectColor(p, pr.id);
     final guide = tint.withValues(alpha: 0.45);
     final f = ProjectFilter(pr.id);
@@ -418,6 +434,7 @@ class _SidebarState extends State<Sidebar> {
       onTap: () {
         tree.expand(pr.id);
         controller.openProject(pr.id);
+        widget.onNavigate?.call();
       },
       menu: [
         if (open != null) _MenuEntry(L.projectsOpenPanelMenu, Icons.article_outlined, () => open(pr.id)),
@@ -494,6 +511,7 @@ class _SidebarState extends State<Sidebar> {
       onStop: s.canStop && !controller.isStopping(s) ? () => confirmStopSession(context, controller, s) : null,
       child: team == null
           ? SidebarSessionRow(
+              number: p.racing ? board.raceNumber(s) : null,
               session: s,
               selected: s.key == focusKey,
               open: openKeys.contains(s.key),
@@ -502,7 +520,10 @@ class _SidebarState extends State<Sidebar> {
               inset: inset,
               mainFolder: pathKey(s.workspace) == pathKey(pr.path),
               worktree: !_inFolder(s.workspace, pr.path),
-              onTap: () => controller.openSession(s),
+              onTap: () {
+                controller.openSession(s);
+                widget.onNavigate?.call();
+              },
             )
           // 팀원 줄은 활동 글자를 보인다. 사이드바는 활동만 바뀐 것에 다시 그려지지 않으므로 이 줄만 [LiveSession]으로.
           : LiveSession(
@@ -510,6 +531,7 @@ class _SidebarState extends State<Sidebar> {
               controller: controller,
               builder: (context, cur) {
                 return SidebarSessionRow(
+                  number: p.racing ? board.raceNumber(cur) : null,
                   session: cur,
                   selected: cur.key == focusKey,
                   open: openKeys.contains(cur.key),
@@ -520,7 +542,10 @@ class _SidebarState extends State<Sidebar> {
                   worktree: !_inFolder(cur.workspace, pr.path),
                   activity: cur.currentActivity,
                   // 팀원 터미널은 잠깐 연다: [← 채널]로 돌아간다.
-                  onTap: () => controller.peekMember(cur),
+                  onTap: () {
+                    controller.peekMember(cur);
+                    widget.onNavigate?.call();
+                  },
                 );
               },
             ),
@@ -639,7 +664,10 @@ class _SidebarState extends State<Sidebar> {
           expanded: !_teamClosed.contains(t.id),
           guideColor: guide,
           onToggle: () => setState(() => _teamClosed.contains(t.id) ? _teamClosed.remove(t.id) : _teamClosed.add(t.id)),
-          onOpen: () => controller.openTeamChannel(t.id),
+          onOpen: () {
+            controller.openTeamChannel(t.id);
+            widget.onNavigate?.call();
+          },
           selected: controller.teamChannel == t.id && controller.view == AppView.board,
           onAddMember: () => _addMember(context, pr, t),
           onRename: () => showTeamNameDialog(context, controller, projectId: pr.id, team: t),
@@ -706,12 +734,15 @@ class _SidebarState extends State<Sidebar> {
   /// [top]: 스크롤 목록 위에 고정하는 줄 (사이드바 오류). 목록이 길거나 펫이 아래를 가려도 보인다.
   Widget _frame(BuildContext context, List<Widget> slivers, {Widget? body, Widget? top}) {
     final p = context.pal;
+    final menu = SliverPadding(
+      padding: const EdgeInsets.fromLTRB(S.s2, 10, S.s2, 10),
+      sliver: SliverMainAxisGroup(slivers: slivers),
+    );
     return Container(
       width: Sidebar.width,
       decoration: BoxDecoration(
-        // 바탕 층이 있는 테마는 창 맨 아래 층(ThemeArt)이 panel을 칠한다: 그림·풍경이 사이드바 위에 보인다.
         color: p.sidebarFill,
-        border: Border(right: BorderSide(color: p.line)),
+        border: p.hanji ? null : Border(right: BorderSide(color: p.line)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -723,12 +754,7 @@ class _SidebarState extends State<Sidebar> {
             child: body ?? CustomScrollView(
               key: _listKey,
               controller: _scroll,
-              slivers: [
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(S.s2, 10, S.s2, 10),
-                  sliver: SliverMainAxisGroup(slivers: slivers),
-                ),
-              ],
+              slivers: [menu],
             ),
           ),
           // 아래쪽: 연결 상태 한 줄 + 오른쪽 끝 펫 버튼(빠른 패널, #30). 펫은 이 줄 위에 배경 없이 얹힌다(펫 오버레이).
@@ -798,7 +824,8 @@ class _SectionHeader extends StatelessWidget {
 /// 지금 화면을 강조하고 누르면 `setView`. 연결된 동안만 보이고, Jira 줄은 Jira 계정이 있을 때만(안 읽은 알림 수 배지).
 /// 아래에 구분선. 키는 `view-sessions`·`view-dashboard`·`view-jira`.
 class _ViewMenu extends StatelessWidget {
-  const _ViewMenu({required this.controller});
+  const _ViewMenu({required this.controller, this.onNavigate});
+  final VoidCallback? onNavigate;
   final BoardController controller;
 
   @override
@@ -812,10 +839,13 @@ class _ViewMenu extends StatelessWidget {
       label: label,
       icon: icon,
       selected: c.view == v,
-      onTap: () => c.setView(v),
+      onTap: () {
+        c.setView(v);
+        onNavigate?.call();
+      },
       trailing: trailing,
     );
-    Widget glyph(IconData icon, AppView v) => Icon(icon, size: 15, color: c.view == v ? p.accent : p.faint);
+    Widget glyph(IconData icon, AppView v) => Icon(icon, size: 15, color: c.view == v ? p.navigation : p.faint);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -867,7 +897,16 @@ class _ViewRow extends StatelessWidget {
             onPressed: onTap,
             selected: selected,
             semanticLabel: label,
-            color: selected ? Color.alphaBlend(p.fillHover, p.panel) : const Color(0x00000000),
+            color: selected
+                ? Color.alphaBlend(
+                    p.hanji
+                        ? p.navigation.withValues(alpha: .11)
+                        : p.racing
+                        ? p.brand.withValues(alpha: .12)
+                        : p.sidebarSelection,
+                    p.panel,
+                  )
+                : const Color(0x00000000),
             padding: const EdgeInsets.symmetric(horizontal: S.s2, vertical: S.s1 + 3),
             child: Row(
               children: [
@@ -878,21 +917,40 @@ class _ViewRow extends StatelessWidget {
                     label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: F.text(size: 13, weight: selected ? 590 : 400, color: selected ? p.fg : p.fg2),
+                    style: F.text(
+                      size: 13,
+                      weight: selected ? 590 : 400,
+                      color: selected ? (p.hanji ? p.navigation : p.fg) : p.fg2,
+                    ),
                   ),
                 ),
                 if (trailing case final t?) ...[const SizedBox(width: 6), t],
+                if (selected && p.hanji)
+                  Transform.rotate(
+                    angle: .42,
+                    child: Container(
+                      width: 7,
+                      height: 11,
+                      decoration: BoxDecoration(
+                        color: p.navigation,
+                        borderRadius: const BorderRadius.only(
+                          topLeft: Radius.circular(8),
+                          bottomRight: Radius.circular(8),
+                        ),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
-          if (selected)
+          if (selected && !p.hanji)
             Positioned(
               left: 0,
               top: 6,
               bottom: 6,
               child: Container(
                 width: 2,
-                decoration: BoxDecoration(color: p.accent, borderRadius: BorderRadius.circular(1)),
+                decoration: BoxDecoration(color: p.navigation, borderRadius: BorderRadius.circular(1)),
               ),
             ),
         ],
@@ -958,7 +1016,7 @@ class _InboxItemState extends State<InboxItem> {
                 children: [
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
-                    child: Icon(permission ? Icons.shield_outlined : Icons.chat_bubble_outline, size: 14, color: p.hot),
+                    child: Icon(permission ? Icons.gpp_maybe_outlined : Icons.question_answer_outlined, size: 14, color: permission ? p.hot : p.question),
                   ),
                   const SizedBox(width: S.s2),
                   Expanded(
@@ -1064,7 +1122,10 @@ class _ProjectRowState extends State<_ProjectRow> {
     final p = context.pal;
     final hasActions = widget.menu != null;
     final active = hasActions && _active;
-    final rowBg = Color.alphaBlend(p.fillHover, p.panel);
+    final rowBg = Color.alphaBlend(
+      widget.selected ? (p.hanji ? p.navigation.withValues(alpha: .11) : p.sidebarSelection) : p.fillHover,
+      p.panel,
+    );
     final bg = widget.selected || _hover ? rowBg : const Color(0x00000000);
 
     Widget main = PwPressable(
@@ -1077,7 +1138,7 @@ class _ProjectRowState extends State<_ProjectRow> {
       child: Row(
         children: [
           widget.leading ??
-              Icon(widget.icon ?? Icons.folder_outlined, size: 15, color: widget.selected ? p.accent : p.faint),
+              Icon(widget.icon ?? Icons.folder_outlined, size: 15, color: widget.selected ? p.navigation : p.faint),
           const SizedBox(width: S.s2),
           Expanded(
             child: Text(
@@ -1120,7 +1181,7 @@ class _ProjectRowState extends State<_ProjectRow> {
             bottom: 6,
             child: Container(
               width: 2,
-              decoration: BoxDecoration(color: p.accent, borderRadius: BorderRadius.circular(1)),
+              decoration: BoxDecoration(color: p.navigation, borderRadius: BorderRadius.circular(1)),
             ),
           ),
       ],

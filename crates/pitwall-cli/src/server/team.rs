@@ -24,7 +24,7 @@ pub(super) fn team_error(e: TeamError) -> Response {
         TeamError::InvalidDuty => (StatusCode::BAD_REQUEST, "invalid_duty"),
         TeamError::InvalidFace => (StatusCode::BAD_REQUEST, "invalid_face"),
         TeamError::NotOwned => (StatusCode::BAD_REQUEST, "not_owned"),
-        TeamError::NotClaude => (StatusCode::BAD_REQUEST, "not_claude"),
+        TeamError::AgentMismatch => (StatusCode::BAD_REQUEST, "agent_mismatch"),
         TeamError::Ended => (StatusCode::BAD_REQUEST, "ended"),
         TeamError::NotInTeam => (StatusCode::BAD_REQUEST, "not_in_team"),
         TeamError::DuplicateName => (StatusCode::CONFLICT, "duplicate_name"),
@@ -54,6 +54,13 @@ impl IntoResponse for BadTeamLaunch {
             BadTeamLaunch::Member(e) => team_error(e),
         }
     }
+}
+
+#[derive(Deserialize)]
+pub struct CreateTeam {
+    name: String,
+    #[serde(default)]
+    agent: pitwall_core::agent::Agent,
 }
 
 #[derive(Deserialize)]
@@ -101,9 +108,15 @@ pub async fn list(State(st): State<AppState>, Path(project_id): Path<String>) ->
 pub async fn create(
     State(st): State<AppState>,
     Path(project_id): Path<String>,
-    Json(body): Json<TeamName>,
+    Json(body): Json<CreateTeam>,
 ) -> Response {
-    match st.teams.create(&project_id, &body.name) {
+    if let Some(r) = super::api::team_blocker(&st, body.agent).await {
+        return r;
+    }
+    match st
+        .teams
+        .create_for_agent(&project_id, &body.name, body.agent)
+    {
         Ok(team) => (StatusCode::CREATED, Json(team)).into_response(),
         Err(e) => team_error(e),
     }
@@ -164,7 +177,8 @@ pub async fn remove_member(
 
 #[derive(Deserialize)]
 pub struct MemberPatch {
-    face: u8,
+    face: Option<u8>,
+    duty: Option<String>,
 }
 
 /// 팀원 얼굴 바꾸기.
@@ -173,8 +187,29 @@ pub async fn patch_member(
     Path((team_id, session)): Path<(String, String)>,
     Json(body): Json<MemberPatch>,
 ) -> Response {
-    match st.teams.set_face(&team_id, &session, body.face) {
+    let result = match (body.face, body.duty) {
+        (Some(face), None) => st.teams.set_face(&team_id, &session, face),
+        (None, Some(duty)) => st.teams.set_duty(&team_id, &session, &duty),
+        _ => return team_error(TeamError::InvalidDuty),
+    };
+    match result {
         Ok(team) => Json(team).into_response(),
+        Err(e) => team_error(e),
+    }
+}
+
+pub async fn queue(State(st): State<AppState>, Path(id): Path<String>) -> Response {
+    match st.teams.queue(&id) {
+        Ok(rows) => Json(rows).into_response(),
+        Err(e) => team_error(e),
+    }
+}
+pub async fn cancel(
+    State(st): State<AppState>,
+    Path((id, msg, sid)): Path<(String, u64, String)>,
+) -> Response {
+    match st.teams.cancel(&id, msg, &sid) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => team_error(e),
     }
 }
@@ -237,7 +272,7 @@ pub(super) fn team_for_launch(
     let Some(id) = req.team.as_deref() else {
         return Ok(None);
     };
-    if req.resume || req.agent != pitwall_core::agent::Agent::Claude {
+    if req.resume {
         return Err(BadTeamLaunch::UnknownTeam);
     }
     let team = st
@@ -246,6 +281,9 @@ pub(super) fn team_for_launch(
         .into_iter()
         .find(|t| t.id == id && t.project_id == req.project_id)
         .ok_or(BadTeamLaunch::UnknownTeam)?;
+    if team.agent != req.agent {
+        return Err(BadTeamLaunch::Member(TeamError::AgentMismatch));
+    }
     let member = req
         .member
         .clone()
@@ -343,6 +381,7 @@ mod tests {
                 resume: false,
                 team: None,
                 member: None,
+                codex_reviewer: None,
                 agent: Default::default(),
             })
         })
@@ -363,7 +402,7 @@ mod tests {
             HookKind::SessionStart,
             &p,
             s.origin.tag(),
-            chrono::Utc::now(),
+            jiff::Timestamp::now(),
         );
         st.board
             .sessions(None)
@@ -963,14 +1002,96 @@ mod tests {
         assert_eq!(s, StatusCode::CREATED, "{out}");
         // 치던 b는 큐에, 안 치던 c는 바로 넣는다.
         assert_eq!(parse(&out)["deliveries"][&b.id], "queued");
-        assert_eq!(parse(&out)["deliveries"][&c.id], "delivered");
+        assert_eq!(parse(&out)["deliveries"][&c.id], "pasted");
+        let msg = parse(&out)["id"].as_u64().unwrap();
+        let (s, _, out) = send(
+            &st,
+            authed("GET", &format!("/api/teams/{team}/queue"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(parse(&out)[0]["session"], b.id);
+        let cancel = || {
+            authed("DELETE", &format!("/api/teams/{team}/queue/{msg}/{}", b.id))
+                .body(Body::empty())
+                .unwrap()
+        };
+        assert_eq!(send(&st, cancel()).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(send(&st, cancel()).await.0, StatusCode::NOT_FOUND);
+        stop_all(&st);
+    }
+
+    #[tokio::test]
+    async fn codex_team_requires_login_before_creation() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = lasting_state(dir.path());
+        let (_, project) = repo_project(&st, dir.path());
+        st.codex_check = |_| "login";
+        let (status, _, body) = send(
+            &st,
+            json_req(
+                "POST",
+                &format!("/api/projects/{project}/teams"),
+                json!({"name":"test","agent":"codex"}),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(parse(&body)["error"], "codex_login");
+        assert!(st.teams.snapshot().is_empty());
+        let team = st
+            .teams
+            .create_for_agent(&project, "test", pitwall_core::agent::Agent::Codex)
+            .unwrap();
+        let (status, _, _) = send(&st, create(json!({"project_id":project,"location":"main_folder","agent":"codex","team":team.id}))).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(st.board.sessions(None).is_empty());
+    }
+
+    #[tokio::test]
+    async fn codex_team_members_send_by_tag() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = lasting_state(dir.path());
+        st.codex_check = |_| "ready";
+        let (_, project) = repo_project(&st, dir.path());
+        let team = st
+            .teams
+            .create_for_agent(&project, "영상", pitwall_core::agent::Agent::Codex)
+            .unwrap();
+        let mut ids = Vec::new();
+        for name in ["기획", "프론트"] {
+            let (status, _, body) = send(
+                &st,
+                create(json!({
+                    "project_id": project, "location": "main_folder", "agent": "codex",
+                    "team": team.id, "member": {"name":name}
+                })),
+            )
+            .await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+            let session = parse(&body);
+            assert_eq!(session["agent"], "codex");
+            assert_eq!(session["team"], team.id);
+            ids.push(session);
+        }
+        let tag = ids[0]["origin"]["tag"].as_str().unwrap();
+        let (status, _, body) = send(
+            &st,
+            session_send(Some(tag), json!({"to":"프론트", "text":"콘티 확인"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(parse(&body)["to"][0], ids[1]["id"]);
         stop_all(&st);
     }
 
     #[tokio::test]
     async fn unknown_team_rejected_before_worktree() {
         let dir = tempfile::tempdir().unwrap();
-        let st = lasting_state(dir.path());
+        let mut st = lasting_state(dir.path());
+        st.codex_check = |_| "ready";
         let (repo, project) = repo_project(&st, dir.path());
         let other = dir.path().join("other");
         std::fs::create_dir_all(&other).unwrap();
@@ -978,6 +1099,23 @@ mod tests {
         let foreign = new_team(&st, &other, "남의 팀").await;
         let team = new_team(&st, &project, "리뷰").await;
 
+        let (status, _, body) = send(
+            &st,
+            json_req(
+                "POST",
+                &format!("/api/projects/{project}/teams"),
+                json!({"name":"코덱스", "agent":"codex"}),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let codex = parse(&body);
+        assert_eq!(codex["agent"], "codex");
+        for (id, agent) in [(&codex["id"], "claude"), (&json!(team), "codex")] {
+            let (status, _, body) = send(&st, create(json!({"project_id":project, "location":"new_worktree", "branch":"t1", "team":id, "agent":agent}))).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(parse(&body)["error"], "agent_mismatch");
+        }
         for body in [
             json!({"project_id": project, "location": "new_worktree", "branch": "t1", "team": "nope"}),
             json!({"project_id": project, "location": "new_worktree", "branch": "t1", "team": foreign}),
@@ -1069,10 +1207,25 @@ mod tests {
                 json!({"face": face}),
             )
         };
-        let (s, _, out) = send(&st, patch(5)).await;
+        let (s, _, out) = send(&st, patch(11)).await;
         assert_eq!(s, StatusCode::OK, "{out}");
-        assert_eq!(parse(&out)["profiles"][&tag]["face"], 5);
-        assert_eq!(send(&st, patch(99)).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(parse(&out)["profiles"][&tag]["face"], 11);
+        assert_eq!(send(&st, patch(12)).await.0, StatusCode::BAD_REQUEST);
+        let role = |duty: &str| {
+            json_req(
+                "PATCH",
+                &format!("/api/teams/{team}/members/{tag}"),
+                json!({"duty":duty}),
+            )
+        };
+        assert_eq!(
+            send(&st, role(&"가".repeat(501))).await.0,
+            StatusCode::BAD_REQUEST
+        );
+        let (s, _, out) = send(&st, role("회귀 테스트")).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(parse(&out)["profiles"][&tag]["duty"], "회귀 테스트");
+        assert_eq!(parse(&out)["profiles"][&tag]["face"], 11);
         stop_all(&st);
     }
 

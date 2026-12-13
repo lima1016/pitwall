@@ -23,11 +23,13 @@ void main() {
     server.listen((r) => r.response
       ..statusCode = HttpStatus.noContent
       ..close());
-    final client = loopbackHttpClient();
+    final client = loopbackHttpClient(server.port);
     try {
       final req = await client.getUrl(Uri(scheme: 'http', host: loopbackHost, port: server.port, path: '/'));
       final res = await req.close();
       expect(res.statusCode, HttpStatus.noContent);
+      final other = server.port == 4567 ? 4568 : 4567;
+      await expectLater(() => client.getUrl(uri.replace(port: other)), throwsA(isA<HttpException>()));
     } finally {
       client.close(force: true);
       await server.close(force: true);

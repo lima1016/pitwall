@@ -106,9 +106,9 @@ main() {
   if [ "${PITWALL_SKIP_INIT:-}" != 1 ]; then
     if (: </dev/tty) 2>/dev/null; then
       "$app/Contents/MacOS/pitwall" init </dev/tty ||
-        echo 'pitwall: not connected to Claude Code yet. Click Connect in the app to do it later.'
+        echo 'pitwall: installed, but hook setup did not finish. Check Claude Code and Codex in Settings.'
     else
-      echo 'pitwall: no terminal to ask on. Click Connect in the app to connect Claude Code.'
+      echo 'pitwall: no terminal to ask on. Check Claude Code and Codex connections in Settings.'
     fi
   fi
   echo "pitwall: done. Start it with: open \"$app\""

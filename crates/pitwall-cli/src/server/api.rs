@@ -119,12 +119,64 @@ fn codex_needs_trust(file: &std::path::Path, state: init::HookState) -> bool {
         return false;
     }
     let Ok(root) = init::read_root(file) else {
-        return false;
+        return true;
     };
     let config = file
         .parent()
         .and_then(|d| std::fs::read_to_string(d.join("config.toml")).ok());
     init::codex_needs_trust(config.as_deref(), &root, file)
+}
+
+/// CLI가 관리하는 인증 정보는 열지 않는다. 표준 출력과 오류도 받지 않는다.
+pub(super) fn check_codex(st: &AppState) -> &'static str {
+    let Some(home) = &st.codex_home else {
+        return "missing";
+    };
+    #[cfg(windows)]
+    if let (Ok(root), Ok(tmp)) = (home.canonicalize(), std::env::temp_dir().canonicalize())
+        && root.starts_with(tmp)
+    {
+        return "temp_home";
+    }
+    let Some(cli) = st.launcher.codex_cli() else {
+        return "missing";
+    };
+    let mut cmd = pitwall_core::process::command(&cli.program);
+    cmd.args(cli.pre)
+        .args(["login", "status"])
+        .env("CODEX_HOME", home);
+    match pitwall_core::process::status_with_timeout_tree(&mut cmd, Duration::from_secs(4)) {
+        Some(s) if s.success() => (),
+        Some(s) if s.code() == Some(1) => return "login",
+        _ => return "unknown",
+    }
+    let Ok((file, exe)) = hooks_target_for(st, Agent::Codex) else {
+        return "hooks";
+    };
+    match init::status_for(&file, &exe, Agent::Codex) {
+        Ok(state @ init::HookState::Installed) if codex_needs_trust(&file, state) => "trust",
+        Ok(init::HookState::Installed) => "ready",
+        _ => "hooks",
+    }
+}
+
+async fn readiness(st: &AppState) -> &'static str {
+    let st = st.clone();
+    blocking(move || (st.codex_check)(&st))
+        .await
+        .unwrap_or("unknown")
+}
+
+pub async fn codex_readiness(State(st): State<AppState>) -> Response {
+    Json(json!({"state": readiness(&st).await})).into_response()
+}
+
+pub(super) async fn team_blocker(st: &AppState, agent: Agent) -> Option<Response> {
+    if agent != Agent::Codex {
+        return None;
+    }
+    let state = readiness(st).await;
+    (state != "ready").then(|| error(StatusCode::CONFLICT, format!("codex_{state}")))
 }
 
 fn status_body(agent: Agent, path: &std::path::Path, state: init::HookState) -> serde_json::Value {
@@ -635,6 +687,11 @@ pub async fn create_session(
         Ok(team) => team,
         Err(e) => return e.into_response(),
     };
+    if team.is_some()
+        && let Some(r) = team_blocker(&st, body.agent).await
+    {
+        return r;
+    }
     let launcher = st.launcher.clone();
     let t = team.clone();
     let result = blocking(move || launcher.launch_with_team(&body, t.as_ref())).await;
@@ -824,6 +881,12 @@ pub async fn receive_hook(
         None if codex => codex_tag_by_pid(&st, &headers, &body).await,
         tag => tag,
     };
+    if codex {
+        CODEX_HOOKS.fetch_add(1, COUNT);
+        if tag.is_some() {
+            TAGGED.fetch_add(1, COUNT);
+        }
+    }
     if tag.is_some() && !from_session && !codex && st.launcher.uses_session_hooks() {
         return StatusCode::NO_CONTENT.into_response();
     }
@@ -853,7 +916,7 @@ pub async fn receive_hook(
                 let board = st.board.clone();
                 match blocking(move || {
                     let agent = agent_of(&payload);
-                    board.handle_hook_agent(kind, &payload, tag, agent, chrono::Utc::now())
+                    board.handle_hook_agent(kind, &payload, tag, agent, jiff::Timestamp::now())
                 })
                 .await
                 {
@@ -880,12 +943,15 @@ pub async fn receive_hook(
             Ok(p) => p,
             Err(e) => {
                 let Some(tag) = tag else { return Err(e) };
-                board.handle_tag_only(kind, tag, chrono::Utc::now());
+                board.handle_tag_only(kind, tag, jiff::Timestamp::now());
                 return Ok(());
             }
         };
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
         let id = board.handle_hook_agent(kind, &payload, tag, agent_of(&payload), now);
+        if codex && id.is_none() {
+            IGNORED.fetch_add(1, COUNT);
+        }
         if kind == HookKind::SessionStart && tag.is_some() && pitwall_core::launch::timing_log() {
             log_claude_start(&board, id.as_deref(), now);
         }
@@ -908,12 +974,12 @@ pub async fn receive_hook(
 fn log_claude_start(
     board: &pitwall_core::session::registry::Board,
     id: Option<&str>,
-    now: chrono::DateTime<chrono::Utc>,
+    now: jiff::Timestamp,
 ) {
     let Some(s) = id.and_then(|id| board.sessions(None).into_iter().find(|s| s.id == id)) else {
         return;
     };
-    let ms = (now - s.started_at).num_milliseconds().max(0);
+    let ms = (now - s.started_at).as_millis().max(0);
     tracing::info!(session = %s.id, first_hook_ms = ms, "claude start timing");
 }
 
@@ -968,7 +1034,7 @@ async fn wait_for_permission(
                 &payload,
                 tag,
                 agent,
-                chrono::Utc::now(),
+                jiff::Timestamp::now(),
             )
         })
         .await
@@ -978,7 +1044,7 @@ async fn wait_for_permission(
         };
     }
     let wait = match blocking(move || {
-        let wait = board.request_permission(&payload, tag, chrono::Utc::now());
+        let wait = board.request_permission(&payload, tag, jiff::Timestamp::now());
         board.set_observed_agent(&payload.session_id, agent);
         wait
     })
@@ -1037,7 +1103,7 @@ pub async fn answer_permission(
     let resolution = decision.resolution();
     match st
         .board
-        .respond(&id, body.request_id, decision, chrono::Utc::now())
+        .respond(&id, body.request_id, decision, jiff::Timestamp::now())
     {
         Ok(()) => {
             tracing::info!(session = %id, request = %body.request_id, ?resolution, "permission answered");
@@ -1105,10 +1171,13 @@ async fn codex_tag_by_pid(st: &AppState, headers: &HeaderMap, body: &Bytes) -> O
         .trim()
         .parse()
         .ok()?;
-    if body_is_large(body) {
-        return None;
-    }
-    let head: SessionIdOnly = serde_json::from_slice(body).ok()?;
+    // 큰 도구 결과도 같은 탭으로 식별해야 외부 카드가 생기지 않는다.
+    let head: SessionIdOnly = if body_is_large(body) {
+        let body = body.clone();
+        blocking(move || serde_json::from_slice(&body).ok()).await??
+    } else {
+        serde_json::from_slice(body).ok()?
+    };
     if let Some(tag) = st.board.owned_tag(&head.session_id) {
         return Some(tag);
     }
@@ -1347,6 +1416,37 @@ pub async fn disk_clean(State(st): State<AppState>, Json(body): Json<DiskClean>)
 }
 
 /// pitwall 자신의 상태. 서버 메모리는 앱이 runner 채널로 잰다(이 API에는 없다).
+// 서버 수명 동안의 합계만 유지한다. 사용자 입력과 세션 식별자는 저장하지 않는다.
+use std::sync::atomic::{AtomicU64 as Counter, Ordering::Relaxed as COUNT};
+static CODEX_HOOKS: Counter = Counter::new(0);
+static TAGGED: Counter = Counter::new(0);
+static IGNORED: Counter = Counter::new(0);
+static INPUTS: Counter = Counter::new(0);
+static INPUT_US: Counter = Counter::new(0);
+static DROPPED: Counter = Counter::new(0);
+static FAILED: Counter = Counter::new(0);
+
+pub(super) fn count_input(us: u64, dropped: bool, failed: bool) {
+    INPUTS.fetch_add(1, COUNT);
+    INPUT_US.fetch_add(us, COUNT);
+    if dropped {
+        DROPPED.fetch_add(1, COUNT);
+    }
+    if failed {
+        FAILED.fetch_add(1, COUNT);
+    }
+}
+
+pub async fn diag_counters() -> Json<serde_json::Value> {
+    let (writes, queue_us, write_us, write_errors) = pitwall_core::pty::writer_metrics();
+    Json(serde_json::json!({
+        "codex": CODEX_HOOKS.load(COUNT), "tagged": TAGGED.load(COUNT),
+        "ignored": IGNORED.load(COUNT), "inputs": INPUTS.load(COUNT),
+        "enqueue_us": INPUT_US.load(COUNT), "dropped": DROPPED.load(COUNT),
+        "failed": FAILED.load(COUNT),"writes":writes,"queue_us":queue_us,"write_us":write_us,"write_errors":write_errors
+    }))
+}
+
 /// `GET /api/diag/launch-timing`: 세션 시작 시간 로그가 켜져 있는지.
 pub async fn get_launch_timing() -> Response {
     Json(json!({ "on": pitwall_core::launch::timing_log() })).into_response()

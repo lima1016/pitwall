@@ -14,8 +14,9 @@ import 'package:pitwall_app/main.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/notices.dart';
+import 'package:pitwall_app/state/team_state.dart';
 import 'package:pitwall_app/theme/tokens.dart';
-import 'package:pitwall_app/ui/common.dart' show PwIconButton;
+import 'package:pitwall_app/ui/common.dart' show PwButton;
 import 'package:pitwall_app/ui/focus_screen.dart' show FocusScreen;
 import 'package:pitwall_app/ui/team_channel.dart';
 import 'package:pitwall_app/ui/team_face.dart';
@@ -23,6 +24,23 @@ import 'package:pitwall_app/ui/team_face.dart';
 import '../widget_test.dart' show FakeController;
 
 class ChatController extends FakeController {
+  @override
+  TeamState get teams => _chatTeams;
+  late final _chatTeams = TeamState(board: board, fetchMessages: (_) async => []);
+  final queued = <QueueEntry>[];
+  @override
+  Future<List<QueueEntry>> teamQueue(String id) async => queued.toList();
+  @override
+  Future<void> cancelTeam(String id, QueueEntry item) async {
+    queued.remove(item);
+  }
+
+  final duties = <String>[];
+  @override
+  Future<void> setDuty(String id, Session s, String duty) async {
+    duties.add(duty);
+  }
+
   final sends = <(String, List<String>?, String)>[];
   final teamResumes = <String>[];
   Object? sendError;
@@ -59,13 +77,13 @@ class ChatController extends FakeController {
   Future<void> setMemberFace(String teamId, Session s, int face) async => faces.add((teamId, s.key, face));
 }
 
-Session member(String id, {String? team = 't1'}) => Session(
+Session member(String id, {String? team = 't1', Status status = Status.idle}) => Session(
   id: id,
   projectId: 'p1',
   workspace: 'C:\\git\\app-$id',
   branch: 'b-$id',
   origin: OwnedOrigin(id),
-  status: Status.idle,
+  status: status,
   currentActivity: null,
   lastPrompt: null,
   pending: null,
@@ -102,6 +120,7 @@ Future<ChatController> pumpChat(
   WidgetTester tester, {
   Size size = const Size(1400, 900),
   bool paused = false,
+  List<Session>? initial,
   String? focus,
 }) async {
   tester.view.physicalSize = size;
@@ -109,7 +128,7 @@ Future<ChatController> pumpChat(
   addTearDown(tester.view.reset);
   final c = ChatController();
   addTearDown(c.dispose);
-  c.board.replace(projects, sessions);
+  c.board.replace(projects, initial ?? sessions);
   c.teams.apply(TeamUpserted(Team(id: 't1', projectId: 'p1', name: '결제 개편', paused: paused)));
   c.teams.apply(const TeamUpserted(Team(id: 't2', projectId: 'p1', name: '온보딩')));
   c.debugSet(status: ConnectionStatus.open);
@@ -157,6 +176,96 @@ Future<void> pressEnter(WidgetTester tester, {bool shift = false}) async {
 }
 
 void main() {
+  testWidgets('채널 전용 전송과 고정 수신자', (tester) async {
+    final c = await pumpChat(tester);
+    final target = find.byKey(const ValueKey('team-target'));
+    await tester.tap(target);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('target-selected-auto')), findsOneWidget);
+    await tester.tap(find.text(ko.routeNote).last);
+    await tester.pumpAndSettle();
+    await tester.enterText(input, '회의 메모');
+    await pressEnter(tester);
+    expect(c.sends.last.$2, isEmpty);
+    await tester.tap(target);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('target-selected-note')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('target-option-s1')));
+    await tester.pumpAndSettle();
+    await tester.enterText(input, '검토해줘');
+    c.openTeamChannel('t2');
+    await tester.pumpAndSettle();
+    c.openTeamChannel('t1');
+    await tester.pumpAndSettle();
+    await tester.tap(input);
+    await pressEnter(tester);
+    expect(c.sends.last.$2, ['s1']);
+  });
+  testWidgets('같은 파일을 동시에 수정할 때만 경고', (tester) async {
+    final c = await pumpChat(tester);
+    c.debugApplyLive(SessionUpserted(waiting('s1', Status.working, null, activity: 'Edit: C:/git/app/a.dart')));
+    c.debugApplyLive(SessionUpserted(waiting('s2', Status.working, null, activity: 'Write: c:/git/app/A.dart')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining(ko.teamConflict), findsOneWidget);
+    c.debugApplyLive(SessionUpserted(waiting('s2', Status.working, null, activity: 'Read: c:/git/app/A.dart')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining(ko.teamConflict), findsNothing);
+  });
+  testWidgets('대기 취소는 선택한 수신자만 적용한다', (tester) async {
+    final c = await pumpChat(tester);
+    for (final s in ['s1', 's2']) {
+      c.queued.add((id: 1, session: s, text: '지시', held: false));
+    }
+    await tester.tap(find.byKey(const ValueKey('team-queue')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.cancel_outlined).first);
+    await tester.pumpAndSettle();
+    expect(c.queued.single.session, 's2');
+    expect(find.text('지시'), findsOneWidget);
+  });
+  testWidgets('팀원 역할을 바꾼다', (tester) async {
+    final c = await pumpChat(tester);
+    await tester.tap(find.byTooltip(ko.teamRoleEdit).first);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), '회귀 테스트');
+    await tester.tap(find.text(ko.tabRenameSave));
+    await tester.pumpAndSettle();
+    expect(c.duties, ['회귀 테스트']);
+  });
+  testWidgets('미확인 멘션 차단', (tester) async {
+    final c = await pumpChat(tester);
+    for (final line in ['@b-s1은 확인', '@b-s1 @오타 확인']) {
+      await tester.enterText(input, line);
+      await pressEnter(tester);
+      expect(c.sends, isEmpty);
+    }
+  });
+  testWidgets('팀원별 비율 대신 실제 전달 대기 건수만 보인다', (tester) async {
+    final c = await pumpChat(tester, size: const Size(1700, 950));
+    final roster = find.byKey(const ValueKey('team-roster'));
+    expect(find.descendant(of: roster, matching: find.text('0 / 0')), findsNothing);
+    c.teams.apply(TeamMessageEvent(msg(1, deliveries: const {'s1': DeliveryState.queued})));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: roster, matching: find.text(ko.teamWaitingCount(1))), findsOneWidget);
+    c.teams.apply(TeamMessageEvent(msg(1, deliveries: const {'s1': DeliveryState.delivered})));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: roster, matching: find.text(ko.teamWaitingCount(1))), findsNothing);
+  });
+
+  testWidgets('팀 상태와 검색', (tester) async {
+    final c = await pumpChat(tester, size: const Size(1700, 950));
+    expect(find.byKey(const ValueKey('team-roster')), findsOneWidget);
+    c.teams.apply(TeamMessageEvent(msg(1, text: '검색할 내용')));
+    c.teams.apply(TeamMessageEvent(msg(2, text: '숨길 내용')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('team-search')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('team-query')), '검색할');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('team-msg-2')), findsNothing);
+    expect(find.byKey(const ValueKey('team-msg-1')), findsOneWidget);
+  });
+
   testWidgets('paused_event_notifies_once_without_text', (tester) async {
     final c = await pumpChat(tester, focus: 'x1');
     c.teams.apply(TeamMessageEvent(msg(1, text: '비밀 본문')));
@@ -220,7 +329,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    SelectableText body() => tester.widget<SelectableText>(find.descendant(of: find.byKey(const ValueKey('team-msg-1')), matching: find.byType(SelectableText)));
+    SelectableText body() => tester.widget<SelectableText>(
+      find.descendant(of: find.byKey(const ValueKey('team-msg-1')), matching: find.byType(SelectableText)),
+    );
     expect(body().maxLines, 6);
     await tester.tap(find.byKey(const ValueKey('team-expand-1')));
     await tester.pumpAndSettle();
@@ -269,9 +380,7 @@ void main() {
   testWidgets('tapping_a_face_changes_it', (tester) async {
     final c = await pumpChat(tester);
     c.teams.apply(
-      const TeamUpserted(
-        Team(id: 't1', projectId: 'p1', name: '결제 개편', profiles: {'s2': TeamProfile(face: 4)}),
-      ),
+      const TeamUpserted(Team(id: 't1', projectId: 'p1', name: '결제 개편', profiles: {'s2': TeamProfile(face: 4)})),
     );
     c.teams.apply(TeamMessageEvent(msg(1, to: const [], kind: TeamMessageKind.reply, text: '네')));
     await tester.pumpAndSettle();
@@ -279,14 +388,22 @@ void main() {
     expect(tester.widget<TeamFace>(find.descendant(of: row, matching: find.byType(TeamFace))).face, 4);
     await tester.tap(find.descendant(of: row, matching: find.byKey(const ValueKey('team-avatar'))));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('team-face-6')));
+    await tester.tap(find.byKey(const ValueKey('team-face-11')));
     await tester.pumpAndSettle();
-    expect(c.faces, [('t1', 's2', 6)]);
+    expect(c.faces, [('t1', 's2', 11)]);
   });
 
   testWidgets('narrow_channel_does_not_overflow', (tester) async {
     final c = await pumpChat(tester, size: const Size(760, 600));
-    c.debugApplyLive(SessionUpserted(waiting('s2', Status.needsPermission, const PermissionPending(requestId: 'r1', toolName: 'Bash', summary: 'cargo test'))));
+    c.debugApplyLive(
+      SessionUpserted(
+        waiting(
+          's2',
+          Status.needsPermission,
+          const PermissionPending(requestId: 'r1', toolName: 'Bash', summary: 'cargo test'),
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
@@ -326,17 +443,20 @@ void main() {
     );
     await tester.pumpAndSettle();
     final got = find.byKey(const ValueKey('team-receipt-1-delivered'));
-    expect(find.descendant(of: got, matching: find.text('받음')), findsOneWidget);
+    expect(find.descendant(of: got, matching: find.text('제출 완료')), findsOneWidget);
     expect(find.descendant(of: got, matching: find.byType(TeamFace)), findsOneWidget);
     expect(find.byTooltip('b-s2'), findsOneWidget);
-    expect(find.descendant(of: find.byKey(const ValueKey('team-receipt-1-queued')), matching: find.text('대기')), findsOneWidget);
+    expect(
+      find.descendant(of: find.byKey(const ValueKey('team-receipt-1-queued')), matching: find.text('대기')),
+      findsOneWidget,
+    );
   });
 
   testWidgets('empty_to_user_message_has_no_receipts', (tester) async {
     final c = await pumpChat(tester);
     c.teams.apply(TeamMessageEvent(msg(1, from: null, to: const [], text: '메모')));
     await tester.pumpAndSettle();
-    expect(find.text('받음'), findsNothing);
+    expect(find.text('제출 완료'), findsNothing);
   });
 
   testWidgets('mention_text_is_highlighted', (tester) async {
@@ -557,7 +677,7 @@ void main() {
     await tester.enterText(input, '가' * 2731);
     await tester.pump();
     expect(find.text(ko.teamTooLong(8193)), findsOneWidget);
-    expect(tester.widget<PwIconButton>(sendButton).onPressed, isNull);
+    expect(tester.widget<PwButton>(sendButton).onPressed, isNull);
     await pressEnter(tester);
     expect(c.sends, isEmpty);
     // 한도 안이면 한도 글자가 없다.
@@ -622,7 +742,11 @@ void main() {
     final c = await pumpChat(tester);
     c.debugApplyLive(
       SessionUpserted(
-        waiting('s2', Status.needsPermission, const PermissionPending(requestId: null, toolName: 'Bash', summary: 'ls')),
+        waiting(
+          's2',
+          Status.needsPermission,
+          const PermissionPending(requestId: null, toolName: 'Bash', summary: 'ls'),
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -630,8 +754,7 @@ void main() {
     expect(find.descendant(of: card, matching: find.text(ko.permAllow)), findsNothing);
     await tester.tap(find.descendant(of: card, matching: find.text(ko.teamAnswerInTerminal)));
     await tester.pumpAndSettle();
-    expect(c.focused?.key, 's2');
-    expect(backChip, findsOneWidget);
+    expect(find.byKey(const ValueKey('team-terminal-s2')), findsOneWidget);
     expect(c.answers, isEmpty);
   });
 
@@ -644,15 +767,15 @@ void main() {
     expect(find.descendant(of: row, matching: find.textContaining(ko.teamAsking)), findsOneWidget);
     await tester.tap(find.descendant(of: row, matching: find.text(ko.teamAnswerInTerminal)));
     await tester.pumpAndSettle();
-    expect(c.focused?.key, 's2');
+    expect(find.byKey(const ValueKey('team-terminal-s2')), findsOneWidget);
   });
 
   testWidgets('working_member_shows_what_it_is_doing', (tester) async {
     final c = await pumpChat(tester);
-    c.debugApplyLive(SessionUpserted(waiting('s1', Status.working, null, activity: r'Edit: C:\git\app\pay_button.dart')));
-    c.teams.apply(
-      TeamMessageEvent(msg(1, from: null, to: const ['s1'], deliveries: {'s1': DeliveryState.delivered})),
+    c.debugApplyLive(
+      SessionUpserted(waiting('s1', Status.working, null, activity: r'Edit: C:\git\app\pay_button.dart')),
     );
+    c.teams.apply(TeamMessageEvent(msg(1, from: null, to: const ['s1'], deliveries: {'s1': DeliveryState.delivered})));
     await tester.pumpAndSettle();
     final row = find.byKey(const ValueKey('team-working-s1'));
     expect(row, findsOneWidget);
@@ -798,9 +921,15 @@ void main() {
     expect(c.sends, isEmpty);
   });
 
+  testWidgets('첫 훅을 받기 전에는 전달 대기와 터미널 이동을 안내한다', (tester) async {
+    await pumpChat(tester, initial: [member('s1', status: Status.starting)]);
+    expect(find.byKey(const ValueKey('team-starting-s1')), findsOneWidget);
+  });
+
   testWidgets('list_does_not_resize_terminal_or_feed', (tester) async {
     await pumpChat(tester);
     final feed = find.byKey(const ValueKey('team-chat-list'));
+    expect(find.ancestor(of: feed, matching: find.byKey(const ValueKey('team-reading-surface'))), findsOneWidget);
     final before = tester.getSize(feed);
     await tester.enterText(input, '@');
     await tester.pump();

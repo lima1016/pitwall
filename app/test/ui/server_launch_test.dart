@@ -114,6 +114,17 @@ void main() {
   });
 
   group('창 X 가로채기 (ExitGuard)', () {
+    testWidgets('종료 확인을 생략해도 작업 중인 서버는 유지한다', (tester) async {
+      final sup = FakeSupervisor();
+      addTearDown(sup.dispose);
+      await tester.pumpWidget(host(ExitGuard(supervisor: sup, confirm: false, child: const Text('board'))));
+      final pending = tester.binding.handleRequestAppExit();
+      await tester.pumpAndSettle();
+      expect(find.byType(ExitDialog), findsNothing);
+      expect(await pending, AppExitResponse.exit);
+      expect(sup.choices, [ExitChoice.keepServer]);
+    });
+
     testWidgets('닫기 요청이 오면 대화상자를 띄우고 고른 대로 닫거나 남는다', (tester) async {
       final sup = FakeSupervisor();
       addTearDown(sup.dispose);

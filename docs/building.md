@@ -1,85 +1,60 @@
-# Building pitwall from source (Windows)
+# Build Pitwall on Windows x64
 
+To use a published build, follow the [installation guide](../README.md#install). To work on the Flutter UI, see the [app development guide](../app/README.md).
 
-## 1. Prerequisites
+## Prerequisites
 
-| Tool | Version | Notes |
-|---|---|---|
-| [Claude Code](https://docs.anthropic.com/en/docs/claude-code) | latest | `claude` must be on `PATH` |
-| [Rust](https://rustup.rs) | stable | edition 2024 |
-| [Flutter](https://docs.flutter.dev/get-started/install/windows/desktop) | 3.50+ (stable) | Windows desktop target |
-| Visual Studio 2022 | — | workload **Desktop development with C++** (needed by Flutter Windows builds) |
+- [Rust stable](https://rustup.rs) with Cargo and the MSVC toolchain
+- [Flutter](https://docs.flutter.dev/get-started/install/windows/desktop) with Windows desktop support (CI uses 3.50.1)
+- Visual Studio 2022 with **Desktop development with C++**
+- Git, plus `claude` or `codex` on your PATH to run agent sessions
 
-Developer Mode is **not** required (the app uses no Flutter plugins).
+Run `flutter doctor -v` to check the Windows toolchain.
 
-## 2. Build
+## Build and launch
 
-In PowerShell:
+In PowerShell, clone the repository and build the local server, hook helper and desktop app. The commands below keep the binaries in the build directory so you can leave an existing installation in place.
 
 ```powershell
 git clone https://github.com/lima1016/pitwall.git
 cd pitwall
-
-# server / CLI  ->  target\release\pitwall.exe
-cargo build --release -p pitwall-cli
-
-# desktop app  ->  app\build\windows\x64\runner\Release\
-cd app; flutter build windows --release; cd ..
+cargo build --locked --release -p pitwall-cli -p pitwall-hook
+Set-Location app
+flutter pub get
+flutter build windows --release
+Set-Location ..
+$runner = Resolve-Path 'app\build\windows\x64\runner\Release'
+Copy-Item target\release\pitwall.exe, target\release\pitwall-hook.exe -Destination $runner
+& "$runner\pitwall_app.exe"
 ```
 
-## 3. Put both in one folder
+Quit any running installation first. Local builds can share settings and session history with the installed app. The desktop app looks for `pitwall.exe` next to its own executable and starts the server.
 
-The app looks for `pitwall.exe` next to `pitwall_app.exe` and starts the server for you.
+## Connect a CLI
+
+In **Settings → Agents & accounts**, choose a tool and review the proposed hook changes. You can also run `& "$runner\pitwall.exe" init` in the same PowerShell session. Codex requires approval in `/hooks`. Restart the CLI after connecting.
+
+- Sessions in an IDE or external terminal report status through hooks. Their terminal stays in the original application.
+- Sessions launched from Pitwall run in a pseudo-terminal. The desktop app can display their output and send input.
+
+To disconnect the hooks, run `& "$runner\pitwall.exe" init --uninstall` before removing your build. If you also use a published installation, check its connection settings afterwards.
+
+## Verify a change
+
+From the repository root, run the checks for the Rust workspace and the [Flutter checks](../app/README.md#checks).
 
 ```powershell
-$dest = "$env:LOCALAPPDATA\Programs\pitwall"
-New-Item -ItemType Directory -Force $dest | Out-Null
-Copy-Item -Recurse -Force app\build\windows\x64\runner\Release\* $dest
-Copy-Item -Force target\release\pitwall.exe $dest
+cargo fmt --all -- --check
+cargo clippy --workspace --locked -- -D warnings
+cargo test --workspace --locked
 ```
 
-## 4. Install the Claude Code hooks (once)
-
-```powershell
-& "$env:LOCALAPPDATA\Programs\pitwall\pitwall.exe" init
-```
-
-This adds pitwall hooks to `~/.claude/settings.json`. It backs up the file, shows you the diff and asks before writing. The hooks use the **absolute path** of `pitwall.exe`, so run `init` again if you move the folder.
-
-## 5. Run
-
-Start `pitwall_app.exe` from that folder (pin it to the taskbar if you like). Sessions you start from the app, and any `claude` you run in your own terminals after step 4, show up on the board.
-
-## Uninstall
-
-Installed with the one-line installer: **Settings → Apps → pitwall → Uninstall**. For a folder you built yourself:
-
-```powershell
-& "<your folder>\pitwall.exe" init --uninstall   # removes only pitwall's hooks
-Remove-Item -Recurse "<your folder>"
-```
-
-Local data lives in `~/.pitwall` (server) and `%APPDATA%\pitwall` (app settings, pets). Delete them for a clean slate.
+Base feature branches on `develop` and target `develop` in pull requests. Include a screenshot for visible changes and remove any private project data.
 
 ## Troubleshooting
 
-- **"서버 실행 파일을 찾을 수 없습니다" (server executable not found)**: `pitwall.exe` is not next to the app. Copy it there, or set `server_exe` in `%APPDATA%\pitwall\app_settings.json`.
-- **Port error `os error 10013`**: Windows reserves some port ranges (Hyper-V/WSL). pitwall falls back to a free port automatically; set a fixed one with `pitwall serve --port <n>` if needed.
-- **Sessions from your IDE terminal don't appear**: run `pitwall.exe init` and restart those `claude` sessions.
+- **Server executable missing** — Repeat the copy step after a clean build. The app also checks `server_exe` in `%APPDATA%\pitwall\app_settings.json` and then PATH.
+- **Port error 10013** — Windows can reserve port ranges for Hyper-V or WSL. Pitwall tries a free port automatically. To choose one manually, run `& "$runner\pitwall.exe" serve --port <n>` with an available port number.
+- **External sessions missing** — Check the hook status for the CLI you launched, then start a fresh session.
 
-## How it works
-
-```
-Claude Code sessions ──(official hooks)──▶ pitwall server (127.0.0.1) ──▶ desktop app
-                    ◀──(PTY, for sessions pitwall launched)──┘
-```
-
-- **Observed sessions**: sessions you start yourself (for example in an IDE terminal) report their status through Claude Code hooks. pitwall shows their status and can answer permission requests through the `PermissionRequest` hook.
-- **Owned sessions**: sessions launched from pitwall run in a pseudo-terminal that pitwall owns, so you can type into them directly.
-
-See [DESIGN.md](DESIGN.md) for the full design (Korean).
-
-## Tech stack
-
-- **Server & CLI:** Rust (tokio, axum, portable-pty)
-- **Desktop app:** Flutter (Windows)
+See the [architecture and protocol notes](DESIGN.md) in Korean.

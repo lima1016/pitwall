@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::Serialize;
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -288,20 +288,20 @@ impl Board {
         &self,
         kind: HookKind,
         payload: &HookPayload,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Option<SessionId> {
         self.handle_hook_tagged(kind, payload, None, now)
     }
 
     /// `tag`가 있으면 owned 세션과 묶는다 (DESIGN.md 4.5).
     /// - 그 tag의 세션이 아직 안 묶였거나(id가 tag) 끝난 상태면 id를 `session_id`로 바꾼다.
-    /// - 살아 있는 세션에 이미 묶였거나 모르는 tag면 observed로 처리한다.
+    /// - 이미 묶인 Codex 탭의 다른 id는 무시하고, Claude 하위 세션이나 모르는 tag는 observed로 처리한다.
     pub fn handle_hook_tagged(
         &self,
         kind: HookKind,
         payload: &HookPayload,
         tag: Option<Uuid>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Option<SessionId> {
         self.ingest(kind, payload, tag, payload.to_event(kind), None, now)
     }
@@ -314,7 +314,7 @@ impl Board {
         payload: &HookPayload,
         tag: Option<Uuid>,
         agent: Agent,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Option<SessionId> {
         let tag = tag.or_else(|| self.guess_codex_tag(payload, agent));
         let id = self.handle_hook_tagged(kind, payload, tag, now)?;
@@ -362,12 +362,7 @@ impl Board {
 
     /// 본문 없이 tag만 온 hook: 그 owned 세션에 이벤트만 반영한다(한글 프롬프트에서 Codex가 빈 본문을 보낸 적이 있다,
     /// DESIGN.md 4.8). 모르는 tag면 None.
-    pub fn handle_tag_only(
-        &self,
-        kind: HookKind,
-        tag: Uuid,
-        now: DateTime<Utc>,
-    ) -> Option<SessionId> {
+    pub fn handle_tag_only(&self, kind: HookKind, tag: Uuid, now: Timestamp) -> Option<SessionId> {
         let (id, workspace) = {
             let inner = self.lock();
             let s = inner
@@ -390,7 +385,7 @@ impl Board {
         self: &Arc<Self>,
         payload: &HookPayload,
         tag: Option<Uuid>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Option<PermissionWait> {
         let request_id = Uuid::new_v4();
         let (tx, rx) = oneshot::channel();
@@ -415,7 +410,7 @@ impl Board {
         id_or_tag: &str,
         request_id: Uuid,
         decision: Decision,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), RespondError> {
         let event = {
             let mut inner = self.lock();
@@ -451,7 +446,7 @@ impl Board {
     }
 
     /// 기다리던 hook이 떠났다 (타임아웃, 연결 끊김). 아직 대기 중이면 터미널로 넘긴다.
-    pub fn expire_permission(&self, request_id: Uuid, now: DateTime<Utc>) {
+    pub fn expire_permission(&self, request_id: Uuid, now: Timestamp) {
         let event = {
             let mut inner = self.lock();
             let Some(key) = inner
@@ -483,7 +478,7 @@ impl Board {
     /// 보드에서 답을 기다리는 권한 요청을 모두 만료시킨다 (DESIGN.md 4.4 "보드가 없을 때").
     /// 마지막 UI 클라이언트가 떠나면 부른다: 답할 사람이 없으니 기다리던 hook은 결정 없이 끝나고
     /// Claude Code가 터미널에서 묻는다. 결정을 만들지 않는다. 만료시킨 개수를 돌려준다.
-    pub fn expire_waiting_permissions(&self, now: DateTime<Utc>) -> usize {
+    pub fn expire_waiting_permissions(&self, now: Timestamp) -> usize {
         let ids: Vec<Uuid> = self.lock().waiters.keys().copied().collect();
         for id in &ids {
             self.expire_permission(*id, now);
@@ -498,7 +493,7 @@ impl Board {
         inner: &mut Inner,
         key: &str,
         event: &SessionEvent,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Option<Uuid> {
         let session = inner.sessions.get_mut(key)?;
         let before = state::pending_request_id(session);
@@ -527,7 +522,7 @@ impl Board {
         tag: Option<Uuid>,
         event: Option<SessionEvent>,
         waiter: Option<(Uuid, oneshot::Sender<Decision>)>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Option<SessionId> {
         if payload.session_id.is_empty() {
             return None;
@@ -569,6 +564,17 @@ impl Board {
             }
             let creates = !inner.sessions.contains_key(&id)
                 && tag.is_none_or(|tag| Self::rebind_source(&inner, tag, rebind_when).is_none());
+            // 이미 대화에 묶인 Codex 탭에서 다른 id로 온 hook은 별도 터미널이 아니다.
+            // 다시 묶을 수 있는 경우는 위에서 제외했다. 권한 대기도 등록하지 않는다.
+            if creates
+                && let Some(tag) = tag
+                && inner
+                    .sessions
+                    .values()
+                    .any(|s| s.agent == Agent::Codex && s.origin.tag() == Some(tag))
+            {
+                return None;
+            }
             if !creates || branch.is_some() {
                 break inner;
             }
@@ -672,7 +678,7 @@ impl Board {
     /// 끝난 observed 세션이 [`KEEP_ENDED_OBSERVED`]개를 넘으면 오래전에 갱신된 것부터 뺀다.
     /// 상태 전환이 아니라 지우기(dismiss)와 같은 목록에서 빼기다. 뺀 id를 돌려준다.
     fn evict_ended_observed(inner: &mut Inner) -> Vec<SessionId> {
-        let mut ended: Vec<(DateTime<Utc>, SessionId)> = inner
+        let mut ended: Vec<(Timestamp, SessionId)> = inner
             .sessions
             .values()
             .filter(|s| s.origin == Origin::Observed && s.status.is_terminal())
@@ -741,7 +747,7 @@ impl Board {
         let mut session = inner.sessions.remove(&old)?;
         if old == tag.to_string() && crate::launch::timing_log() {
             // 띄운 세션의 첫 hook(보통 SessionStart): 등록부터 Claude Code가 hook을 부를 때까지 (세션 시작 시간, 숫자만).
-            let ms = (Utc::now() - session.started_at).num_milliseconds().max(0);
+            let ms = (Timestamp::now() - session.started_at).as_millis().max(0);
             tracing::info!(%tag, ms, "owned session first hook");
         }
         session.id = new_id.to_owned();
@@ -765,7 +771,7 @@ impl Board {
         tag: Uuid,
         workspace: PathBuf,
         branch: Option<String>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Session {
         self.register_owned_as(tag, workspace, branch, Agent::Claude, now)
     }
@@ -777,7 +783,7 @@ impl Board {
         workspace: PathBuf,
         branch: Option<String>,
         agent: Agent,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Session {
         self.register_owned_with(None, tag, workspace, branch, None, agent, now)
     }
@@ -794,7 +800,7 @@ impl Board {
         branch: Option<String>,
         name: Option<String>,
         agent: Agent,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Session {
         self.register_owned_with(Some(project_id), tag, workspace, branch, name, agent, now)
     }
@@ -808,7 +814,7 @@ impl Board {
         branch: Option<String>,
         name: Option<String>,
         agent: Agent,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Session {
         let mut inner = self.lock();
         if Self::needs_refresh(&inner, &workspace) {
@@ -911,7 +917,7 @@ impl Board {
     }
 
     /// 중지 API. 상태를 먼저 `stopped`로 바꾸고 tag를 돌려준다. 프로세스는 호출한 쪽이 죽인다.
-    pub fn stop(&self, id_or_tag: &str, now: DateTime<Utc>) -> Result<Uuid, StopError> {
+    pub fn stop(&self, id_or_tag: &str, now: Timestamp) -> Result<Uuid, StopError> {
         let mut inner = self.lock();
         let key = Self::find_key(&inner, id_or_tag).ok_or(StopError::NotFound)?;
         let session = inner.sessions.get(&key).ok_or(StopError::NotFound)?;
@@ -1081,7 +1087,7 @@ impl Board {
     }
 
     /// owned 프로세스가 끝났다.
-    pub fn process_exited(&self, tag: Uuid, success: bool, now: DateTime<Utc>) {
+    pub fn process_exited(&self, tag: Uuid, success: bool, now: Timestamp) {
         let mut inner = self.lock();
         let Some(key) = inner
             .sessions
@@ -1262,7 +1268,7 @@ impl Board {
 
     /// stale 플래그를 다시 계산하고 바뀐 세션을 변경 목록에 넣는다. SessionEnd 없이 오래 조용한
     /// observed 세션([`state::is_abandoned`])과 [`KEEP_LIVE_OBSERVED`]를 넘는 것은 빼고 removed를 보낸다.
-    pub fn tick_stale(&self, now: DateTime<Utc>) {
+    pub fn tick_stale(&self, now: Timestamp) {
         let mut inner = self.lock();
         let Inner {
             sessions, dirty, ..
@@ -1280,8 +1286,8 @@ impl Board {
     }
 
     /// 오래 조용하거나 개수를 넘는 끝나지 않은 observed 세션을 뺀다. 뺀 id를 돌려준다.
-    fn prune_observed(inner: &mut Inner, now: DateTime<Utc>) -> Vec<SessionId> {
-        let mut live: Vec<(DateTime<Utc>, SessionId)> = inner
+    fn prune_observed(inner: &mut Inner, now: Timestamp) -> Vec<SessionId> {
+        let mut live: Vec<(Timestamp, SessionId)> = inner
             .sessions
             .values()
             .filter(|s| s.origin == Origin::Observed && !s.status.is_terminal())
@@ -1511,10 +1517,10 @@ mod tests {
             None,
             None,
             Agent::Codex,
-            Utc::now(),
+            Timestamp::now(),
         );
         assert_eq!(s.agent, Agent::Codex);
-        let s2 = b.register_owned_as(Uuid::new_v4(), ws, None, Agent::Codex, Utc::now());
+        let s2 = b.register_owned_as(Uuid::new_v4(), ws, None, Agent::Codex, Timestamp::now());
         assert_eq!(s2.agent, Agent::Codex);
         let all = b.sessions(None);
         assert_eq!(all.len(), 2);
@@ -1528,7 +1534,7 @@ mod tests {
         b.handle_hook(
             HookKind::SessionStart,
             &payload("s1", dir.path()),
-            Utc::now(),
+            Timestamp::now(),
         );
         assert_eq!(b.sessions(None)[0].agent, Agent::Claude);
         b.set_agent("s1", Agent::Codex);
@@ -1543,7 +1549,7 @@ mod tests {
         let b = board(dir.path());
         let p = b.add_project(&proj).unwrap();
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         b.handle_hook(
             HookKind::SessionStart,
             &payload("s1", &proj.join("src")),
@@ -1562,7 +1568,11 @@ mod tests {
         let proj = dir.path().join("app");
         std::fs::create_dir_all(&proj).unwrap();
         let b = board(dir.path());
-        b.handle_hook(HookKind::SessionStart, &payload("s1", &proj), Utc::now());
+        b.handle_hook(
+            HookKind::SessionStart,
+            &payload("s1", &proj),
+            Timestamp::now(),
+        );
         assert_eq!(b.sessions(None)[0].project_id, None);
 
         let p = b.add_project(&proj).unwrap();
@@ -1584,7 +1594,7 @@ mod tests {
         p.tool_name = Some("Bash".into());
         p.tool_input = Some(serde_json::json!({"command": "ls"}));
         p.notification_type = None;
-        b.handle_hook(HookKind::PermissionRequest, &p, Utc::now());
+        b.handle_hook(HookKind::PermissionRequest, &p, Timestamp::now());
         let s = &b.sessions(None)[0];
         assert_eq!(s.status, Status::NeedsPermission);
         assert!(matches!(s.pending, Some(PendingRequest::Permission { .. })));
@@ -1595,7 +1605,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
         let p = HookPayload::default();
-        assert_eq!(b.handle_hook(HookKind::Stop, &p, Utc::now()), None);
+        assert_eq!(b.handle_hook(HookKind::Stop, &p, Timestamp::now()), None);
         assert!(b.sessions(None).is_empty());
     }
 
@@ -1604,7 +1614,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
         let mut rx = b.subscribe();
-        let now = Utc::now();
+        let now = Timestamp::now();
         for _ in 0..5 {
             b.handle_hook(HookKind::PreToolUse, &payload("s1", dir.path()), now);
         }
@@ -1623,7 +1633,7 @@ mod tests {
         std::fs::create_dir_all(&proj).unwrap();
         let b = board(dir.path());
         b.add_project(&proj).unwrap();
-        let now = Utc::now();
+        let now = Timestamp::now();
         b.handle_hook(HookKind::PermissionRequest, &payload("a", &proj), now);
         b.handle_hook(HookKind::UserPromptSubmit, &payload("b", &proj), now);
         b.handle_hook(HookKind::SessionEnd, &payload("c", &proj), now);
@@ -1643,7 +1653,7 @@ mod tests {
         b.handle_hook(
             HookKind::SessionStart,
             &payload("s1", dir.path()),
-            Utc::now(),
+            Timestamp::now(),
         );
         tokio::time::timeout(Duration::from_secs(1), wake.notified())
             .await
@@ -1655,16 +1665,16 @@ mod tests {
     fn tick_marks_stale_sessions_dirty() {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
-        let now = Utc::now();
+        let now = Timestamp::now();
         b.handle_hook(HookKind::SessionStart, &payload("s1", dir.path()), now);
         b.flush();
-        b.tick_stale(now + chrono::Duration::minutes(31));
+        b.tick_stale(now + jiff::SignedDuration::from_mins(31));
         assert_eq!(b.flush(), 1);
         assert!(b.sessions(None)[0].stale);
     }
 
     fn tagged(b: &Board, kind: HookKind, session: &str, cwd: &Path, tag: Uuid) {
-        b.handle_hook_tagged(kind, &payload(session, cwd), Some(tag), Utc::now());
+        b.handle_hook_tagged(kind, &payload(session, cwd), Some(tag), Timestamp::now());
     }
 
     #[test]
@@ -1676,7 +1686,7 @@ mod tests {
         let p = b.add_project(&proj).unwrap();
         b.flush();
         let tag = Uuid::new_v4();
-        let s = b.register_owned(tag, proj.clone(), Some("feat".into()), Utc::now());
+        let s = b.register_owned(tag, proj.clone(), Some("feat".into()), Timestamp::now());
         assert_eq!(s.id, tag.to_string());
         assert_eq!(s.origin, Origin::Owned { tag });
         assert_eq!(s.status, Status::Starting);
@@ -1693,7 +1703,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
         let tag = Uuid::new_v4();
-        b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
+        b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
         tagged(&b, HookKind::SessionStart, "claude-1", dir.path(), tag);
         b.flush();
         let before = b.sessions(None)[0].updated_at;
@@ -1721,7 +1731,7 @@ mod tests {
         b.handle_hook(
             HookKind::SessionStart,
             &payload("outside", dir.path()),
-            Utc::now(),
+            Timestamp::now(),
         );
         assert!(!b.set_context("outside", None, Some(10.0)));
         let outside = b
@@ -1738,7 +1748,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
         let tag = Uuid::new_v4();
-        b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
+        b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
         b.flush();
         let mut rx = b.subscribe();
         let before = b.sessions(None)[0].updated_at;
@@ -1779,7 +1789,7 @@ mod tests {
         b.handle_hook(
             HookKind::SessionStart,
             &payload("outside", dir.path()),
-            Utc::now(),
+            Timestamp::now(),
         );
         assert_eq!(
             b.rename("outside", Some("밖")).unwrap().name.as_deref(),
@@ -1809,11 +1819,15 @@ mod tests {
         let reloaded = board(dir.path());
         assert_eq!(reloaded.projects()[0].groups, vec![g.clone()]);
 
-        b.handle_hook(HookKind::SessionStart, &payload("s1", &proj), Utc::now());
+        b.handle_hook(
+            HookKind::SessionStart,
+            &payload("s1", &proj),
+            Timestamp::now(),
+        );
         b.handle_hook(
             HookKind::SessionStart,
             &payload("loose", dir.path()),
-            Utc::now(),
+            Timestamp::now(),
         );
         b.flush();
         b.rename("s1", Some("로그인")).unwrap();
@@ -1899,7 +1913,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
         let tag = Uuid::new_v4();
-        b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
+        b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
         b.flush();
         let mut rx = b.subscribe();
 
@@ -1943,7 +1957,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
         let tag = Uuid::new_v4();
-        b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
+        b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
         tagged(&b, HookKind::SessionStart, "outer", dir.path(), tag);
         tagged(&b, HookKind::SessionStart, "inner", dir.path(), tag);
         let inner = b
@@ -1960,7 +1974,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
         let tag = Uuid::new_v4();
-        b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
+        b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
         tagged(&b, HookKind::SessionStart, "first", dir.path(), tag);
         tagged(&b, HookKind::SessionEnd, "first", dir.path(), tag);
         tagged(&b, HookKind::SessionStart, "second", dir.path(), tag);
@@ -1974,7 +1988,7 @@ mod tests {
     fn tagged_start(b: &Board, session: &str, cwd: &Path, tag: Uuid, source: &str) {
         let mut p = payload(session, cwd);
         p.source = Some(source.into());
-        b.handle_hook_tagged(HookKind::SessionStart, &p, Some(tag), Utc::now());
+        b.handle_hook_tagged(HookKind::SessionStart, &p, Some(tag), Timestamp::now());
     }
 
     /// `/clear`의 새 SessionStart가 앞 세션의 SessionEnd보다 먼저 와도 owned 카드가 따라간다 (DESIGN.md 4.5).
@@ -1983,7 +1997,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
         let tag = Uuid::new_v4();
-        b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
+        b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
         tagged_start(&b, "first", dir.path(), tag, "startup");
         tagged(&b, HookKind::UserPromptSubmit, "first", dir.path(), tag);
         tagged(&b, HookKind::Stop, "first", dir.path(), tag);
@@ -2005,7 +2019,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
         let tag = Uuid::new_v4();
-        b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
+        b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
         tagged_start(&b, "first", dir.path(), tag, "startup");
         tagged(&b, HookKind::SessionEnd, "first", dir.path(), tag);
         tagged_start(&b, "second", dir.path(), tag, "clear");
@@ -2021,7 +2035,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
         let tag = Uuid::new_v4();
-        b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
+        b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
         tagged_start(&b, "first", dir.path(), tag, "startup");
         tagged(&b, HookKind::SessionEnd, "first", dir.path(), tag);
         tagged_start(&b, "second", dir.path(), tag, "clear");
@@ -2041,7 +2055,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
         let tag = Uuid::new_v4();
-        b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
+        b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
         tagged_start(&b, "fresh", dir.path(), tag, "startup");
         tagged_start(&b, "old", dir.path(), tag, "resume");
         let list = b.sessions(None);
@@ -2059,13 +2073,68 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
         let tag = Uuid::new_v4();
-        b.register_owned_as(tag, dir.path().to_owned(), None, Agent::Codex, Utc::now());
+        b.register_owned_as(
+            tag,
+            dir.path().to_owned(),
+            None,
+            Agent::Codex,
+            Timestamp::now(),
+        );
         tagged_start(&b, "fresh", dir.path(), tag, "startup");
         tagged_start(&b, "forked", dir.path(), tag, "fork");
         let list = b.sessions(None);
         assert_eq!(list.len(), 1, "{list:?}");
         assert_eq!(list[0].id, "forked");
         assert_eq!(list[0].agent, Agent::Codex);
+    }
+
+    #[test]
+    fn secondary_codex_hooks_do_not_create_external_cards() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = Arc::new(board(dir.path()));
+        let tag = Uuid::new_v4();
+        b.register_owned_as(
+            tag,
+            dir.path().to_owned(),
+            None,
+            Agent::Codex,
+            Timestamp::now(),
+        );
+        tagged_start(&b, "main", dir.path(), tag, "startup");
+        let mut main = payload("main", dir.path());
+        main.prompt = Some("작업".into());
+        b.handle_hook_agent(
+            HookKind::UserPromptSubmit,
+            &main,
+            Some(tag),
+            Agent::Codex,
+            Timestamp::now(),
+        );
+        let before = session(&b, "main");
+        let mut other = payload("old", dir.path());
+        other.source = Some("resume".into());
+        other.tool_name = Some("Bash".into());
+        for kind in [
+            HookKind::SessionStart,
+            HookKind::PreToolUse,
+            HookKind::PermissionRequest,
+            HookKind::Stop,
+        ] {
+            assert_eq!(
+                b.handle_hook_agent(kind, &other, Some(tag), Agent::Codex, Timestamp::now()),
+                None
+            );
+        }
+        assert!(
+            b.request_permission(&other, Some(tag), Timestamp::now())
+                .is_none()
+        );
+        assert_eq!(b.sessions(None).len(), 1);
+        assert_eq!(session(&b, "main").updated_at, before.updated_at);
+        assert!(
+            b.request_permission(&main, Some(tag), Timestamp::now())
+                .is_some()
+        );
     }
 
     /// observed 세션을 처음 만들 때 받은 에이전트로 만든다.
@@ -2078,7 +2147,7 @@ mod tests {
             &payload("cx", dir.path()),
             None,
             Agent::Codex,
-            Utc::now(),
+            Timestamp::now(),
         );
         assert_eq!(b.sessions(None)[0].agent, Agent::Codex);
     }
@@ -2090,13 +2159,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
         let tag = Uuid::new_v4();
-        b.register_owned_as(tag, dir.path().to_owned(), None, Agent::Codex, Utc::now());
+        b.register_owned_as(
+            tag,
+            dir.path().to_owned(),
+            None,
+            Agent::Codex,
+            Timestamp::now(),
+        );
         let id = b.handle_hook_agent(
             HookKind::SessionStart,
             &payload("cx", dir.path()),
             None,
             Agent::Codex,
-            Utc::now(),
+            Timestamp::now(),
         );
         assert_eq!(id.as_deref(), Some("cx"));
         let all = b.sessions(None);
@@ -2108,7 +2183,7 @@ mod tests {
             &payload("other", dir.path()),
             None,
             Agent::Codex,
-            Utc::now(),
+            Timestamp::now(),
         );
         assert_eq!(b.sessions(None).len(), 2);
     }
@@ -2119,14 +2194,25 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
         let t1 = Uuid::new_v4();
-        b.register_owned_as(t1, dir.path().to_owned(), None, Agent::Codex, Utc::now());
-        b.register_owned(Uuid::new_v4(), dir.path().to_owned(), None, Utc::now());
+        b.register_owned_as(
+            t1,
+            dir.path().to_owned(),
+            None,
+            Agent::Codex,
+            Timestamp::now(),
+        );
+        b.register_owned(
+            Uuid::new_v4(),
+            dir.path().to_owned(),
+            None,
+            Timestamp::now(),
+        );
         b.handle_hook_agent(
             HookKind::SessionStart,
             &payload("cl", dir.path()),
             None,
             Agent::Claude,
-            Utc::now(),
+            Timestamp::now(),
         );
         assert!(
             b.sessions(None)
@@ -2138,14 +2224,14 @@ mod tests {
             dir.path().to_owned(),
             None,
             Agent::Codex,
-            Utc::now(),
+            Timestamp::now(),
         );
         b.handle_hook_agent(
             HookKind::SessionStart,
             &payload("cx", dir.path()),
             None,
             Agent::Codex,
-            Utc::now(),
+            Timestamp::now(),
         );
         assert!(
             b.sessions(None)
@@ -2160,16 +2246,22 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
         let tag = Uuid::new_v4();
-        b.register_owned_as(tag, dir.path().to_owned(), None, Agent::Codex, Utc::now());
+        b.register_owned_as(
+            tag,
+            dir.path().to_owned(),
+            None,
+            Agent::Codex,
+            Timestamp::now(),
+        );
         tagged_start(&b, "c1", dir.path(), tag, "startup");
         assert_eq!(
-            b.handle_tag_only(HookKind::UserPromptSubmit, tag, Utc::now())
+            b.handle_tag_only(HookKind::UserPromptSubmit, tag, Timestamp::now())
                 .as_deref(),
             Some("c1")
         );
         assert_eq!(b.sessions(None)[0].status, Status::Working);
         assert_eq!(
-            b.handle_tag_only(HookKind::UserPromptSubmit, Uuid::new_v4(), Utc::now()),
+            b.handle_tag_only(HookKind::UserPromptSubmit, Uuid::new_v4(), Timestamp::now()),
             None
         );
     }
@@ -2182,15 +2274,15 @@ mod tests {
         b.handle_hook(
             HookKind::SessionStart,
             &payload("old", dir.path()),
-            Utc::now(),
+            Timestamp::now(),
         );
         b.handle_hook(
             HookKind::SessionEnd,
             &payload("old", dir.path()),
-            Utc::now(),
+            Timestamp::now(),
         );
         let tag = Uuid::new_v4();
-        b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
+        b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
         let mut rx = b.subscribe();
         tagged_start(&b, "old", dir.path(), tag, "resume");
         let list = b.sessions(None);
@@ -2221,10 +2313,10 @@ mod tests {
         b.handle_hook(
             HookKind::SessionStart,
             &payload("old", dir.path()),
-            Utc::now(),
+            Timestamp::now(),
         );
         let tag = Uuid::new_v4();
-        b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
+        b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
         tagged_start(&b, "old", dir.path(), tag, "resume");
         assert_eq!(session(&b, "old").origin, Origin::Observed);
         assert_eq!(b.session_id_for_tag(tag), Some(tag.to_string()));
@@ -2237,7 +2329,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
         let tag = Uuid::new_v4();
-        b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
+        b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
         tagged_start(&b, "outer", dir.path(), tag, "startup");
         tagged(&b, HookKind::UserPromptSubmit, "outer", dir.path(), tag);
         tagged_start(&b, "inner", dir.path(), tag, "startup");
@@ -2251,7 +2343,7 @@ mod tests {
     fn stop_only_owned_sessions() {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
-        let now = Utc::now();
+        let now = Timestamp::now();
         b.handle_hook(HookKind::SessionStart, &payload("obs", dir.path()), now);
         assert_eq!(b.stop("obs", now), Err(StopError::NotOwned));
         assert_eq!(b.stop("nope", now), Err(StopError::NotFound));
@@ -2282,7 +2374,7 @@ mod tests {
     fn process_exit_marks_ended_or_failed() {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
-        let now = Utc::now();
+        let now = Timestamp::now();
         let ok = Uuid::new_v4();
         let bad = Uuid::new_v4();
         b.register_owned(ok, dir.path().to_owned(), None, now);
@@ -2309,7 +2401,7 @@ mod tests {
     fn dismiss_removes_terminal_sessions_and_announces_it() {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
-        let now = Utc::now();
+        let now = Timestamp::now();
         // ended (hook), failed/stopped (owned)
         b.handle_hook(HookKind::SessionEnd, &payload("ended", dir.path()), now);
         let failed = Uuid::new_v4();
@@ -2339,7 +2431,7 @@ mod tests {
     fn dismiss_rejects_live_sessions() {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
-        let now = Utc::now();
+        let now = Timestamp::now();
         let cases = [
             (HookKind::SessionStart, Status::Starting),
             (HookKind::UserPromptSubmit, Status::Working),
@@ -2370,7 +2462,7 @@ mod tests {
     fn stale_observed_session_can_be_dismissed() {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
-        let then = Utc::now() - chrono::Duration::hours(2);
+        let then = Timestamp::now() - jiff::SignedDuration::from_hours(2);
         b.handle_hook(
             HookKind::UserPromptSubmit,
             &payload("gone", dir.path()),
@@ -2379,11 +2471,11 @@ mod tests {
         b.handle_hook(
             HookKind::UserPromptSubmit,
             &payload("fresh", dir.path()),
-            Utc::now(),
+            Timestamp::now(),
         );
         // stale 표시 전에는 지울 수 없다.
         assert_eq!(b.dismiss("gone"), Err(DismissError::NotTerminal));
-        b.tick_stale(Utc::now());
+        b.tick_stale(Timestamp::now());
         assert!(session(&b, "gone").stale);
         assert_eq!(session(&b, "gone").status, Status::Working);
         b.flush();
@@ -2406,9 +2498,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
         let tag = Uuid::new_v4();
-        let then = Utc::now() - chrono::Duration::hours(2);
+        let then = Timestamp::now() - jiff::SignedDuration::from_hours(2);
         b.register_owned(tag, dir.path().to_owned(), None, then);
-        b.tick_stale(Utc::now());
+        b.tick_stale(Timestamp::now());
         assert_eq!(b.dismiss(&tag.to_string()), Err(DismissError::NotTerminal));
     }
 
@@ -2424,7 +2516,7 @@ mod tests {
     fn hook_after_dismiss_registers_again() {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
-        let now = Utc::now();
+        let now = Timestamp::now();
         b.handle_hook(HookKind::SessionEnd, &payload("s1", dir.path()), now);
         b.dismiss("s1").unwrap();
         b.handle_hook(HookKind::SessionStart, &payload("s1", dir.path()), now);
@@ -2436,7 +2528,7 @@ mod tests {
     fn tagged_hook_after_owned_dismiss_is_dropped() {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
-        let now = Utc::now();
+        let now = Timestamp::now();
         let tag = Uuid::new_v4();
         b.register_owned(tag, dir.path().to_owned(), None, now);
         tagged(&b, HookKind::SessionStart, "c1", dir.path(), tag);
@@ -2456,8 +2548,8 @@ mod tests {
     fn only_recent_ended_observed_sessions_are_kept() {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
-        let t0 = Utc::now();
-        let at = |s: i64| t0 + chrono::Duration::seconds(s);
+        let t0 = Timestamp::now();
+        let at = |s: i64| t0 + jiff::SignedDuration::from_secs(s);
         // 끝난 owned 세션과 살아 있는 observed 세션은 세지 않는다.
         let owned = Uuid::new_v4();
         b.register_owned(owned, dir.path().to_owned(), None, t0);
@@ -2517,12 +2609,12 @@ mod tests {
     fn silent_observed_sessions_are_pruned_after_hours() {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
-        let t0 = Utc::now();
+        let t0 = Timestamp::now();
         b.handle_hook(HookKind::SessionStart, &payload("old", dir.path()), t0);
         b.handle_hook(HookKind::SessionEnd, &payload("ended", dir.path()), t0);
         let owned = Uuid::new_v4();
         b.register_owned(owned, dir.path().to_owned(), None, t0);
-        let later = t0 + state::PRUNE_AFTER + chrono::Duration::minutes(1);
+        let later = t0 + state::PRUNE_AFTER + jiff::SignedDuration::from_mins(1);
         b.handle_hook(HookKind::SessionStart, &payload("fresh", dir.path()), later);
         b.flush();
         let mut rx = b.subscribe();
@@ -2553,8 +2645,8 @@ mod tests {
     fn live_observed_sessions_are_capped() {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
-        let t0 = Utc::now();
-        let at = |s: i64| t0 + chrono::Duration::seconds(s);
+        let t0 = Timestamp::now();
+        let at = |s: i64| t0 + jiff::SignedDuration::from_secs(s);
         for i in 0..KEEP_LIVE_OBSERVED + 2 {
             b.handle_hook(
                 HookKind::SessionStart,
@@ -2607,7 +2699,7 @@ mod tests {
     }
 
     fn ask(b: &Arc<Board>, session: &str, cwd: &Path) -> PermissionWait {
-        b.request_permission(&perm_payload(session, cwd), None, Utc::now())
+        b.request_permission(&perm_payload(session, cwd), None, Timestamp::now())
             .expect("session_id가 있으면 대기가 생긴다")
     }
 
@@ -2666,7 +2758,10 @@ mod tests {
         let mut rx = b.subscribe();
         let waiting = tokio::spawn(wait.wait(LONG));
 
-        assert_eq!(b.respond("s1", id, Decision::Allow, Utc::now()), Ok(()));
+        assert_eq!(
+            b.respond("s1", id, Decision::Allow, Timestamp::now()),
+            Ok(())
+        );
         assert_eq!(waiting.await.unwrap(), Some(Decision::Allow));
         let s = session(&b, "s1");
         assert_eq!(s.status, Status::Working, "응답 직후 working");
@@ -2675,7 +2770,7 @@ mod tests {
 
         // 중복 응답은 404 (결정은 한 번만 전달된다).
         assert_eq!(
-            b.respond("s1", id, Decision::Allow, Utc::now()),
+            b.respond("s1", id, Decision::Allow, Timestamp::now()),
             Err(RespondError::NotFound)
         );
         assert!(resolutions(&drain(&mut rx)).is_empty());
@@ -2691,7 +2786,7 @@ mod tests {
         let deny = Decision::Deny {
             message: Some("no".into()),
         };
-        assert_eq!(b.respond("s1", id, deny.clone(), Utc::now()), Ok(()));
+        assert_eq!(b.respond("s1", id, deny.clone(), Timestamp::now()), Ok(()));
         assert_eq!(waiting.await.unwrap(), Some(deny));
     }
 
@@ -2718,7 +2813,7 @@ mod tests {
         assert_eq!(resolutions(&drain(&mut rx)), vec![Resolution::TimedOut]);
         // 늦은 응답은 404.
         assert_eq!(
-            b.respond("s1", id, Decision::Allow, Utc::now()),
+            b.respond("s1", id, Decision::Allow, Timestamp::now()),
             Err(RespondError::NotFound)
         );
     }
@@ -2733,7 +2828,7 @@ mod tests {
         drop(wait);
         assert_eq!(state::pending_request_id(&session(&b, "s1")), None);
         assert_eq!(
-            b.respond("s1", id, Decision::Allow, Utc::now()),
+            b.respond("s1", id, Decision::Allow, Timestamp::now()),
             Err(RespondError::NotFound)
         );
     }
@@ -2749,13 +2844,16 @@ mod tests {
         let mut sub = payload("s1", dir.path());
         sub.agent_id = Some("agent-b".into());
         sub.tool_name = Some("Read".into());
-        b.handle_hook(HookKind::PreToolUse, &sub, Utc::now());
-        b.handle_hook(HookKind::PostToolUse, &sub, Utc::now());
+        b.handle_hook(HookKind::PreToolUse, &sub, Timestamp::now());
+        b.handle_hook(HookKind::PostToolUse, &sub, Timestamp::now());
         let s = session(&b, "s1");
         assert_eq!(s.status, Status::NeedsPermission);
         assert_eq!(state::pending_request_id(&s), Some(id));
         assert!(resolutions(&drain(&mut rx)).is_empty());
-        assert_eq!(b.respond("s1", id, Decision::Allow, Utc::now()), Ok(()));
+        assert_eq!(
+            b.respond("s1", id, Decision::Allow, Timestamp::now()),
+            Ok(())
+        );
         assert_eq!(wait.wait(LONG).await, Some(Decision::Allow));
     }
 
@@ -2773,7 +2871,7 @@ mod tests {
             let id = wait.request_id();
             let mut rx = b.subscribe();
             // 도구 이벤트는 요청 1초 뒤여야 터미널 응답으로 본다(state.rs `LATE_TOOL_EVENT`).
-            let later = Utc::now() + state::LATE_TOOL_EVENT;
+            let later = Timestamp::now() + state::LATE_TOOL_EVENT;
             b.handle_hook(kind, &payload("s1", dir.path()), later);
 
             // 긴 타임아웃이어도 바로 끝난다.
@@ -2788,7 +2886,7 @@ mod tests {
                 "{kind:?}"
             );
             assert_eq!(
-                b.respond("s1", id, Decision::Allow, Utc::now()),
+                b.respond("s1", id, Decision::Allow, Timestamp::now()),
                 Err(RespondError::NotFound),
                 "{kind:?}"
             );
@@ -2804,12 +2902,15 @@ mod tests {
         let second = ask(&b, "s1", dir.path());
         assert_eq!(first.wait(LONG).await, None);
         assert_eq!(
-            b.respond("s1", first_id, Decision::Allow, Utc::now()),
+            b.respond("s1", first_id, Decision::Allow, Timestamp::now()),
             Err(RespondError::NotFound)
         );
         let id = second.request_id();
         let waiting = tokio::spawn(second.wait(LONG));
-        assert_eq!(b.respond("s1", id, Decision::Allow, Utc::now()), Ok(()));
+        assert_eq!(
+            b.respond("s1", id, Decision::Allow, Timestamp::now()),
+            Ok(())
+        );
         assert_eq!(waiting.await.unwrap(), Some(Decision::Allow));
     }
 
@@ -2822,7 +2923,7 @@ mod tests {
         let w2 = ask(&b, "s2", dir.path());
         let mut rx = b.subscribe();
 
-        assert_eq!(b.expire_waiting_permissions(Utc::now()), 2);
+        assert_eq!(b.expire_waiting_permissions(Timestamp::now()), 2);
         assert_eq!(w1.wait(LONG).await, None);
         assert_eq!(w2.wait(LONG).await, None);
         for id in ["s1", "s2"] {
@@ -2834,7 +2935,7 @@ mod tests {
             resolutions(&drain(&mut rx)),
             vec![Resolution::TimedOut, Resolution::TimedOut]
         );
-        assert_eq!(b.expire_waiting_permissions(Utc::now()), 0);
+        assert_eq!(b.expire_waiting_permissions(Timestamp::now()), 0);
     }
 
     #[tokio::test]
@@ -2844,7 +2945,7 @@ mod tests {
         let wait = ask(&b, "s1", dir.path());
         let _other = ask(&b, "s2", dir.path());
         let id = wait.request_id();
-        let now = Utc::now();
+        let now = Timestamp::now();
         assert_eq!(
             b.respond("nope", id, Decision::Allow, now),
             Err(RespondError::NotFound)
@@ -2866,11 +2967,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let b = arc_board(dir.path());
         let tag = Uuid::new_v4();
-        b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
+        b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
         let wait = b
-            .request_permission(&perm_payload("claude-1", dir.path()), Some(tag), Utc::now())
+            .request_permission(
+                &perm_payload("claude-1", dir.path()),
+                Some(tag),
+                Timestamp::now(),
+            )
             .unwrap();
-        b.stop("claude-1", Utc::now()).unwrap();
+        b.stop("claude-1", Timestamp::now()).unwrap();
         assert_eq!(wait.wait(LONG).await, None);
     }
 
@@ -2878,7 +2983,11 @@ mod tests {
     async fn ended_session_cannot_be_asked() {
         let dir = tempfile::tempdir().unwrap();
         let b = arc_board(dir.path());
-        b.handle_hook(HookKind::SessionEnd, &payload("s1", dir.path()), Utc::now());
+        b.handle_hook(
+            HookKind::SessionEnd,
+            &payload("s1", dir.path()),
+            Timestamp::now(),
+        );
         let wait = ask(&b, "s1", dir.path());
         assert_eq!(wait.wait(LONG).await, None);
         assert_eq!(session(&b, "s1").status, Status::Ended);
@@ -2889,7 +2998,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let b = arc_board(dir.path());
         assert!(
-            b.request_permission(&HookPayload::default(), None, Utc::now())
+            b.request_permission(&HookPayload::default(), None, Timestamp::now())
                 .is_none()
         );
     }
@@ -2995,7 +3104,11 @@ mod tests {
         let g = gated_board(dir.path());
         let cwd = dir.path().to_owned();
         let called = g.run(move |b| {
-            b.handle_hook(HookKind::SessionStart, &payload("s1", &cwd), Utc::now());
+            b.handle_hook(
+                HookKind::SessionStart,
+                &payload("s1", &cwd),
+                Timestamp::now(),
+            );
         });
         assert_eq!(called, vec!["branch"]);
         assert_eq!(session(&g.board, "s1").branch.as_deref(), Some("feat"));
@@ -3003,7 +3116,11 @@ mod tests {
         // 이미 있는 세션의 hook은 git을 부르지 않는다.
         let cwd = dir.path().to_owned();
         let called = g.run(move |b| {
-            b.handle_hook(HookKind::UserPromptSubmit, &payload("s1", &cwd), Utc::now());
+            b.handle_hook(
+                HookKind::UserPromptSubmit,
+                &payload("s1", &cwd),
+                Timestamp::now(),
+            );
         });
         assert!(called.is_empty());
     }
@@ -3024,7 +3141,11 @@ mod tests {
 
         let cwd = wt.clone();
         let called = g.run(move |b| {
-            b.handle_hook(HookKind::SessionStart, &payload("s1", &cwd), Utc::now());
+            b.handle_hook(
+                HookKind::SessionStart,
+                &payload("s1", &cwd),
+                Timestamp::now(),
+            );
         });
         assert_eq!(called, vec!["branch", "worktrees"]);
         assert_eq!(
@@ -3037,7 +3158,11 @@ mod tests {
         let g = gated_board(other.path());
         let cwd = other.path().to_owned();
         let called = g.run(move |b| {
-            b.handle_hook(HookKind::SessionStart, &payload("s1", &cwd), Utc::now());
+            b.handle_hook(
+                HookKind::SessionStart,
+                &payload("s1", &cwd),
+                Timestamp::now(),
+            );
         });
         assert_eq!(called, vec!["branch"]);
     }
@@ -3073,7 +3198,7 @@ mod tests {
         g.board.add_project(&proj).unwrap();
         for (id, cwd) in [("s1", plain), ("s2", other.join("src"))] {
             let called = g.run(move |b| {
-                b.handle_hook(HookKind::SessionStart, &payload(id, &cwd), Utc::now());
+                b.handle_hook(HookKind::SessionStart, &payload(id, &cwd), Timestamp::now());
             });
             assert_eq!(called, vec!["branch"], "{id}");
         }
@@ -3083,7 +3208,7 @@ mod tests {
     fn start_in(g: &Gated, id: &'static str, cwd: &Path) -> (Vec<&'static str>, Option<String>) {
         let cwd = cwd.to_owned();
         let called = g.run(move |b| {
-            b.handle_hook(HookKind::SessionStart, &payload(id, &cwd), Utc::now());
+            b.handle_hook(HookKind::SessionStart, &payload(id, &cwd), Timestamp::now());
         });
         (called, session(&g.board, id).project_id)
     }
@@ -3162,19 +3287,31 @@ mod tests {
         // 등록 때 읽었으니 아직 새것이다.
         let cwd = x.clone();
         let called = g.run(move |b| {
-            b.handle_hook(HookKind::SessionStart, &payload("s1", &cwd), Utc::now());
+            b.handle_hook(
+                HookKind::SessionStart,
+                &payload("s1", &cwd),
+                Timestamp::now(),
+            );
         });
         assert_eq!(called, vec!["branch"]);
         // 오래되면 다시 읽는다. 그 뒤 곧바로 온 것은 다시 읽지 않는다.
         g.board.lock().roots_at = None;
         let cwd = x.clone();
         let called = g.run(move |b| {
-            b.handle_hook(HookKind::SessionStart, &payload("s2", &cwd), Utc::now());
+            b.handle_hook(
+                HookKind::SessionStart,
+                &payload("s2", &cwd),
+                Timestamp::now(),
+            );
         });
         assert_eq!(called, vec!["branch", "worktrees"]);
         let cwd = y.clone();
         let called = g.run(move |b| {
-            b.handle_hook(HookKind::SessionStart, &payload("s3", &cwd), Utc::now());
+            b.handle_hook(
+                HookKind::SessionStart,
+                &payload("s3", &cwd),
+                Timestamp::now(),
+            );
         });
         assert_eq!(called, vec!["branch"]);
     }
@@ -3198,7 +3335,7 @@ mod tests {
         let tag = Uuid::new_v4();
         let workspace = wt.clone();
         let called = g.run(move |b| {
-            b.register_owned(tag, workspace, None, Utc::now());
+            b.register_owned(tag, workspace, None, Timestamp::now());
         });
         assert_eq!(called, vec!["worktrees"]);
         let s = g.board.sessions(None).pop().unwrap();
@@ -3218,7 +3355,7 @@ mod tests {
                 None,
                 None,
                 Agent::Claude,
-                Utc::now(),
+                Timestamp::now(),
             );
         });
         assert_eq!(called, vec!["worktrees"]);
@@ -3263,7 +3400,7 @@ mod tests {
             None,
             None,
             Agent::Claude,
-            Utc::now(),
+            Timestamp::now(),
         );
         assert_eq!(s.project_id.as_deref(), Some(pa.id.as_str()));
         let calls = calls.lock().unwrap().clone();
@@ -3437,8 +3574,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
         let (t1, t2) = (Uuid::new_v4(), Uuid::new_v4());
-        b.register_owned(t1, dir.path().to_owned(), None, Utc::now());
-        b.register_owned(t2, dir.path().to_owned(), None, Utc::now());
+        b.register_owned(t1, dir.path().to_owned(), None, Timestamp::now());
+        b.register_owned(t2, dir.path().to_owned(), None, Timestamp::now());
         b.flush();
         let mut rx = b.subscribe();
         let s1 = b.set_team(t1, Some("team1")).unwrap();

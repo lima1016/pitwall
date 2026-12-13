@@ -19,6 +19,7 @@ use crate::paths::{self, is_link};
 #[serde(rename_all = "snake_case")]
 pub enum DiskItemId {
     ClaudeCache,
+    CodexCache,
     ClaudeCheckpoints,
     ClaudeTranscripts,
     /// Codex 대화 기록 (사용자 결정 2026-12-12).
@@ -39,8 +40,9 @@ impl DiskItemId {
     }
 
     /// 응답·화면 순서.
-    pub const ALL: [DiskItemId; 6] = [
+    pub const ALL: [DiskItemId; 7] = [
         DiskItemId::ClaudeCache,
+        DiskItemId::CodexCache,
         DiskItemId::ClaudeCheckpoints,
         DiskItemId::ClaudeTranscripts,
         DiskItemId::CodexTranscripts,
@@ -582,6 +584,7 @@ fn visit(roots: &DiskRoots, id: DiskItemId, ctx: &Ctx, sink: &mut dyn Sink) -> O
     let home = roots.claude_home.as_deref();
     match id {
         DiskItemId::ClaudeCache => cache(home, sink),
+        DiskItemId::CodexCache => codex_cache(roots.codex_home.as_deref(), sink),
         DiskItemId::ClaudeCheckpoints => checkpoints(home, ctx, sink),
         DiskItemId::ClaudeTranscripts => transcripts(home, ctx, sink),
         DiskItemId::CodexTranscripts => codex_transcripts(roots.codex_home.as_deref(), ctx, sink),
@@ -592,6 +595,43 @@ fn visit(roots: &DiskRoots, id: DiskItemId, ctx: &Ctx, sink: &mut dyn Sink) -> O
         DiskItemId::Temp => None,
         DiskItemId::PitwallBackups => backups(home, sink),
     }
+}
+
+/// 설치본과 섞이지 않게 도구 목록·서버 정보의 해시 이름만 허용한다.
+fn codex_cache(home: Option<&Path>, sink: &mut dyn Sink) -> Option<PathBuf> {
+    let home = home?;
+    let root = home.join("cache");
+    if !is_plain_dir(&root) {
+        return None;
+    }
+    for folder in ["codex_apps_tools", "codex_apps_server_info"] {
+        let dir = root.join(folder);
+        if !is_plain_dir(&dir) {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if sink.full() {
+                return Some(root);
+            }
+            let name = entry.file_name();
+            let Some(hash) = name.to_str().and_then(|n| n.strip_suffix(".json")) else {
+                continue;
+            };
+            if hash.len() != 40 || !hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+                continue;
+            }
+            if let Ok(md) = fs::symlink_metadata(entry.path())
+                && md.is_file()
+                && !is_link(&md)
+            {
+                sink.file(Found::new(entry.path(), &md), home, Rule::Age);
+            }
+        }
+    }
+    Some(root)
 }
 
 /// `claude_cache`: 캐시 폴더 안의 모든 파일. 기간만 본다(세션 id로 거르지 않는다).
@@ -1091,6 +1131,39 @@ mod tests {
 
     fn row(items: &[DiskItem], id: DiskItemId) -> &DiskItem {
         items.iter().find(|i| i.id == id).unwrap()
+    }
+
+    #[test]
+    fn codex_cache_only_removes_old_catalogs() {
+        let fx = Fixture::new();
+        let name = "a012345678901234567890123456789012345678.json";
+        let cache = fx.codex.join("cache");
+        let tools = cache.join("codex_apps_tools");
+        let target = tools.join(name);
+        put(&target, old());
+        let fresh = cache.join("codex_apps_server_info").join(name);
+        put(&fresh, SystemTime::now());
+        let keep = [
+            tools.join("other.json"),
+            tools.join("sub").join(name),
+            tools.join("cache.lock"),
+            fx.codex.join("plugins/cache").join(name),
+            fx.codex.join(".tmp").join(name),
+            fx.codex.join("generated_images/avatar.png"),
+            fx.codex.join("auth.json"),
+            fx.codex.join("history.jsonl"),
+        ];
+        for path in &keep {
+            put(path, old());
+        }
+        let items = scan_now(&fx, &none());
+        let id = DiskItemId::CodexCache;
+        let item = row(&items, id);
+        assert_eq!((item.total_files, item.removable_files), (2, 1));
+        assert_eq!(item.by_days.len(), 3);
+        assert_eq!(clean_now(&fx, &[id], &none()).removed_files, 1);
+        assert!(!target.exists());
+        assert!(fresh.exists() && keep.iter().all(|p| p.exists()));
     }
 
     /// Codex 대화 기록(사용자 결정 2026-12-12): `sessions/YYYY/MM/DD/rollout-*-<id>.jsonl` 하나가 한 세션.

@@ -36,7 +36,7 @@ class RunSpinner extends StatelessWidget {
   static const period = Duration(seconds: 1);
 
   /// 한 바퀴를 나누는 단계 수. 박자 하나에 한 단계.
-  static const steps = Beat.perSecond;
+  static const steps = Beat.perSecond ~/ Beat.slow;
 
   /// 포커스를 잃은(inactive) 창이 이만큼 지나면 멈춘다. 펫과 같다.
   static const inactiveGrace = Duration(seconds: 3);
@@ -126,7 +126,8 @@ class _SpinClock extends Animation<double>
     Beat.add(_tick);
   }
 
-  void _tick(int _) {
+  void _tick(int beat) {
+    if (beat % Beat.slow != 0) return;
     _step = (_step + 1) % RunSpinner.steps;
     diag.cause(DiagCause.spinner);
     notifyListeners();
@@ -209,16 +210,16 @@ class StatusGlyph extends StatelessWidget {
   final double size;
 
   /// 상태마다 모양이 다른 정지 아이콘 (2026-12-05 사용자 결정: 돌지 않고 모양으로 알아본다).
-  /// 준비됨 ▶, 작업 중 번개, 승인 대기 방패, 입력 대기 말풍선, 응답 완료 체크, 종료됨 결승 깃발, 실패 ✕, 중지됨 ■.
-  /// 숲 테마는 준비됨 새싹, 응답 완료 잎사귀.
+  /// 준비됨 ▶, 작업 중 맥박, 승인 대기 방패, 입력 대기 말풍선, 응답 완료 체크, 종료됨 결승 깃발, 실패 ✕, 중지됨 ■.
+  /// 숲 테마는 준비됨 새싹, 응답 완료 체크.
   static IconData? iconOf(Status s) => switch (s) {
-    Status.starting when Look.current.scenery => Icons.grass_rounded,
-    Status.idle when Look.current.scenery => Icons.eco_outlined,
+    Status.starting when Look.current.scenery => Icons.spa_outlined,
+    Status.idle when Look.current.scenery => Icons.task_alt_rounded,
     Status.starting => Icons.play_arrow_rounded,
-    Status.working => Icons.bolt_rounded,
-    Status.needsPermission => Icons.shield_outlined,
-    Status.needsInput => Icons.chat_bubble_outline,
-    Status.idle => Icons.check_rounded,
+    Status.working => Icons.monitor_heart_outlined,
+    Status.needsPermission => Icons.gpp_maybe_outlined,
+    Status.needsInput => Icons.question_answer_outlined,
+    Status.idle => Icons.check_circle_outline_rounded,
     Status.ended => Icons.sports_score_rounded,
     Status.failed => Icons.close_rounded,
     Status.stopped => Icons.stop_rounded,
@@ -528,7 +529,53 @@ class _HoverSurfaceState extends State<HoverSurface> {
 
 enum ButtonKind { primary, danger, secondary }
 
-/// primary/danger/secondary 버튼. `onPressed`가 null이면 비활성.
+/// 설정은 다음 동작 대신 현재 상태를 글자와 스위치로 표시한다.
+class SettingsSwitch extends StatelessWidget {
+  const SettingsSwitch({super.key, required this.label, required this.on, required this.change, this.busy = false, this.reason});
+  final String label;
+  final bool? on;
+  final ValueChanged<bool>? change;
+  final bool busy;
+  final String? reason;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    if (busy) return const SizedBox.square(dimension: 18, child: RunSpinner(size: 18));
+    if (on == null) {
+      final unknown = Text(L.diagUnknown, style: F.text(size: 12, color: p.muted));
+      return reason == null ? unknown : Tooltip(message: reason!, child: unknown);
+    }
+    final enabled = on!;
+    final state = enabled ? L.settingsOn : L.settingsOff;
+    final control = MergeSemantics(
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Text(state, style: F.text(size: 13, weight: 590, color: enabled ? p.accent : p.muted)),
+          const SizedBox(width: 6),
+          Semantics(
+            label: label,
+            child: Switch(
+              value: enabled,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              activeTrackColor: p.accent,
+              activeThumbColor: p.onBrand,
+              inactiveTrackColor: p.surfaceHover,
+              inactiveThumbColor: p.muted,
+              onChanged: change,
+            ),
+          ),
+        ],
+      ),
+    );
+    if (reason == null) return control;
+    return Tooltip(message: reason!, child: control);
+  }
+}
+
+/// `onPressed`가 null이면 비활성.
 class PwButton extends StatelessWidget {
   const PwButton({super.key, required this.label, required this.onPressed, this.icon, this.kind = ButtonKind.primary});
   final String label;
@@ -719,6 +766,7 @@ class Segmented<T> extends StatelessWidget {
     required this.onChanged,
     required this.keyPrefix,
     this.semanticPrefix,
+    this.wrap = false,
   });
   final T value;
   final List<SegmentOption<T>> options;
@@ -727,6 +775,7 @@ class Segmented<T> extends StatelessWidget {
 
   /// 접근성 라벨 앞에 붙는 이름(예: "테마").
   final String? semanticPrefix;
+  final bool wrap;
 
   @override
   Widget build(BuildContext context) {
@@ -794,7 +843,9 @@ class Segmented<T> extends StatelessWidget {
         borderRadius: BorderRadius.circular(R.md),
         border: Border.all(color: p.line),
       ),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [for (final o in options) option(o)]),
+      child: wrap
+          ? Wrap(children: [for (final o in options) option(o)])
+          : Row(mainAxisSize: MainAxisSize.min, children: [for (final o in options) option(o)]),
     );
   }
 }
@@ -813,30 +864,93 @@ class SegmentOption<T> {
   final int? count;
 }
 
-/// 오류 배너 + [닫기].
-class ErrorBanner extends StatelessWidget {
+/// [child] 위 가운데에 오류 알림을 띄운다. 자리를 차지하지 않아 아래 화면(터미널)이 밀리거나 크기가 바뀌지 않는다.
+class ErrorBannerHost extends StatelessWidget {
+  const ErrorBannerHost({super.key, required this.message, required this.onClose, required this.child});
+  final String? message;
+  final VoidCallback onClose;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = message;
+    return Stack(
+      children: [
+        Positioned.fill(child: child),
+        if (m != null)
+          Positioned(
+            top: S.s2,
+            left: S.s4,
+            right: S.s4,
+            child: Center(child: ErrorBanner(message: m, onClose: onClose)),
+          ),
+      ],
+    );
+  }
+}
+
+/// 한 줄 오류 알림 + [닫기]. [autoClose] 뒤 스스로 닫는다(새 글이 오면 다시 잰다).
+class ErrorBanner extends StatefulWidget {
   const ErrorBanner({super.key, required this.message, required this.onClose});
   final String message;
   final VoidCallback onClose;
 
+  static const autoClose = Duration(seconds: 6);
+
+  @override
+  State<ErrorBanner> createState() => _ErrorBannerState();
+}
+
+class _ErrorBannerState extends State<ErrorBanner> {
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _arm();
+  }
+
+  @override
+  void didUpdateWidget(ErrorBanner old) {
+    super.didUpdateWidget(old);
+    if (old.message != widget.message) _arm();
+  }
+
+  void _arm() {
+    _timer?.cancel();
+    _timer = Timer(ErrorBanner.autoClose, () => widget.onClose());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    return Container(
-      margin: const EdgeInsets.fromLTRB(S.s4, S.s3, S.s4, 0),
-      padding: const EdgeInsets.symmetric(horizontal: S.s3, vertical: S.s2),
-      decoration: BoxDecoration(
-        color: p.badBg,
-        borderRadius: BorderRadius.circular(R.md),
-        border: Border.all(color: p.bad.withValues(alpha: 0.35)),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.error_outline, size: 16, color: p.bad),
-          const SizedBox(width: S.s2),
-          Expanded(child: Text(message, style: F.text(size: 13, color: p.bad))),
-          PwIconButton(icon: Icons.close, tooltip: L.errorClose, onPressed: onClose),
-        ],
+    return Material(
+      type: MaterialType.transparency,
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 560),
+        padding: const EdgeInsets.fromLTRB(S.s3, S.s1, S.s1, S.s1),
+        decoration: BoxDecoration(
+          color: p.badBg,
+          borderRadius: BorderRadius.circular(R.md),
+          border: Border.all(color: p.bad.withValues(alpha: 0.35)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.error_outline, size: 14, color: p.bad),
+            const SizedBox(width: S.s2),
+            Flexible(
+              child: Text(widget.message, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 12, color: p.bad)),
+            ),
+            PwIconButton(icon: Icons.close, tooltip: L.errorClose, onPressed: widget.onClose),
+          ],
+        ),
       ),
     );
   }

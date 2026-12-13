@@ -198,6 +198,8 @@ class MemoryEditor extends ChangeNotifier {
       final res = await _save(path, content, target.base);
       _savingPaths.remove(path);
       if (_disposed) return;
+      // 저장 전에 읽은 목록이 나중에 도착해도 저장한 내용을 되돌리지 않는다.
+      ++_seq;
       final seen = _listing?.file(path)?.hash;
       if (seen != null && seen != target.base && seen != res.hash) {
         // 저장 사이에 다른 곳에서 또 바꿨다. 그 내용을 보이고 표시한다.

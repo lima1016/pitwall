@@ -63,7 +63,7 @@ class WindowDragArea extends StatelessWidget {
 }
 
 /// 로고. 모양은 테마 묶음([Look.mark])이 정한다.
-/// 기본: 둥근 `fg` 사각 안 프롬프트 `>`·체커기(`panel`)와 `hot` 커서 (앱 아이콘과 같은 모양). 무궁화: 태극. 숲: 둥근 `accent` 안 전나무.
+/// 기본: 둥근 `fg` 사각 안 프롬프트 `>`·체커기(`panel`)와 `hot` 커서 (앱 아이콘과 같은 모양). 무궁화: 다섯 꽃잎. 숲: 둥근 `accent` 안 전나무.
 class BrandMark extends StatelessWidget {
   const BrandMark({super.key, this.size = 20});
   final double size;
@@ -83,22 +83,44 @@ class _MarkPainter extends CustomPainter {
   _MarkPainter(this.p);
   final Palette p;
 
-  /// 태극기 색 (빨강 C60C30, 파랑 003478).
-  static const _red = Color(0xFFC60C30), _blue = Color(0xFF003478);
-
   @override
   void paint(Canvas canvas, Size size) {
     switch (p.look.mark) {
       case BrandMarkStyle.terminal:
         _terminal(canvas, size);
-      case BrandMarkStyle.taegeuk:
-        _taegeuk(canvas, size);
+      case BrandMarkStyle.flower:
+        _flower(canvas, size);
+      case BrandMarkStyle.racing:
+        canvas.scale(size.width / 44);
+        canvas.translate(0, 6);
+        canvas.drawPath(
+          Path()
+            ..moveTo(0, 28)
+            ..lineTo(12, 4)
+            ..lineTo(17, 4)
+            ..lineTo(5, 28)
+            ..close()
+            ..moveTo(9, 28)
+            ..lineTo(21, 4)
+            ..lineTo(39, 4)
+            ..quadraticBezierTo(46, 4, 42, 12)
+            ..lineTo(39, 18)
+            ..quadraticBezierTo(37, 22, 32, 22)
+            ..lineTo(21, 22)
+            ..lineTo(24, 16)
+            ..lineTo(31, 16)
+            ..lineTo(34, 11)
+            ..lineTo(25, 11)
+            ..lineTo(16, 28)
+            ..close(),
+          Paint()..color = p.brand,
+        );
       case BrandMarkStyle.tree:
         _tree(canvas, size);
     }
   }
 
-  /// 앱 아이콘(tool/app_icon.dart)과 같은 64단위 좌표: 둥근 사각형 안에 프롬프트 `>`, 주황 커서, 체커기.
+  /// 기본 테마의 사이드바 로고. 둥근 사각형 안에 프롬프트 `>`, 주황 커서, 체커기.
   void _terminal(Canvas canvas, Size size) {
     final k = size.width / 64;
     canvas.drawRRect(
@@ -118,44 +140,74 @@ class _MarkPainter extends CustomPainter {
         ..strokeJoin = StrokeJoin.round,
     );
     canvas.drawRRect(
-      RRect.fromRectAndRadius(Rect.fromLTWH(30 * k, 39 * k, 15 * k, 5.5 * k), Radius.circular(2 * k)),
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(30 * k, 39 * k, 15 * k, 5.5 * k),
+        Radius.circular(2 * k),
+      ),
       Paint()..color = p.hot,
     );
     final cell = Paint()..color = p.panel;
-    for (final (x, y) in const [(39.0, 11.0), (49.0, 11.0), (44.0, 16.0), (39.0, 21.0), (49.0, 21.0)]) {
+    for (final (x, y) in const [
+      (39.0, 11.0),
+      (49.0, 11.0),
+      (44.0, 16.0),
+      (39.0, 21.0),
+      (49.0, 21.0),
+    ]) {
       canvas.drawRect(Rect.fromLTWH(x * k, y * k, 5 * k, 5 * k), cell);
     }
   }
 
-  /// 태극: 위 빨강·아래 파랑이 S자로 맞물린 원. 태극기처럼 기울인다(가로세로 3:2 대각선).
-  void _taegeuk(Canvas canvas, Size size) {
-    final r = size.width / 2;
+  void _flower(Canvas canvas, Size size) {
     canvas.save();
-    canvas.translate(r, r);
-    canvas.rotate(math.atan2(2, 3));
-    final whole = Rect.fromCircle(center: Offset.zero, radius: r);
-    canvas.drawCircle(Offset.zero, r, Paint()..color = _blue);
-    canvas.drawArc(whole, math.pi, math.pi, true, Paint()..color = _red);
-    canvas.drawCircle(Offset(-r / 2, 0), r / 2, Paint()..color = _red);
-    canvas.drawCircle(Offset(r / 2, 0), r / 2, Paint()..color = _blue);
+    canvas.translate(size.width / 2, size.height / 2);
+    canvas.scale(size.width / 40);
+    final petal = Path()
+      ..moveTo(0, -2)
+      ..cubicTo(-2, -5, -12, -11, -7, -17)
+      ..quadraticBezierTo(-3, -20, 0, -17)
+      ..quadraticBezierTo(4, -20, 7, -17)
+      ..cubicTo(11, -11, 2, -5, 0, -2)
+      ..lineTo(0, -9);
+    final pen = Paint()
+      ..color = p.navigation
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.2
+      ..strokeJoin = StrokeJoin.round;
+    for (var i = 0; i < 5; i++) {
+      canvas.drawPath(petal, pen);
+      canvas.rotate(2 * math.pi / 5);
+    }
+    canvas.drawCircle(Offset.zero, 3, Paint()..color = p.navigation);
     canvas.restore();
   }
 
-  /// 숲: `accent` 원 안에 바탕색 전나무 (목업 로고).
+  /// 숲 테마의 호수 위로 겹치는 두 능선.
   void _tree(Canvas canvas, Size size) {
-    final k = size.width / 24;
-    canvas.drawCircle(Offset(12 * k, 12 * k), 12 * k, Paint()..color = p.accent);
-    final tree = Path()
-      ..moveTo(12 * k, 5 * k)
-      ..lineTo(16.2 * k, 11.6 * k)
-      ..lineTo(13.9 * k, 11.6 * k)
-      ..lineTo(17.2 * k, 16.6 * k)
-      ..lineTo(6.8 * k, 16.6 * k)
-      ..lineTo(10.1 * k, 11.6 * k)
-      ..lineTo(7.8 * k, 11.6 * k)
-      ..close()
-      ..addRect(Rect.fromLTWH(11.1 * k, 16.4 * k, 1.8 * k, 2.4 * k));
-    canvas.drawPath(tree, Paint()..color = p.panel);
+    canvas.save();
+    canvas.scale(size.width / 24);
+    final pen = Paint()
+      ..style = PaintingStyle.stroke
+      ..color = p.accent
+      ..strokeWidth = 2.1
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round;
+    canvas.drawPath(
+      Path()
+        ..moveTo(2, 14)
+        ..lineTo(8, 5)
+        ..lineTo(14, 14)
+        ..moveTo(12, 11)
+        ..lineTo(15, 7)
+        ..lineTo(22, 14)
+        ..moveTo(3, 17)
+        ..lineTo(21, 17)
+        ..moveTo(8, 21)
+        ..lineTo(16, 21),
+      pen,
+    );
+    canvas.drawCircle(const Offset(18.5, 4), 1.6, Paint()..color = p.brand);
+    canvas.restore();
   }
 
   @override
@@ -164,12 +216,17 @@ class _MarkPainter extends CustomPainter {
 
 /// 최소화, 최대화/복원, 닫기 (46×[height]). 닫기 hover는 Windows와 같은 빨강.
 class WindowButtons extends StatelessWidget {
-  const WindowButtons({super.key, required this.chrome, this.height = WindowStripMetrics.height});
+  const WindowButtons({
+    super.key,
+    required this.chrome,
+    this.height = WindowStripMetrics.height,
+  });
   final WindowChrome chrome;
   final double height;
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(listenable: chrome, builder: (context, _) => _build());
+  Widget build(BuildContext context) =>
+      ListenableBuilder(listenable: chrome, builder: (context, _) => _build());
 
   Widget _build() {
     final max = chrome.maximized;
@@ -239,7 +296,9 @@ class _WindowButtonState extends State<_WindowButton> {
         : widget.close
         ? _closeRed
         : Color.alphaBlend(p.fillHover, p.panel);
-    final fg = _hover ? (widget.close ? const Color(0xFFFFFFFF) : p.fg) : p.muted;
+    final fg = _hover
+        ? (widget.close ? const Color(0xFFFFFFFF) : p.fg)
+        : p.muted;
     return Tooltip(
       message: widget.tooltip,
       waitDuration: const Duration(milliseconds: 600),

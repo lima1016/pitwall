@@ -3,8 +3,10 @@
 // - Origin은 붙이지 않는다 (서버는 Origin 없는 비브라우저 클라이언트를 토큰만으로 검사한다).
 // - 토큰은 REST와 /ws 모두 `Authorization: Bearer`. 하위 프로토콜에 싣지 않는다.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data' show BytesBuilder;
 
 import '../diag/diag_recorder.dart';
 import 'accounts_types.dart';
@@ -27,9 +29,15 @@ const loopbackHost = '127.0.0.1';
 String loopbackFindProxy(Uri _) => 'DIRECT';
 
 /// 127.0.0.1 전용 [HttpClient]. REST와 `/ws`가 같이 쓴다.
-HttpClient loopbackHttpClient() => HttpClient()
+HttpClient loopbackHttpClient(int port) => HttpClient()
   ..connectionTimeout = const Duration(seconds: 3)
-  ..findProxy = loopbackFindProxy;
+  ..findProxy = loopbackFindProxy
+  ..connectionFactory = (uri, proxyHost, proxyPort) {
+    if (uri.host != loopbackHost || uri.port != port || proxyHost != null || proxyPort != null) {
+      throw const HttpException('loopback_only');
+    }
+    return Socket.startConnect(InternetAddress.loopbackIPv4, port);
+  };
 
 /// HTTP 오류. 서버 오류 본문 `{ error }`의 문구만 담는다 (예: git 오류). 토큰은 담기지 않는다.
 class ApiException implements Exception {
@@ -75,7 +83,7 @@ List<String>? _conflictPaths(Object e, String key) {
 const wsPingInterval = Duration(seconds: 15);
 
 class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
-  PitwallApi(this._runtime) : _http = loopbackHttpClient();
+  PitwallApi(this._runtime) : _http = loopbackHttpClient(_runtime.port);
 
   final RuntimeInfo _runtime;
   final HttpClient _http;
@@ -84,16 +92,40 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
 
   String get _bearer => 'Bearer ${_runtime.token}';
 
+  // 로컬 서버는 3xx를 쓰지 않는다. 헤더와 본문에 같은 시간 예산을 적용한다.
+  Future<(int, String)> _receive(HttpClientRequest req, Duration timeout) async {
+    final clock = Stopwatch()..start();
+    final res = await req.close().timeout(timeout, onTimeout: () {
+      req.abort();
+      throw TimeoutException('response_timeout');
+    });
+    final limit = res.statusCode >= 300 ? 1024 * 1024 : 32 * 1024 * 1024;
+    final chunks = StreamIterator(res);
+    final body = BytesBuilder(copy: false);
+    try {
+      while (true) {
+        final left = timeout - clock.elapsed;
+        if (left <= Duration.zero) throw TimeoutException('body_timeout');
+        if (!await chunks.moveNext().timeout(left)) break;
+        if (body.length + chunks.current.length > limit) throw const HttpException('response_too_large');
+        body.add(chunks.current);
+      }
+    } finally {
+      unawaited(chunks.cancel());
+    }
+    return (res.statusCode, utf8.decode(body.takeBytes()));
+  }
+
   Uri _uri(String path, [Map<String, String>? query]) =>
       Uri(scheme: 'http', host: loopbackHost, port: _runtime.port, path: path, queryParameters: query);
 
   Future<Object?> _getJson(String path) async {
     final req = await _http.getUrl(_uri(path));
+    req.followRedirects = false;
     req.headers.set(HttpHeaders.authorizationHeader, _bearer);
     req.headers.set(HttpHeaders.acceptHeader, 'application/json');
-    final res = await req.close().timeout(const Duration(seconds: 10));
-    final body = await res.transform(utf8.decoder).join();
-    if (res.statusCode != HttpStatus.ok) throw ApiException(res.statusCode, _errorMessage(body));
+    final (status, body) = await _receive(req, const Duration(seconds: 10));
+    if (status != HttpStatus.ok) throw ApiException(status, _errorMessage(body));
     try {
       return _decode(body);
     } on FormatException {
@@ -117,14 +149,14 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
     Duration timeout = const Duration(seconds: 15),
   ]) async {
     final req = await _http.openUrl(method, _uri(path));
+    req.followRedirects = false;
     req.headers.set(HttpHeaders.authorizationHeader, _bearer);
     if (body != null) {
       req.headers.contentType = ContentType.json;
       req.write(jsonEncode(body));
     }
-    final res = await req.close().timeout(timeout);
-    final text = await res.transform(utf8.decoder).join();
-    if (res.statusCode >= 200 && res.statusCode < 300) {
+    final (status, text) = await _receive(req, timeout);
+    if (status >= 200 && status < 300) {
       if (text.isEmpty) return null;
       try {
         return _decode(text);
@@ -132,7 +164,7 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
         return null;
       }
     }
-    throw ApiException(res.statusCode, _errorMessage(text));
+    throw ApiException(status, _errorMessage(text));
   }
 
   /// 응답 JSON 풀기. 진단 기록 중이면 걸린 시간을 센다(멈춤 원인).
@@ -213,8 +245,11 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   // (`invalid_name`·`duplicate_name`·`too_many`·`in_other_team`·`not_owned`·`ended`·`not_in_team`·`invalid_text`·`team_paused`, 팀으로 세션 띄우기(`createSession`의 `team`)는 400 `unknown_team`). ----
 
   /// 팀 만들기. 응답은 201 + Team. 못 읽으면 [FormatException].
-  Future<Team> createTeam(String projectId, String name) async {
-    final json = await _send('POST', '/api/projects/${_seg(projectId)}/teams', {'name': name});
+  Future<Team> createTeam(String projectId, String name, {Agent agent = Agent.claude}) async {
+    final json = await _send('POST', '/api/projects/${_seg(projectId)}/teams', {
+      'name': name,
+      if (agent != Agent.claude) 'agent': agent.wire,
+    });
     return Team.fromJson(json) ?? (throw const FormatException('team'));
   }
 
@@ -238,6 +273,14 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   /// 팀 메시지 최근 300개. 팀 화면을 처음 열 때 한 번 읽는다.
   Future<List<TeamMessage>> teamMessages(String teamId) async =>
       parseTeamMessages(await _getJson('/api/teams/${_seg(teamId)}/messages'));
+
+  Future<List<QueueEntry>> teamQueue(String id) async => parseQueue(await _getJson('/api/teams/${_seg(id)}/queue'));
+  Future<void> cancelTeam(String id, QueueEntry item) =>
+      _write('DELETE', '/api/teams/${_seg(id)}/queue/${item.id}/${_seg(item.session)}');
+  Future<Team> setDuty(String id, String tag, String duty) async {
+    final json = await _send('PATCH', '/api/teams/${_seg(id)}/members/${_seg(tag)}', {'duty': duty});
+    return Team.fromJson(json) ?? (throw const FormatException('team'));
+  }
 
   /// 팀원 그림 바꾸기.
   Future<Team> setMemberFace(String teamId, String sessionId, int face) async {
@@ -315,6 +358,17 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
 
   // ---- 메모리/Git 패널 (M5.5, DESIGN.md 6.1) ----
 
+  /// 서버 진단 카운터 중 약속한 숫자만 반환한다.
+  Future<Map<String, int>> diagCounters() async {
+    final data = await _json('GET', '/api/diag/counters', null, null, const Duration(seconds: 2));
+    if (data is! Map) return {};
+    const keys = [
+      'codex', 'tagged', 'ignored', 'inputs', 'enqueue_us', 'dropped',
+      'failed', 'writes', 'queue_us', 'write_us', 'write_errors',
+    ];
+    return {for (final key in keys) if (data[key] is int) key: data[key] as int};
+  }
+
   /// JSON 본문을 주고받는 요청. 2xx가 아니면 서버 `{ error }` 문구를 담은 [ApiException].
   Future<Object?> _json(
     String method,
@@ -323,23 +377,35 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
     Map<String, String>? query,
     Duration timeout = const Duration(seconds: 15),
   ]) async {
-    final req = await _http.openUrl(method, _uri(path, query));
-    req.headers.set(HttpHeaders.authorizationHeader, _bearer);
-    req.headers.set(HttpHeaders.acceptHeader, 'application/json');
-    if (body != null) {
-      req.headers.contentType = ContentType.json;
-      req.add(utf8.encode(jsonEncode(body)));
-    }
-    final res = await req.close().timeout(timeout);
-    final text = await res.transform(utf8.decoder).join();
-    Object? json;
+    final current = diag.current;
+    final watch = current == null ? null : (Stopwatch()..start());
+    var failed = true;
     try {
-      json = text.isEmpty ? null : _decode(text);
-    } on FormatException {
-      json = null;
+      final req = await _http.openUrl(method, _uri(path, query));
+      req.followRedirects = false;
+      req.headers.set(HttpHeaders.authorizationHeader, _bearer);
+      req.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      if (body != null) {
+        req.headers.contentType = ContentType.json;
+        req.add(utf8.encode(jsonEncode(body)));
+      }
+      final (status, text) = await _receive(req, timeout);
+      Object? json;
+      try {
+        json = text.isEmpty ? null : _decode(text);
+      } on FormatException {
+        json = null;
+      }
+      if (status >= 200 && status < 300) {
+        failed = false;
+        return json;
+      }
+      throw ApiException(status, json is Map && json['error'] is String ? json['error'] as String : null, json);
+    } finally {
+      if (current != null && identical(current, diag.current) && path != '/api/diag/counters') {
+        current.timeline.request(diag.elapsed.inMilliseconds, path, watch!.elapsedMilliseconds, failed);
+      }
     }
-    if (res.statusCode >= 200 && res.statusCode < 300) return json;
-    throw ApiException(res.statusCode, json is Map && json['error'] is String ? json['error'] as String : null, json);
   }
 
   /// 메모리 파일 목록과 내용.
@@ -426,30 +492,35 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
 
   static bool _on(Object? json) => json is Map && json['on'] == true;
 
+  Future<String> codexReadiness() async {
+    final data = await _json('GET', '/api/codex/readiness', null, null);
+    return data is Map && data['state'] is String ? data['state'] as String : 'unknown';
+  }
+
   // ---- Claude Code hook 설치 (#40) ----
 
   /// 설치 상태. 깨진 설정이면 422, 경로를 모르면 503 [ApiException].
   Future<HookStatus> hooksStatus({Agent agent = Agent.claude}) async =>
-      HookStatus.parse(await _json('GET', '/api/hooks/status${_agentQuery(agent)}')) ??
+      HookStatus.parse(await _json('GET', '/api/hooks/status', null, _agentQuery(agent))) ??
       (throw const FormatException('hooks status'));
 
   /// 설치하면 바뀔 내용. 쓰지 않는다.
   Future<HookPreview> hooksPreview({Agent agent = Agent.claude}) async =>
-      HookPreview.parse(await _json('GET', '/api/hooks/preview${_agentQuery(agent)}')) ??
+      HookPreview.parse(await _json('GET', '/api/hooks/preview', null, _agentQuery(agent))) ??
       (throw const FormatException('hooks preview'));
 
   /// 백업 후 병합해서 쓴다. 사용자가 미리 보기의 [추가]를 눌렀을 때만 부른다.
   Future<HookApplied> hooksInstall({Agent agent = Agent.claude}) async =>
-      HookApplied.parse(await _json('POST', '/api/hooks/install${_agentQuery(agent)}')) ??
+      HookApplied.parse(await _json('POST', '/api/hooks/install', null, _agentQuery(agent))) ??
       (throw const FormatException('hooks install'));
 
   /// pitwall 항목만 지운다. 사용자가 확인한 [연결 해제]에서만 부른다.
   Future<HookApplied> hooksUninstall({Agent agent = Agent.claude}) async =>
-      HookApplied.parse(await _json('POST', '/api/hooks/uninstall${_agentQuery(agent)}')) ??
+      HookApplied.parse(await _json('POST', '/api/hooks/uninstall', null, _agentQuery(agent))) ??
       (throw const FormatException('hooks uninstall'));
 
   /// `/api/hooks/*`의 에이전트 쿼리. Claude Code면 붙이지 않는다(옛 서버와 같다).
-  static String _agentQuery(Agent agent) => agent == Agent.claude ? '' : '?agent=${agent.wire}';
+  static Map<String, String>? _agentQuery(Agent agent) => agent == Agent.claude ? null : {'agent': agent.wire};
 
   // ---- 연결된 계정 (DESIGN.md M6.5, 7.3) ----
   // 서버는 외부 확인을 10초에 끊지만 동시 4개 제한으로 줄을 설 수 있어 넉넉히 기다린다.

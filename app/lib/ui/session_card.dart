@@ -24,7 +24,9 @@ String? promptSnippet(String? prompt, {int max = 80}) {
   // 앞 공백·줄바꿈은 건너뛰고 본다(앞이 빈 줄뿐인 긴 지시도 내용이 보이게).
   final start = prompt.indexOf(_nonSpace);
   if (start < 0) return null;
-  final cut = prompt.length - start > _snippetScan ? prompt.substring(start, start + _snippetScan) : prompt.substring(start);
+  final cut = prompt.length - start > _snippetScan
+      ? prompt.substring(start, start + _snippetScan)
+      : prompt.substring(start);
   final one = cut.replaceAll(_spaces, ' ').trim();
   if (one.isEmpty) return null;
   final chars = one.characters;
@@ -76,8 +78,12 @@ class SessionCard extends StatelessWidget {
     final children = <Widget>[
       Row(
         children: [
+          if (p.racing && live != null) _NumberPlate(s, live!),
           // 2026-12-02: 대기가 아니면 상태 글자 대신 제목 앞 상태 표시.
-          if (!waiting) ...[CardMark(s.status, key: ValueKey('card-mark-${s.key}')), const SizedBox(width: S.s2)],
+          if (!waiting && !p.racing) ...[
+            CardMark(s.status, key: ValueKey('card-mark-${s.key}')),
+            const SizedBox(width: S.s2),
+          ],
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -105,8 +111,17 @@ class SessionCard extends StatelessWidget {
             ),
           ),
           const SizedBox(width: S.s2),
-          ContextChip(session: s, controller: live, barWidth: 48),
-          if (waiting) ...[const SizedBox(width: S.s1 + 2), Flexible(child: StatusPill(s.status))],
+          if (!p.racing) ContextChip(session: s, controller: live, barWidth: 48),
+          if (waiting && s.updatedAt != null)
+            Flexible(
+              child: Text(
+                L.ago((now ?? DateTime.now()).difference(s.updatedAt!)),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: F.text(size: 11.5, color: p.muted),
+              ),
+            ),
+          if (waiting && !p.racing) ...[const SizedBox(width: S.s1 + 2), Flexible(child: StatusPill(s.status))],
           if (s.canDismiss) ...[
             const SizedBox(width: S.s1),
             PwIconButton(icon: Icons.close, tooltip: L.sessionDismiss, onPressed: dismissing ? null : onDismiss),
@@ -114,7 +129,24 @@ class SessionCard extends StatelessWidget {
         ],
       ),
       // 이름이 브랜치면 브랜치 줄은 겹치므로 뺀다.
-      SessionMeta(projectName: projectName, branch: s.branch == s.name ? null : s.branch, stale: s.stale),
+      if (p.racing)
+        Row(
+          children: [
+            StatusPill(s.status),
+            const SizedBox(width: 8),
+            Expanded(
+              child: SessionMeta(projectName: projectName, branch: s.branch == s.name ? null : s.branch, stale: s.stale),
+            ),
+            ContextChip(session: s, controller: live, barWidth: 28),
+          ],
+        )
+      else if (projectName == null || s.stale || (s.branch != null && s.branch != s.name))
+        SessionMeta(
+          projectName: projectName,
+          showProject: projectName == null,
+          branch: s.branch == s.name ? null : s.branch,
+          stale: s.stale,
+        ),
       if (pending is PermissionPending && s.status == Status.needsPermission)
         _AskBox(session: s, pending: pending, answering: answering, onAnswer: onAnswer)
       else if (pending case InputPending(:final message)) ...[
@@ -131,24 +163,56 @@ class SessionCard extends StatelessWidget {
 
     return _CardSurface(
       hot: waiting,
+      question: s.status == Status.needsInput,
       onTap: onOpen,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           for (var i = 0; i < children.length; i++) ...[if (i > 0) const SizedBox(height: 10), children[i]],
-          // 시간 줄은 자기 간격을 갖고 따로 다시 그린다.
-          LiveSession(
-            session: s,
-            controller: live,
-            builder: (context, s) => _CardTail(session: s, now: now),
-          ),
+          // 작업 내용만 바뀌면 이 줄만 다시 그린다.
+          if (!waiting)
+            LiveSession(
+              session: s,
+              controller: live,
+              builder: (context, s) => _CardTail(session: s, now: now),
+            ),
         ],
       ),
     );
   }
 }
 
-/// 카드 아래쪽 시간 줄. 위에 카드 줄 간격(10)을 둔다.
+class _NumberPlate extends StatelessWidget {
+  const _NumberPlate(this.session, this.controller);
+  final Session session;
+  final BoardController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final n = controller.board.raceNumber(session);
+    return Padding(
+      padding: const EdgeInsets.only(left: 3, right: 10),
+      child: Transform(
+        transform: Matrix4.skewX(-.19),
+        alignment: Alignment.center,
+        child: Container(
+          key: ValueKey('race-number-${session.key}'),
+          color: p.status(session.status),
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+          child: Text(n.toString().padLeft(2, '0'), style: F.text(size: 14, weight: 750, color: p.bg)),
+        ),
+      ),
+    );
+  }
+}
+
+/// 작업 중에는 경과 시간, 나머지는 마지막 갱신 시각을 표시한다.
+String? _timeLabel(Session s, DateTime now) {
+  if (s.status == Status.working && s.startedAt != null) return L.elapsedFor(now.difference(s.startedAt!));
+  return s.updatedAt == null ? null : L.ago(now.difference(s.updatedAt!));
+}
+
 class _CardTail extends StatelessWidget {
   const _CardTail({required this.session, required this.now});
   final Session session;
@@ -159,19 +223,31 @@ class _CardTail extends StatelessWidget {
     final p = context.pal;
     final s = session;
     final now = this.now ?? DateTime.now();
-    final updated = s.updatedAt, started = s.startedAt;
-    final foot = s.status.isWaiting
-        ? (updated == null ? null : L.ago(now.difference(updated)))
-        : (started == null || s.status.isFinished ? null : L.elapsedFor(now.difference(started)));
-    if (foot == null) return const SizedBox.shrink();
+    final foot = _timeLabel(s, now);
+    final activity = s.status == Status.working ? promptSnippet(s.currentActivity, max: 160) : null;
+    if (foot == null && activity == null) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SizedBox(height: 10),
         Container(
           padding: const EdgeInsets.only(top: 10),
-          decoration: BoxDecoration(border: Border(top: BorderSide(color: p.line))),
-          child: Text(foot, style: F.text(size: 11.5, color: p.faint)),
+          decoration: BoxDecoration(
+            border: Border(top: BorderSide(color: p.line)),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  activity ?? '',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: F.text(size: 12, color: p.fg2),
+                ),
+              ),
+              if (foot != null) ...[const SizedBox(width: 8), Text(foot, style: F.text(size: 11.5, color: p.muted))],
+            ],
+          ),
         ),
       ],
     );
@@ -199,7 +275,8 @@ class CardMark extends StatelessWidget {
 
 /// 카드 바탕 (목업 `.card`, 대기면 `.card.hot`: hotLine 테두리 + 4px hotBg 고리). 그림자 대신 선으로 층을 나눈다.
 class _CardSurface extends StatefulWidget {
-  const _CardSurface({required this.hot, required this.onTap, required this.child});
+  const _CardSurface({required this.hot, required this.question, required this.onTap, required this.child});
+  final bool question;
   final bool hot;
   final VoidCallback onTap;
   final Widget child;
@@ -214,7 +291,11 @@ class _CardSurfaceState extends State<_CardSurface> {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final border = widget.hot ? p.hotLine : (_hover ? p.lineStrong : p.line);
+    final border = widget.question && (p.racing || p.look.scenery || p.hanji)
+        ? p.question.withValues(alpha: .45)
+        : widget.hot
+        ? p.hotLine
+        : (_hover ? p.lineStrong : p.line);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
@@ -226,13 +307,19 @@ class _CardSurfaceState extends State<_CardSurface> {
           behavior: HitTestBehavior.opaque,
           onTap: widget.onTap,
           child: Container(
+            // 내용이 늘어나면 명령 전체 보기와 거부 사유 입력에 맞춰 함께 늘어난다.
+            constraints: BoxConstraints(minHeight: widget.hot ? 156 : 86),
             margin: widget.hot ? const EdgeInsets.all(4) : EdgeInsets.zero,
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: p.surface,
-              borderRadius: BorderRadius.circular(10),
+              color: p.hanji
+                  ? p.surface.withValues(alpha: .94)
+                  : p.racing && _hover ? p.surfaceHover : p.surface,
+              borderRadius: BorderRadius.circular(p.racing ? R.sm : 10),
               border: Border.all(color: border),
-              boxShadow: widget.hot ? [BoxShadow(color: p.hotBg, spreadRadius: 4)] : null,
+              boxShadow: widget.hot
+                  ? [BoxShadow(color: widget.question ? p.questionBg : p.hotBg, spreadRadius: 4)]
+                  : null,
             ),
             foregroundDecoration: focused ? focusRing(context, 10) : null,
             child: widget.child,
@@ -254,7 +341,7 @@ class StatusPill extends StatelessWidget {
     final p = context.pal;
     final group = statusGroupOf(status);
     final (fg, bg) = switch (group) {
-      StatusGroup.waiting => (p.hot, p.hotBg),
+      StatusGroup.waiting => status == Status.needsInput ? (p.question, p.questionBg) : (p.hot, p.hotBg),
       StatusGroup.working => (p.run, p.runBg),
       StatusGroup.ready => (p.ready, p.readyBg),
       StatusGroup.done => (p.status(status), p.fillHover),
@@ -286,10 +373,17 @@ class StatusPill extends StatelessWidget {
 
 /// 메타 줄: 폴더 + 프로젝트, 가지 + 브랜치(있을 때만), stale 안내. 모델은 서버가 주지 않는다.
 class SessionMeta extends StatelessWidget {
-  const SessionMeta({super.key, required this.projectName, required this.branch, this.stale = false});
+  const SessionMeta({
+    super.key,
+    required this.projectName,
+    required this.branch,
+    this.showProject = true,
+    this.stale = false,
+  });
   final String? projectName;
   final String? branch;
   final bool stale;
+  final bool showProject;
 
   @override
   Widget build(BuildContext context) {
@@ -313,7 +407,7 @@ class SessionMeta extends StatelessWidget {
       spacing: 12,
       runSpacing: 4,
       children: [
-        item(Icons.folder_outlined, projectName ?? L.projectsUnclassified),
+        if (showProject) item(Icons.folder_outlined, projectName ?? L.projectsUnclassified),
         if (branch case final b?) item(Icons.call_split, b, mono: true),
         if (stale) item(Icons.schedule, L.cardStale),
       ],
@@ -429,7 +523,11 @@ class _SessionRowState extends State<SessionRow> {
     final p = context.pal;
     final s = widget.session;
     final Widget icon = StatusGlyph(s.status);
-    final meta = [widget.projectName ?? L.projectsUnclassified, if (s.branch != s.name) ?s.branch, if (s.stale) L.cardStale].join(' · ');
+    final meta = [
+      if (p.racing || widget.projectName == null) widget.projectName ?? L.projectsUnclassified,
+      if (s.branch != s.name) ?s.branch,
+      if (s.stale) L.cardStale,
+    ].join(' · ');
     final muted = F.text(size: 12, color: p.muted);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -441,7 +539,8 @@ class _SessionRowState extends State<SessionRow> {
           behavior: HitTestBehavior.opaque,
           onTap: widget.onOpen,
           child: Container(
-            height: 40,
+            constraints: BoxConstraints(minHeight: p.look.scenery ? 61 : 40),
+            alignment: Alignment.center,
             padding: const EdgeInsets.symmetric(horizontal: 14),
             decoration: BoxDecoration(
               color: _hover ? p.fillHover : const Color(0x00000000),
@@ -451,88 +550,124 @@ class _SessionRowState extends State<SessionRow> {
             child: LayoutBuilder(
               builder: (context, box) {
                 final wide = box.maxWidth >= 520;
+                final showTime = box.maxWidth >= 390 || (p.look.scenery && box.maxWidth > 350);
+                final name = Row(
+                  children: [
+                    Flexible(
+                      child: _withPromptTip(
+                        s,
+                        Text(
+                          s.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: F.text(size: 13, color: p.fg2),
+                        ),
+                      ),
+                    ),
+                    if (widget.unseen) ...[const SizedBox(width: 6), UnseenDot(key: ValueKey('unseen-${s.key}'))],
+                  ],
+                );
+                final detail = LiveSession(
+                  session: s,
+                  controller: widget.live,
+                  builder: (context, live) {
+                    final detail = [
+                      if (meta.isNotEmpty) meta,
+                      ?promptSnippet(live.currentActivity, max: 160),
+                    ].join(' · ');
+                    if (detail.isEmpty) return const SizedBox.shrink();
+                    return Text(detail, maxLines: 1, overflow: TextOverflow.ellipsis, style: muted);
+                  },
+                );
+                final compact = box.maxWidth < 230;
                 return Row(
                   children: [
-                    SizedBox(width: 18, child: icon),
-                    const SizedBox(width: 12),
+                    if (p.racing && widget.live != null && box.maxWidth >= 330) _NumberPlate(s, widget.live!),
+                    if (!compact) ...[SizedBox(width: 18, child: icon), const SizedBox(width: 12)],
                     Expanded(
                       flex: 3,
-                      child: Row(
-                        children: [
-                          Flexible(
-                            child: _withPromptTip(
-                              s,
-                              Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 13, color: p.fg2)),
+                      child: wide
+                          ? name
+                          : Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                name,
+                                if (compact)
+                                  Text(
+                                    L.status(s.status),
+                                    key: ValueKey('row-status-${s.key}'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: p.look.scenery ? F.text(size: 12, color: p.status(s.status)) : muted,
+                                  )
+                                else
+                                  detail,
+                              ],
                             ),
+                    ),
+                    if (wide) ...[const SizedBox(width: 12), Expanded(flex: 3, child: detail)],
+                    if (!compact) const SizedBox(width: 10),
+                    if (!compact)
+                      SizedBox(
+                        width: box.maxWidth < 300 ? 64 : 94,
+                        child: Text(
+                          L.status(s.status),
+                          key: ValueKey('row-status-${s.key}'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: p.look.scenery ? F.text(size: 12, color: p.status(s.status)) : muted,
+                        ),
+                      ),
+                    if (showTime)
+                      SizedBox(
+                        width: 78,
+                        child: LiveSession(
+                          session: s,
+                          controller: widget.live,
+                          builder: (context, live) => Text(
+                            _timeLabel(live, widget.now ?? DateTime.now()) ?? '',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.right,
+                            style: muted,
                           ),
-                          if (widget.unseen) ...[
+                        ),
+                      ),
+                    SizedBox(
+                      width: 62,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          if (widget.onAdopt case final adopt?) ...[
                             const SizedBox(width: 6),
-                            UnseenDot(key: ValueKey('unseen-${s.key}')),
+                            PwIconButton(
+                              key: ValueKey('adopt-${s.key}'),
+                              icon: Icons.login_rounded,
+                              tooltip: L.adopt,
+                              onPressed: widget.adopting ? null : adopt,
+                            ),
+                          ],
+                          if (widget.onResume case final resume?) ...[
+                            const SizedBox(width: 6),
+                            PwIconButton(
+                              key: ValueKey('resume-${s.key}'),
+                              icon: Icons.play_arrow,
+                              tooltip: L.resumeAction,
+                              onPressed: widget.resuming ? null : resume,
+                            ),
+                          ],
+                          if (s.canDismiss) ...[
+                            const SizedBox(width: 6),
+                            PwIconButton(
+                              icon: Icons.close,
+                              tooltip: L.sessionDismiss,
+                              onPressed: widget.dismissing ? null : widget.onDismiss,
+                            ),
                           ],
                         ],
                       ),
                     ),
-                    if (wide) ...[
-                      const SizedBox(width: 12),
-                      Expanded(
-                        flex: 2,
-                        child: Text(meta, maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
-                      ),
-                    ],
-                    const SizedBox(width: 12),
-                    Flexible(
-                      flex: 1,
-                      child: Text(
-                        L.status(s.status),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: muted,
-                      ),
-                    ),
-                    if (wide)
-                      LiveSession(
-                        session: s,
-                        controller: widget.live,
-                        builder: (context, s) {
-                          final at = s.updatedAt;
-                          if (at == null) return const SizedBox.shrink();
-                          return Padding(
-                            padding: const EdgeInsets.only(left: 12),
-                            child: SizedBox(
-                              width: 72,
-                              child: Text(
-                                L.ago((widget.now ?? DateTime.now()).difference(at)),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                textAlign: TextAlign.right,
-                                style: muted,
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                    if (widget.onAdopt case final adopt?) ...[
-                      const SizedBox(width: 6),
-                      PwIconButton(
-                        key: ValueKey('adopt-${s.key}'),
-                        icon: Icons.login_rounded,
-                        tooltip: L.adopt,
-                        onPressed: widget.adopting ? null : adopt,
-                      ),
-                    ],
-                    if (widget.onResume case final resume?) ...[
-                      const SizedBox(width: 6),
-                      PwIconButton(
-                        key: ValueKey('resume-${s.key}'),
-                        icon: Icons.play_arrow,
-                        tooltip: L.resumeAction,
-                        onPressed: widget.resuming ? null : resume,
-                      ),
-                    ],
-                    if (s.canDismiss) ...[
-                      const SizedBox(width: 6),
-                      PwIconButton(icon: Icons.close, tooltip: L.sessionDismiss, onPressed: widget.dismissing ? null : widget.onDismiss),
-                    ],
                   ],
                 );
               },

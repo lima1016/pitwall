@@ -1,6 +1,6 @@
 """zip에 SSH 서명(.sshsig)을 붙인다: python3 sshsig.py <openssl 3> <ed25519 비밀 키 PEM> <zip>
 
-install.sh가 쓴다. macOS 기본 openssl(LibreSSL)은 ed25519 .sig를 확인하지 못하지만 기본 ssh-keygen은
+install.ps1과 install.sh가 쓴다. macOS 기본 openssl(LibreSSL)은 ed25519 .sig를 확인하지 못하지만 기본 ssh-keygen은
 이 형식을 확인한다. 키는 .sig와 같고, 이 스크립트는 키를 읽지 않고 openssl에 경로만 넘긴다.
 형식: https://github.com/openssh/openssh-portable/blob/master/PROTOCOL.sshsig
 """

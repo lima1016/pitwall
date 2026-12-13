@@ -64,11 +64,27 @@ class CreateSessionRequest {
     this.team,
     this.member,
     this.agent = Agent.claude,
+    this.reviewer = CodexReview.codex,
   });
   final String projectId;
 
   /// 띄울 에이전트. Claude Code면 보내지 않는다(서버 기본, DESIGN.md 4.8).
   final Agent agent;
+  final CodexReview reviewer;
+
+  CreateSessionRequest withReviewer(CodexReview value) => CreateSessionRequest(
+    projectId: projectId,
+    location: location,
+    branch: branch,
+    base: base,
+    worktree: worktree,
+    prompt: prompt,
+    resume: resume,
+    team: team,
+    member: member,
+    agent: agent,
+    reviewer: value,
+  );
   final LaunchLocation location;
 
   /// 새 worktree 브랜치. null이면 서버가 짓는다 (DESIGN.md 4.6).
@@ -97,6 +113,7 @@ class CreateSessionRequest {
     'team': ?team,
     'member': ?member?.toJson(),
     if (agent != Agent.claude) 'agent': agent.wire,
+    if (agent == Agent.codex && reviewer != CodexReview.codex) 'codex_reviewer': reviewer.wire,
   };
 
   @override
@@ -111,10 +128,12 @@ class CreateSessionRequest {
       other.resume == resume &&
       other.team == team &&
       other.member == member &&
-      other.agent == agent;
+      other.agent == agent &&
+      other.reviewer == reviewer;
 
   @override
-  int get hashCode => Object.hash(projectId, location, branch, base, worktree, prompt, resume, team, member, agent);
+  int get hashCode =>
+      Object.hash(projectId, location, branch, base, worktree, prompt, resume, team, member, agent, reviewer);
 
   @override
   String toString() => 'CreateSessionRequest(${toJson()})';

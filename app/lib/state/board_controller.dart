@@ -23,11 +23,12 @@ import '../api/project_types.dart' show CleanableReport, GitSummary, WorktreeRem
 import '../api/pty.dart';
 import '../api/restore_types.dart';
 import '../api/runtime.dart';
-import '../api/team_types.dart' show Team, TeamMessage;
+import '../api/team_types.dart' show Team, TeamMessage, QueueEntry;
 import '../api/types.dart';
 import '../api/ws_decode.dart';
 import '../diag/diag_recorder.dart';
 import '../i18n/strings.dart';
+import '../ui/beat.dart';
 import 'board_state.dart';
 import 'default_agent.dart';
 import 'jira_notices.dart';
@@ -97,7 +98,26 @@ class BoardController extends ChangeNotifier {
   final board = BoardState();
 
   /// owned 세션 터미널 입출력. 보드와 같은 `/ws` 연결을 쓴다.
-  final pty = PtyHub(outputInterval: PtyHub.paced);
+  late final pty = PtyHub(
+    outputInterval: PtyHub.paced,
+    onFrame: Beat.onSlowFrame,
+    onPressure: (high) {
+      _outputFull = high;
+      _syncReading();
+    },
+  );
+  bool _outputFull = false;
+
+  void _syncReading() {
+    final sub = _sub;
+    if (sub == null) return;
+    final pause = _outputFull || (_decoder?.congested ?? false);
+    if (pause && !sub.isPaused) {
+      sub.pause();
+    } else if (!pause && sub.isPaused) {
+      sub.resume();
+    }
+  }
 
   /// 프로젝트별 `memory.changed` 번호. 메모리/Git 패널(M5.5)이 듣는다.
   final memory = MemoryRevisions();
@@ -129,6 +149,10 @@ class BoardController extends ChangeNotifier {
     _hadJira = jira.hasJira;
     _notify();
   }
+
+  /// 마지막으로 연결된 서버. 진단 중 서버가 바뀌면 표본 기준을 새로 잡는다.
+  int? _connectedPid;
+  int? get connectedPid => _connectedPid;
 
   /// 메모리/Git 패널이 REST를 부를 때 쓴다. 연결되어 있지 않으면 null.
   PitwallApi? get api => _status == ConnectionStatus.open ? _api : null;
@@ -457,13 +481,13 @@ class BoardController extends ChangeNotifier {
 
   // ---- 크게 보기 탭 닫기 ----
 
-  /// 탭 줄에서 닫은 observed 세션 key. 다시 열면([openSession]) 돌아온다. 저장하지 않는다.
+  /// 보드에 남기고 탭만 닫은 세션 key. 다시 열면([openSession]) 돌아온다. 저장하지 않는다.
   final _closedTabs = <String>{};
 
   @visibleForTesting
   int get closedTabCount => _closedTabs.length;
 
-  /// observed 세션 탭만 닫는다(세션은 그대로, 보드 카드도 그대로).
+  /// 탭만 닫는다(세션은 그대로, 보드 카드도 그대로).
   void hideTab(String key) {
     _closedTabs.add(key);
     leaveTab(key);
@@ -876,6 +900,7 @@ class BoardController extends ChangeNotifier {
       unawaited(ws.close());
       return;
     }
+    _connectedPid = info.pid;
     _socket = ws;
     // 보고 있는 터미널을 다시 attach한다 (재연결이면 화면을 지우고 서버가 그려 둔 화면부터 다시 받는다).
     pty.connected(_sendWs);
@@ -944,14 +969,19 @@ class BoardController extends ChangeNotifier {
           early.add(e);
         }
     });
+    decoder.onDrained = _syncReading;
     _sub = ws.listen(
       _timedWs((data) {
-        if (data is String) decoder.add(data);
+        if (data is String) {
+          decoder.add(data);
+          if (decoder.congested) _syncReading();
+        }
       }),
       onDone: () => _onClosed(gen),
       onError: (Object _) => _onClosed(gen),
       cancelOnError: true,
     );
+    _syncReading();
 
     final List<ProjectSummary> projects;
     final List<Session> sessions;
@@ -1009,6 +1039,8 @@ class BoardController extends ChangeNotifier {
 
   /// 상태를 다시 읽는다. 실패하면 null로 둔다(카드를 그리지 않는다).
   Future<void> refreshHooks() async {
+    final request = ++_hooksRead;
+    final revisions = {..._hooksRevision};
     final api = this.api;
     if (api == null) return;
     Future<HookStatus?> read(Agent agent) async {
@@ -1020,27 +1052,53 @@ class BoardController extends ChangeNotifier {
     }
 
     final (claude, codex) = await (read(Agent.claude), read(Agent.codex)).wait;
-    _setHooks(claude);
-    _setHooks(codex, agent: Agent.codex);
+    if (_disposed || request != _hooksRead || !identical(api, this.api)) return;
+    if (revisions[Agent.claude] == _hooksRevision[Agent.claude]) _setHooks(claude);
+    if (revisions[Agent.codex] == _hooksRevision[Agent.codex]) _setHooks(codex, agent: Agent.codex);
+  }
+
+  int _hooksRead = 0;
+  final _hooksRevision = <Agent, int>{};
+  bool _checkingTrust = false;
+
+  /// 승인 창을 보여 주는 동안 Codex만 확인한다. 실패하면 마지막 상태를 유지한다.
+  Future<void> refreshCodexTrust() async {
+    final client = api;
+    final previous = _codexHooks;
+    if (_disposed || _checkingTrust || client == null || previous?.needsTrust != true) return;
+    _checkingTrust = true;
+    try {
+      final status = await client.hooksStatus(agent: Agent.codex);
+      if (identical(client, api) && identical(previous, _codexHooks)) {
+        _setHooks(status, agent: Agent.codex);
+      }
+    } on Object {
+      // 일시적인 통신 오류는 다음 확인 때 복구한다.
+    } finally {
+      _checkingTrust = false;
+    }
   }
 
   /// 앱을 켜고 처음 hook이 없거나 낡았다고 알게 되면 연결 창을 한 번 바로 연다
   /// (2026-12-01). 쓰기는 여전히 창의 [추가]를 눌러야 한다. 테스트는 끈다.
+  bool firstRun = false;
   bool hooksPromptEnabled = true;
   bool _hooksPrompted = false;
 
   /// 지금 연결 창을 자동으로 열어야 하면 true를 한 번만 돌려준다(이번 실행 동안).
   bool takeHooksPrompt() {
-    // Claude Code만 자동으로 연다. Codex는 설정 창에서 연결한다.
+    // 첫 실행에는 두 도구를 함께 안내한다.
     if (!hooksPromptEnabled || _hooksPrompted) return false;
-    if (!(_hooks?.state.needsConnect ?? false)) return false;
+    if (firstRun ? (_hooks == null && _codexHooks == null) : !(_hooks?.state.needsConnect ?? false)) return false;
     _hooksPrompted = true;
     return true;
   }
 
   /// 바뀌었을 때만 알린다. 사이드바 연결 줄의 "hook 미연결"도 보므로 사이드바(shell)도 다시 그린다(드물게 바뀐다).
   void _setHooks(HookStatus? s, {Agent agent = Agent.claude}) {
-    if (_disposed || s == hooksFor(agent)) return;
+    if (_disposed) return;
+    _hooksRevision.update(agent, (n) => n + 1, ifAbsent: () => 1);
+    if (s == hooksFor(agent)) return;
     if (agent == Agent.codex) {
       _codexHooks = s;
     } else {
@@ -1068,13 +1126,32 @@ class BoardController extends ChangeNotifier {
     final api = this.api;
     if (api == null) throw const NotConnectedException();
     final done = await call(api);
-    _setHooks(done.status, agent: agent);
+    if (identical(api, this.api)) _setHooks(done.status, agent: agent);
     return done;
   }
 
   /// 위젯 테스트용: hook 상태를 넣는다.
   @visibleForTesting
   void debugSetHooks(HookStatus? s, {Agent agent = Agent.claude}) => _setHooks(s, agent: agent);
+
+  // 새 Codex 세션의 승인 검토 방식. 프로젝트 지정이 없으면 전체 기본값을 따른다.
+  CodexReviewStore? reviewStore;
+  late final Map<String, CodexReview> _reviews = reviewStore?.loadReviews() ?? {};
+  CodexReview? reviewOverride(String id) => _reviews[id];
+  CodexReview reviewFor(String id) => _reviews[id] ?? _reviews[''] ?? CodexReview.autoReview;
+
+  Future<void> setReview(String? projectId, CodexReview? mode) async {
+    final key = projectId ?? '';
+    if (mode == null) {
+      if (_reviews.remove(key) == null) return;
+    } else {
+      _reviews[key] = mode;
+    }
+    await reviewStore?.saveReviews(_reviews);
+  }
+
+  CreateSessionRequest reviewedRequest(CreateSessionRequest req) =>
+      req.agent == Agent.codex ? req.withReviewer(reviewFor(req.projectId)) : req;
 
   // ---- 마지막에 고른 에이전트 (`last_agent`, DESIGN.md 4.8) ----
 
@@ -1204,6 +1281,10 @@ class BoardController extends ChangeNotifier {
     final changed = board.apply(e);
     if (ownedEnded) _scheduleResumableReload();
     if (e is SessionUpserted) {
+      if (diag.active) {
+        if (prevStatus == null) diag.note(e.session.isOwned ? Incident.launch : Incident.observed);
+        if (e.session.status.isFinished && !(prevStatus?.isFinished ?? false)) diag.note(Incident.exit);
+      }
       _trackDone(prevStatus, e.session);
       _maybeOfferCleanup(prevStatus, e.session);
     }
@@ -1294,7 +1375,28 @@ class BoardController extends ChangeNotifier {
   bool isStopping(Session s) => _stopping.contains(s.key);
   bool isDismissing(Session s) => _dismissing.contains(s.key);
 
+  Future<String> checkCodex() async {
+    final client = api;
+    if (client == null) return 'unknown';
+    try {
+      final result = await client.codexReadiness();
+      return identical(client, api) ? result : 'unknown';
+    } on Object {
+      return 'unknown';
+    }
+  }
+
+  String codexStatusText(String state) => switch (state) {
+    'ready' => L.codexReady,
+    'missing' => L.newCodexMissing,
+    'temp_home' => L.codexTemp,
+    'login' => L.codexLogin,
+    'hooks' || 'trust' => L.teamCodexHooks,
+    _ => L.codexCheckFailed,
+  };
+
   String _failure(Object e) => switch (e) {
+    ApiException(serverMessage: final String code) when code.startsWith('codex_') => codexStatusText(code.substring(6)),
     _ when isWorktreeLocked(e) => L.worktreeLocked,
     ApiException() => e.toString(),
     _ => L.notConnected,
@@ -1427,8 +1529,8 @@ class BoardController extends ChangeNotifier {
   // ---- 팀 (DESIGN.md 4.9). 사용자가 누른 버튼에서만 부른다. 실패하면 던진다(화면이 한 줄로 보인다). ----
 
   /// 팀 만들기. 응답을 바로 넣는다(같은 `team.upserted`가 뒤따라와도 그대로).
-  Future<Team> createTeam(String projectId, String name) async {
-    final t = await _requireApi().createTeam(projectId, name);
+  Future<Team> createTeam(String projectId, String name, {Agent agent = Agent.claude}) async {
+    final t = await _requireApi().createTeam(projectId, name, agent: agent);
     teams.apply(TeamUpserted(t));
     return t;
   }
@@ -1450,6 +1552,12 @@ class BoardController extends ChangeNotifier {
 
   Future<void> removeTeamMember(String teamId, Session s) => _requireApi().removeMember(teamId, s.key);
 
+  Future<List<QueueEntry>> teamQueue(String id) => _requireApi().teamQueue(id);
+  Future<void> cancelTeam(String id, QueueEntry item) => _requireApi().cancelTeam(id, item);
+  Future<void> setDuty(String id, Session s, String duty) async {
+    teams.apply(TeamUpserted(await _requireApi().setDuty(id, s.key, duty)));
+  }
+
   Future<void> setMemberFace(String teamId, Session s, int face) async {
     teams.apply(TeamUpserted(await _requireApi().setMemberFace(teamId, s.key, face)));
   }
@@ -1457,7 +1565,8 @@ class BoardController extends ChangeNotifier {
   /// 사용자 팀 메시지 보내기 ([to]가 null이면 전체). 응답을 바로 넣는다(같은 `team.message`가 뒤따라와도 그대로).
   Future<TeamMessage> sendTeamMessage(String teamId, List<String>? to, String text) async {
     final m = await _requireApi().sendTeamMessage(teamId, to, text);
-    teams.apply(TeamMessageEvent(m));
+    // POST보다 먼저 도착한 제출·취소 이벤트를 이전 상태로 되돌리지 않는다.
+    if (!teams.messages(teamId).any((item) => item.id == m.id)) teams.apply(TeamMessageEvent(m));
     return m;
   }
 
@@ -1656,6 +1765,7 @@ class BoardController extends ChangeNotifier {
     try {
       final api = _requireApi();
       await api.removeProject(p.id);
+      await setReview(p.id,null);
       if (_filter case ProjectFilter(:final projectId) when projectId == p.id) _filter = const AllFilter();
       if (_projectHome == p.id) _projectHome = null;
       _forgetLayout(p.id);
@@ -1735,9 +1845,39 @@ class BoardController extends ChangeNotifier {
 
   final _resumeErrors = <String, String>{};
 
-  /// 끝난 owned 세션을 크게 보기에서 이어서 열 수 있는가. Claude 세션 id가 묶이기 전(id = tag)이면 대화가 없다.
-  bool canResumeEnded(Session s) =>
-      s.isOwned && s.status.isFinished && s.id != s.key && s.projectId != null && board.projectName(s.projectId) != null;
+  bool canRestartEnded(Session s) =>
+      s.isOwned && s.status.isFinished && s.projectId != null && board.projectName(s.projectId) != null;
+
+  /// 대화 ID가 연결되기 전에는 특정 대화를 바로 열 수 없다.
+  bool canResumeEnded(Session s) => canRestartEnded(s) && s.id != s.key;
+
+  /// 같은 에이전트와 작업 폴더로 열고, 성공한 뒤에만 이전 탭을 접는다.
+  Future<void> restartEnded(Session s, {bool pickConversation = false}) async {
+    if (!canRestartEnded(s) || !_resuming.add(s.id)) return;
+    final project = board.projects.firstWhere((p) => p.id == s.projectId);
+    final main = pathKey(s.workspace) == pathKey(project.path);
+    _resumeErrors.remove(s.id);
+    actionError = null;
+    _notify();
+    try {
+      await createSession(
+        CreateSessionRequest(
+          projectId: project.id,
+          agent: s.agent,
+          location: main ? LaunchLocation.mainFolder : LaunchLocation.existingWorktree,
+          worktree: main ? null : s.workspace,
+          resume: pickConversation,
+        ),
+        intoPane: split?.paneOf(s.key),
+      );
+      if (board.byKey(s.key) != null) hideTab(s.key);
+    } on Object catch (e) {
+      _reportFor(s, _resumeErrors, L.quickStartFailed(project.name, _failure(e)));
+    } finally {
+      _resuming.remove(s.id);
+      _notify();
+    }
+  }
 
   /// 마지막 [resumeEnded] 실패 문구. 다시 누르면 지운다.
   String? resumeError(String sessionId) => _resumeErrors[sessionId];
@@ -1850,7 +1990,7 @@ class BoardController extends ChangeNotifier {
   /// 새 세션. 성공하면 보드에 넣고 크게 보기를 연다(팀원은 열지 않는다). 실패하면 던진다 (새 세션 창이 오류를 보여 준다).
   /// [intoPane]: 분할 새 칸에서 시작했으면 그 칸 id. 만든 세션이 그 칸에 열린다 ([openInPane]).
   Future<Session> createSession(CreateSessionRequest req, {int? intoPane}) async {
-    final s = await _launched(() => _requireApi().createSession(req));
+    final s = await _launched(() => _requireApi().createSession(reviewedRequest(req)));
     if (req.team != null && s.team == req.team) {
       _memberCreated(s);
     } else {

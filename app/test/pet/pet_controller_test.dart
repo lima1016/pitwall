@@ -39,7 +39,8 @@ void main() {
       expect(pet.svgFor(PetMood.waiting), file(PetSlot.waiting));
       expect(pet.svgFor(PetMood.done), file(PetSlot.base));
       expect(pet.artFor(PetMood.working)!.animated, isTrue);
-      expect(pet.artFor(PetMood.idle)!.animated, isFalse);
+      expect(pet.artFor(PetMood.idle)!.animated, isTrue);
+      expect(pet.artFor(PetMood.waiting)!.animated, isTrue);
     });
 
     test('불러오기에 실패하면 그림 없음(null) = 한 장짜리 내장 펫으로 떨어진다', () async {

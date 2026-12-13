@@ -6,6 +6,7 @@ import 'package:pitwall_app/api/hooks_types.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/ui/agent_logo.dart';
+import 'package:pitwall_app/ui/codex_trust.dart';
 import 'package:pitwall_app/ui/new_session_dialog.dart';
 
 import '../widget_test.dart' show pumpApp, session;
@@ -27,27 +28,44 @@ Session _codex(Session s) => Session(
 );
 
 void main() {
-  testWidgets('new_session_dialog_sends_codex_agent: Codex를 고르고 시작하면 요청에 agent=codex', (tester) async {
-    final c = await pumpApp(tester);
-    c.onCreate = (req) => session('new', tag: 'tag-new');
-    showNewSessionDialog(tester.element(find.byType(Scaffold).first), c, projectId: 'p1');
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('new-agent-codex')));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('codex'), findsWidgets, reason: '명령 미리 보기가 codex로 바뀐다');
-    await tester.tap(find.text(ko.newSubmit));
-    await tester.pumpAndSettle();
-    expect(c.creates.single.$1.agent, Agent.codex);
-  });
+  testWidgets(
+    'new_session_dialog_sends_codex_agent: Codex를 고르고 시작하면 요청에 agent=codex',
+    (tester) async {
+      final c = await pumpApp(tester);
+      c.onCreate = (req) => session('new', tag: 'tag-new');
+      showNewSessionDialog(
+        tester.element(find.byType(Scaffold).first),
+        c,
+        projectId: 'p1',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('new-agent-codex')));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('codex'),
+        findsWidgets,
+        reason: '명령 미리 보기가 codex로 바뀐다',
+      );
+      await tester.tap(find.text(ko.newSubmit));
+      await tester.pumpAndSettle();
+      expect(c.creates.single.$1.agent, Agent.codex);
+    },
+  );
 
-  testWidgets('Codex가 설치되어 있지 않으면 Codex 칸을 눌러도 Claude Code 그대로, 한 줄 안내', (tester) async {
+  testWidgets('Codex가 설치되어 있지 않으면 Codex 칸을 눌러도 Claude Code 그대로, 한 줄 안내', (
+    tester,
+  ) async {
     final c = await pumpApp(tester);
     c.onCreate = (req) => session('new', tag: 'tag-new');
     c.debugSetHooks(
       const HookStatus(state: HookState.unavailable, settingsPath: ''),
       agent: Agent.codex,
     );
-    showNewSessionDialog(tester.element(find.byType(Scaffold).first), c, projectId: 'p1');
+    showNewSessionDialog(
+      tester.element(find.byType(Scaffold).first),
+      c,
+      projectId: 'p1',
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('new-agent-codex')));
     await tester.pumpAndSettle();
@@ -57,7 +75,9 @@ void main() {
     expect(c.creates.single.$1.agent, Agent.claude);
   });
 
-  testWidgets('탭 줄 [+]는 Claude Code·Codex 목록. Codex를 누르면 그 칸에 Codex 세션', (tester) async {
+  testWidgets('탭 줄 [+]는 Claude Code·Codex 목록. Codex를 누르면 그 칸에 Codex 세션', (
+    tester,
+  ) async {
     final c = await pumpApp(tester, sessions: [session('a', tag: 'tag-a')]);
     c.onCreate = (req) => session('new', tag: 'tag-new');
     c.openSession(c.board.sessions.single);
@@ -85,7 +105,11 @@ void main() {
     c.onCreate = (req) => session('new', tag: 'tag-new');
     expect(c.lastAgent, Agent.claude);
     c.rememberAgent(Agent.codex);
-    showNewSessionDialog(tester.element(find.byType(Scaffold).first), c, projectId: 'p1');
+    showNewSessionDialog(
+      tester.element(find.byType(Scaffold).first),
+      c,
+      projectId: 'p1',
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text(ko.newSubmit));
     await tester.pumpAndSettle();
@@ -95,19 +119,69 @@ void main() {
   testWidgets('모든 세션 이름 앞에 그 에이전트 로고', (tester) async {
     await pumpApp(tester, sessions: [session('a'), _codex(session('b'))]);
     await tester.pump();
-    expect(tester.widgetList<AgentLogo>(find.byKey(const ValueKey('agent-logo-a'))).map((w) => w.agent).toSet(), {
-      Agent.claude,
-    });
-    expect(tester.widgetList<AgentLogo>(find.byKey(const ValueKey('agent-logo-b'))).map((w) => w.agent).toSet(), {
-      Agent.codex,
-    });
+    expect(
+      tester
+          .widgetList<AgentLogo>(find.byKey(const ValueKey('agent-logo-a')))
+          .map((w) => w.agent)
+          .toSet(),
+      {Agent.claude},
+    );
+    expect(
+      tester
+          .widgetList<AgentLogo>(find.byKey(const ValueKey('agent-logo-b')))
+          .map((w) => w.agent)
+          .toSet(),
+      {Agent.codex},
+    );
     expect(find.text('codex'), findsNothing, reason: '글자 칩은 없다');
   });
 
-  testWidgets('codex_connect_shows_trust_line: 승인 전이면 /hooks 안내 한 줄', (tester) async {
+  testWidgets('설정 열기가 실패해도 CLI 명령을 보이고 자동 승인하지 않는다', (tester) async {
+    final c = await pumpApp(tester);
+    var opens = 0;
+    var checks = 0;
+    c.onTrustCheck = () async {
+      checks++;
+    };
+    showDialog<void>(
+      context: tester.element(find.byType(Scaffold).first),
+      builder: (_) => AlertDialog(
+        content: SizedBox(
+          width: 360,
+          child: CodexTrust(
+            controller: c,
+            openSettings: () async {
+              opens++;
+              throw StateError('unavailable');
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(opens, 0);
+    await tester.tap(find.byKey(const ValueKey('open-codex-settings')));
+    await tester.pumpAndSettle();
+    expect(opens, 1);
+    expect(find.text(ko.codexOpenFailed), findsOneWidget);
+    expect(find.text('/hooks'), findsOneWidget);
+    expect(c.hookWrites, isEmpty);
+    Navigator.pop(tester.element(find.byType(CodexTrust)));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 4));
+    expect(checks, 0);
+  });
+
+  testWidgets('codex_connect_shows_trust_line: 승인 대기 중에만 확인하고 승인 뒤에는 멈춘다', (
+    tester,
+  ) async {
     final c = await pumpApp(tester);
     c.debugSetHooks(
-      const HookStatus(state: HookState.installed, settingsPath: r'C:\u\.codex\hooks.json', needsTrust: true),
+      const HookStatus(
+        state: HookState.installed,
+        settingsPath: r'C:\u\.codex\hooks.json',
+        needsTrust: true,
+      ),
       agent: Agent.codex,
     );
     await tester.tap(find.byKey(const ValueKey('topbar-settings')));
@@ -115,13 +189,32 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await tester.tap(find.byKey(const ValueKey('settings-nav-claude')));
     await tester.pump();
+    expect(find.byKey(const ValueKey('settings-group-claude')), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings-group-codex')), findsOneWidget);
+    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('settings-codex')), findsOneWidget);
     expect(find.text(ko.codexTrustLine), findsOneWidget);
-    c.debugSetHooks(
-      const HookStatus(state: HookState.installed, settingsPath: r'C:\u\.codex\hooks.json'),
-      agent: Agent.codex,
-    );
+    expect(find.text('/hooks'), findsOneWidget);
+    expect(find.byKey(const ValueKey('open-codex-settings')), findsOneWidget);
+    final state = find.byKey(const ValueKey('codex-hooks-state'));
+    expect(tester.widget<Text>(state).data, ko.codexTrustPending);
+    var checks = 0;
+    c.onTrustCheck = () async {
+      checks++;
+      c.debugSetHooks(
+        const HookStatus(
+          state: HookState.installed,
+          settingsPath: r'C:\u\.codex\hooks.json',
+        ),
+        agent: Agent.codex,
+      );
+    };
+    await tester.pump(const Duration(seconds: 3));
     await tester.pump();
     expect(find.text(ko.codexTrustLine), findsNothing);
+    expect(tester.widget<Text>(state).data, ko.hooksStateInstalled);
+    await tester.pump(const Duration(seconds: 6));
+    expect(checks, 1);
+    expect(c.hookWrites, isEmpty);
   });
 }
