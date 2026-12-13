@@ -74,6 +74,11 @@ Future<(FakeWorkspaceApi, JiraNotices)> pumpJira(
 }
 
 void main() {
+  testWidgets('세로 창에서도 검색과 새로고침을 누를 수 있다', (t) async {
+    await pumpJira(t, size: const Size(480, 960));
+    expect(find.byKey(const ValueKey('jira-search')).hitTestable(), findsOneWidget);
+    expect(find.byKey(const ValueKey('jira-refresh')).hitTestable(), findsOneWidget);
+  });
   testWidgets('서버에 다시 붙어 API가 바뀌면 Jira 화면 상태를 새 API로 다시 만든다', (tester) async {
     final j = JiraNotices()..hasJira = true;
     final first = FakeWorkspaceApi(), second = FakeWorkspaceApi();

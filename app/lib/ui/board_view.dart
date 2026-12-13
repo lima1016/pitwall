@@ -515,14 +515,29 @@ class BoardHead extends StatelessWidget {
               ),
             ),
           ),
-          // 좁으면 버튼이 줄어든다(넘치지 않게).
-          if (list.isNotEmpty) ...[const SizedBox(width: 8), view],
-          if (action != null) ...[
-            const SizedBox(width: 12),
-            ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: math.max(0, box.maxWidth - 158)),
-              child: FittedBox(fit: BoxFit.scaleDown, child: action),
-            ),
+          if (list.isNotEmpty && box.maxWidth < 315)
+            MenuAnchor(
+              menuChildren: [
+                MenuItemButton(onPressed: () => controller.setBoardList(false), child: Text(L.viewCards)),
+                MenuItemButton(onPressed: () => controller.setBoardList(true), child: Text(L.viewList)),
+                ?action,
+              ],
+              builder: (context, menu, _) => PwIconButton(
+                key: const ValueKey('board-more'),
+                icon: Icons.more_horiz,
+                tooltip: MaterialLocalizations.of(context).moreButtonTooltip,
+                onPressed: () {
+                  if (menu.isOpen) {
+                    menu.close();
+                  } else {
+                    menu.open();
+                  }
+                },
+              ),
+            )
+          else ...[
+            if (list.isNotEmpty) ...[const SizedBox(width: 8), view],
+            if (action != null) ...[const SizedBox(width: 12), action],
           ],
           const SizedBox(width: 8),
         ],

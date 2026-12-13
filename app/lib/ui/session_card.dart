@@ -566,11 +566,11 @@ class _SessionRowState extends State<SessionRow> {
                     return Text(detail, maxLines: 1, overflow: TextOverflow.ellipsis, style: muted);
                   },
                 );
+                final compact = box.maxWidth < 230;
                 return Row(
                   children: [
                     if (p.racing && widget.live != null && box.maxWidth >= 330) _NumberPlate(s, widget.live!),
-                    SizedBox(width: 18, child: icon),
-                    const SizedBox(width: 12),
+                    if (!compact) ...[SizedBox(width: 18, child: icon), const SizedBox(width: 12)],
                     Expanded(
                       flex: 3,
                       child: wide
@@ -578,21 +578,34 @@ class _SessionRowState extends State<SessionRow> {
                           : Column(
                               mainAxisAlignment: MainAxisAlignment.center,
                               crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [name, detail],
+                              children: [
+                                name,
+                                if (compact)
+                                  Text(
+                                    L.status(s.status),
+                                    key: ValueKey('row-status-${s.key}'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: muted,
+                                  )
+                                else
+                                  detail,
+                              ],
                             ),
                     ),
                     if (wide) ...[const SizedBox(width: 12), Expanded(flex: 3, child: detail)],
-                    const SizedBox(width: 10),
-                    SizedBox(
-                      width: box.maxWidth < 300 ? 64 : 94,
-                      child: Text(
-                        L.status(s.status),
-                        key: ValueKey('row-status-${s.key}'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: muted,
+                    if (!compact) const SizedBox(width: 10),
+                    if (!compact)
+                      SizedBox(
+                        width: box.maxWidth < 300 ? 64 : 94,
+                        child: Text(
+                          L.status(s.status),
+                          key: ValueKey('row-status-${s.key}'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: muted,
+                        ),
                       ),
-                    ),
                     if (showTime)
                       SizedBox(
                         width: 78,

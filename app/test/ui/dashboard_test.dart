@@ -176,6 +176,11 @@ bool checked(WidgetTester tester, DiskItemId id) =>
     tester.widget<Checkbox>(find.byKey(ValueKey('disk-check-${id.wire}'))).value == true;
 
 void main() {
+  testWidgets('세로 창의 대시보드에서 세션과 정리 옵션이 넘치지 않는다', (t) async {
+    await pump(t, size: const Size(480, 960), sessions: liveSessions);
+    await openDashboard(t);
+    expect(find.byKey(const ValueKey('dashboard')), findsOneWidget);
+  });
   test('그랑프리 순위는 응답 대기와 오래된 갱신 순이며 세션을 지워도 다른 번호는 유지한다', () {
     final board = BoardState();
     Session waiting(String key, int day) => Session.fromJson({

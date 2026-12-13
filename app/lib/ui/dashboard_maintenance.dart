@@ -141,6 +141,7 @@ class DiskPanel extends StatelessWidget {
               child: Opacity(
                 opacity: loader.cleaning ? 0.5 : 1,
                 child: Segmented<int>(
+                  wrap: true,
                   value: value,
                   keyPrefix: key,
                   semanticPrefix: '$label · ${L.diskOlderThan}',

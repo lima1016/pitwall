@@ -125,37 +125,62 @@ class _Head extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         LayoutBuilder(
-          builder: (context, box) => JiraHeadLine(
-            children: [
-              ...lead,
-              Expanded(
-                child: Row(
-                  children: [
-                    Flexible(flex: 3, child: title),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      flex: 2,
-                      child: Text(
-                        newChanges ? L.jiraNewChanges : sub,
-                        key: const ValueKey('jira-list-sub'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: F.text(size: 12, color: newChanges ? jiraBlue : p.muted),
+          builder: (context, box) {
+            if (ws.searchable && box.maxWidth < 420) {
+              return Column(
+                children: [
+                  JiraHeadLine(
+                    children: [
+                      ...lead,
+                      Expanded(child: title),
+                      ...trail,
+                    ],
+                  ),
+                  JiraHeadLine(
+                    children: [
+                      Expanded(child: JiraSearchField(ws: ws)),
+                      const SizedBox(width: 6),
+                      JiraFilterButton(ws: ws),
+                    ],
+                  ),
+                ],
+              );
+            }
+            return JiraHeadLine(
+              children: [
+                ...lead,
+                Expanded(
+                  child: Row(
+                    children: [
+                      Flexible(flex: 3, child: title),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        flex: 2,
+                        child: Text(
+                          newChanges ? L.jiraNewChanges : sub,
+                          key: const ValueKey('jira-list-sub'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: F.text(size: 12, color: newChanges ? jiraBlue : p.muted),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              if (ws.searchable) ...[
-                const SizedBox(width: 8),
-                SizedBox(width: (box.maxWidth * 0.3).clamp(90.0, 240.0), child: JiraSearchField(ws: ws)),
-                const SizedBox(width: 6),
-                JiraFilterButton(ws: ws),
-                const SizedBox(width: 4),
+                if (ws.searchable) ...[
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: (box.maxWidth * 0.3).clamp(90.0, 240.0),
+                    child: JiraSearchField(ws: ws),
+                  ),
+                  const SizedBox(width: 6),
+                  JiraFilterButton(ws: ws),
+                  const SizedBox(width: 4),
+                ],
+                ...trail,
               ],
-              ...trail,
-            ],
-          ),
+            );
+          },
         ),
         if (ws.searchable) JiraActiveChips(ws: ws),
       ],

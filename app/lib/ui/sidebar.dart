@@ -52,6 +52,7 @@ class Sidebar extends StatefulWidget {
     super.key,
     required this.controller,
     this.onOpenPanels,
+    this.onNavigate,
     this.now,
     this.tree,
     this.jira,
@@ -60,6 +61,7 @@ class Sidebar extends StatefulWidget {
     this.update,
   });
   final BoardController controller;
+  final VoidCallback? onNavigate;
 
   /// 업데이트를 기다리면 아래 줄 ⚙에 점 (#273 U2).
   final UpdateController? update;
@@ -241,7 +243,14 @@ class _SidebarState extends State<Sidebar> {
     // Jira 화면: 화면 메뉴 아래 Jira 메뉴 (사이드바 옆에 칸이 하나 더 생기지 않는다).
     final jira = widget.jira;
     if (jira != null && jira.ws != null) {
-      return _frame(context, const [], body: JiraScreenNav(screen: jira, header: [_ViewMenu(controller: controller)]));
+      return _frame(
+        context,
+        const [],
+        body: JiraScreenNav(
+          screen: jira,
+          header: [_ViewMenu(controller: controller, onNavigate: widget.onNavigate)],
+        ),
+      );
     }
     final board = controller.board;
     final filter = controller.filter;
@@ -265,7 +274,10 @@ class _SidebarState extends State<Sidebar> {
         live: counts.live + counts.finished,
         waiting: counts.waiting,
         selected: scoped && filter == f,
-        onTap: () => controller.setFilter(f),
+        onTap: () {
+          controller.setFilter(f);
+          widget.onNavigate?.call();
+        },
       );
     }
 
@@ -321,7 +333,7 @@ class _SidebarState extends State<Sidebar> {
     return _frame(context, [
       SliverList.list(
         children: [
-          _ViewMenu(controller: controller),
+          _ViewMenu(controller: controller, onNavigate: widget.onNavigate),
           _SectionHeader(
             first: true,
             title: L.projectsTitle,
@@ -359,7 +371,10 @@ class _SidebarState extends State<Sidebar> {
                 session: s,
                 projectName: board.projectName(s.projectId) ?? L.projectsUnclassified,
                 clock: _now,
-                onTap: () => controller.openSession(s),
+                onTap: () {
+                  controller.openSession(s);
+                  widget.onNavigate?.call();
+                },
               ),
           ],
         ],
@@ -419,6 +434,7 @@ class _SidebarState extends State<Sidebar> {
       onTap: () {
         tree.expand(pr.id);
         controller.openProject(pr.id);
+        widget.onNavigate?.call();
       },
       menu: [
         if (open != null) _MenuEntry(L.projectsOpenPanelMenu, Icons.article_outlined, () => open(pr.id)),
@@ -504,7 +520,10 @@ class _SidebarState extends State<Sidebar> {
               inset: inset,
               mainFolder: pathKey(s.workspace) == pathKey(pr.path),
               worktree: !_inFolder(s.workspace, pr.path),
-              onTap: () => controller.openSession(s),
+              onTap: () {
+                controller.openSession(s);
+                widget.onNavigate?.call();
+              },
             )
           // 팀원 줄은 활동 글자를 보인다. 사이드바는 활동만 바뀐 것에 다시 그려지지 않으므로 이 줄만 [LiveSession]으로.
           : LiveSession(
@@ -523,7 +542,10 @@ class _SidebarState extends State<Sidebar> {
                   worktree: !_inFolder(cur.workspace, pr.path),
                   activity: cur.currentActivity,
                   // 팀원 터미널은 잠깐 연다: [← 채널]로 돌아간다.
-                  onTap: () => controller.peekMember(cur),
+                  onTap: () {
+                    controller.peekMember(cur);
+                    widget.onNavigate?.call();
+                  },
                 );
               },
             ),
@@ -642,7 +664,10 @@ class _SidebarState extends State<Sidebar> {
           expanded: !_teamClosed.contains(t.id),
           guideColor: guide,
           onToggle: () => setState(() => _teamClosed.contains(t.id) ? _teamClosed.remove(t.id) : _teamClosed.add(t.id)),
-          onOpen: () => controller.openTeamChannel(t.id),
+          onOpen: () {
+            controller.openTeamChannel(t.id);
+            widget.onNavigate?.call();
+          },
           selected: controller.teamChannel == t.id && controller.view == AppView.board,
           onAddMember: () => _addMember(context, pr, t),
           onRename: () => showTeamNameDialog(context, controller, projectId: pr.id, team: t),
@@ -802,7 +827,8 @@ class _SectionHeader extends StatelessWidget {
 /// 지금 화면을 강조하고 누르면 `setView`. 연결된 동안만 보이고, Jira 줄은 Jira 계정이 있을 때만(안 읽은 알림 수 배지).
 /// 아래에 구분선. 키는 `view-sessions`·`view-dashboard`·`view-jira`.
 class _ViewMenu extends StatelessWidget {
-  const _ViewMenu({required this.controller});
+  const _ViewMenu({required this.controller, this.onNavigate});
+  final VoidCallback? onNavigate;
   final BoardController controller;
 
   @override
@@ -816,7 +842,10 @@ class _ViewMenu extends StatelessWidget {
       label: label,
       icon: icon,
       selected: c.view == v,
-      onTap: () => c.setView(v),
+      onTap: () {
+        c.setView(v);
+        onNavigate?.call();
+      },
       trailing: trailing,
     );
     Widget glyph(IconData icon, AppView v) => Icon(icon, size: 15, color: c.view == v ? p.accent : p.faint);
