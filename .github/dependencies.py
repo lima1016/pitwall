@@ -7,12 +7,6 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-# 수정 버전이 없는 유지보수 중단 안내만 구분한다. 새 버전과 다른 공지는 다시 검토한다.
-NOTICES = {
-    ("crates.io", "chrono", "0.4.45", "RUSTSEC-2026-0543"),
-    ("crates.io", "paste", "1.0.15", "RUSTSEC-2024-0436"),
-}
-
 
 def inspect_report(report):
     missing = {"Cargo.lock", "pubspec.lock"}
@@ -27,11 +21,8 @@ def inspect_report(report):
             package = item["package"]
             for advisory in item.get("vulnerabilities", []):
                 entry = (package["ecosystem"], package["name"], package["version"], advisory["id"])
-                if entry in NOTICES:
-                    print("유지보수 중단 공지", *entry)
-                else:
-                    print("검토 필요", *entry)
-                    failed = True
+                print("검토 필요", *entry)
+                failed = True
     if missing:
         raise ValueError(f"검사 누락 {missing}")
     return failed
