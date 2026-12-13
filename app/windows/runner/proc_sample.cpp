@@ -2,6 +2,11 @@
 
 #include <windows.h>
 #include <psapi.h>
+#include <pdh.h>
+#include <pdhmsg.h>
+#include <future>
+#include <string>
+#include <map>
 #include <tlhelp32.h>
 
 #include <chrono>
@@ -25,7 +30,56 @@ uint64_t Ticks(const FILETIME& t) {
   return (static_cast<uint64_t>(t.dwHighDateTime) << 32) | t.dwLowDateTime;
 }
 
+constexpr int64_t kMb = 1024 * 1024;
+
+// 전체 카운터에서 현재 앱에 해당하는 항목만 합산한다. 접근 불가와 유휴 상태를 구분한다.
+struct Gpu {
+  PDH_HQUERY query = nullptr;
+  PDH_HCOUNTER engine = nullptr, dedicated = nullptr, shared = nullptr;
+  std::wstring prefix = L"pid_" + std::to_wstring(::GetCurrentProcessId()) + L"_";
+  Gpu() {
+    if (PdhOpenQueryW(nullptr, 0, &query) != ERROR_SUCCESS) return;
+    PdhAddEnglishCounterW(query, LR"(\GPU Engine(*)\Utilization Percentage)", 0, &engine);
+    PdhAddEnglishCounterW(query, LR"(\GPU Process Memory(*)\Dedicated Usage)", 0, &dedicated);
+    PdhAddEnglishCounterW(query, LR"(\GPU Process Memory(*)\Shared Usage)", 0, &shared);
+  }
+  ~Gpu() { if (query) PdhCloseQuery(query); }
+  int64_t Read(PDH_HCOUNTER counter, bool peak = false) const {
+    if (!counter) return -1;
+    DWORD bytes = 0, count = 0;
+    if (PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &bytes, &count, nullptr)
+        != PDH_MORE_DATA || bytes > 16 * 1024 * 1024) return -1;
+    std::vector<uint64_t> buffer((bytes + 7) / 8);
+    auto items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buffer.data());
+    if (PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &bytes, &count, items)
+        != ERROR_SUCCESS) return -1;
+    double sum = 0;
+    bool found = false;
+    for (DWORD i = 0; i < count; ++i) {
+      const auto& item = items[i];
+      if (!item.szName || wcsncmp(item.szName, prefix.c_str(), prefix.size()) != 0 ||
+          item.FmtValue.CStatus > PDH_CSTATUS_NEW_DATA) continue;
+      const double v = item.FmtValue.doubleValue;
+      if (!(v >= 0 && v < 1e17)) continue;
+      found = true;
+      if (!peak) sum += v;
+      else if (v > sum) sum = v;
+    }
+    return found ? static_cast<int64_t>((peak ? sum : sum / kMb) + 0.5) : -1;
+  }
+};
+
+int64_t PrivateBytes(DWORD pid) {
+  HANDLE h = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE, pid);
+  if (!h) return -1;
+  PROCESS_MEMORY_COUNTERS_EX m{};
+  const bool ok = ::GetProcessMemoryInfo(h, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&m), sizeof(m)) != 0;
+  ::CloseHandle(h);
+  return ok ? static_cast<int64_t>(m.PrivateUsage) : -1;
+}
+
 struct Times {
+  int64_t group = 0;
   uint64_t created = 0;
   uint64_t cpu = 0;
 };
@@ -175,11 +229,35 @@ Ring g_ring;
 
 void StartRing(int64_t server_pid) { g_ring.Start(server_pid); }
 
-void StopRing() { g_ring.Stop(); }
+static bool reset_next = true;
+
 
 EncodableValue Window(int64_t from_ms, int64_t to_ms) { return g_ring.Window(from_ms, to_ms); }
 
-EncodableValue Sample(int64_t server_pid) {
+struct Group {
+  int64_t kind = 0, cpu = 0, bytes = 0;
+};
+
+// 종료 시 비동기 작업이 먼저 정리되도록 future보다 앞에 둔다.
+static std::unique_ptr<Gpu> gpu;
+static EncodableValue Collect(int64_t server_pid, bool reset) {
+  static int64_t serial = 0;
+  if (reset || !gpu) {
+    gpu = std::make_unique<Gpu>();
+    g_last.clear();
+    g_server = -1;
+    serial = 0;
+  }
+  const bool valid = gpu->query && PdhCollectQueryData(gpu->query) == ERROR_SUCCESS;
+  MEMORYSTATUSEX mem{};
+  mem.dwLength = sizeof(mem);
+  const int64_t available = GlobalMemoryStatusEx(&mem) ? static_cast<int64_t>(mem.ullAvailPhys / kMb) : -1;
+  DWORD handles = 0;
+  GetProcessHandleCount(GetCurrentProcess(), &handles);
+  IO_COUNTERS io{};
+  const bool has_io = GetProcessIoCounters(GetCurrentProcess(), &io) != 0;
+  int64_t threads = -1, codex = 0, children = 0, server_mb = -1;
+  std::map<int64_t, Group> groups;
   int64_t idle = 0, kernel = 0, user = 0;
   FILETIME fi, fk, fu;
   if (::GetSystemTimes(&fi, &fk, &fu)) {
@@ -213,11 +291,13 @@ EncodableValue Sample(int64_t server_pid) {
   if (server_pid > 0 && server_pid <= MAXDWORD &&
       ProcessTimes(static_cast<DWORD>(server_pid), &server)) {
     server_cpu = static_cast<int64_t>(server.cpu);
+    const auto bytes = PrivateBytes(static_cast<DWORD>(server_pid));
+    if (bytes >= 0) server_mb = bytes / kMb;
 
     struct Entry {
       DWORD pid;
       DWORD parent;
-      bool claude;
+      bool claude, codex;
     };
     std::vector<Entry> all;
     HANDLE snap = ::CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -226,8 +306,10 @@ EncodableValue Sample(int64_t server_pid) {
       pe.dwSize = sizeof(pe);
       for (BOOL more = ::Process32FirstW(snap, &pe); more;
            more = ::Process32NextW(snap, &pe)) {
+        if (pe.th32ProcessID == GetCurrentProcessId()) threads = pe.cntThreads;
         all.push_back({pe.th32ProcessID, pe.th32ParentProcessID,
-                       ::_wcsicmp(pe.szExeFile, L"claude.exe") == 0});
+                       ::_wcsicmp(pe.szExeFile, L"claude.exe") == 0,
+                       ::_wcsicmp(pe.szExeFile, L"codex.exe") == 0});
       }
       ::CloseHandle(snap);
     }
@@ -244,6 +326,19 @@ EncodableValue Sample(int64_t server_pid) {
         }
         Times t{};
         if (!ProcessTimes(e.pid, &t) || t.created < parent_created) continue;
+        if (parent == static_cast<DWORD>(server_pid)) {
+          const auto old = g_last.find(e.pid);
+          t.group = !fresh && old != g_last.end() && old->second.created == t.created
+              ? old->second.group : ++serial;
+        } else {
+          t.group = now.at(parent).group;
+        }
+        auto& g = groups[t.group];
+        if (e.codex) { ++codex; g.kind = 1; }
+        if (e.claude && !g.kind) g.kind = 2;
+        const auto b = PrivateBytes(e.pid);
+        if (b < 0) g.bytes = -1;
+        else if (g.bytes >= 0) g.bytes += b;
         now[e.pid] = t;
         if (e.claude) claude++;
         queue.push_back({e.pid, t.created});
@@ -252,6 +347,7 @@ EncodableValue Sample(int64_t server_pid) {
     }
     tree_count = static_cast<int64_t>(now.size());
     for (const auto& [pid, t] : now) {
+      const auto before = tree_delta;
       const auto it = g_last.find(pid);
       if (it != g_last.end() && it->second.created == t.created) {
         if (t.cpu > it->second.cpu) tree_delta += static_cast<int64_t>(t.cpu - it->second.cpu);
@@ -259,16 +355,66 @@ EncodableValue Sample(int64_t server_pid) {
         // 지난 호출 뒤에 생긴 프로세스: 쓴 CPU 전부가 이 구간 몫이다.
         tree_delta += static_cast<int64_t>(t.cpu);
       }
+      groups[t.group].cpu += tree_delta - before;
     }
   }
   g_last = std::move(now);
 
-  return EncodableValue(EncodableList{
+  EncodableList out{
       EncodableValue(idle), EncodableValue(kernel), EncodableValue(user),
       EncodableValue(app_cpu), EncodableValue(app_private),
       EncodableValue(app_ws), EncodableValue(app_faults),
       EncodableValue(server_cpu), EncodableValue(tree_delta),
-      EncodableValue(claude), EncodableValue(tree_count)});
+      EncodableValue(claude), EncodableValue(tree_count)};
+  for (const auto& item : groups) {
+    if (item.second.bytes < 0) children = -1;
+    else if (children >= 0) children += item.second.bytes;
+  }
+  out.emplace_back(valid ? gpu->Read(gpu->engine, true) : -1);
+  out.emplace_back(valid ? gpu->Read(gpu->dedicated) : -1);
+  out.emplace_back(valid ? gpu->Read(gpu->shared) : -1);
+  out.emplace_back(available);
+  out.emplace_back(server_mb);
+  out.emplace_back(static_cast<int64_t>(handles));
+  out.emplace_back(threads);
+  out.emplace_back(has_io ? static_cast<int64_t>(io.ReadTransferCount / kMb) : -1);
+  out.emplace_back(has_io ? static_cast<int64_t>(io.WriteTransferCount / kMb) : -1);
+  out.emplace_back(codex);
+  out.emplace_back(children < 0 ? int64_t{-1} : children / kMb);
+  for (const auto& [id, g] : groups) {
+    out.emplace_back(id);
+    out.emplace_back(g.kind);
+    out.emplace_back(g.cpu);
+    out.emplace_back(g.bytes < 0 ? int64_t{-1} : g.bytes / kMb);
+  }
+  return EncodableValue(std::move(out));
+}
+
+// Windows 성능 카운터와 프로세스 열거는 UI 스레드에서 기다리지 않는다.
+static std::future<EncodableValue> pending;
+
+void StopRing() {
+  g_ring.Stop();
+  reset_next = true;
+  if (!pending.valid() || pending.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+    gpu.reset();
+  }
+}
+
+EncodableValue Poll() {
+  if (!pending.valid()) return EncodableValue();
+  if (pending.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+    return EncodableValue(false);
+  try { return pending.get(); } catch (...) { return EncodableValue(); }
+}
+
+EncodableValue Sample(int64_t server_pid) {
+  if (pending.valid() && std::holds_alternative<bool>(Poll())) return EncodableValue();
+  try {
+    pending = std::async(std::launch::async, Collect, server_pid, reset_next);
+    reset_next = false;
+    return EncodableValue(false);
+  } catch (...) { return EncodableValue(); }
 }
 
 }  // namespace proc_sample

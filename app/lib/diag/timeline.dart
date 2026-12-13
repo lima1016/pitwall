@@ -1,0 +1,200 @@
+import 'dart:collection';
+
+import '../i18n/strings.dart';
+
+enum InputStage { key, ime, paste }
+
+enum CaptureMode { daily, detail, replay }
+
+enum Incident {
+  manual,
+  ime,
+  screen,
+  input,
+  missing,
+  stall,
+  render,
+  cpu,
+  memory,
+  session,
+  reconnect,
+  reset,
+  duplicate,
+  diverged,
+  dropped,
+  jump,
+  mismatch,
+  framework,
+  asyncError,
+  api,
+  slowApi,
+  restart,
+  gap,
+  hook,
+  queue,
+  focus,
+  resize,
+  launch,
+  exit,
+  observed,
+  output;
+
+  String get label => switch (this) {
+    Incident.manual => L.diagEventManual,
+    Incident.ime => L.diagEventIme,
+    Incident.screen => L.diagEventScreen,
+    Incident.input => L.diagEventInput,
+    Incident.missing => L.diagEventMissing,
+    Incident.stall => L.diagEventStall,
+    Incident.render => L.diagEventRender,
+    Incident.cpu => L.diagEventCpu,
+    Incident.memory => L.diagEventMemory,
+    Incident.session => L.diagEventSession,
+    Incident.reconnect => L.diagEventReconnect,
+    Incident.reset => L.diagEventReset,
+    Incident.duplicate => L.diagEventDuplicate,
+    Incident.diverged => L.diagEventDiverged,
+    Incident.dropped => L.diagEventDropped,
+    Incident.jump => L.diagEventJump,
+    Incident.mismatch => L.diagEventMismatch,
+    Incident.framework => L.diagEventFramework,
+    Incident.asyncError => L.diagEventAsyncError,
+    Incident.api => L.diagEventApi,
+    Incident.slowApi => L.diagEventSlowApi,
+    Incident.restart => L.diagEventRestart,
+    Incident.gap => L.diagEventGap,
+    Incident.hook => L.diagEventHook,
+    Incident.queue => L.diagEventQueue,
+    Incident.focus => L.diagEventFocus,
+    Incident.resize => L.diagEventResize,
+    Incident.launch => L.diagEventLaunch,
+    Incident.exit => L.diagEventExit,
+    Incident.observed => L.diagEventObserved,
+    Incident.output => L.diagEventOutput,
+  };
+}
+
+class Moment {
+  Moment(this.at, this.kind, this.value);
+  final int at;
+  final Incident kind;
+  final int value;
+  List<Object> toJson() => [at, kind.label, value];
+}
+
+class Mark extends Moment {
+  Mark(int at, Incident kind, this.before) : super(at, kind, 0);
+  final List<List<int>> before;
+  final context = <Moment>[];
+  Map<String, Object> report() => {'ms': at, 'kind': kind.label, 'samples': before, 'events': context};
+}
+
+// 원본 이벤트나 경로를 받지 않는다. 시간은 기록 시작 기준 밀리초.
+class Timeline {
+  final events = Queue<Moment>();
+  final marks = Queue<Mark>();
+  final counts = <String, int>{};
+  final _last = <Incident, Moment>{};
+  final recent = Queue<List<int>>();
+  final samples = Queue<List<int>>();
+  final sessions = <int, List<int>>{};
+  final server = <String, int>{};
+  final api = <String, List<int>>{};
+  int omitted = 0, expiredMarks = 0;
+  int inputMax = 0, responses = 0, longInputs = 0;
+  // 각 단계의 건수, 총 소요 시간, 최고 시간(마이크로초).
+  final stageTimes = <String, List<int>>{};
+
+  void stage(String name, int us) {
+    final a = stageTimes.putIfAbsent(name, () => [0, 0, 0]);
+    a[0]++;
+    a[1] += us;
+    if (us > a[2]) a[2] = us;
+  }
+
+  int _base = 0, _growthAt = 0;
+  int frameAfterOutputMax = 0;
+  static const header =
+      'ms,system_pct,app_pct,server_pct,children_pct,private_mb,working_set_mb,faults,gpu_pct,dedicated_mb,shared_mb,available_mb,server_mb,handles,threads,read_mb,write_mb,codex,frames,slow_frames,ime,output_bytes,terminals,build_max_us,raster_max_us,child_mb,refresh_hz';
+  void add(int at, Incident kind, [int value = 0]) {
+    counts.update(kind.name, (v) => v + 1, ifAbsent: () => 1);
+    final prev = _last[kind];
+    if (prev != null && at - prev.at < 1000 && value <= prev.value) return;
+    final m = Moment(at, kind, value);
+    _last[kind] = m;
+    events.add(m);
+    for (final mark in marks) {
+      if (at >= mark.at && at - mark.at <= 15000 && mark.context.length < 512) mark.context.add(m);
+    }
+    if (events.length > 2048) {
+      events.removeFirst();
+      omitted++;
+    }
+  }
+
+  void mark(int at, Incident kind) {
+    if (marks.length >= 64) {
+      marks.removeFirst();
+      expiredMarks++;
+    }
+    final mark = Mark(at, kind, [
+      for (final r in recent)
+        if (at - r.first <= 30000) r,
+    ]);
+    mark.context.addAll(events.where((e) => at - e.at <= 30000).take(384));
+    marks.add(mark);
+  }
+
+  void sample(List<int> row) {
+    final at = row.first;
+    samples.add(row);
+    if (samples.length > 10000) {
+      samples.removeFirst();
+      omitted++;
+    }
+    recent.add(row);
+    while (recent.length > 64 || at - recent.first.first > 30000) {
+      recent.removeFirst();
+    }
+    for (final m in marks.toList().reversed) {
+      if (at - m.at > 15000) break;
+      if (m.before.length < 96) m.before.add(row);
+    }
+    if (row[2] >= 80) add(at, Incident.cpu, row[2]);
+    if (_base == 0 || row[5] < _base) {
+      _base = row[5];
+      _growthAt = at;
+    }
+    if (at - _growthAt >= 300000 && row[5] - _base >= 100) {
+      add(at, Incident.memory, row[5] - _base);
+      _base = row[5];
+      _growthAt = at;
+    }
+  }
+
+  void request(int at, String path, int ms, bool failed) {
+    // 실제 URL과 식별자는 허용 목록 밖으로 넘기지 않는다.
+    final group = const {
+      'sessions',
+      'projects',
+      'status',
+      'history',
+      'accounts',
+      'teams',
+      'hooks',
+      'jira',
+      'maintenance',
+      'diag',
+    }.firstWhere((v) => path == '/api/$v' || path.startsWith('/api/$v/'), orElse: () => 'other');
+    final a = api.putIfAbsent(group, () => [0, 0, 0, 0]);
+    a[0]++;
+    a[1] += ms;
+    if (ms > a[2]) a[2] = ms;
+    if (failed) {
+      a[3]++;
+      add(at, Incident.api, ms);
+    } else if (ms >= 1000) {
+      add(at, Incident.slowApi, ms);
+    }
+  }
+}

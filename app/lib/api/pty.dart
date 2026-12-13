@@ -511,6 +511,7 @@ class PtyHub {
     _sweep();
     final tag = _entries.containsKey(sessionId) ? sessionId : _idToTag[sessionId];
     if (tag != null) {
+      if (diag.active && !reset && bytes.isNotEmpty) diag.arrived(tag);
       if (reset) _clear(tag);
       _append(tag, bytes);
       return;
@@ -576,7 +577,15 @@ class PtyHub {
     for (final f in [...?_entries[tag]?.views.values]) {
       if (_heldFeeds.remove(f)) f.release();
     }
-    return _send?.call({'type': 'pty.input', 'session_id': tag, 'data': data}) ?? false;
+    final sent = _send?.call({'type': 'pty.input', 'session_id': tag, 'data': data}) ?? false;
+    if (diag.active) {
+      if (sent) {
+        diag.inputSent(pane: tag);
+      } else {
+        diag.note(Incident.session);
+      }
+    }
+    return sent;
   }
 
   /// 그 터미널 화면에 포커스를 옮긴다. 화면이 없으면 아무것도 하지 않는다.

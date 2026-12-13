@@ -594,8 +594,9 @@ class _SettingsDialogState extends State<SettingsDialog> {
         icon: Icons.monitor_heart_outlined,
         title: L.settingsGroupDiag,
         hint: L.diagHint,
-        control: const DiagSettingsControl(),
+        control: DiagSettingsControl(controller: widget.controller),
       ),
+      const DiagDashboard(),
       _SettingRow(icon: Icons.terminal, title: L.diagTrace, hint: L.diagTraceHint, control: const TraceSwitch()),
       _SettingRow(icon: Icons.animation, title: L.diagBeat, hint: L.diagBeatHint, control: const BeatSwitch()),
       _SettingRow(

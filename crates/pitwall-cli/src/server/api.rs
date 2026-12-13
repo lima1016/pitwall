@@ -824,6 +824,12 @@ pub async fn receive_hook(
         None if codex => codex_tag_by_pid(&st, &headers, &body).await,
         tag => tag,
     };
+    if codex {
+        CODEX_HOOKS.fetch_add(1, COUNT);
+        if tag.is_some() {
+            TAGGED.fetch_add(1, COUNT);
+        }
+    }
     if tag.is_some() && !from_session && !codex && st.launcher.uses_session_hooks() {
         return StatusCode::NO_CONTENT.into_response();
     }
@@ -886,6 +892,9 @@ pub async fn receive_hook(
         };
         let now = chrono::Utc::now();
         let id = board.handle_hook_agent(kind, &payload, tag, agent_of(&payload), now);
+        if codex && id.is_none() {
+            IGNORED.fetch_add(1, COUNT);
+        }
         if kind == HookKind::SessionStart && tag.is_some() && pitwall_core::launch::timing_log() {
             log_claude_start(&board, id.as_deref(), now);
         }
@@ -1350,6 +1359,37 @@ pub async fn disk_clean(State(st): State<AppState>, Json(body): Json<DiskClean>)
 }
 
 /// pitwall 자신의 상태. 서버 메모리는 앱이 runner 채널로 잰다(이 API에는 없다).
+// 서버 수명 동안의 합계만 유지한다. 사용자 입력과 세션 식별자는 저장하지 않는다.
+use std::sync::atomic::{AtomicU64 as Counter, Ordering::Relaxed as COUNT};
+static CODEX_HOOKS: Counter = Counter::new(0);
+static TAGGED: Counter = Counter::new(0);
+static IGNORED: Counter = Counter::new(0);
+static INPUTS: Counter = Counter::new(0);
+static INPUT_US: Counter = Counter::new(0);
+static DROPPED: Counter = Counter::new(0);
+static FAILED: Counter = Counter::new(0);
+
+pub(super) fn count_input(us: u64, dropped: bool, failed: bool) {
+    INPUTS.fetch_add(1, COUNT);
+    INPUT_US.fetch_add(us, COUNT);
+    if dropped {
+        DROPPED.fetch_add(1, COUNT);
+    }
+    if failed {
+        FAILED.fetch_add(1, COUNT);
+    }
+}
+
+pub async fn diag_counters() -> Json<serde_json::Value> {
+    let (writes, queue_us, write_us, write_errors) = pitwall_core::pty::writer_metrics();
+    Json(serde_json::json!({
+        "codex": CODEX_HOOKS.load(COUNT), "tagged": TAGGED.load(COUNT),
+        "ignored": IGNORED.load(COUNT), "inputs": INPUTS.load(COUNT),
+        "enqueue_us": INPUT_US.load(COUNT), "dropped": DROPPED.load(COUNT),
+        "failed": FAILED.load(COUNT),"writes":writes,"queue_us":queue_us,"write_us":write_us,"write_errors":write_errors
+    }))
+}
+
 /// `GET /api/diag/launch-timing`: 세션 시작 시간 로그가 켜져 있는지.
 pub async fn get_launch_timing() -> Response {
     Json(json!({ "on": pitwall_core::launch::timing_log() })).into_response()

@@ -6,7 +6,7 @@ use std::collections::{HashMap, VecDeque};
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -660,7 +660,7 @@ fn pump_output(mut reader: Box<dyn Read + Send>, pty: &Pty, on_context: Option<C
 /// 쓰기 스레드로 가는 입력 큐. 조각 수([`INPUT_QUEUE`])와 아직 쓰지 않은 바이트 합([`INPUT_QUEUE_BYTES`])으로 막는다.
 #[derive(Clone)]
 struct InputQueue {
-    tx: SyncSender<Vec<u8>>,
+    tx: SyncSender<(std::time::Instant, Vec<u8>)>,
     /// 큐에 넣었지만 아직 다 쓰지 않은 바이트 합. 쓰기 스레드가 쓴 뒤 줄인다.
     queued: Arc<AtomicUsize>,
 }
@@ -677,28 +677,55 @@ impl InputQueue {
         if reserved.is_err() {
             return Err(PtyError::InputBusy);
         }
-        self.tx.try_send(data.to_vec()).map_err(|e| {
-            self.queued.fetch_sub(len, Ordering::SeqCst);
-            match e {
-                TrySendError::Full(_) => PtyError::InputBusy,
-                TrySendError::Disconnected(_) => PtyError::Exited,
-            }
-        })
+        self.tx
+            .try_send((std::time::Instant::now(), data.to_vec()))
+            .map_err(|e| {
+                self.queued.fetch_sub(len, Ordering::SeqCst);
+                match e {
+                    TrySendError::Full(_) => PtyError::InputBusy,
+                    TrySendError::Disconnected(_) => PtyError::Exited,
+                }
+            })
     }
+}
+
+static WRITES: AtomicU64 = AtomicU64::new(0);
+static QUEUE_US: AtomicU64 = AtomicU64::new(0);
+static WRITE_US: AtomicU64 = AtomicU64::new(0);
+static WRITE_ERRORS: AtomicU64 = AtomicU64::new(0);
+
+/// 모든 PTY의 쓰기 시도, 큐 대기 시간과 쓰기 시간(마이크로초), 실패 누계.
+pub fn writer_metrics() -> (u64, u64, u64, u64) {
+    (
+        WRITES.load(Ordering::Relaxed),
+        QUEUE_US.load(Ordering::Relaxed),
+        WRITE_US.load(Ordering::Relaxed),
+        WRITE_ERRORS.load(Ordering::Relaxed),
+    )
 }
 
 /// PTY 입력을 쓰는 스레드를 띄우고 그 큐를 돌려준다. 큐가 닫히거나 쓰기가 실패하면 끝난다.
 /// 쓰기를 이 스레드 하나로 모아서, 막힌 쓰기가 부르는 쪽(WebSocket 연결)이나 다른 잠금을 붙잡지 않는다.
 fn start_writer(mut writer: Box<dyn Write + Send>) -> InputQueue {
-    let (tx, rx) = sync_channel::<Vec<u8>>(INPUT_QUEUE);
+    let (tx, rx) = sync_channel::<(std::time::Instant, Vec<u8>)>(INPUT_QUEUE);
     let queued = Arc::new(AtomicUsize::new(0));
     let written = queued.clone();
     std::thread::spawn(move || {
-        for data in rx {
+        for (at, data) in rx {
+            let start = std::time::Instant::now();
+            QUEUE_US.fetch_add(
+                start.duration_since(at).as_micros() as u64,
+                Ordering::Relaxed,
+            );
             let ok = writer
                 .write_all(&data)
                 .and_then(|()| writer.flush())
                 .is_ok();
+            WRITE_US.fetch_add(start.elapsed().as_micros() as u64, Ordering::Relaxed);
+            WRITES.fetch_add(1, Ordering::Relaxed);
+            if !ok {
+                WRITE_ERRORS.fetch_add(1, Ordering::Relaxed);
+            }
             written.fetch_sub(data.len(), Ordering::SeqCst);
             if !ok {
                 return;
@@ -1303,6 +1330,7 @@ mod tests {
             entered: entered_tx,
             release: release_rx,
         })));
+        let initial = writer_metrics().0;
         m.write(tag, b"first").unwrap();
         entered.recv_timeout(WAIT).unwrap();
         let half = vec![b'x'; INPUT_QUEUE_BYTES / 2];
@@ -1316,6 +1344,7 @@ mod tests {
             assert!(start.elapsed() < WAIT, "쓴 만큼 자리가 나야 한다");
             std::thread::sleep(Duration::from_millis(20));
         }
+        assert!(writer_metrics().0 > initial);
     }
 
     /// `parent`의 자식 중 `name` 프로세스 id (PowerShell CIM 조회).

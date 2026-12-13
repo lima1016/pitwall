@@ -14,6 +14,156 @@ const ko = KoStrings();
 
 class KoStrings extends Strings {
   const KoStrings();
+  @override
+  String get diagEventManual => '직접 표시';
+  @override
+  String get diagEventIme => '한글 입력';
+  @override
+  String get diagEventScreen => '화면 깨짐';
+  @override
+  String get diagEventInput => '입력 지연';
+  @override
+  String get diagEventMissing => '미응답';
+  @override
+  String get diagEventStall => '화면 멈춤';
+  @override
+  String get diagEventRender => '렌더링 지연';
+  @override
+  String get diagEventCpu => 'CPU 부하';
+  @override
+  String get diagEventMemory => '메모리 증가';
+  @override
+  String get diagEventSession => '세션 오류';
+  @override
+  String get diagEventReconnect => '재연결';
+  @override
+  String get diagEventReset => '터미널 초기화';
+  @override
+  String get diagEventDuplicate => '중복 전송 의심';
+  @override
+  String get diagEventDiverged => '조합 불일치';
+  @override
+  String get diagEventDropped => '입력 연결 해제';
+  @override
+  String get diagEventJump => '커서 줄 이동';
+  @override
+  String get diagEventMismatch => '크기 불일치';
+  @override
+  String get diagEventFramework => '화면 예외';
+  @override
+  String get diagEventAsyncError => '비동기 예외';
+  @override
+  String get diagEventApi => '서버 요청 실패';
+  @override
+  String get diagEventSlowApi => '서버 요청 지연';
+  @override
+  String get diagEventRestart => '서버 교체';
+  @override
+  String get diagEventGap => '측정 공백';
+  @override
+  String get diagEventHook => '무시한 Codex 이벤트';
+  @override
+  String get diagEventQueue => '입력 큐 초과';
+  @override
+  String get diagEventFocus => '포커스 변경';
+  @override
+  String get diagEventResize => '창 크기 변경';
+  @override
+  String get diagEventLaunch => '세션 시작';
+  @override
+  String get diagEventExit => '세션 종료';
+  @override
+  String get diagEventObserved => '외부 세션';
+  @override
+  String get diagEventOutput => '출력 후 프레임 지연';
+  @override
+  String get diagReplay => '터미널 재현';
+  @override
+  String get diagDetail => '정밀';
+  @override
+  String get diagDaily => '일상';
+  @override
+  String get diagUnknown => '측정 불가';
+  @override
+  String get diagDetailRate => '정밀 · 1초';
+  @override
+  String get diagDailyRate => '일상 · 5초';
+  @override
+  String get diagReplayHelp => '터미널 재현 · 1초 간격 · 종료 시 원본 출력 별도 저장';
+  @override
+  String get diagModeHelp => '장시간은 일상, 짧은 재현은 정밀을 사용하세요. 아래 터미널 출력을 켜면 재현 모드로 바뀝니다.';
+  @override
+  String get diagShortcut => '기록 중 상단의 [문제 표시]를 누르면 전 30초와 후 15초를 함께 기록합니다. 좁은 창에서는 깃발을 누르세요.';
+  @override
+  String get diagWaiting => '두 번째 표본을 기다리는 중 · 이 PC에서 사용할 수 없는 항목은 제외됩니다.';
+  @override
+  String get diagAppCpu => '앱 CPU';
+  @override
+  String get diagAppMem => '앱 메모리';
+  @override
+  String get diagGpu => '앱 GPU';
+  @override
+  String get diagServerCpu => '서버 CPU';
+  @override
+  String get diagTreeCpu => '하위 CPU';
+  @override
+  String get diagTreeMem => '하위 메모리';
+  @override
+  String get diagUnits => '최근 30초 · GPU는 가장 바쁜 엔진 · 메모리는 전용 할당량';
+  @override
+  String diagSlow(Object a, Object b, Object c, Object d) => '느린 프레임 $a/$b · 멈춤 $c · 첫 출력 최대 ${d}ms';
+  @override
+  String diagInput(Object a, Object b, Object c) => '한글 조합 불일치 $a · 크기 불일치 $b · 재연결 $c';
+  @override
+  String get diagMark => '문제 표시';
+  @override
+  String diagMarkHint(Object a) => 'Ctrl + Alt + F12 · 표시 $a건 · 이후 15초까지 기록을 유지하세요.';
+  @override
+  String diagSaved(Object a) => '저장 완료 · $a';
+  @override
+  String get diagSaveFail => '저장 실패 · 폴더 권한과 디스크 공간을 확인하세요.';
+  @override
+  String get diagNotice => 'ZIP에는 익명 수치와 사건 분류만 담습니다. 원본 출력은 제외하며 다음 비교용 수치를 같은 폴더에 저장합니다.';
+  @override
+  String get diagSaving => '저장 중';
+  @override
+  String get diagExport => '진단 ZIP 내보내기';
+  @override
+  String get diagOpen => '저장 폴더 열기';
+  @override
+  String diagOpenFail(Object a) => '폴더를 열 수 없습니다. $a';
+  @override
+  String get diagCpuDelta => '앱 CPU(%p)';
+  @override
+  String get diagMemoryDelta => '최대 메모리(MB)';
+  @override
+  String get diagFrameDelta => '느린 프레임(%p)';
+  @override
+  String get diagEchoDelta => '첫 출력 p95(ms)';
+  @override
+  String get diagStallDelta => '최대 멈춤(ms)';
+  @override
+  String diagPrevious(Object a, Object b) => '이전 내보내기 $a → $b · 작업량과 기록 시간이 다를 수 있음';
+  @override
+  String diagSessionSummary(Object a, Object b, Object c) => '기록 $a · 문제 표시 $b건 · 자동 사건 $c건';
+  @override
+  String diagEchoSummary(Object a, Object b, Object c, Object d) => '첫 출력 $a회 · 최대 ${b}ms · 2초 이상 $c회 · 출력 후 다음 프레임 최대 ${d}ms';
+  @override
+  String diagAvgCpu(Object a) => '전체 앱 CPU 평균 $a%';
+  @override
+  String get diagNoGpu => '앱 GPU 측정 불가';
+  @override
+  String diagOmitted(Object a, Object b) => '보관 한도 초과 · 이전 표본과 사건 $a개 · 이전 표시 $b개 제외';
+  @override
+  String diagMarker(Object a, Object b, Object c) => '$a  $b · 표본 $c개';
+  @override
+  String get diagStallHint => '멈춤 구간의 앱 CPU 시간과 UI 작업 시간을 함께 확인하세요.';
+  @override
+  String get diagResizeHint => '크기 변경과 터미널 초기화가 겹쳤는지 확인하세요.';
+  @override
+  String get diagEchoHint => '첫 출력은 입력 반영을 보장하지 않습니다. 다른 출력이나 무응답도 가능합니다.';
+  @override
+  String get diagReportHint => '시각은 기록 시작부터의 경과 시간입니다. 측정할 수 없는 수치는 -1입니다. GPU는 앱에서 가장 바쁜 엔진의 사용률입니다. 프로세스 묶음은 서버 직계 자식 기준으로 세션과 일치하지 않을 수 있습니다.';
 
   @override
   final connConnecting = '연결 중…';
@@ -1702,7 +1852,7 @@ class KoStrings extends Strings {
   @override
   final settingsGroupDiag = '진단 기록';
   @override
-  final diagHint = '숫자만 모으고 파일은 남기지 않음';
+  final diagHint = '기본은 메모리 기록 · 종료 후 선택해서 내보내기';
   @override
   final diagNoticeTest = '알림 말풍선 시험';
   @override
