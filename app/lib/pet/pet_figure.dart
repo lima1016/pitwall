@@ -1,6 +1,7 @@
 // 펫 그림과 움직임.
 // 상태 움직임과 SVG 자체 애니메이션(CSS 부분 집합)은 끊어 그리는 시계 하나를 같이 쓴다: vsync(60fps)가 아니라
-// 작업 중 고리와 같은 박자(`Beat`, 초당 12번)에 맞춰 한 장을 그린다(움직이는 SVG 없는 idle은 3박자마다, 초당 4장).
+// 공용 박자(`Beat`, 초당 24번)에 맞춰 한 장을 그린다(움직이는 SVG 없는 idle은 고리와 같은 2박자마다, 초당 12장).
+// 무거운 PC(`FrameCost.heavy`)는 초당 6장·4장.
 // Windows Flutter는 프레임마다 창 전체를 다시 그리므로 고리와 같은 프레임에 모은다(orca처럼). 입력이 30초 없으면
 // 박자가 쉰다. 위치는 프레임 시각(실제 경과 시간)으로 계산한다.
 // 창이 숨겨지거나 최소화(hidden/paused/detached)면 둘 다 멈춘다. 포커스만 잃은 inactive에서는 3초까지만
@@ -52,12 +53,12 @@ Widget petPicture(String? svg, double size) {
   );
 }
 
-/// 펫을 한 장씩 그리는 박자 간격. 움직이는 SVG가 있거나 idle이 아니면 매 박자(초당 12장),
-/// 움직이는 SVG 없는 idle은 3박자마다(초당 4장). 처음의 8장·2장(Orca 스프라이트)은 버벅여 보였다(13장 2026-12-02).
-/// 초당 15장은 고리와 박자가 어긋나 창을 두 배로 그렸다(2026-12-05).
-/// 창 한 장 그리기가 무거운 PC([FrameCost.heavy])면 움직이는 장도 2박자마다(초당 6장).
+/// 펫을 한 장씩 그리는 박자 간격. 움직이는 SVG가 있거나 idle이 아니면 매 박자(초당 24장),
+/// 움직이는 SVG 없는 idle은 고리와 같은 [Beat.slow]박자마다(초당 12장). 초당 12장·4장은 끊겨 보였다(2026-12-13).
+/// 초당 15장은 고리와 박자가 어긋나 창을 두 배로 그렸다(2026-12-05): 박자를 나눠 같은 프레임에 모은다.
+/// 창 한 장 그리기가 무거운 PC([FrameCost.heavy])면 예전 그대로 초당 6장·4장.
 int petFrameBeats(PetMood mood, {required bool animatedSvg, bool heavy = false}) =>
-    animatedSvg || mood != PetMood.idle ? (heavy ? 2 : 1) : 3;
+    animatedSvg || mood != PetMood.idle ? (heavy ? 4 : 1) : (heavy ? 6 : Beat.slow);
 
 Duration petFrameInterval(PetMood mood, {required bool animatedSvg, bool heavy = false}) =>
     Beat.interval * petFrameBeats(mood, animatedSvg: animatedSvg, heavy: heavy);
@@ -76,7 +77,7 @@ Duration petPeriod(PetMood mood) => switch (mood) {
 /// 진행도 [t](0~1)에서 위로 뜬 높이(px), 크기 배율, 불투명도. 높이는 펫 크기 [size]에 비례한다.
 /// [damped]: SVG가 스스로 움직이면 상태 움직임은 절반만 얹는다(둘이 겹쳐 어지럽지 않게).
 /// 초당 장 수(노트북 부담)는 그대로 두고 한 장 사이에 튀는 폭을 크기의 2.5% 이하로 둔다: 폭은 작게, 주기는 길게,
-/// waiting도 바닥에서 꺾이지 않는 물결로. [heavy](무거운 PC, 초당 6장)는 폭을 반으로 해 한 장 사이 이동이 초당 12장과 같다.
+/// waiting도 바닥에서 꺾이지 않는 물결로. [heavy](무거운 PC, 초당 6장)는 폭을 반으로 줄인다.
 ({double lift, double scale, double opacity}) petPose(PetMood mood, double t, {required double size, bool damped = false, bool heavy = false}) {
   final wave = 0.5 - 0.5 * math.cos(2 * math.pi * t); // 0 → 1 → 0
   final hop = math.sin(math.pi * t); // 0 → 1 → 0 (반주기, done 한 번)

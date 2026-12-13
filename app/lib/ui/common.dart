@@ -36,7 +36,7 @@ class RunSpinner extends StatelessWidget {
   static const period = Duration(seconds: 1);
 
   /// 한 바퀴를 나누는 단계 수. 박자 하나에 한 단계.
-  static const steps = Beat.perSecond;
+  static const steps = Beat.perSecond ~/ Beat.slow;
 
   /// 포커스를 잃은(inactive) 창이 이만큼 지나면 멈춘다. 펫과 같다.
   static const inactiveGrace = Duration(seconds: 3);
@@ -126,7 +126,8 @@ class _SpinClock extends Animation<double>
     Beat.add(_tick);
   }
 
-  void _tick(int _) {
+  void _tick(int beat) {
+    if (beat % Beat.slow != 0) return;
     _step = (_step + 1) % RunSpinner.steps;
     diag.cause(DiagCause.spinner);
     notifyListeners();
