@@ -4,6 +4,7 @@
 // 애니메이션 줄이기면 정지.
 
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -56,6 +57,23 @@ Future<void> pumpFigure(
 void setLife(WidgetTester tester, AppLifecycleState s) => tester.binding.handleAppLifecycleStateChanged(s);
 
 void main() {
+  for (final mood in [PetMood.idle, PetMood.waiting]) {
+    testWidgets('기본 펫 ${mood.name}의 재킷과 발을 그릴 때 기존 움직임을 유지한다', (tester) async {
+      final path = mood == PetMood.idle ? 'assets/pets/default.svg' : 'assets/pets/default-waiting.svg';
+      final svg = File(path).readAsStringSync();
+      expect(svg, contains('fill="url(#jacket)"'));
+      final art = buildPetArt(svg);
+      await pumpFigure(tester, mood: mood, art: art, builtin: true);
+      await tester.pump();
+      final layers = find.byWidgetPredicate((w) => w is Transform && w.key.toString().contains('pet-layer-'));
+      expect(layers, findsWidgets);
+      final initial = tester.widgetList<Transform>(layers).map((w) => w.transform.clone()).toList();
+      await tester.pump(const Duration(milliseconds: 800));
+      expect(tester.widgetList<Transform>(layers).map((w) => w.transform), isNot(orderedEquals(initial)));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   test('내장 펫은 호흡만 느리게 그리고 눈과 귀가 움직일 때 매 박자 그린다', () {
     expect(peteDetailMoving(1), isFalse);
     expect(peteDetailMoving(2.34), isTrue);

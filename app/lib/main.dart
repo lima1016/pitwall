@@ -402,6 +402,7 @@ class PitwallApp extends StatelessWidget {
           // 세션 터미널 글꼴 크기도 Navigator 위에 둔다: 설정 창에서 바꾸면 열린 터미널에 바로 보인다 (#338).
           builder: (context, child) => TerminalFontScope(
             theme: theme,
+            openSettings: (host) => openSettings(host, section: SettingsSection.terminal),
             child: NoticeHost(child: child!),
           ),
           home: Scaffold(

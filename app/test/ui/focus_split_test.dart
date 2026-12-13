@@ -311,53 +311,54 @@ void main() {
       await tester.tap(find.byTooltip(ko.terminalSettings));
       await tester.pumpAndSettle();
       final close = find.byKey(const ValueKey('terminal-settings-close'));
-      expect(tester.getBottomLeft(view).dy,lessThan(tester.getCenter(close).dy));
+      expect(tester.getBottomLeft(view).dy, lessThan(tester.getCenter(close).dy));
       await typeKey(tester, LogicalKeyboardKey.keyJ, 'j');
       await tester.tap(close);
       await tester.pumpAndSettle();
       await typeKey(tester, LogicalKeyboardKey.keyK, 'k');
-      expect(inputs(sent, 'taga1111'), ['j','k']);
-      expect(tester.state(view),same(before));
-      expect(attaches(sent,'taga1111'),1);
+      expect(inputs(sent, 'taga1111'), ['j', 'k']);
+      expect(tester.state(view), same(before));
+      expect(attaches(sent, 'taga1111'), 1);
     });
 
-    testWidgets('설정 메뉴에서 터미널을 열고 입력한 뒤 이전 설정으로 돌아간다', (tester) async {
+    testWidgets('실제 터미널에서 입력한 뒤 설정 미리보기로 전환한다', (tester) async {
       windows();
       final c = await pumpApp(tester, sessions: [owned('taga1111')]);
       final sent = connectFakeSocket(c);
       c.openSession(c.board.byKey('taga1111')!);
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('topbar-settings')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('settings-nav-terminal')));
+      await tester.tap(find.byTooltip(ko.terminalSettings));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('terminal-font-up')));
       await tester.pumpAndSettle();
       await typeKey(tester, LogicalKeyboardKey.keyK, 'k');
       expect(inputs(sent, 'taga1111'), ['k']);
-      await tester.tap(find.byKey(const ValueKey('terminal-back')));
+      await tester.tap(find.byKey(const ValueKey('open-terminal-preview')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('settings-nav-mark-general')), findsOneWidget);
+      expect(find.byKey(const ValueKey('settings-nav-mark-terminal')), findsOneWidget);
       expect(attaches(sent, 'taga1111'), 1);
     });
 
     testWidgets('성능 모드를 낮추면 가장 최근 탭만 유지하고 열린 세션은 종료하지 않는다', (tester) async {
       windows();
       final theme = ThemeController(SettingsStore(null));
-      final c = await pumpApp(tester, theme: theme, sessions: [owned('taga1111'), owned('tagb2222'), owned('tagc3333')]);
+      final c = await pumpApp(tester,
+        theme: theme,
+        sessions: [owned('taga1111'), owned('tagb2222'), owned('tagc3333')],
+      );
       final sent = connectFakeSocket(c);
       for (final id in ['taga1111', 'tagb2222', 'tagc3333']) {
         c.openSession(c.board.byKey(id)!);
         await tester.pump();
       }
-      final keep=TerminalKeep.of(c.pty);
-      expect(keep.keptTags,['taga1111','tagb2222']);
+      final keep = TerminalKeep.of(c.pty);
+      expect(keep.keptTags, ['taga1111', 'tagb2222']);
       await theme.setPerformance(PerformanceMode.eco);
       await tester.pump();
-      expect(keep.keptTags,['tagb2222']);
-      expect(c.board.sessions.length,3);
-      await typeKey(tester, LogicalKeyboardKey.keyH,'h');
-      expect(inputs(sent,'tagc3333'),['h']);
+      expect(keep.keptTags, ['tagb2222']);
+      expect(c.board.sessions.length, 3);
+      await typeKey(tester, LogicalKeyboardKey.keyH, 'h');
+      expect(inputs(sent, 'tagc3333'), ['h']);
       await theme.setPerformance(PerformanceMode.balanced);
       await tester.pump();
     });

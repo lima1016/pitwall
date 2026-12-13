@@ -3,7 +3,7 @@
 // (2026-12-05 측정: 고리 초당 12번 + 펫 15장 → 창 전체를 초당 약 25번). 한 박자에 모두 움직이면 한 프레임으로 모인다.
 // 마우스·키보드 입력이 [Beat.idleAfter] 동안 없으면 박자가 쉬고(자리를 비운 동안 다시 그리지 않음), 입력이 오면 다시 뛴다.
 // 듣는 것이 없다가 처음 생기면(새로 작업 중이 된 세션 등) 그때부터 다시 센다.
-// 세션 상태는 돌지 않는 아이콘이라(#236) 사용 중 박자를 계속 쓰는 것은 사실상 펫이다.
+// 세션 상태는 돌지 않는 아이콘이라(#236) 사용 중 박자를 계속 쓰는 것은 펫과 무궁화 꽃잎이다.
 // 박자는 초당 24번: 움직이는 펫만 매 박자 그리고, 고리·쉬는 펫은 [slow]박자마다(초당 12번) 같은 프레임에 모인다.
 // 개발자 탭에서 끌 수 있다([Beat.off]): 같은 작업을 켜고·끄고 진단 기록해 박자가 그리기에 드는 몫을 잰다. 저장하지 않는다.
 
@@ -28,12 +28,14 @@ abstract final class Beat {
   static int get _idleBeats => idleAfter.inSeconds * perSecond;
 
   static final _listeners = <void Function(int beat)>{};
+  static List<void Function(int)>? _snapshot;
   static final _pending = <void Function()>[];
 
   /// 이미 돌고 있는 고리·펫의 느린 박자에만 합류한다. 출력 때문에 박자를 새로 시작하지 않는다.
   static void onSlowFrame(void Function() callback) {
     if (_timer != null) _pending.add(callback);
   }
+
   static Timer? _timer;
   static int _beat = 0;
   static int _quiet = 0;
@@ -52,6 +54,9 @@ abstract final class Beat {
     }
   }
 
+  /// 마지막 박자에서 장식을 정리할 수 있게 한다.
+  static bool get idle => _quiet >= _idleBeats;
+
   /// 박자가 뛰는 중인지(테스트용).
   @visibleForTesting
   static bool get debugRunning => _timer != null;
@@ -65,12 +70,12 @@ abstract final class Beat {
       _quiet = 0;
       _watchInput();
     }
-    _listeners.add(listener);
+    if (_listeners.add(listener)) _snapshot = null;
     _start();
   }
 
   static void remove(void Function(int beat) listener) {
-    _listeners.remove(listener);
+    if (_listeners.remove(listener)) _snapshot = null;
     if (_listeners.isEmpty) _stop();
   }
 
@@ -81,7 +86,7 @@ abstract final class Beat {
   }
 
   static void _start() {
-    if (_off || _timer != null || _listeners.isEmpty || _quiet >= _idleBeats) return;
+    if (_off || _timer != null || _listeners.isEmpty || idle) return;
     _timer = Timer.periodic(interval, (_) {
       _beat++;
       _quiet++;
@@ -93,10 +98,12 @@ abstract final class Beat {
           callback();
         }
       }
-      for (final l in [..._listeners]) {
+      // 콜백 안에서 구독을 바꿀 수 있다. 구독자가 그대로면 같은 목록을 쓴다.
+      final listeners = _snapshot ??= _listeners.toList(growable: false);
+      for (final l in listeners) {
         if (_listeners.contains(l)) l(_beat);
       }
-      if (_quiet >= _idleBeats) _stop();
+      if (idle) _stop();
     });
   }
 

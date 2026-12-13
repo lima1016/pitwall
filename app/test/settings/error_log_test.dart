@@ -120,7 +120,9 @@ void main() {
     expect(f.readAsStringSync(), contains('[uncaught] ArgumentError'));
     PlatformDispatcher.instance.onError!(
       const FormatException('Bearer private-token', 'private-prompt'),
-      StackTrace.fromString('#0 parse (package:pitwall_app/api/types.dart:23:4)\n#1 private-input (file:///secret.dart:2:1)'),
+      StackTrace.fromString(
+        '#0 parse (package:pitwall_app/api/types.dart:23:4)\n#1 private-input (file:///secret.dart:2:1)',
+      ),
     );
     await log.flush();
     final text = f.readAsStringSync();

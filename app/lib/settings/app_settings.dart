@@ -182,11 +182,15 @@ class SettingsStore
   bool get confirmExit => _read()?['confirm_exit'] != false;
   bool get restoreTabs => _read()?['restore_tabs'] != false;
   bool get showArt => _read()?['background_art'] != false;
-  LineSpacing get spacing =>
-      LineSpacing.values.where((v) => v.name == _read()?['line_spacing']).firstOrNull ?? LineSpacing.normal;
-  PerformanceMode get performance =>
-      PerformanceMode.values.where((v) => v.name == _read()?['performance_mode']).firstOrNull ??
-      PerformanceMode.balanced;
+  LineSpacing get spacing {
+    final name = _read()?['line_spacing'];
+    return LineSpacing.values.where((v) => v.name == name).firstOrNull ?? LineSpacing.normal;
+  }
+
+  PerformanceMode get performance {
+    final name = _read()?['performance_mode'];
+    return PerformanceMode.values.where((v) => v.name == name).firstOrNull ?? PerformanceMode.balanced;
+  }
 
   /// `terminal_font_size`. 없거나 정수가 아니거나 범위 밖이면 기본.
   int loadTerminalFontSize() => switch (_read()?['terminal_font_size']) {
@@ -220,7 +224,10 @@ class SettingsStore
   @override
   Future<void> saveReviews(Map<String, CodexReview> reviews) => _save('codex_review', {
     'default': ?reviews['']?.wire,
-    'projects': {for (final e in reviews.entries) if (e.key.isNotEmpty) e.key: e.value.wire},
+    'projects': {
+      for (final e in reviews.entries)
+        if (e.key.isNotEmpty) e.key: e.value.wire,
+    },
   });
 
   @override

@@ -15,6 +15,11 @@
       <stop offset="75%" stop-color="#f4bc9c"/>
       <stop offset="100%" stop-color="#b77587"/>
     </radialGradient>
+    <linearGradient id="jacket" x2="0" y2="1">
+      <stop offset="0%" stop-color="#382155"/>
+      <stop offset="55%" stop-color="#734bd0"/>
+      <stop offset="100%" stop-color="#332160"/>
+    </linearGradient>
     <radialGradient id="paw" cx="35%" cy="24%" r="79%">
       <stop offset="0%" stop-color="#ffffff"/>
       <stop offset="33%" stop-color="#fff5df"/>
@@ -48,9 +53,26 @@
     #ear {transform-origin:16px 17px;animation:flick 5.4s ease-in-out infinite}
   </style>
   <!-- 피트 · 쉼 -->
-  <ellipse cx="32" cy="59" rx="19" ry="3" fill="#231C39" fill-opacity=".23"/>
+  <ellipse cx="32" cy="60" rx="21" ry="3.2" fill="#231C39" fill-opacity=".23"/>
   <g stroke="#352544" stroke-width="1.35" stroke-linejoin="round" stroke-linecap="round">
-    <rect x="16" y="42" width="32" height="16" rx="8" fill="#8661D9"/>
+    <!-- 말아 올린 꼬리와 하이넥 재킷 -->
+    <path d="M24 58C16 62 5 59 4 50C3 42 11 42 11 49Q11 54 22 51Z" fill="url(#shell)"/>
+    <path d="M5 50C4 43 10 44 10 49Z" fill="url(#paw)" stroke="none"/>
+    <path d="M8 55Q10 52 12 52" fill="none" stroke="#e0c2ff" stroke-width="1.7"/>
+    <g id="body">
+      <path d="M22 42Q14 46 16 55Q17 61 32 61Q47 61 48 55Q50 46 42 42Z" fill="url(#jacket)"/>
+      <path d="M23 57Q32 59 41 57" stroke="#b49afc" stroke-width="1.1" fill="none"/>
+      <path d="M32 50V60" stroke="#2c194e" stroke-width="1.8"/>
+      <path d="M32 53V59" stroke="#a491d7" stroke-width=".65"/>
+      <path d="M17 54Q12 51 17 45Q21 42 26 48L20 54Z" fill="url(#shell)"/>
+      <path d="M47 54Q52 51 47 45Q43 42 38 48L44 54Z" fill="url(#shell)"/>
+      <path d="M16 51L21 47M48 51L43 47" stroke="#fff1fd" stroke-width="1.6"/>
+      <path d="M20 45Q32 48 44 45L43 49Q32 53 21 49Z" fill="#a987ff" stroke-width="1"/>
+      <path d="M22 47Q32 50 42 47" fill="none" stroke="#f4e4ff" stroke-width=".9"/>
+      <rect x="30.75" y="50" width="2.5" height="4.2" rx="1" fill="#ffce74" stroke-width=".85"/>
+      <path d="M32 51V52" stroke="#fff8c4" stroke-width=".85"/>
+    </g>
+    <g transform="translate(2.56 0) scale(.92)">
     <g id="head">
       <g id="ear">
         <path d="M11 25Q8 15 12 6Q14 2 25 12" fill="url(#shell)"/>
@@ -78,7 +100,14 @@
         <circle cx="40" cy="32" r="1.25" fill="white"/>
       </g>
     </g>
-    <ellipse cx="22" cy="55" rx="6" ry="4.8" fill="url(#paw)"/>
-    <ellipse cx="42" cy="55" rx="6" ry="4.8" fill="url(#paw)"/>
+    </g>
+    <!-- 착석한 뒷발과 장갑 -->
+    <path d="M16 59C12 52 21 50 26 56Q30 63 21 62Q18 62 16 59Z" fill="url(#shell)"/>
+    <path d="M48 59C52 52 43 50 38 56Q34 63 43 62Q46 62 48 59Z" fill="url(#shell)"/>
+    <path d="M17 57Q19 54 22 56M47 57Q45 54 42 56" fill="none" stroke="#fff2ff" stroke-width="1.5"/>
+    <path d="M18 52Q20 47 26 50C32 54 28 59 23 57Q17 56 18 52Z" fill="url(#paw)"/>
+    <path d="M21 56L22 54M24 57L25 55" stroke="#ad6279" stroke-width=".9"/>
+    <path d="M46 52Q44 47 38 50C32 54 36 59 41 57Q47 56 46 52Z" fill="url(#paw)"/>
+    <path d="M43 56L42 54M40 57L39 55" stroke="#ad6279" stroke-width=".9"/>
   </g>
 </svg>

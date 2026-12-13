@@ -25,7 +25,6 @@ import 'common.dart';
 import 'codex_review_settings.dart';
 import 'diag_controls.dart';
 import 'hooks_connect.dart';
-import 'focus_screen.dart' show FocusScreen;
 import 'update_dialog.dart';
 import 'whats_new.dart';
 
@@ -108,12 +107,14 @@ class _SettingsDialogState extends State<SettingsDialog> {
   late NotifyPrefs _notifyPrefs = effectiveNotifyPrefs(_store, widget.notifyFile);
 
   late final Map<SettingsSection, VoidCallback> _undo;
+  late final (int, LineSpacing) _initialTerminal;
 
   @override
   void initState() {
     super.initState();
     // 기본값과 달리 창을 열기 전의 사용자 선택과 알림 상속 여부까지 기억한다.
     final t = widget.theme;
+    _initialTerminal = (t.terminalFontSize, t.spacing);
     final general = (t.confirmExit, t.restoreTabs, widget.language?.choice);
     final appearance = (t.choice, t.palette, t.showArt, t.petals);
     final performance = t.performance;
@@ -142,9 +143,11 @@ class _SettingsDialogState extends State<SettingsDialog> {
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
   final DayClock _clock = DayClock();
-  SettingsSection _previous = SettingsSection.general;
+  // 미리보기는 설정 창 안에서만 유지하며 세션의 입력 스트림과 연결하지 않는다.
+  final _previewInput = TextEditingController();
   @override
   void dispose() {
+    _previewInput.dispose();
     _search.dispose();
     _searchFocus.dispose();
     _clock.dispose();
@@ -226,29 +229,6 @@ class _SettingsDialogState extends State<SettingsDialog> {
   };
 
   void _select(SettingsSection s) {
-    if (s == SettingsSection.terminal) {
-      final config = widget;
-      final previous = _section;
-      if (FocusScreen.openSettings(
-        config.controller,
-        (host) => showSettingsDialog(
-          host,
-          controller: config.controller,
-          theme: config.theme,
-          language: config.language,
-          update: config.update,
-          notifyFile: config.notifyFile,
-          settings: config.settings,
-          whatsNew: config.whatsNew,
-          section: previous,
-          expandVersions: config.expandVersions,
-        ),
-      )) {
-        Navigator.pop(context);
-        return;
-      }
-      _previous = previous;
-    }
     _search.clear();
     _searchFocus.unfocus();
     setState(() => _section = s);
@@ -262,9 +242,6 @@ class _SettingsDialogState extends State<SettingsDialog> {
     return ListenableBuilder(
       listenable: Listenable.merge([widget.theme, ?widget.language, _clock]),
       builder: (context, _) {
-        if (_section == SettingsSection.terminal) {
-          return TerminalSettingsPanel(theme: widget.theme, back: () => _select(_previous), sample: true);
-        }
         return Stack(
           fit: StackFit.expand,
           children: [
@@ -500,7 +477,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
       SettingsSection.claude => _claude(),
       SettingsSection.notify => _notify(),
       SettingsSection.appearance => _appearance(),
-      SettingsSection.terminal => const SizedBox.shrink(),
+      SettingsSection.terminal => _terminal(),
       SettingsSection.performance => _performance(),
       SettingsSection.update => _updateSection(widget.update!),
       SettingsSection.developer => _developer(),

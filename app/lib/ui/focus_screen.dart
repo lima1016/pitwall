@@ -48,21 +48,7 @@ const _tabsHeight = 36.0;
 /// 비활성 칸에 덧칠하는 바탕색 알파 (orca `split-group-dim`의 불투명도 0.95와 같은 모양).
 const _inactiveDim = 0.05;
 
-class _FocusKey extends GlobalObjectKey<_FocusScreenState> {
-  const _FocusKey(super.value);
-}
-
 class FocusScreen extends StatefulWidget {
-  static Key keyFor(BoardController controller) => _FocusKey(controller);
-
-  /// 일반 설정에서 열린 세션으로 돌아올 때 해당 창의 터미널만 사용한다.
-  static bool openSettings(BoardController controller, ValueChanged<BuildContext> back) {
-    final screen = _FocusKey(controller).currentState;
-    if (screen == null || !screen._canType) return false;
-    screen._showSettings(back);
-    return true;
-  }
-
   const FocusScreen({super.key, required this.controller, required this.session});
   final BoardController controller;
 
@@ -107,7 +93,6 @@ class _FocusScreenState extends State<FocusScreen> {
     _bind();
     if (!_canType) {
       _settingsOpen = false;
-      _back = null;
     }
   }
 
@@ -171,24 +156,15 @@ class _FocusScreenState extends State<FocusScreen> {
 
   bool get _canType => widget.session.isOwned && !widget.session.status.isFinished && c.status == ConnectionStatus.open;
   bool _settingsOpen = false;
-  ValueChanged<BuildContext>? _back;
 
-  void _showSettings([ValueChanged<BuildContext>? back]) {
-    setState(() {
-      _settingsOpen = true;
-      _back = back;
-    });
+  void _showSettings() {
+    setState(() => _settingsOpen = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _settingsOpen && _canType) c.pty.focus(widget.session.key);
     });
   }
 
-  void _closeSettings() {
-    setState(() {
-      _settingsOpen = false;
-      _back = null;
-    });
-  }
+  void _closeSettings() => setState(() => _settingsOpen = false);
 
   // ---- 화면 ----
 
@@ -232,7 +208,7 @@ class _FocusScreenState extends State<FocusScreen> {
           final theme = _settingsOpen ? TerminalFontScope.maybeOf(context) : null;
           final wide = box.maxWidth >= (theme == null ? rightPanelAutoMin : 720);
           final opened = theme != null || _panelOpen(wide);
-          final back = _back;
+          final preview = context.dependOnInheritedWidgetOfExactType<TerminalFontScope>()?.openSettings;
           // 조절 버튼을 눌러도 글자 입력과 한글 조합은 터미널이 계속 받는다.
           final panel = theme != null
               ? ExcludeFocus(
@@ -240,10 +216,12 @@ class _FocusScreenState extends State<FocusScreen> {
                     theme: theme,
                     bottom: !wide,
                     close: _closeSettings,
-                    back: back == null ? null : () {
-                      _closeSettings();
-                      back(context);
-                    },
+                    preview: preview == null
+                        ? null
+                        : () {
+                            _closeSettings();
+                            preview(context);
+                          },
                   ),
                 )
               : RightPanel(
@@ -660,6 +638,7 @@ class _PaneTabsState extends State<_PaneTabs> {
   Widget build(BuildContext context) {
     final p = context.pal;
     final screen = context.findAncestorStateOfType<_FocusScreenState>();
+    final scope = context.dependOnInheritedWidgetOfExactType<TerminalFontScope>();
     final keys = {for (final s in widget.sessions) s.key};
     _tabKeys.removeWhere((k, _) => !keys.contains(k));
     final canMove = widget.sessions.length > 1;
@@ -742,13 +721,15 @@ class _PaneTabsState extends State<_PaneTabs> {
                     ),
                   ),
                   if (!widget.split)
-                    if (screen != null && screen._canType && TerminalFontScope.maybeOf(context) != null)
+                    if (screen != null && scope != null)
                       PwIconButton(
                         key: ValueKey('terminal-settings-${widget.paneId}'),
                         icon: Icons.tune,
                         tooltip: L.terminalSettings,
                         onPressed: () {
-                          if (screen._settingsOpen) {
+                          if (!screen._canType) {
+                            scope.openSettings?.call(context);
+                          } else if (screen._settingsOpen) {
                             screen._closeSettings();
                           } else {
                             screen._showSettings();

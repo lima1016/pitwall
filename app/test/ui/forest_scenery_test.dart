@@ -12,6 +12,24 @@ import 'package:pitwall_app/ui/common.dart' show StatusGlyph;
 import 'package:pitwall_app/ui/theme_art.dart';
 
 void main() {
+  testWidgets('동작 줄이기에서는 숲의 시간대 전환을 바로 끝낸다', (tester) async {
+    final clock = DayClock.fixed(DayPhase.day);
+    addTearDown(clock.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: themeFor(Palette.forestDark),
+        home: MediaQuery(
+          data: const MediaQueryData(disableAnimations: true),
+          child: Scaffold(body: ThemeArt(sidebarWidth: 240, clock: clock)),
+        ),
+      ),
+    );
+    clock.set(DayPhase.night);
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(Image), findsOneWidget);
+  });
+
   Future<DayClock> pump(WidgetTester tester, Palette p, {DayPhase phase = DayPhase.day, double sidebar = 248}) async {
     tester.view.physicalSize = const Size(1200, 760);
     tester.view.devicePixelRatio = 1;

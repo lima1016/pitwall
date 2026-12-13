@@ -27,10 +27,33 @@ Future<void> pumpBoth(WidgetTester tester) async {
   await tester.pump();
 }
 
-double turns(WidgetTester tester) =>
-    tester.widget<RotationTransition>(find.descendant(of: find.byType(RunSpinner), matching: find.byType(RotationTransition))).turns.value;
+double turns(WidgetTester tester) => tester
+    .widget<RotationTransition>(find.descendant(of: find.byType(RunSpinner), matching: find.byType(RotationTransition)))
+    .turns
+    .value;
 
 void main() {
+  testWidgets('박자 도중 구독을 바꾸면 해제한 콜백은 건너뛰고 다음 박자부터 새 콜백을 부른다', (tester) async {
+    final log = <String>[];
+    void old(int _) => log.add('old');
+    void next(int _) => log.add('next');
+    void first(int _) {
+      log.add('first');
+      Beat.remove(old);
+      Beat.add(next);
+    }
+
+    Beat.add(first);
+    Beat.add(old);
+    addTearDown(() {
+      Beat.remove(first);
+      Beat.remove(old);
+      Beat.remove(next);
+    });
+    await tester.pump(Beat.interval * 3);
+    expect(log, ['first', 'first', 'next', 'first', 'next']);
+  });
+
   testWidgets('고리와 펫이 한 박자를 같이 듣는다: 박자 사이에는 프레임을 요청하지 않는다', (tester) async {
     await pumpBoth(tester);
     expect(Beat.debugRunning, isTrue);

@@ -5,8 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/main.dart' show themeFor;
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/theme/day_phase.dart';
-import 'package:pitwall_app/ui/theme_art.dart';
 import 'package:pitwall_app/ui/beat.dart';
+import 'package:pitwall_app/ui/frame_cost.dart';
+import 'package:pitwall_app/ui/theme_art.dart';
 
 void main() {
   for (final palette in [Palette.grandPrixDark, Palette.grandPrixLight]) {
@@ -30,12 +31,11 @@ void main() {
           expect(tester.widget(scene), isA<IgnorePointer>());
           final image = find.descendant(of: scene, matching: find.byType(Image));
           final asset = tester.widget<Image>(image);
-          final provider = asset.image;
-          final original = provider is ResizeImage ? provider.imageProvider : provider;
-          expect((original as AssetImage).assetName, 'assets/theme/circuit/${phase.name}.webp');
+          final resized = asset.image as ResizeImage;
+          expect(resized.width, {640: 1024, 1360: 1536, 1920: 2048}[size.width]);
+          expect((resized.imageProvider as AssetImage).assetName, 'assets/theme/circuit/${phase.name}.webp');
           expect(asset.fit, BoxFit.cover);
           expect(asset.gaplessPlayback, isTrue);
-          if (size.width == 640) expect((provider as ResizeImage).width, 1024);
           final rect = tester.getRect(image);
           expect(rect.width, size.width);
           expect(rect.bottom, size.height);
@@ -43,6 +43,10 @@ void main() {
           expect(tester.takeException(), isNull);
         }
       }
+      tester.view.physicalSize = const Size(2720, 1720);
+      tester.view.devicePixelRatio = 2;
+      await tester.pumpAndSettle();
+      expect(tester.widget<Image>(find.byType(Image)).image, isA<AssetImage>());
     });
   }
 
@@ -70,6 +74,40 @@ void main() {
     expect(Beat.debugListeners, before);
   });
 
+  testWidgets('그리기 부하가 크면 꽃잎 갱신을 초당 여섯 번으로 줄인다', (tester) async {
+    FrameCost.debugHeavy = true;
+    addTearDown(FrameCost.debugReset);
+    await pump(tester, Palette.mugunghwaDark);
+    var changes = 0;
+    var last = tester.getCenter(petals.first);
+    for (var i = 0; i < Beat.perSecond; i++) {
+      await tester.pump(Beat.interval);
+      final position = tester.getCenter(petals.first);
+      if (position != last) changes++;
+      last = position;
+    }
+    expect(changes, 6);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('입력이 없으면 꽃잎이 다시 시작하지 않고 입력 후에만 재개한다', (tester) async {
+    final prior = Beat.idleAfter;
+    addTearDown(() => Beat.idleAfter = prior);
+    Beat.idleAfter = const Duration(seconds: 15);
+    await pump(tester, Palette.mugunghwaDark);
+    await tester.pump(const Duration(seconds: 16));
+    expect(Beat.debugRunning, isFalse);
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(const Duration(seconds: 1));
+      expect(petals, findsNothing);
+    }
+    Beat.input();
+    await tester.pump(const Duration(seconds: 1));
+    expect(petals, findsWidgets);
+    await tester.pumpWidget(const SizedBox());
+    expect(Beat.debugListeners, 0);
+  });
+
   testWidgets('한 번에 서너 장만 흩날리고 모두 사라진 뒤 쉬었다가 다시 시작한다', (tester) async {
     await pump(tester, Palette.mugunghwaDark);
     expect(petals.evaluate().length, inInclusiveRange(3, 4));
@@ -83,6 +121,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 250));
     }
     expect(petals, findsNothing);
+    Beat.input();
     await tester.pump(const Duration(seconds: 13));
     expect(petals, findsNothing);
     for (var i = 0; i < 14 && petals.evaluate().isEmpty; i++) {

@@ -1,143 +1,238 @@
 part of 'settings_dialog.dart';
 
+extension _TerminalSection on _SettingsDialogState {
+  Widget _terminal() {
+    final theme = widget.theme;
+    final p = context.pal;
+    final terminal = p.terminal;
+    final style = TextStyle(
+      fontFamily: F.mono,
+      fontFamilyFallback: [...F.monoFallback, 'Segoe UI Emoji'],
+      fontSize: theme.terminalFontSize.toDouble(),
+      height: theme.spacing.height,
+      color: terminal.foreground,
+    );
+    final opacity = theme.showArt ? p.terminalOpacity : 1.0;
+    final prompt = Text('> ', style: style.copyWith(color: terminal.cyan));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          decoration: BoxDecoration(
+            color: p.panel,
+            border: Border.all(color: p.lineStrong),
+            borderRadius: BorderRadius.circular(R.md),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                child: Row(
+                  children: [
+                    Icon(Icons.terminal, size: 16, color: p.muted),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(L.terminalExample, style: F.text(size: 12, weight: 590, color: p.fg2)),
+                    ),
+                  ],
+                ),
+              ),
+              Stack(
+                children: [
+                  if (opacity < 1) Positioned.fill(child: _art(theme.palette)),
+                  ColoredBox(
+                    color: terminal.background.withValues(alpha: opacity),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              prompt,
+                              Expanded(child: Text('flutter test', style: style)),
+                            ],
+                          ),
+                          Text('✓ ${L.terminalSamplePassed}', style: style.copyWith(color: terminal.green)),
+                          const SizedBox(height: 14),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              prompt,
+                              Expanded(
+                                child: TextField(
+                                  key: const ValueKey('terminal-preview-input'),
+                                  controller: _previewInput,
+                                  style: style,
+                                  cursorColor: terminal.cursor,
+                                  minLines: 2,
+                                  maxLines: 4,
+                                  keyboardType: TextInputType.multiline,
+                                  textInputAction: TextInputAction.newline,
+                                  autocorrect: false,
+                                  enableSuggestions: false,
+                                  enableIMEPersonalizedLearning: false,
+                                  decoration: InputDecoration.collapsed(
+                                    hintText: L.terminalSampleHint,
+                                    hintStyle: style.copyWith(color: terminal.foreground.withValues(alpha: .65)),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(L.terminalSampleNotice, style: F.text(size: 12, color: p.muted)),
+        const SizedBox(height: 20),
+        _TerminalControls(theme: theme, initial: _initialTerminal),
+      ],
+    );
+  }
+}
+
 class TerminalSettingsPanel extends StatefulWidget {
   const TerminalSettingsPanel({
     super.key,
     required this.theme,
-    this.back,
-    this.close,
-    this.sample = false,
-    this.bottom = false,
+    required this.bottom,
+    required this.close,
+    this.preview,
   });
-  final VoidCallback? close;
-  final bool bottom;
+
   final ThemeController theme;
-  final VoidCallback? back;
-  final bool sample;
+  final bool bottom;
+  final VoidCallback close;
+  final VoidCallback? preview;
 
   @override
   State<TerminalSettingsPanel> createState() => _TerminalSettingsPanelState();
 }
 
 class _TerminalSettingsPanelState extends State<TerminalSettingsPanel> {
-  late final int _size;
-  late final LineSpacing _spacing;
-
-  @override
-  void initState() {
-    super.initState();
-    _size = widget.theme.terminalFontSize;
-    _spacing = widget.theme.spacing;
-  }
+  late final _initial = (widget.theme.terminalFontSize, widget.theme.spacing);
 
   @override
   Widget build(BuildContext context) {
-    final TerminalSettingsPanel(:theme, :bottom, :sample, :back, :close) = widget;
     final p = context.pal;
-    final narrow = bottom || (close == null && MediaQuery.sizeOf(context).width < 700);
-    return ListenableBuilder(
-      listenable: theme,
-      builder: (context, _) {
-        final sampleText = Text(
-          '> flutter test\n✓ ${L.terminalExample}\n> pitwall',
-          style: TextStyle(
-            color: p.fg,
-            fontFamily: F.mono,
-            fontFamilyFallback: const [F.sans, ...F.monoFallback],
-            fontSize: theme.terminalFontSize.toDouble(),
-            height: theme.spacing.height,
-          ),
-        );
-        return SafeArea(
-          child: Align(
-            alignment: narrow ? Alignment.bottomCenter : Alignment.centerRight,
-            child: Material(
-              color: p.panel,
-              elevation: close == null ? 16 : 0,
-              child: SizedBox(
-                width: narrow ? double.infinity : 310,
-                height: narrow ? null : double.infinity,
-                child: SingleChildScrollView(
-                  padding: EdgeInsets.all(bottom ? 6 : 16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Row(
-                        children: [
-                          if (back != null)
-                            PwIconButton(
-                              key: const ValueKey('terminal-back'),
-                              icon: Icons.arrow_back,
-                              tooltip: L.settingsBack,
-                              onPressed: back,
-                            ),
-                          Expanded(
-                            child: Text(L.terminalSettings, style: F.title(size: 17, weight: 590, color: p.fg)),
-                          ),
-                          PwIconButton(
-                            key: const ValueKey('terminal-undo'),
-                            icon: Icons.undo,
-                            tooltip: L.undoSettings,
-                            onPressed: () {
-                              theme.setTerminalFontSize(_size);
-                              theme.setSpacing(_spacing);
-                            },
-                          ),
-                          PwIconButton(
-                            icon: Icons.close,
-                            tooltip: L.windowClose,
-                            key: const ValueKey('terminal-settings-close'),
-                            onPressed: close ?? () => Navigator.pop(context),
-                          ),
-                        ],
-                      ),
-                      if (sample)
-                        Container(
-                          color: p.bg,
-                          margin: const EdgeInsets.only(top: 12),
-                          padding: const EdgeInsets.all(12),
-                          child: sampleText,
-                        ),
-                      SizedBox(height: bottom ? 0 : 12),
-                      _SettingRow(
-                        title: L.terminalFontLabel,
-                        control: _TerminalFontStepper(theme: theme),
-                      ),
-                      _SettingRow(
-                        title: L.lineSpacing,
-                        control: Segmented<LineSpacing>(
-                          keyPrefix: 'spacing',
-                          semanticPrefix: L.lineSpacing,
-                          value: theme.spacing,
-                          onChanged: theme.setSpacing,
-                          options: [
-                            SegmentOption(LineSpacing.tight, L.spacingTight, id: 'tight'),
-                            SegmentOption(LineSpacing.normal, L.spacingNormal, id: 'normal'),
-                            SegmentOption(LineSpacing.wide, L.spacingWide, id: 'wide'),
-                          ],
-                        ),
-                      ),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: PwButton(
-                          key: const ValueKey('terminal-reset'),
-                          label: L.resetDefaults,
-                          kind: ButtonKind.secondary,
-                          onPressed: () {
-                            theme.setTerminalFontSize(terminalFontDefault);
-                            theme.setSpacing(LineSpacing.normal);
-                          },
-                        ),
-                      ),
-                    ],
+    return Material(
+      color: p.panel,
+      child: SizedBox(
+        width: widget.bottom ? double.infinity : 310,
+        height: widget.bottom ? null : double.infinity,
+        child: SingleChildScrollView(
+          padding: EdgeInsets.all(widget.bottom ? 6 : 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(L.terminalSettings, style: F.title(size: 17, weight: 590, color: p.fg)),
                   ),
+                  if (widget.preview case final preview?)
+                    PwIconButton(
+                      key: const ValueKey('open-terminal-preview'),
+                      icon: Icons.preview,
+                      tooltip: L.terminalExample,
+                      onPressed: preview,
+                    ),
+                  PwIconButton(
+                    key: const ValueKey('terminal-settings-close'),
+                    icon: Icons.close,
+                    tooltip: L.windowClose,
+                    onPressed: widget.close,
+                  ),
+                ],
+              ),
+              _TerminalControls(theme: widget.theme, initial: _initial),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TerminalControls extends StatelessWidget {
+  const _TerminalControls({required this.theme, required this.initial});
+  final ThemeController theme;
+  final (int, LineSpacing) initial;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          decoration: BoxDecoration(
+            color: p.surface2,
+            border: Border.all(color: p.line),
+            borderRadius: BorderRadius.circular(R.md),
+          ),
+          child: Column(
+            children: [
+              _SettingRow(
+                first: true,
+                title: L.terminalFontLabel,
+                icon: Icons.format_size,
+                control: _TerminalFontStepper(theme: theme),
+              ),
+              _SettingRow(
+                title: L.lineSpacing,
+                icon: Icons.format_line_spacing,
+                control: Segmented<LineSpacing>(
+                  keyPrefix: 'spacing',
+                  semanticPrefix: L.lineSpacing,
+                  value: theme.spacing,
+                  onChanged: theme.setSpacing,
+                  options: [
+                    SegmentOption(LineSpacing.tight, L.spacingTight, id: 'tight'),
+                    SegmentOption(LineSpacing.normal, L.spacingNormal, id: 'normal'),
+                    SegmentOption(LineSpacing.wide, L.spacingWide, id: 'wide'),
+                  ],
                 ),
               ),
-            ),
+            ],
           ),
-        );
-      },
+        ),
+        const SizedBox(height: 14),
+        Wrap(
+          spacing: 8,
+          children: [
+            PwIconButton(
+              key: const ValueKey('terminal-undo'),
+              icon: Icons.undo,
+              tooltip: L.undoSettings,
+              onPressed: () {
+                theme.setTerminalFontSize(initial.$1);
+                theme.setSpacing(initial.$2);
+              },
+            ),
+            PwButton(
+              key: const ValueKey('terminal-reset'),
+              label: L.resetDefaults,
+              kind: ButtonKind.secondary,
+              onPressed: () {
+                theme.setTerminalFontSize(terminalFontDefault);
+                theme.setSpacing(LineSpacing.normal);
+              },
+            ),
+          ],
+        ),
+      ],
     );
   }
 }

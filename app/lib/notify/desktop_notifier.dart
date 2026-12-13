@@ -83,11 +83,15 @@ class DesktopNotifier {
     for (final entry in entered) {
       _pending[entry.session.key] = entry;
     }
-    unawaited(_quiet(_deliver(entered, screen).whenComplete(() {
-      for (final entry in entered) {
-        if (identical(_pending[entry.session.key], entry)) _pending.remove(entry.session.key);
-      }
-    })));
+    unawaited(
+      _quiet(
+        _deliver(entered, screen).whenComplete(() {
+          for (final entry in entered) {
+            if (identical(_pending[entry.session.key], entry)) _pending.remove(entry.session.key);
+          }
+        }),
+      ),
+    );
   }
 
   /// 플랫폼 호출(창 제목·알림·깜빡임)은 창이 닫히는 중이거나 플러그인이 실패하면 던질 수 있다.
@@ -123,6 +127,7 @@ class DesktopNotifier {
       });
       return planNotifications(current.toList(), prefs, view);
     }
+
     var plan = latest();
     if (plan.flash) {
       await shell.flash();
@@ -176,7 +181,9 @@ class DesktopNotifier {
       final site = parts.length == 3 ? parts[1] : null, issue = parts.length == 3 ? parts[2] : null;
       // 멘션이면 그 댓글을 강조한다(같은 이슈의 가장 최근 알림).
       final n = controller.jira.notices.where((x) => x.siteId == site && x.issueKey == issue).firstOrNull;
-      controller.jira.requestOpen(JiraOpenRequest(siteId: site, issueKey: issue, commentId: n?.commentId, notices: true));
+      controller.jira.requestOpen(
+        JiraOpenRequest(siteId: site, issueKey: issue, commentId: n?.commentId, notices: true),
+      );
       controller.setView(AppView.jira);
       return;
     }

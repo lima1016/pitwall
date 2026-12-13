@@ -177,8 +177,13 @@ class ErrorLog {
 
   void _recordException(String kind, Object error, StackTrace? stack) {
     try {
-      final locations = stack?.toString().split('\n').take(maxStackLines)
-          .map((line) => _source.firstMatch(line)?.group(1)).whereType<String>().join('\n');
+      final locations = stack
+          ?.toString()
+          .split('\n')
+          .take(maxStackLines)
+          .map((line) => _source.firstMatch(line)?.group(1))
+          .whereType<String>()
+          .join('\n');
       record(kind, error.runtimeType.toString(), locations == null ? null : StackTrace.fromString(locations));
     } on Object {
       // 기록할 수 없어도 기존 오류 처리기는 호출한다.
