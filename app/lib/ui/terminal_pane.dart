@@ -1180,6 +1180,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
                 scrollController: _scroll,
                 focusNode: _focus,
                 theme: p.terminal,
+                backgroundOpacity: p.racing ? (p.brightness == Brightness.dark ? .80 : .86) : 1,
                 textStyle: TerminalStyle(
                   fontSize: fontSize,
                   fontFamily: F.mono,

@@ -1,6 +1,7 @@
 // 테마 바탕 층. 창 맨 아래 층에 그려서 사이드바 경계에 잘리지 않는다.
 // 이 층이 사이드바 바탕(panel)도 칠하므로, 바탕 층이 있는 테마에서는 사이드바 틀이 바탕을 칠하지 않는다.
 // - 무궁화: 왼쪽 아래 무궁화 그림(사이드바를 펼쳤을 때만).
+// - 그랑프리: 시간대별 해안 서킷. 창 아래에 차체가 보이도록 원화의 비율을 유지한다.
 // - 숲: 창 아래 전체 산·숲 + 시간대 하늘(낮은 위가 밝게, 밤은 별, 라이트 밤은 위가 어둡게).
 //   움직이지 않는 그림이다. 시간대가 바뀔 때(하루 네 번)와 창 크기가 바뀔 때만 다시 그린다.
 
@@ -13,37 +14,6 @@ import '../theme/tokens.dart';
 
 /// 그림 진하기. 글자 색(fg)을 이 알파로 깐다.
 const themeArtOpacity = 0.1;
-
-/// 사이드바 목록이 짧을 때 남는 공간만 쓴다. 긴 목록과 겹치거나 스크롤 길이를 늘리지 않는다.
-class GrandPrixCar extends StatelessWidget {
-  const GrandPrixCar({super.key});
-
-  @override
-  Widget build(BuildContext context) => SliverLayoutBuilder(
-    builder: (context, constraints) {
-      final free = constraints.viewportMainAxisExtent - constraints.precedingScrollExtent;
-      return SliverToBoxAdapter(
-        child: free < 90
-            ? const SizedBox.shrink()
-            : SizedBox(
-                height: free,
-                child: Align(
-                  alignment: Alignment.bottomCenter,
-                  child: Image.asset(
-                    'assets/theme/grand_prix.png',
-                    key: const ValueKey('grand-prix-car'),
-                    width: constraints.crossAxisExtent,
-                    height: math.min(free, constraints.crossAxisExtent * 390 / 248),
-                    fit: BoxFit.contain,
-                    excludeFromSemantics: true,
-                    filterQuality: FilterQuality.medium,
-                  ),
-                ),
-              ),
-      );
-    },
-  );
-}
 
 /// 시간대가 바뀔 때 겹쳐 넘어가는 시간.
 const sceneryFade = Duration(milliseconds: 1400);
@@ -60,7 +30,7 @@ class ThemeArt extends StatefulWidget {
   /// 사이드바가 접혔다. 무궁화 그림은 펼쳤을 때만 그린다.
   final bool collapsed;
 
-  /// 숲 풍경의 시간대. 없으면 PC 시계를 보는 시계를 스스로 만든다.
+  /// 숲과 서킷의 시간대. 없으면 PC 시계를 보는 시계를 스스로 만든다.
   final DayClock? clock;
 
   @override
@@ -81,6 +51,7 @@ class _ThemeArtState extends State<ThemeArt> {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    if (p.racing) return _circuit(p);
     if (p.look.scenery) return _forest(p);
     final art = p.art;
     if (art == null || widget.collapsed) return const SizedBox.shrink();
@@ -121,6 +92,87 @@ class _ThemeArtState extends State<ThemeArt> {
     width: widget.sidebarWidth,
     child: ColoredBox(key: const ValueKey('theme-art-panel'), color: p.panel),
   );
+
+  Widget _circuit(Palette p) {
+    final dark = p.brightness == Brightness.dark;
+    return RepaintBoundary(
+      child: IgnorePointer(
+        key: const ValueKey('circuit-scenery'),
+        child: ListenableBuilder(
+          listenable: _clock,
+          builder: (context, _) {
+            final phase = _clock.phase;
+            final daytime = phase == DayPhase.dawn || phase == DayPhase.day;
+            final strongTint = dark == daytime;
+            final tint = switch (phase) {
+              DayPhase.dawn => const Color(0xFFCD829B),
+              DayPhase.day => const Color(0xFF459FEA),
+              DayPhase.dusk => const Color(0xFF536AD6),
+              DayPhase.night => const Color(0xFF174886),
+            };
+            final sky = Color.lerp(p.bg, tint, dark ? .17 : .10)!;
+            // 세로 창은 차를 중심으로 좌우를 자르고, 넓은 창은 하늘을 먼저 잘라낸다.
+            return AnimatedSwitcher(
+              duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : sceneryFade,
+              layoutBuilder: (current, previous) => Stack(fit: StackFit.expand, children: [...previous, ?current]),
+              child: LayoutBuilder(
+                key: ValueKey(phase),
+                builder: (context, box) {
+                  if (box.biggest.isEmpty) return const SizedBox.shrink();
+                  final height = math.min(box.maxWidth * .50, box.maxHeight * .54).floorToDouble();
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [p.bg, sky, sky],
+                            stops: [0, 1 - height / box.maxHeight, 1],
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        height: height,
+                        child: DecoratedBox(
+                          position: DecorationPosition.foreground,
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              stops: const [0, .24, .59, .84, 1],
+                              colors: [
+                                sky,
+                                sky.withValues(alpha: .80),
+                                p.bg.withValues(alpha: strongTint ? .52 : .28),
+                                p.bg.withValues(alpha: strongTint ? .36 : .14),
+                                p.bg.withValues(alpha: .46),
+                              ],
+                            ),
+                          ),
+                          child: Image.asset(
+                            'assets/theme/circuit/${phase.name}.webp',
+                            fit: BoxFit.cover,
+                            alignment: const Alignment(.65, .58),
+                            filterQuality: FilterQuality.medium,
+                            excludeFromSemantics: true,
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
 
   Widget _forest(Palette p) {
     final dark = p.brightness == Brightness.dark;
@@ -202,7 +254,14 @@ class SkyLook {
   static SkyLook of(DayPhase phase, {required bool dark}) => dark ? _dark[phase]! : _light[phase]!;
 
   static const _dark = {
-    DayPhase.dawn: SkyLook(haze: Color(0xFF6B5D58), near: Color(0xFF1C2523), orb: Color(0xFFE69875), orbRadius: 9, birds: true, mist: .5),
+    DayPhase.dawn: SkyLook(
+      haze: Color(0xFF6B5D58),
+      near: Color(0xFF1C2523),
+      orb: Color(0xFFE69875),
+      orbRadius: 9,
+      birds: true,
+      mist: .5,
+    ),
     DayPhase.day: SkyLook(
       haze: Color(0xFF577069),
       near: Color(0xFF1B2A23),
@@ -236,7 +295,14 @@ class SkyLook {
   };
 
   static const _light = {
-    DayPhase.dawn: SkyLook(haze: Color(0xFFE2CDBE), near: Color(0xFF5E7A55), orb: Color(0xFFF2A27A), orbRadius: 9, birds: true, mist: .6),
+    DayPhase.dawn: SkyLook(
+      haze: Color(0xFFE2CDBE),
+      near: Color(0xFF5E7A55),
+      orb: Color(0xFFF2A27A),
+      orbRadius: 9,
+      birds: true,
+      mist: .6,
+    ),
     DayPhase.day: SkyLook(
       haze: Color(0xFFC9D7C1),
       near: Color(0xFF4C6E45),
@@ -307,7 +373,11 @@ class ForestScenePainter extends CustomPainter {
           ..shader = LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: [lift, lift.withValues(alpha: lift.a * .55), lift.withValues(alpha: 0)],
+            colors: [
+              lift,
+              lift.withValues(alpha: lift.a * .55),
+              lift.withValues(alpha: 0),
+            ],
             stops: const [0, .18, .45],
           ).createShader(rect),
       );
@@ -343,10 +413,13 @@ class ForestScenePainter extends CustomPainter {
       final k = [r.next() * 6, r.next() * 6, r.next() * 6];
       final pts = <Offset>[];
       for (var x = -10.0; x <= w + 10; x += 5) {
-        final y = h * _base[i] -
+        final y =
+            h * _base[i] -
             h *
                 _amp[i] *
-                (.55 * math.sin(x / (60 * sc) + k[0]) + .3 * math.sin(x / (24 * sc) + k[1]) + .15 * math.sin(x / (9 * sc) + k[2]));
+                (.55 * math.sin(x / (60 * sc) + k[0]) +
+                    .3 * math.sin(x / (24 * sc) + k[1]) +
+                    .15 * math.sin(x / (9 * sc) + k[2]));
         pts.add(Offset(x, y));
       }
       ridges.add(pts);
@@ -360,7 +433,11 @@ class ForestScenePainter extends CustomPainter {
       or * 5,
       Paint()
         ..shader = RadialGradient(
-          colors: [s.orb.withValues(alpha: .5 * soft), s.orb.withValues(alpha: .18 * soft), s.orb.withValues(alpha: 0)],
+          colors: [
+            s.orb.withValues(alpha: .5 * soft),
+            s.orb.withValues(alpha: .18 * soft),
+            s.orb.withValues(alpha: 0),
+          ],
           stops: const [0, .35, 1],
         ).createShader(Rect.fromCircle(center: orb, radius: or * 5)),
     );
@@ -395,7 +472,13 @@ class ForestScenePainter extends CustomPainter {
     }
 
     // 산·숲·안개
-    final trees = [null, null, _forest(r, ridges[2], w, 7, 12, 8, .5, .95), _forest(r, ridges[3], w, 10, 19, 7, .55, .9), _forest(r, ridges[4], w, 15, 30, 8, .5, .8)];
+    final trees = [
+      null,
+      null,
+      _forest(r, ridges[2], w, 7, 12, 8, .5, .95),
+      _forest(r, ridges[3], w, 10, 19, 7, .55, .9),
+      _forest(r, ridges[4], w, 15, 30, 8, .5, .8),
+    ];
     final mistRect = Rect.fromLTWH(0, 0, w, h * .11);
     for (var i = 0; i < 5; i++) {
       final c = col(i);
@@ -416,7 +499,11 @@ class ForestScenePainter extends CustomPainter {
             ..shader = LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: [haze.withValues(alpha: 0), haze.withValues(alpha: s.mist), haze.withValues(alpha: 0)],
+              colors: [
+                haze.withValues(alpha: 0),
+                haze.withValues(alpha: s.mist),
+                haze.withValues(alpha: 0),
+              ],
             ).createShader(mistRect),
         );
         canvas.restore();
@@ -465,7 +552,16 @@ class ForestScenePainter extends CustomPainter {
   }
 
   /// 능선 위 나무: 전나무·가문비·덤불을 섞는다. (진한 것, 조금 옅은 것) 두 묶음.
-  static (Path, Path) _forest(_Rng r, List<Offset> ridge, double w, double minH, double maxH, double gap, double fir, double spruce) {
+  static (Path, Path) _forest(
+    _Rng r,
+    List<Offset> ridge,
+    double w,
+    double minH,
+    double maxH,
+    double gap,
+    double fir,
+    double spruce,
+  ) {
     final a = Path(), b = Path();
     final scale = w > 300 ? 1.15 : 1.0;
     for (var x = -6.0; x < w + 8; x += gap * (.5 + r.next() * .9)) {

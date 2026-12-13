@@ -401,7 +401,16 @@ class BoardGrid extends StatelessWidget {
               StatusGroup.done => (L.groupDone, p.ok),
             };
             section(
-              RaceHeading('$title   ${sessions.length}', key: ValueKey('race-group-${group.name}'), color: color),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(color: p.panelFill, borderRadius: BorderRadius.circular(R.xs)),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(6, 3, 10, 3),
+                    child: RaceHeading('$title   ${sessions.length}', key: ValueKey('race-group-${group.name}'), color: color),
+                  ),
+                ),
+              ),
               sessions,
             );
           }
@@ -807,7 +816,7 @@ class FocusView extends StatelessWidget {
       final terminal = Container(
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
-          color: p.terminal.background,
+          color: p.racing ? null : p.terminal.background,
           borderRadius: compact ? BorderRadius.circular(R.sm) : null,
         ),
         child: TerminalPane(

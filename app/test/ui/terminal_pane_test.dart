@@ -32,6 +32,18 @@ String screen(WidgetTester tester) =>
     tester.widget<TerminalView>(find.byType(TerminalView)).terminal.buffer.getText();
 
 void main() {
+  testWidgets('그랑프리는 터미널 뒤로 서킷이 옅게 비치고 기본 테마는 불투명하다', (tester) async {
+    for (final p in [Palette.grandPrixDark, Palette.grandPrixLight, Palette.dark]) {
+      await tester.pumpWidget(MaterialApp(
+        theme: ThemeData(extensions: [p]),
+        home: Scaffold(body: TerminalPane(hub: PtyHub(), tag: 't1', readOnly: true)),
+      ));
+      await tester.pumpAndSettle();
+      final view = tester.widget<TerminalView>(find.byType(TerminalView));
+      expect(view.backgroundOpacity, p.racing ? inInclusiveRange(.8, .94) : equals(1));
+    }
+  });
+
   for (final (label, resume, drag) in [
     ('다른 창에서 돌아오면 첫 입력 전에 세로 창 크기를 한 번 다시 알린다', true, false),
     ('세로 창으로 바꾸고 바로 한글을 입력하면 크기를 먼저 보낸다', false, false),

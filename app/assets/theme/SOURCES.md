@@ -1,6 +1,6 @@
 # 테마 그림 출처
 
-- `grand_prix.png`: 그랑프리 테마용으로 직접 그린 레이싱카와 서킷. 투명 배경의 3배 크기 그림을 라이트·다크에서 함께 쓴다.
+- `circuit/*.webp`: 그랑프리 전용으로 OpenAI 이미지 생성 도구로 제작한 가상의 해안 서킷. 같은 구도의 새벽·낮·저녁·밤 그림을 사용한다.
 
 - `mugunghwa.png`: William Curtis, *The Botanical Magazine* vol. 3, plate 83 "Hibiscus syriacus" (1790), 퍼블릭 도메인.
   원본: https://commons.wikimedia.org/wiki/File:Curtis%27s_Botanical_Magazine,_Plate_83_(Volume_3,_1790).png

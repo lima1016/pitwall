@@ -4,9 +4,43 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/main.dart' show themeFor;
 import 'package:pitwall_app/theme/tokens.dart';
+import 'package:pitwall_app/theme/day_phase.dart';
 import 'package:pitwall_app/ui/theme_art.dart';
 
 void main() {
+  for (final palette in [Palette.grandPrixDark, Palette.grandPrixLight]) {
+    testWidgets('그랑프리 ${palette.brightness.name}는 좁은 창과 넓은 창에서 시간에 맞춰 서킷을 교체한다', (tester) async {
+      final clock = DayClock.fixed(DayPhase.dawn);
+      addTearDown(clock.dispose);
+      addTearDown(tester.view.reset);
+      tester.view.devicePixelRatio = 1;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: themeFor(palette),
+          home: Scaffold(body: ThemeArt(sidebarWidth: 56, collapsed: true, clock: clock)),
+        ),
+      );
+      for (final size in const [Size(640, 1080), Size(1360, 860), Size(1920, 620)]) {
+        tester.view.physicalSize = size;
+        for (final phase in DayPhase.values) {
+          clock.set(phase);
+          await tester.pumpAndSettle();
+          final scene = find.byKey(const ValueKey('circuit-scenery'));
+          expect(tester.widget(scene), isA<IgnorePointer>());
+          final image = find.descendant(of: scene, matching: find.byType(Image));
+          final asset = tester.widget<Image>(image);
+          expect((asset.image as AssetImage).assetName, 'assets/theme/circuit/${phase.name}.webp');
+          expect(asset.fit, BoxFit.cover);
+          final rect = tester.getRect(image);
+          expect(rect.width, size.width);
+          expect(rect.bottom, size.height);
+          expect(find.byKey(const ValueKey('forest-scenery')), findsNothing);
+          expect(tester.takeException(), isNull);
+        }
+      }
+    });
+  }
+
   Future<void> pump(WidgetTester tester, Palette p) => tester.pumpWidget(
     MaterialApp(
       theme: themeFor(p),
