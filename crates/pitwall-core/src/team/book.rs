@@ -75,6 +75,7 @@ impl MemberSpec {
 pub struct Team {
     pub id: TeamId,
     pub project_id: ProjectId,
+    pub agent: crate::agent::Agent,
     pub name: String,
     /// 멤버 세션의 owned 태그. 앱은 `Session.team`으로 소속을 안다.
     pub members: Vec<Uuid>,
@@ -96,8 +97,8 @@ pub enum TeamError {
     TooMany,
     #[error("session is not owned by pitwall")]
     NotOwned,
-    #[error("only Claude Code sessions can join a team")]
-    NotClaude,
+    #[error("session agent does not match team")]
+    AgentMismatch,
     #[error("session has ended")]
     Ended,
     #[error("session is already in another team")]
@@ -155,6 +156,16 @@ impl TeamBook {
         name: &str,
         now: DateTime<Utc>,
     ) -> Result<Team, TeamError> {
+        self.create_for_agent(project_id, name, Default::default(), now)
+    }
+
+    pub fn create_for_agent(
+        &mut self,
+        project_id: &str,
+        name: &str,
+        agent: crate::agent::Agent,
+        now: DateTime<Utc>,
+    ) -> Result<Team, TeamError> {
         let name = team_name(name)?;
         let in_project = || self.teams.iter().filter(|t| t.project_id == project_id);
         if in_project().any(|t| t.name == name) {
@@ -167,6 +178,7 @@ impl TeamBook {
         let team = Team {
             id,
             project_id: project_id.to_owned(),
+            agent,
             name: name.to_owned(),
             members: Vec::new(),
             profiles: BTreeMap::new(),

@@ -3,7 +3,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api/client.dart' show ApiException;
+import '../api/agent.dart';
+import '../api/hooks_types.dart';
 import '../api/team_types.dart';
+import 'new_session_dialog.dart' show AgentSegments;
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../theme/tokens.dart';
@@ -54,6 +57,8 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
   late final _text = TextEditingController(text: widget.team?.name ?? '');
   String? _error;
   bool _busy = false;
+  Agent _agent = Agent.claude;
+  bool get _missing => widget.controller.hooksFor(Agent.codex)?.state == HookState.unavailable;
 
   @override
   void dispose() {
@@ -80,7 +85,7 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
     });
     try {
       if (team == null) {
-        final made = await widget.controller.createTeam(widget.projectId, name);
+        final made = await widget.controller.createTeam(widget.projectId, name, agent: _agent);
         widget.controller.openTeamChannel(made.id);
       } else {
         await widget.controller.renameTeam(team.id, name);
@@ -121,6 +126,27 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
           },
           onSubmitted: (_) => _submit(),
         ),
+        if (widget.team == null) ...[
+          const SizedBox(height: S.s3),
+          FieldLabel(L.newAgent),
+          AgentSegments(
+            value: _agent,
+            codexMissing: _missing,
+            onChanged: (value) {
+              if (_busy) return;
+              setState(() {
+                _error = value == Agent.codex && _missing ? L.newCodexMissing : null;
+                if (_error == null) _agent = value;
+              });
+            },
+          ),
+          const SizedBox(height: S.s1),
+          Text(L.teamAgentHint, style: F.text(size: 12, color: context.pal.muted)),
+          if (_agent == Agent.codex && widget.controller.hooksFor(Agent.codex)?.state.needsConnect == true)
+            Text(L.teamCodexHooks, style: F.text(size: 12, color: context.pal.hot)),
+          if (_agent == Agent.codex && widget.controller.hooksFor(Agent.codex)?.needsTrust == true)
+            Text(L.codexTrustLine, style: F.text(size: 12, color: context.pal.hot)),
+        ],
         if (_error case final e?) ...[const SizedBox(height: S.s2), InlineError(e)],
       ],
     ),

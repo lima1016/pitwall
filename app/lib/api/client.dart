@@ -213,8 +213,11 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   // (`invalid_name`·`duplicate_name`·`too_many`·`in_other_team`·`not_owned`·`ended`·`not_in_team`·`invalid_text`·`team_paused`, 팀으로 세션 띄우기(`createSession`의 `team`)는 400 `unknown_team`). ----
 
   /// 팀 만들기. 응답은 201 + Team. 못 읽으면 [FormatException].
-  Future<Team> createTeam(String projectId, String name) async {
-    final json = await _send('POST', '/api/projects/${_seg(projectId)}/teams', {'name': name});
+  Future<Team> createTeam(String projectId, String name, {Agent agent = Agent.claude}) async {
+    final json = await _send('POST', '/api/projects/${_seg(projectId)}/teams', {
+      'name': name,
+      if (agent != Agent.claude) 'agent': agent.wire,
+    });
     return Team.fromJson(json) ?? (throw const FormatException('team'));
   }
 

@@ -14,12 +14,12 @@ import 'new_session_dialog.dart' show pwMenuItemStyle;
 import 'sidebar_tree.dart';
 import 'team_mark.dart';
 
-/// 팀에 넣을 수 있는 세션: 같은 프로젝트, 어느 팀에도 없고, pitwall이 띄웠고 살아 있는 Claude Code.
+/// 팀에 넣을 수 있는 세션: 같은 프로젝트, 어느 팀에도 없고, pitwall이 띄웠고 살아 있는 같은 에이전트의 세션.
 bool canJoinTeam(Team team, Session s) =>
     s.projectId == team.projectId &&
     s.team == null &&
     s.isOwned &&
-    s.agent == Agent.claude &&
+    s.agent == team.agent &&
     !s.status.isFinished;
 
 /// 팀 하나: 팀 줄, 펼쳤으면 팀원 줄들과 [+ 팀원]. 묶음 전체가 세션을 놓는 자리다.
@@ -109,7 +109,7 @@ class SidebarTeam extends StatelessWidget {
       onAcceptWithDetails: (d) => onDropSession(d.data.session),
       builder: (context, candidates, rejected) {
         final accept = candidates.isNotEmpty;
-        // 거부: 같은 프로젝트인데 넣을 수 없는 세션(observed·끝남). 이미 이 팀인 세션은 아무 표시 없다.
+        // 거부: 같은 프로젝트인데 넣을 수 없는 세션(다른 에이전트·observed·끝남). 이미 이 팀인 세션은 아무 표시 없다.
         final refused = rejected.any(
           (r) => r is SidebarSessionDrag && r.session.projectId == team.projectId && r.session.team != team.id,
         );

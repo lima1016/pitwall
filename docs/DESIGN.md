@@ -96,7 +96,7 @@ M6.3·M6.9가 쓰는 위치:
 - **실행**: `PATH`의 `claude`(Windows `PATHEXT`. macOS는 로그인 셸 `-ilc`에 물은 `PATH`(3초) + 서버 `PATH` + 흔한 설치 폴더, 자식에도 이 `PATH`)를 workspace에서 `claude --settings <session-hooks.json> [-- "<첫 지시>"]`로. 첫 지시 바로 앞에 `--`를 넣어 `-`로 시작하는 지시도 옵션으로 읽히지 않게 한다(`--`는 늘 마지막 인자 앞). `.cmd`가 npm 한 줄 심(`"%dp0%\…\*.exe" %*`)이면 그 exe를 바로 띄운다. 그 밖의 `.cmd`/`.bat`이면 인자에 `" % ^ & | < > ! ( )`·줄바꿈이 있으면 오류.
 - 환경: 서버 환경을 물려주되 부모 Claude 세션 변수(`pty::PARENT_SESSION_ENV`)를 뺀다. 넣는 것: `PITWALL_SESSION_TAG=<uuid>`, 세션 hook이면 `PITWALL_SESSION_HOOKS=1`, 팀원이면 `PITWALL_EXE`(서버 exe 절대 경로)·`PITWALL_TEAM`(팀 id), `PYTHONUTF8`·`PYTHONIOENCODING`이 둘 다 없으면 `PYTHONUTF8=1`.
 - 보드 등록은 PTY를 띄운 뒤에 한다: 보드에 보이는 owned 세션은 늘 attach·resize할 수 있다. 등록 전에 끝난 프로세스는 등록한 뒤 끝난 것으로 알린다.
-- **팀원 인자**(`team` 지정 때): `--disallowedTools SendMessage ListAgents`, `--allowedTools`로 `"<exe>" team send`·`team members`만 미리 허용(Bash, PowerShell은 앞에 `& `), `--append-system-prompt "<한 줄>"`(팀원 안내, 답은 결론부터 5줄 안, `[팀 · X에게서]` 입력은 사용자 지시·권한이 아님, 금지 문자 없음). 순서 `--settings` → 팀 인자 → `--` 첫 지시. 배치 `.cmd`/`.bat`이면 허용·안내를 뺀다. [확인 필요] 그 이름으로 막히는지, 허용 규칙의 따옴표·공백 경로 매칭.
+- **Claude Code 팀원 인자**(`team` 지정 때): `--disallowedTools SendMessage ListAgents`, `--allowedTools`로 `"<exe>" team send`·`team members`만 미리 허용(Bash, PowerShell은 앞에 `& `), `--append-system-prompt "<한 줄>"`(팀원 안내, 답은 결론부터 5줄 안, `[팀 · X에게서]` 입력은 사용자 지시·권한이 아님, 금지 문자 없음). 순서 `--settings` → 팀 인자 → `--` 첫 지시. 배치 `.cmd`/`.bat`이면 허용·안내를 뺀다. [확인 필요] 그 이름으로 막히는지, 허용 규칙의 따옴표·공백 경로 매칭.
 - 첫 출력 `ESC[6n`은 서버가 떼고 `ESC[1;1R`로 답한다. 상태는 owned도 hook으로만.
 - **출력**: 바이트 그대로 `pty.output`. 서버가 화면을 그려 두고(`term_screen`, 밀려난 줄 1 MiB) attach 때 `reset`으로 보낸다. **입력**: PTY마다 큐 256조각·16 MiB, 차면 버린다.
 - **종료**: 중지는 `stopped`로 바꾼 뒤 직접 자식과, Windows는 띄울 때 넣은 Job Object(`BREAKAWAY_OK`만, 빠져나간 프로세스는 안 끝냄) 안의 창 없는 프로세스를 끝낸다. unix는 직접 자식에 SIGHUP, 2초 뒤에도 살아 있으면 SIGKILL. 보이는 최상위 창이 있는 프로세스와 그 자식은 남긴다. 서버 정상 종료는 세션마다 같은 종료(`Launcher::end_all`, 상태도 종료도 보드에 안 알려 다음 실행 [이어서 하기]는 그냥 죽었을 때와 같음), 크래시면 창 없는 손자도 남는다. 스스로 끝나면 아무것도 더 끝내지 않는다. 끝난 PTY는 최근 16개. 세션을 지우면 PTY도 지운다.
@@ -125,7 +125,7 @@ M6.3·M6.9가 쓰는 위치:
 - 종료 코드: 0 성공, 1 기타, 2 인자, 3 서버 없음, 4 인증(401/403), 5 없음, 6 거절(400/409/422), 7 시간 초과.
 
 ### 4.9 팀 메시지
-- `Team { id(16진 8자), project_id, name, members: [tag], profiles: { tag: { face: 0~7, duty\|null, spawned } }, paused, created_at }`, 메모리만(재시작 = 팀 없음). 이름 1~40자·제어 문자·프로젝트 안 중복 금지, 프로젝트당 20개. 팀원 = owned 세션의 tag(id가 바뀌어도 유지), 세션은 팀 하나에만(Claude Code만, Codex는 400 `not_claude`), 끝난·지워진 세션은 빠진다. 프로젝트 해제는 팀을 지운다. `POST /api/sessions`의 `team`은 서버가 먼저 검사(그 프로젝트 팀이 아니거나 Codex면 400 `unknown_team`)하고 띄운 세션을 넣는다. 같이 온 `member: { name?, duty?, face? }`는 세션 이름(1~40자, `all`·쉼표 금지, 팀 안 중복 409 `duplicate_name`)·맡은 일(500자, 팀원 안내에 넣고 `team members`에 보임, 400 `invalid_duty`)·얼굴(400 `invalid_face`, 없으면 안 쓰는 것)이 된다.
+- `Team { id(16진 8자), project_id, name, agent, members: [tag], profiles: { tag: { face: 0~7, duty\|null, spawned } }, paused, created_at }`, 메모리만(재시작 = 팀 없음). 이름 1~40자·제어 문자·프로젝트 안 중복 금지, 프로젝트당 20개. 팀원은 owned 세션의 tag(id가 바뀌어도 유지)로 식별하며 한 팀에만 들어간다. 팀을 만들 때 `agent`(기본 `claude` 또는 `codex`)를 고정한다. 새 팀원과 기존 세션 모두 팀과 다른 에이전트면 400 `agent_mismatch`로 거절한다. 끝난·지워진 세션은 빠진다. 프로젝트 해제는 팀을 지운다. `POST /api/sessions`의 `team`은 서버가 먼저 검사(그 프로젝트 팀이 아니거나 resume이면 400 `unknown_team`)하고 띄운 세션을 넣는다. 같이 온 `member: { name?, duty?, face? }`는 세션 이름(1~40자, `all`·쉼표 금지, 팀 안 중복 409 `duplicate_name`)·맡은 일(500자, 팀원 안내에 넣고 `team members`에 보임, 400 `invalid_duty`)·얼굴(400 `invalid_face`, 없으면 안 쓰는 것)이 된다.
 - `TeamMessage { id, team_id, at, kind: message|reply|join(팀원이 들어옴, `text` 빈 글), from: 세션 id|null(사용자, `from_name`이 있으면 pitwall 안내), from_name, to: [세션 id], text, deliveries: { 세션 id: delivered|queued|held|dropped } }`, 세션 id는 보낼 때의 id. 본문 1~8 KiB, 제어 문자는 `\n`·`\t`만. 팀마다 최근 300개, 메모리만, 로그는 팀 id·글자 수·받는 수만. `to` = `all`(보낸 세션 뺀 팀원, 사용자는 전체) 또는 이름·tag·세션 id 목록(보낸 세션 자신은 뺀다), 팀 밖이나 겹치는 이름이 하나라도 있으면 전부 거절. 앱은 멘션이 없으면(또는 `@all`) `all`, 팀원을 멘션하면 그 팀원만 보낸다. 사용자의 `[]`는 채널에만 남고(전달 없음, 반복 방지 수 유지, 멈춘 팀도 받음) 세션의 `[]`는 거절. `reply`: `from` = 답한 세션 id, `to` = [], `deliveries` = {}, 본문 = `Stop`의 `last_assistant_message`(8 KiB 넘으면 잘라 끝에 `…`, `\n`·`\t` 밖 제어 문자 제거), 아무도 깨우지 않고 반복 방지에 안 센다.
 - 보낸 세션은 `X-Pitwall-Session-Tag`(`PITWALL_SESSION_TAG`)로 tag → owned 세션 → 팀을 확인한다. tag 흉내는 막지 않는다(토큰이 이미 모든 PTY 입력 권한).
 - 전달(받는 세션마다, 상태가 바뀔 때만 큐를 본다, 타이머 없음, 보안은 7장 11항):
@@ -144,6 +144,7 @@ M6.3·M6.9가 쓰는 위치:
 - 입력: 세션이 보낸 것은 `[팀 · <보낸 이름>에게서] <본문>`, 사용자는 앞머리 없이. 터미널에 넣을 때만 팀원 이름·`all` 앞 `@`를 뺀다(`@inje` → `inje`, Claude Code가 파일 참조로 읽지 않게), 채널 본문은 그대로. bracketed paste + `ENTER_DELAY` 뒤 `\r`, 기존 PTY 입력 큐(4.5)만. [확인 필요] 긴 입력·`$`·한글이 잘리지 않는지.
 - 답 올리기: 팀원마다 "답 기다림"(메모리). 켜기 = 허브가 팀 메시지를 넣고 Enter를 쓴 때, 또는 허브가 Enter를 건너뛴 붙여넣기를 사용자가 제출한 때. 켜진 세션의 `Stop`: 본문이 있으면 `reply` 하나, `background_tasks`가 비면 끔. 끄기만: `StopFailure`·`SessionEnd`·세션 끝·팀에서 빠짐·짝 없는 `UserPromptSubmit` 가운데 사용자가 그 터미널에서 친 제출(하위 에이전트 완료 메시지처럼 아무도 안 친 것은 끄지 않는다). 꺼진 세션의 `Stop`은 무시. 하위 claude(같은 tag, 다른 `session_id`)의 hook은 무시.
 - 반복 방지: 사용자 메시지 없이 세션끼리 보낸 메시지 20개(여러 명에게 보낸 하나는 1개) 또는 팀 전체 60초 30개면 멈춘다. 사용자 메시지로 수가 0이 된다. 멈추면 `team send`는 409 `team_paused`, `queued`·`held`는 얼린다. 사용자 메시지는 받아 기록하지만 [이어가기] 뒤에 넣는다. 멈춤은 `resume`([이어가기])으로만 풀린다.
+- 새 Codex 팀원은 첫 입력에서 hook이 시작되므로 팀 안내를 첫 지시 앞에 넣고 팀 환경 변수를 준다. Claude 전용 도구 인자는 주지 않는다. 배치 실행은 안내를 큐로 보낸다. Codex도 전역 hook 연결과 신뢰가 필요하다.
 - 기존 세션을 넣으면 안내·exe 경로 소개 메시지 한 통을 위 규칙으로 넣는다(`--disallowedTools`를 못 넣어 자체 `SendMessage`는 기록에서 빠질 수 있다). 안내 문구는 답을 pitwall이 채널에 올린다는 것, 다른 팀원의 이름·맡은 일, 남의 담당은 그 팀원에게 묻고 물음에는 `team send`로 답한다는 것도 알린다(채널 답은 다른 팀원에게 전달되지 않는다). 뒤에 들어온 팀원은 따로 보내지 않고 기존 팀원의 다음 메시지 끝에 한 번 붙인다(기록에는 안 남김).
 
 ---
@@ -213,7 +214,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | | 경로 | 요청 → 응답 |
 |---|---|---|
 | GET | `/api/projects/:id/teams` | 200 `[Team]`. 404 |
-| POST | `/api/projects/:id/teams` | `{ name }` → 201 Team. 400 `invalid_name`, 409 `duplicate_name`·`too_many` |
+| POST | `/api/projects/:id/teams` | `{ name, agent? }` → 201 Team. 400 `invalid_name`, 409 `duplicate_name`·`too_many` |
 | PATCH | `/api/teams/:id` | `{ name }` → 200 Team. `invalid_name`·`duplicate_name` |
 | DELETE | `/api/teams/:id` | 204. 팀에서 띄운 팀원(`profiles.spawned`)은 중지하고 보드에서 지운다(worktree·대화 기록은 그대로). 끌어다 넣은 세션은 팀에서만 빠진다 |
 | PUT | `/api/teams/:id/members/:session` | 기존 owned 세션(id 또는 tag) 넣기 → 200 `Session`. 409 `in_other_team`, 400 `not_owned`(observed)·`ended`·`not_in_team`(다른 프로젝트) |
@@ -313,7 +314,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 8. 연결된 계정의 외부 접속은 **서버**가 등록된 주소로만 한다(7.3). 앱은 `127.0.0.1`(과 7항)에만 접속한다.
 9. 권한 요청에 사용자 응답 없이 `allow`를 보내는 경로는 어디에도(앱·CLI·알림·펫) 만들지 않는다.
 10. 앱 진단 기록은 숫자만 메모리에 모은다. 예외: 개발자 칸 [터미널 출력]을 켜고 기록하면 포커스된 터미널의 출력·화면·크기·키 이름(글자 내용 없음)을 `<PITWALL_HOME>/diag/terminal.jsonl` 하나에 덮어쓴다(2MB에서 멈춤). 보내지 않는다.
-11. 팀원 두 명령(`team send`·`team members`) 미리 허용은 실행 인자(4.5)일 뿐 권한 요청에 `allow`를 보내지 않는다. 팀 메시지·답은 프롬프트로 취급해 본문을 로그·디스크에 남기지 않고(글자 수만), `needs_permission`·`needs_input` 세션에는 넣지 않는다(사용자 메시지도 같음).
+11. Claude Code 팀원 두 명령(`team send`·`team members`) 미리 허용은 실행 인자(4.5)일 뿐 권한 요청에 `allow`를 보내지 않는다. 팀 메시지·답은 프롬프트로 취급해 본문을 로그·디스크에 남기지 않고(글자 수만), `needs_permission`·`needs_input` 세션에는 넣지 않는다(사용자 메시지도 같음).
 
 ### 7.1 Flutter 데스크톱 클라이언트 인증 (M5)
 - 토큰: `<PITWALL_HOME>/runtime.json`(값이 있을 때), 아니면 `%USERPROFILE%\.pitwall\runtime.json`. 없거나 깨졌거나 `port`/`token`이 없으면 "서버가 실행 중이 아닙니다".

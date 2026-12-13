@@ -14,9 +14,11 @@ import '../state/board_controller.dart';
 import '../state/launch_form.dart';
 import '../state/notices.dart';
 import '../theme/tokens.dart';
+import 'agent_logo.dart';
 import 'common.dart';
 import 'dialog_kit.dart';
 import 'team_face.dart';
+import 'team_sidebar.dart' show canJoinTeam;
 
 /// 그 프로젝트를 고른 새 세션 창. 만들면 컨트롤러가 새 세션의 크게 보기를 연다.
 /// [intoPane]: 분할 새 칸에서 열었으면 그 칸 id. 만든 세션이 그 칸에 열린다.
@@ -93,8 +95,10 @@ class _TreesFailed extends _Trees {
 class _NewSessionDialogState extends State<NewSessionDialog> {
   late String _projectId;
   late LaunchLocation _location = widget.initialLocation;
-  // 팀원은 Claude Code만 된다(고르는 칸도 없다).
-  late Agent _agent = widget.team != null || _codexMissing ? Agent.claude : widget.controller.lastAgent;
+  // 팀원은 팀을 만들 때 정한 에이전트를 따른다. 일반 세션의 최근 선택과는 무관하다.
+  late Agent _agent = widget.team == null
+      ? (_codexMissing ? Agent.claude : widget.controller.lastAgent)
+      : widget.controller.teams.team(widget.team!)?.agent ?? Agent.claude;
 
   /// Codex 칸을 눌렀는데 Codex가 없다: 한 줄 안내.
   bool _codexMissingShown = false;
@@ -321,22 +325,69 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
     final project = _project;
     const gap = SizedBox(height: S.s3);
 
+    final team = widget.team == null
+        ? null
+        : widget.controller.teams.team(widget.team!);
+    final available = [
+      if (team != null)
+        for (final s in widget.controller.board.sessions)
+          if (canJoinTeam(team, s)) s,
+    ];
     final body = project == null
         ? Text(L.newNoProjects, style: F.text(size: 13, color: p.muted))
         : Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // 팀원은 Claude Code만 된다(서버가 거절한다).
-              if (widget.team == null) ...[
+              if (team != null && available.isNotEmpty) ...[
+                MenuAnchor(
+                  style: pwMenuStyle(context, minWidth: 260),
+                  menuChildren: [
+                    for (final s in available)
+                      MenuItemButton(
+                        key: ValueKey('team-existing-${s.key}'),
+                        leadingIcon: AgentLogo(s.agent),
+                        onPressed: () async {
+                          final controller = widget.controller;
+                          final notices = NoticeScope.read(context);
+                          Navigator.of(context).pop();
+                          try {
+                            await controller.addTeamMember(team.id, s);
+                            controller.openTeamChannel(team.id);
+                          } on Object {
+                            notices?.show(
+                              AppNotice(
+                                id: 'team-error',
+                                title: L.teamJoinFailed,
+                                tone: NoticeTone.bad,
+                              ),
+                            );
+                          }
+                        },
+                        child: Text('${s.name} · ${agentName(s.agent)}'),
+                      ),
+                  ],
+                  builder: (context, menu, _) => PwButton(
+                    key: const ValueKey('team-existing'),
+                    label: L.teamExisting,
+                    kind: ButtonKind.secondary,
+                    onPressed: menu.open,
+                  ),
+                ),
+                gap,
+              ],
+              if (widget.team != null) ...[
+                Row(children: [
+                  AgentLogo(_agent),
+                  const SizedBox(width: S.s2),
+                  Text(agentName(_agent), style: F.text(size: 13, color: p.muted)),
+                ]),
+                gap,
+              ] else ...[
                 FieldLabel(L.newAgent),
-                _AgentSegments(value: _agent, codexMissing: _codexMissing, onChanged: _chooseAgent),
+                AgentSegments(value: _agent, codexMissing: _codexMissing, onChanged: _chooseAgent),
                 if (_codexMissingShown) ...[
                   const SizedBox(height: S.s1),
-                  Text(
-                    L.newCodexMissing,
-                    key: const ValueKey('new-codex-missing'),
-                    style: F.text(size: 11.5, color: p.muted),
-                  ),
+                  Text(L.newCodexMissing, key: const ValueKey('new-codex-missing'), style: F.text(size: 11.5, color: p.muted)),
                 ],
                 gap,
                 FieldLabel(L.newProject),
@@ -424,7 +475,7 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
             ],
           );
 
-    final teamName = widget.team == null ? null : widget.controller.teams.team(widget.team!)?.name;
+    final teamName = team?.name;
     return PwDialog(
       title: teamName == null ? L.newTitle : '${L.teamMemberTitle} · $teamName',
       width: 560,
@@ -667,8 +718,8 @@ class _LocationSegments extends StatelessWidget {
 }
 
 /// 에이전트 고르기 (DESIGN.md 4.8). Codex가 없으면 Codex 칸을 흐리게 그린다(눌러도 바뀌지 않는다).
-class _AgentSegments extends StatelessWidget {
-  const _AgentSegments({required this.value, required this.codexMissing, required this.onChanged});
+class AgentSegments extends StatelessWidget {
+  const AgentSegments({super.key, required this.value, required this.codexMissing, required this.onChanged});
   final Agent value;
   final bool codexMissing;
   final ValueChanged<Agent> onChanged;

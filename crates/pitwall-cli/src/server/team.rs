@@ -24,7 +24,7 @@ pub(super) fn team_error(e: TeamError) -> Response {
         TeamError::InvalidDuty => (StatusCode::BAD_REQUEST, "invalid_duty"),
         TeamError::InvalidFace => (StatusCode::BAD_REQUEST, "invalid_face"),
         TeamError::NotOwned => (StatusCode::BAD_REQUEST, "not_owned"),
-        TeamError::NotClaude => (StatusCode::BAD_REQUEST, "not_claude"),
+        TeamError::AgentMismatch => (StatusCode::BAD_REQUEST, "agent_mismatch"),
         TeamError::Ended => (StatusCode::BAD_REQUEST, "ended"),
         TeamError::NotInTeam => (StatusCode::BAD_REQUEST, "not_in_team"),
         TeamError::DuplicateName => (StatusCode::CONFLICT, "duplicate_name"),
@@ -54,6 +54,13 @@ impl IntoResponse for BadTeamLaunch {
             BadTeamLaunch::Member(e) => team_error(e),
         }
     }
+}
+
+#[derive(Deserialize)]
+pub struct CreateTeam {
+    name: String,
+    #[serde(default)]
+    agent: pitwall_core::agent::Agent,
 }
 
 #[derive(Deserialize)]
@@ -101,9 +108,12 @@ pub async fn list(State(st): State<AppState>, Path(project_id): Path<String>) ->
 pub async fn create(
     State(st): State<AppState>,
     Path(project_id): Path<String>,
-    Json(body): Json<TeamName>,
+    Json(body): Json<CreateTeam>,
 ) -> Response {
-    match st.teams.create(&project_id, &body.name) {
+    match st
+        .teams
+        .create_for_agent(&project_id, &body.name, body.agent)
+    {
         Ok(team) => (StatusCode::CREATED, Json(team)).into_response(),
         Err(e) => team_error(e),
     }
@@ -237,7 +247,7 @@ pub(super) fn team_for_launch(
     let Some(id) = req.team.as_deref() else {
         return Ok(None);
     };
-    if req.resume || req.agent != pitwall_core::agent::Agent::Claude {
+    if req.resume {
         return Err(BadTeamLaunch::UnknownTeam);
     }
     let team = st
@@ -246,6 +256,9 @@ pub(super) fn team_for_launch(
         .into_iter()
         .find(|t| t.id == id && t.project_id == req.project_id)
         .ok_or(BadTeamLaunch::UnknownTeam)?;
+    if team.agent != req.agent {
+        return Err(BadTeamLaunch::Member(TeamError::AgentMismatch));
+    }
     let member = req
         .member
         .clone()
@@ -968,6 +981,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn codex_team_members_send_by_tag() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = lasting_state(dir.path());
+        let (_, project) = repo_project(&st, dir.path());
+        let team = st
+            .teams
+            .create_for_agent(&project, "영상", pitwall_core::agent::Agent::Codex)
+            .unwrap();
+        let mut ids = Vec::new();
+        for name in ["기획", "프론트"] {
+            let (status, _, body) = send(
+                &st,
+                create(json!({
+                    "project_id": project, "location": "main_folder", "agent": "codex",
+                    "team": team.id, "member": {"name":name}
+                })),
+            )
+            .await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+            let session = parse(&body);
+            assert_eq!(session["agent"], "codex");
+            assert_eq!(session["team"], team.id);
+            ids.push(session);
+        }
+        let tag = ids[0]["origin"]["tag"].as_str().unwrap();
+        let (status, _, body) = send(
+            &st,
+            session_send(Some(tag), json!({"to":"프론트", "text":"콘티 확인"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(parse(&body)["to"][0], ids[1]["id"]);
+        stop_all(&st);
+    }
+
+    #[tokio::test]
     async fn unknown_team_rejected_before_worktree() {
         let dir = tempfile::tempdir().unwrap();
         let st = lasting_state(dir.path());
@@ -978,6 +1027,23 @@ mod tests {
         let foreign = new_team(&st, &other, "남의 팀").await;
         let team = new_team(&st, &project, "리뷰").await;
 
+        let (status, _, body) = send(
+            &st,
+            json_req(
+                "POST",
+                &format!("/api/projects/{project}/teams"),
+                json!({"name":"코덱스", "agent":"codex"}),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let codex = parse(&body);
+        assert_eq!(codex["agent"], "codex");
+        for (id, agent) in [(&codex["id"], "claude"), (&json!(team), "codex")] {
+            let (status, _, body) = send(&st, create(json!({"project_id":project, "location":"new_worktree", "branch":"t1", "team":id, "agent":agent}))).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(parse(&body)["error"], "agent_mismatch");
+        }
         for body in [
             json!({"project_id": project, "location": "new_worktree", "branch": "t1", "team": "nope"}),
             json!({"project_id": project, "location": "new_worktree", "branch": "t1", "team": foreign}),

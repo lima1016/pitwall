@@ -1427,8 +1427,8 @@ class BoardController extends ChangeNotifier {
   // ---- 팀 (DESIGN.md 4.9). 사용자가 누른 버튼에서만 부른다. 실패하면 던진다(화면이 한 줄로 보인다). ----
 
   /// 팀 만들기. 응답을 바로 넣는다(같은 `team.upserted`가 뒤따라와도 그대로).
-  Future<Team> createTeam(String projectId, String name) async {
-    final t = await _requireApi().createTeam(projectId, name);
+  Future<Team> createTeam(String projectId, String name, {Agent agent = Agent.claude}) async {
+    final t = await _requireApi().createTeam(projectId, name, agent: agent);
     teams.apply(TeamUpserted(t));
     return t;
   }

@@ -3,6 +3,8 @@
 
 import 'package:flutter/foundation.dart' show mapEquals;
 
+import 'agent.dart';
+
 T? _as<T>(Object? v) => v is T ? v : null;
 
 /// 팀원 그림 수 (`assets/faces/0..7.svg`, 서버 `FACES`와 같다).
@@ -26,10 +28,11 @@ class TeamProfile {
 
 /// 한 프로젝트 안의 팀. 멤버는 `Session.team`으로 안다(서버 `members`(tag 목록)는 쓰지 않는다).
 class Team {
-  const Team({required this.id, required this.projectId, required this.name, this.paused = false, this.profiles = const {}});
+  const Team({required this.id, required this.projectId, required this.name, this.agent = Agent.claude, this.paused = false, this.profiles = const {}});
   final String id;
   final String projectId;
   final String name;
+  final Agent agent;
 
   /// 반복 방지로 멈췄다 (`resume`으로만 풀린다).
   final bool paused;
@@ -46,6 +49,7 @@ class Team {
       id: id,
       projectId: _as<String>(m['project_id']) ?? '',
       name: _as<String>(m['name']) ?? '',
+      agent: Agent.parse(m['agent']),
       paused: _as<bool>(m['paused']) ?? false,
       profiles: {
         for (final e in (_as<Map>(m['profiles']) ?? const {}).entries)
@@ -59,7 +63,7 @@ class Team {
     );
   }
 
-  Team withPaused(bool v) => Team(id: id, projectId: projectId, name: name, paused: v, profiles: profiles);
+  Team withPaused(bool v) => Team(id: id, projectId: projectId, name: name, agent: agent, paused: v, profiles: profiles);
 
   @override
   bool operator ==(Object other) =>
@@ -67,11 +71,12 @@ class Team {
       other.id == id &&
       other.projectId == projectId &&
       other.name == name &&
+      other.agent == agent &&
       other.paused == paused &&
       mapEquals(other.profiles, profiles);
 
   @override
-  int get hashCode => Object.hash(id, projectId, name, paused, profiles.length);
+  int get hashCode => Object.hash(id, projectId, name, agent, paused, profiles.length);
 
   @override
   String toString() => 'Team($id, $projectId, $name${paused ? ', paused' : ''})';

@@ -195,7 +195,7 @@ class EnStrings extends Strings {
   @override
   String teamDeleteConfirm(String name, List<String> ended) => ended.isEmpty
       ? 'Delete team "$name".'
-      : 'Delete team "$name" and end Claude Code for ${ended.join(', ')}.';
+      : 'Delete team "$name" and end sessions for ${ended.join(', ')}.';
   @override
   final teamLeave = 'Remove from team';
   @override
@@ -1098,6 +1098,16 @@ class EnStrings extends Strings {
   @override
   final newSession = 'New session';
   @override
+  final teamCodexHooks = 'To receive team messages, connect Codex hooks in Settings and approve them in /hooks.';
+  @override
+  final teamAgentHint = 'All members use this agent. You cannot change it after creating the team.';
+  @override
+  final teamExisting = 'Add existing session';
+  @override
+  final approvalEmpty = 'No pending requests.';
+  @override
+  final approvalTitle = 'Approvals';
+  @override
   final inboxTitle = 'Waiting for you';
   @override
   String inboxWaiting(int n) => '$n waiting';
@@ -1114,7 +1124,7 @@ class EnStrings extends Strings {
   @override
   String inboxOpenTip(int n) => n == 1
       ? '1 session is waiting for a permission or your input — click to open'
-      : '$n sessions are waiting for a permission or your input — click to open the first';
+      : '$n sessions are waiting for a permission or your input — click to open approvals';
   @override
   final settingsTitle = 'Settings';
   @override

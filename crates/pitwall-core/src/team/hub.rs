@@ -274,8 +274,20 @@ impl TeamHub {
     // ---- 팀 ----
 
     pub fn create(&self, project_id: &str, name: &str) -> Result<Team, TeamError> {
+        self.create_for_agent(project_id, name, Default::default())
+    }
+
+    pub fn create_for_agent(
+        &self,
+        project_id: &str,
+        name: &str,
+        agent: crate::agent::Agent,
+    ) -> Result<Team, TeamError> {
         self.board.project(project_id).ok_or(TeamError::NotFound)?;
-        let team = self.lock().book.create(project_id, name, Utc::now())?;
+        let team = self
+            .lock()
+            .book
+            .create_for_agent(project_id, name, agent, Utc::now())?;
         self.publish_team(&team);
         Ok(team)
     }
@@ -423,17 +435,16 @@ impl TeamHub {
     ) -> Result<Session, TeamError> {
         let session = session.ok_or(TeamError::NotFound)?;
         let tag = session.origin.tag().ok_or(TeamError::NotOwned)?;
-        // 팀 안내·허용 규칙과 답 올리기가 Claude Code 것이다.
-        if session.agent != crate::agent::Agent::Claude {
-            return Err(TeamError::NotClaude);
-        }
         if session.status.is_terminal() {
             return Err(TeamError::Ended);
         }
         let (team, added) = {
             let mut st = self.lock();
-            let project = &st.book.get(team_id).ok_or(TeamError::NotFound)?.project_id;
-            if session.project_id.as_ref() != Some(project) {
+            let group = st.book.get(team_id).ok_or(TeamError::NotFound)?;
+            if session.agent != group.agent {
+                return Err(TeamError::AgentMismatch);
+            }
+            if session.project_id.as_ref() != Some(&group.project_id) {
                 // 팀은 한 프로젝트의 세션만 묶는다.
                 return Err(TeamError::NotInTeam);
             }
@@ -1906,8 +1917,22 @@ mod tests {
         );
         assert_eq!(
             e.hub.add_member(&e.team, &codex.to_string()),
-            Err(TeamError::NotClaude)
+            Err(TeamError::AgentMismatch)
         );
+        let group = e
+            .hub
+            .create_for_agent(
+                &e.hub.snapshot()[0].project_id,
+                "코덱스",
+                crate::agent::Agent::Codex,
+            )
+            .unwrap();
+        e.hub.add_member(&group.id, &codex.to_string()).unwrap();
+        assert_eq!(
+            e.hub.team_of(codex).unwrap().agent,
+            crate::agent::Agent::Codex
+        );
+        e.hub.remove_member(&group.id, &codex.to_string()).unwrap();
         let t = e.session("sd", None);
         e.hook(HookKind::SessionEnd, "sd", t, |_| {});
         assert_eq!(e.hub.add_member(&e.team, "sd"), Err(TeamError::Ended));
