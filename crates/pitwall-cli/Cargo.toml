@@ -24,7 +24,7 @@ pitwall-core = { path = "../pitwall-core" }
 # hook·statusline 클라이언트. 작은 `pitwall-hook.exe`와 같은 코드 (DESIGN.md 4.1).
 pitwall-hook = { path = "../pitwall-hook" }
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.154", features = ["preserve_order"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
 similar = "3.2.1"
 thiserror = "2.0.21"
 # Codex hook 신뢰 상태(`config.toml` hooks.state 키)를 읽기만 한다 (DESIGN.md 4.8).

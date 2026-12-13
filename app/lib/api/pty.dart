@@ -282,6 +282,19 @@ class PtyHub {
   /// 평소 출력을 모아 화면에 넘기는 간격. 0이면 모으지 않는다.
   final Duration outputInterval;
 
+  /// 묶음을 시작할 때 한 번만 그리기 부하를 확인한다. 키 입력과 복원은 기다리지 않는다.
+  Duration Function()? nextOutputInterval;
+  bool? _foreground;
+  bool get _active => _foreground ?? _windowActive();
+
+  /// 창 상태를 구독한 앱은 뒤에 있는 동안 짧은 타이머로 활성 여부를 확인할 필요가 없다.
+  void setForeground(bool active) {
+    _foreground = active;
+    if (!active || _flushTimer == null) return;
+    _flushTimer!.cancel();
+    _flushHeld();
+  }
+
   final void Function(bool)? onPressure;
   final void Function(void Function())? onFrame;
   int _queuedBytes = 0;
@@ -326,11 +339,12 @@ class PtyHub {
     _heldFeeds.add(feed);
     _heldSince ??= _clock();
     if (_flushTimer != null) return;
-    final timer = _flushTimer = Timer(outputInterval, _flushHeld);
+    final delay = _foreground == false ? backgroundOutputInterval : nextOutputInterval?.call() ?? outputInterval;
+    final timer = _flushTimer = Timer(delay, _flushHeld);
     // 이미 움직이는 화면만 이용한다. 박자가 쉬어도 원래 타이머가 전달을 보장한다.
-    if (onFrame == null || !_windowActive()) return;
+    if (onFrame == null || !_active || delay > outputInterval) return;
     onFrame!(() {
-      if (_flushTimer != timer || !_windowActive() || _heldSince == null) return;
+      if (_flushTimer != timer || !_active || _heldSince == null) return;
       if (_clock().difference(_heldSince!) < outputInterval ~/ 2) return;
       timer.cancel();
       _flushHeld();
@@ -343,8 +357,9 @@ class PtyHub {
   void _flushHeld() {
     _flushTimer = null;
     final since = _heldSince;
-    if (!_windowActive() && since != null && _clock().difference(since) < backgroundOutputInterval) {
-      _flushTimer = Timer(outputInterval, _flushHeld);
+    if (!_active && since != null && _clock().difference(since) < backgroundOutputInterval) {
+      final remaining = backgroundOutputInterval - _clock().difference(since);
+      _flushTimer = Timer(_foreground == false ? remaining : outputInterval, _flushHeld);
       return;
     }
     _heldSince = null;

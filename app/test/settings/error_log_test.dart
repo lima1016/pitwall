@@ -113,10 +113,23 @@ void main() {
     FlutterError.onError!(FlutterErrorDetails(exception: StateError('broken widget')));
     expect(forwarded, 1);
     await log.flush();
-    expect(f.readAsStringSync(), contains('[flutter] Bad state: broken widget'));
+    expect(f.readAsStringSync(), contains('[flutter] StateError'));
 
     expect(PlatformDispatcher.instance.onError!(ArgumentError('async'), StackTrace.empty), isFalse);
     await log.flush();
-    expect(f.readAsStringSync(), contains('[uncaught] Invalid argument(s): async'));
+    expect(f.readAsStringSync(), contains('[uncaught] ArgumentError'));
+    PlatformDispatcher.instance.onError!(
+      const FormatException('Bearer private-token', 'private-prompt'),
+      StackTrace.fromString(
+        '#0 parse (package:pitwall_app/api/types.dart:23:4)\n#1 private-input (file:///secret.dart:2:1)',
+      ),
+    );
+    await log.flush();
+    final text = f.readAsStringSync();
+    expect(text, contains('FormatException'));
+    expect(text, contains('package:pitwall_app/api/types.dart:23:4'));
+    expect(text, isNot(contains('private-')));
+    expect(text, isNot(contains('secret.dart')));
+    expect(text, isNot(contains('broken widget')));
   });
 }

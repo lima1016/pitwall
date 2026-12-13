@@ -35,6 +35,7 @@ Future<void> pumpFigure(
   double size = 96,
   bool reduce = false,
   bool builtin = false,
+  bool visible = true,
 }) async {
   // 테스트 공통 설정은 플랫폼 "애니메이션 줄이기"를 켜 둔다(flutter_test_config.dart). 켜져 있으면
   // AnimationController가 forward를 빨리 끝내므로 실제 앱처럼 시간을 재려면 플랫폼 값도 맞춘다.
@@ -44,7 +45,10 @@ Future<void> pumpFigure(
       theme: themeFor(Palette.dark),
       home: MediaQuery(
         data: MediaQueryData(disableAnimations: reduce),
-        child: Center(child: PetFigure(mood: mood, art: art, size: size, builtin: builtin)),
+        child: TickerMode(
+          enabled: visible,
+          child: Center(child: PetFigure(mood: mood, art: art, size: size, builtin: builtin)),
+        ),
       ),
     ),
   );
@@ -306,6 +310,11 @@ void main() {
       // a로 돌아오면 첫 프레임부터 구워 둔 a 비트맵(다시 굽지 않는다).
       await pumpFigure(tester, art: a, mood: PetMood.working);
       expect(identical(shown(), imgA), isTrue);
+      tester.binding.handleMemoryPressure();
+      await tester.pump();
+      expect(imgB.debugDisposed, isTrue);
+      expect(imgA.debugDisposed, isFalse);
+      expect(identical(shown(), imgA), isTrue);
       expect(find.descendant(of: figure, matching: find.byType(SvgPicture)), findsNothing);
     });
 
@@ -411,6 +420,15 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
       await tester.pump();
       expect(moodMatrix(tester), isNot(a), reason: '바뀐 뒤 50ms 안에 한 장은 그려야 한다');
+    });
+
+    testWidgets('가려진 화면의 펫은 멈췄다가 보이면 다시 움직인다', (tester) async {
+      await pumpFigure(tester, mood: PetMood.working);
+      expect(debugPetClocksRunning, 1);
+      await pumpFigure(tester, mood: PetMood.working, visible: false);
+      expect(debugPetClocksRunning, 0);
+      await pumpFigure(tester, mood: PetMood.working);
+      expect(debugPetClocksRunning, 1);
     });
 
     testWidgets('펫을 없애면 시계도 멈춘다', (tester) async {

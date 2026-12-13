@@ -1778,6 +1778,8 @@ class KoStrings extends Strings {
   @override
   final resetDefaults = '기본값 복원';
   @override
+  final undoSettings = '이전 설정으로 되돌리기';
+  @override
   final backgroundArt = '배경 그림';
   @override
   final performance = '성능';
@@ -1794,7 +1796,7 @@ class KoStrings extends Strings {
   @override
   final hiddenTabs = '숨은 터미널 유지';
   @override
-  final hiddenHint = '최근 탭을 더 많이 유지하면 전환이 빨라지고 메모리와 CPU 사용량이 늘어납니다. 세션은 종료되지 않습니다.';
+  final hiddenHint = '최근 탭을 많이 유지하면 전환이 빠르고 메모리를 더 씁니다. 절전과 균형에서는 부하가 높을 때 출력 갱신을 늦춥니다. 키 입력은 바로 전달합니다.';
   @override
   final agentDefault = '기본 에이전트';
   @override

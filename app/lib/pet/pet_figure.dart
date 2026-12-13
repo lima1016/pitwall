@@ -257,7 +257,7 @@ const petInactiveGrace = Duration(seconds: 3);
 /// 쉬는(idle) 상태가 이만큼 이어지면 창이 앞이어도 멈춘다. 상태가 바뀌거나 창이 다시 활성이 되면 다시 센다(#199).
 const petIdleRest = Duration(seconds: 30);
 
-class _PetFigureState extends State<PetFigure> {
+class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
   late final AppLifecycleListener _life;
 
   /// 펫 시계(초): 움직인 시간의 합. 멈춘 동안은 흐르지 않는다. 그린 장마다 한 번 바뀐다.
@@ -276,6 +276,7 @@ class _PetFigureState extends State<PetFigure> {
   Duration? _origin;
 
   bool _active = true;
+  bool _visibleInTree = true;
   bool _reduce = false;
   AppLifecycleState? _life0;
   Timer? _inactiveTimer;
@@ -314,6 +315,7 @@ class _PetFigureState extends State<PetFigure> {
 
   void _ensureBaked(_BakeKey key) {
     _want = key;
+    if (_shown == key) return;
     final hit = _cache.remove(key);
     if (hit != null) {
       _cache[key] = hit; // 최근에 씀
@@ -344,8 +346,8 @@ class _PetFigureState extends State<PetFigure> {
           return;
         }
         _cache[key] = images;
-        _evict();
         if (_want == key && mounted) setState(() => _shown = key);
+        _evict();
       },
       onError: (Object _) {
         // 굽지 못하면 SvgPicture를 그대로 쓴다(가져온 그림이 깨졌으면 내장 펫). 전 그림을 계속 보이지 않는다.
@@ -374,11 +376,20 @@ class _PetFigureState extends State<PetFigure> {
     }
   }
 
+  @override
+  void didHaveMemoryPressure() {
+    // 보이는 그림은 그대로 두고, 상태나 화면 배율이 달라져 쓰지 않는 비트맵만 해제한다.
+    for (final key in _cache.keys.toList()) {
+      if (key != _shown) _disposeAll(_cache.remove(key)!);
+    }
+  }
+
   bool get _layered => (widget.art?.animated ?? false) && !_reduce;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (svg.cache.maximumByteSize > petSvgCacheBytes) svg.cache.maximumByteSize = petSvgCacheBytes;
     _setLife(WidgetsBinding.instance.lifecycleState);
     _armRest();
@@ -418,6 +429,7 @@ class _PetFigureState extends State<PetFigure> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _visibleInTree = TickerMode.valuesOf(context).enabled;
     _reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     _sync(restart: false);
   }
@@ -452,7 +464,7 @@ class _PetFigureState extends State<PetFigure> {
       widget.mood == PetMood.done && _clock.value - _moodStart >= petPeriod(widget.mood).inMicroseconds / 1e6;
 
   /// 지금 움직여야 하는가: 보이고, 오래 쉬지 않았고, 애니메이션 줄이기가 아니고, SVG가 움직이거나 상태 움직임이 끝나지 않았다.
-  bool get _shouldRun => _active && !_resting && !_reduce && (_layered || !_doneFinished);
+  bool get _shouldRun => _visibleInTree && _active && !_resting && !_reduce && (_layered || !_doneFinished);
 
   /// 지금 프레임을 그리는 중이면 그 프레임 시각. 아니면 null(생명 주기 알림 등 프레임 밖).
   static Duration? get _frameStamp {
@@ -542,6 +554,7 @@ class _PetFigureState extends State<PetFigure> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _disposed = true;
     _stop();
     for (final l in _cache.values) {

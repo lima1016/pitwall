@@ -95,6 +95,87 @@ extension _TerminalSection on _SettingsDialogState {
         const SizedBox(height: 8),
         Text(L.terminalSampleNotice, style: F.text(size: 12, color: p.muted)),
         const SizedBox(height: 20),
+        _TerminalControls(theme: theme, initial: _initialTerminal),
+      ],
+    );
+  }
+}
+
+class TerminalSettingsPanel extends StatefulWidget {
+  const TerminalSettingsPanel({
+    super.key,
+    required this.theme,
+    required this.bottom,
+    required this.close,
+    this.preview,
+  });
+
+  final ThemeController theme;
+  final bool bottom;
+  final VoidCallback close;
+  final VoidCallback? preview;
+
+  @override
+  State<TerminalSettingsPanel> createState() => _TerminalSettingsPanelState();
+}
+
+class _TerminalSettingsPanelState extends State<TerminalSettingsPanel> {
+  late final _initial = (widget.theme.terminalFontSize, widget.theme.spacing);
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Material(
+      color: p.panel,
+      child: SizedBox(
+        width: widget.bottom ? double.infinity : 310,
+        height: widget.bottom ? null : double.infinity,
+        child: SingleChildScrollView(
+          padding: EdgeInsets.all(widget.bottom ? 6 : 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(L.terminalSettings, style: F.title(size: 17, weight: 590, color: p.fg)),
+                  ),
+                  if (widget.preview case final preview?)
+                    PwIconButton(
+                      key: const ValueKey('open-terminal-preview'),
+                      icon: Icons.preview,
+                      tooltip: L.terminalExample,
+                      onPressed: preview,
+                    ),
+                  PwIconButton(
+                    key: const ValueKey('terminal-settings-close'),
+                    icon: Icons.close,
+                    tooltip: L.windowClose,
+                    onPressed: widget.close,
+                  ),
+                ],
+              ),
+              _TerminalControls(theme: widget.theme, initial: _initial),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TerminalControls extends StatelessWidget {
+  const _TerminalControls({required this.theme, required this.initial});
+  final ThemeController theme;
+  final (int, LineSpacing) initial;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
         Container(
           decoration: BoxDecoration(
             color: p.surface2,
@@ -128,17 +209,28 @@ extension _TerminalSection on _SettingsDialogState {
           ),
         ),
         const SizedBox(height: 14),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: PwButton(
-            key: const ValueKey('terminal-reset'),
-            label: L.resetDefaults,
-            kind: ButtonKind.secondary,
-            onPressed: () {
-              theme.setTerminalFontSize(terminalFontDefault);
-              theme.setSpacing(LineSpacing.normal);
-            },
-          ),
+        Wrap(
+          spacing: 8,
+          children: [
+            PwIconButton(
+              key: const ValueKey('terminal-undo'),
+              icon: Icons.undo,
+              tooltip: L.undoSettings,
+              onPressed: () {
+                theme.setTerminalFontSize(initial.$1);
+                theme.setSpacing(initial.$2);
+              },
+            ),
+            PwButton(
+              key: const ValueKey('terminal-reset'),
+              label: L.resetDefaults,
+              kind: ButtonKind.secondary,
+              onPressed: () {
+                theme.setTerminalFontSize(terminalFontDefault);
+                theme.setSpacing(LineSpacing.normal);
+              },
+            ),
+          ],
         ),
       ],
     );

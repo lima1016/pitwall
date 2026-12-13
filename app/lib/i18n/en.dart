@@ -1814,6 +1814,8 @@ class EnStrings extends Strings {
   @override
   final resetDefaults = 'Reset defaults';
   @override
+  final undoSettings = 'Undo changes';
+  @override
   final backgroundArt = 'Background art';
   @override
   final performance = 'Performance';
@@ -1830,7 +1832,7 @@ class EnStrings extends Strings {
   @override
   final hiddenTabs = 'Retained terminals';
   @override
-  final hiddenHint = 'Keeping more recent tabs speeds up switching but uses more memory and CPU. Sessions keep running.';
+  final hiddenHint = 'Keeping more tabs speeds up switching and uses more memory. Eco and Balanced slow output refresh under load. Keystrokes are sent immediately.';
   @override
   final agentDefault = 'Default agent';
   @override

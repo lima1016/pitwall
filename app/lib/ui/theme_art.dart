@@ -109,6 +109,7 @@ class _ThemeArtState extends State<ThemeArt> {
                           child: Image.asset(
                             art,
                             key: const ValueKey('mugunghwa-art'),
+                            gaplessPlayback: true,
                             cacheWidth: themeDecodeWidth(354 * k, MediaQuery.devicePixelRatioOf(context), 471),
                             fit: BoxFit.contain,
                             color: p.petalInk.withValues(alpha: p.brightness == Brightness.dark ? .28 : .32),

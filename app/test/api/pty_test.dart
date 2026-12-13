@@ -799,6 +799,42 @@ void main() {
       expect(view.text, 'ab');
     });
 
+    testWidgets('백그라운드 출력은 한 번에 모으고 복귀 즉시 변경된 세션만 보낸다', (tester) async {
+      final hub = PtyHub(outputInterval: tick, windowActive: () => true);
+      hub.connected(Wire().send);
+      final a = FakeView(), b = FakeView();
+      hub.subscribe('t1', a);
+      hub.subscribe('t2', b);
+      hub.setForeground(false);
+      hub.handleOutput('t1', b64('aa'));
+      await tester.pump(tick * 3);
+      hub.handleOutput('t1', b64('bb'));
+      expect(a.writes, isEmpty);
+      hub.setForeground(true);
+      await tester.pump(Duration.zero);
+      expect(a.writes, ['aabb']);
+      expect(b.writes, isEmpty);
+      await tester.pump(const Duration(seconds: 1));
+      expect(a.writes, hasLength(1));
+    });
+
+    testWidgets('출력이 많아 간격이 늘어도 키 입력과 응답은 즉시 전달한다', (tester) async {
+      final hub = PtyHub(outputInterval: tick, windowActive: () => true)
+        ..nextOutputInterval = () => tick * 3;
+      hub.connected(Wire().send);
+      final a = FakeView();
+      hub.subscribe('t', a);
+      hub.handleOutput('t', b64('before'));
+      await tester.pump(tick * 2);
+      expect(a.writes, isEmpty);
+      hub.input('t', 'a');
+      await tester.pump(Duration.zero);
+      hub.handleOutput('t', b64('a'));
+      expect(a.text, 'beforea');
+      await tester.pump(tick * 4);
+      expect(a.text, 'beforea');
+    });
+
     Future<void> wait() => Future<void>.delayed(tick * 2);
 
     test('평소 출력은 모았다가 박자에 한 번에 넘긴다, 분할 칸이 여럿이어도 한 박자', () async {
