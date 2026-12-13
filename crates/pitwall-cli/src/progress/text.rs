@@ -165,6 +165,8 @@ pub fn action(a: Action, lang: Lang) -> &'static str {
         (Action::CopyLog, Lang::En) => "Copy log",
         (Action::OpenLogs, Lang::Ko) => "기록 폴더 열기",
         (Action::OpenLogs, Lang::En) => "Open log folder",
+        (Action::Remove, Lang::Ko) => "제거하기",
+        (Action::Remove, Lang::En) => "Remove",
         (Action::Retry, Lang::Ko) => "다시 시도",
         (Action::Retry, Lang::En) => "Retry",
         (Action::Close, Lang::Ko) => "닫기",

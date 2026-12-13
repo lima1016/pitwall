@@ -266,11 +266,23 @@ fn run_copy(target: &Path) -> bool {
     let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let done2 = done.clone();
     progress::run(&job, lang, move |ctl| {
-        let ok = drive(&target, &mut SystemOps, ctl);
+        let ok = confirm(ctl) && drive(&target, &mut SystemOps, ctl);
         done2.store(ok, std::sync::atomic::Ordering::SeqCst);
     });
     schedule_self_delete(&me);
     done.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+fn confirm(ctl: &dyn Control) -> bool {
+    ctl.send(Event::Finish {
+        actions: vec![Action::Close, Action::Remove],
+        close_after: None,
+    });
+    if ctl.wait_action() != Action::Remove {
+        return false;
+    }
+    ctl.send(Event::Reset);
+    true
 }
 
 /// 제거하고, 끝나면 [닫기]를 기다린다. 실패면 [다시 시도]도 받는다. 다 지웠으면 true.
@@ -964,6 +976,16 @@ mod tests {
         ops.stuck.insert("pitwall.lnk".into(), 1);
         assert!(!drive(&dest, &mut ops, &Rec::default()));
         assert!(drive(&dest, &mut ops, &Rec::default()));
+    }
+
+    #[test]
+    fn removal_needs_explicit_confirmation() {
+        assert!(!confirm(&progress::Headless));
+        let rec = Rec::default();
+        assert!(!confirm(&rec));
+        rec.answers.lock().unwrap().push(Action::Remove);
+        assert!(confirm(&rec));
+        assert_eq!(rec.events().last(), Some(&Event::Reset));
     }
 
     #[test]
