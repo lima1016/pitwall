@@ -44,13 +44,86 @@ void main() {
   Future<void> pump(WidgetTester tester, Palette p) => tester.pumpWidget(
     MaterialApp(
       theme: themeFor(p),
-      home: const Scaffold(body: ThemeArt(sidebarWidth: 240)),
+      home: const MediaQuery(
+        data: MediaQueryData(disableAnimations: false),
+        child: Scaffold(body: ThemeArt(sidebarWidth: 240)),
+      ),
     ),
   );
+
+  final petals = find.byWidgetPredicate(
+    (w) => w.key is ValueKey<String> && (w.key as ValueKey<String>).value.startsWith('hanji-petal-'),
+  );
+
+  testWidgets('한 번에 서너 장만 흩날리고 모두 사라진 뒤 쉬었다가 다시 시작한다', (tester) async {
+    await pump(tester, Palette.mugunghwaDark);
+    expect(petals.evaluate().length, inInclusiveRange(3, 4));
+    final start = tester.getCenter(petals.first);
+    await tester.pump(const Duration(seconds: 2));
+    expect(tester.getCenter(petals.first), isNot(start));
+    // 마지막 꽃잎이 사라진 시각을 기준으로 휴식 구간을 잰다.
+    await tester.pump(const Duration(seconds: 7));
+    expect(petals, findsWidgets);
+    for (var i = 0; i < 16 && petals.evaluate().isNotEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 250));
+    }
+    expect(petals, findsNothing);
+    await tester.pump(const Duration(seconds: 13));
+    expect(petals, findsNothing);
+    for (var i = 0; i < 14 && petals.evaluate().isEmpty; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(petals.evaluate().length, inInclusiveRange(3, 4));
+    await pump(tester, Palette.dark);
+    await tester.pumpAndSettle();
+    expect(petals, findsNothing);
+  });
+
+  testWidgets('비활성 창과 동작 줄이기에서는 꽃잎이 멈춘다', (tester) async {
+    await pump(tester, Palette.mugunghwaLight);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump(const Duration(seconds: 35));
+    expect(petals, findsNothing);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(petals.evaluate().length, inInclusiveRange(3, 4));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: themeFor(Palette.mugunghwaDark),
+        home: const MediaQuery(
+          data: MediaQueryData(disableAnimations: true),
+          child: Scaffold(body: ThemeArt(sidebarWidth: 220)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(petals, findsNothing);
+  });
 
   testWidgets('기본 테마에서는 아무것도 그리지 않는다', (tester) async {
     await pump(tester, Palette.dark);
     expect(find.byType(Image), findsNothing);
+  });
+
+  testWidgets('한지와 꽃잎은 무궁화 전용이고 접힌 상태에도 남는다', (tester) async {
+    final paper = find.byKey(const ValueKey('mugunghwa-paper'));
+    for (final p in [Palette.mugunghwaDark, Palette.mugunghwaLight]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: themeFor(p),
+          home: const Scaffold(body: ThemeArt(sidebarWidth: 48, collapsed: true)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(paper, findsOneWidget);
+      expect(tester.getSize(paper), tester.getSize(find.byType(Scaffold)));
+      expect(find.byKey(const ValueKey('mugunghwa-art')), findsNothing);
+    }
+    for (final p in [Palette.dark, Palette.grandPrixDark, Palette.forestLight]) {
+      await pump(tester, p);
+      await tester.pumpAndSettle();
+      expect(paper, findsNothing);
+    }
   });
 
   testWidgets('무궁화: 사이드바 바탕 띠 + 왼쪽 아래 그림, 옅게, 한 번만 칠한다', (tester) async {
@@ -63,16 +136,18 @@ void main() {
     final img = tester.widget<Image>(art);
     final resized = img.image as ResizeImage;
     expect((resized.imageProvider as AssetImage).assetName, 'assets/theme/mugunghwa.png');
-    expect(resized.width, 320);
+    expect(resized.width, 384);
     expect(themeDecodeWidth(297, 2, 471), isNull);
     expect(themeDecodeWidth(300, 1, 471), themeDecodeWidth(301, 1, 471));
-    expect(img.color!.a, lessThanOrEqualTo(0.11));
+    expect(img.color!.r, greaterThan(img.color!.g));
+    expect(img.color!.a, lessThan(.4));
     // 사이드바 띠는 panel 색, 폭은 사이드바와 같다.
     final strip = tester.widget<ColoredBox>(find.byKey(const ValueKey('theme-art-panel')));
     expect(strip.color, Palette.mugunghwaDark.panel);
     expect(tester.getSize(find.byKey(const ValueKey('theme-art-panel'))).width, 240);
     // 그림은 왼쪽 아래에 붙고, 오른쪽 끝이 사이드바 경계를 넘는다 (잘리지 않는다).
-    final r = tester.getRect(art);
+    final box = tester.renderObject<RenderBox>(art);
+    final r = MatrixUtils.transformRect(box.getTransformTo(null), box.paintBounds);
     expect(r.bottom, greaterThanOrEqualTo(800));
     expect(r.right, greaterThan(240));
     expect(find.ancestor(of: art, matching: find.byType(RepaintBoundary)), findsWidgets);

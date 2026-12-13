@@ -63,7 +63,7 @@ class WindowDragArea extends StatelessWidget {
 }
 
 /// 로고. 모양은 테마 묶음([Look.mark])이 정한다.
-/// 기본: 둥근 `fg` 사각 안 프롬프트 `>`·체커기(`panel`)와 `hot` 커서 (앱 아이콘과 같은 모양). 무궁화: 태극. 숲: 둥근 `accent` 안 전나무.
+/// 기본: 둥근 `fg` 사각 안 프롬프트 `>`·체커기(`panel`)와 `hot` 커서 (앱 아이콘과 같은 모양). 무궁화: 다섯 꽃잎. 숲: 둥근 `accent` 안 전나무.
 class BrandMark extends StatelessWidget {
   const BrandMark({super.key, this.size = 20});
   final double size;
@@ -83,16 +83,13 @@ class _MarkPainter extends CustomPainter {
   _MarkPainter(this.p);
   final Palette p;
 
-  /// 태극기 색 (빨강 C60C30, 파랑 003478).
-  static const _red = Color(0xFFC60C30), _blue = Color(0xFF003478);
-
   @override
   void paint(Canvas canvas, Size size) {
     switch (p.look.mark) {
       case BrandMarkStyle.terminal:
         _terminal(canvas, size);
-      case BrandMarkStyle.taegeuk:
-        _taegeuk(canvas, size);
+      case BrandMarkStyle.flower:
+        _flower(canvas, size);
       case BrandMarkStyle.racing:
         canvas.scale(size.width / 44);
         canvas.translate(0, 6);
@@ -152,17 +149,27 @@ class _MarkPainter extends CustomPainter {
     }
   }
 
-  /// 태극: 위 빨강·아래 파랑이 S자로 맞물린 원. 태극기처럼 기울인다(가로세로 3:2 대각선).
-  void _taegeuk(Canvas canvas, Size size) {
-    final r = size.width / 2;
+  void _flower(Canvas canvas, Size size) {
     canvas.save();
-    canvas.translate(r, r);
-    canvas.rotate(math.atan2(2, 3));
-    final whole = Rect.fromCircle(center: Offset.zero, radius: r);
-    canvas.drawCircle(Offset.zero, r, Paint()..color = _blue);
-    canvas.drawArc(whole, math.pi, math.pi, true, Paint()..color = _red);
-    canvas.drawCircle(Offset(-r / 2, 0), r / 2, Paint()..color = _red);
-    canvas.drawCircle(Offset(r / 2, 0), r / 2, Paint()..color = _blue);
+    canvas.translate(size.width / 2, size.height / 2);
+    canvas.scale(size.width / 40);
+    final petal = Path()
+      ..moveTo(0, -2)
+      ..cubicTo(-2, -5, -12, -11, -7, -17)
+      ..quadraticBezierTo(-3, -20, 0, -17)
+      ..quadraticBezierTo(4, -20, 7, -17)
+      ..cubicTo(11, -11, 2, -5, 0, -2)
+      ..lineTo(0, -9);
+    final pen = Paint()
+      ..color = p.navigation
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.2
+      ..strokeJoin = StrokeJoin.round;
+    for (var i = 0; i < 5; i++) {
+      canvas.drawPath(petal, pen);
+      canvas.rotate(2 * math.pi / 5);
+    }
+    canvas.drawCircle(Offset.zero, 3, Paint()..color = p.navigation);
     canvas.restore();
   }
 

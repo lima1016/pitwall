@@ -183,7 +183,7 @@ void main() {
   });
 
   for (final mode in [ThemeChoice.dark, ThemeChoice.light]) {
-    testWidgets('숲 ${mode.name}에서만 상태별 목록과 두 열 디스크 패널을 보이고 좁으면 한 열로 돌아간다', (tester) async {
+    testWidgets('숲 ${mode.name}에서 상태별 목록과 두 열 디스크 패널을 보이고 좁으면 한 열로 돌아간다', (tester) async {
       final styles = ThemeController(SettingsStore(null));
       await styles.setPalette(PaletteChoice.forest);
       await pump(tester, styles: styles, sessions: liveSessions, theme: mode);
@@ -201,6 +201,21 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('무궁화 대시보드는 넓으면 두 묶음을 나란히, 좁으면 위아래로 배치한다', (tester) async {
+    final styles = ThemeController(SettingsStore(null));
+    await styles.setPalette(PaletteChoice.mugunghwa);
+    await pump(tester, styles: styles, size: const Size(1440, 900));
+    await openDashboard(tester);
+    final temp = find.byKey(const ValueKey('disk-days-group'));
+    final history = find.byKey(const ValueKey('disk-history-days-group'));
+    expect(tester.getTopLeft(temp).dy, tester.getTopLeft(history).dy);
+    expect(tester.getTopLeft(temp).dx, lessThan(tester.getTopLeft(history).dx));
+    tester.view.physicalSize = const Size(790, 900);
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(temp).dy, lessThan(tester.getTopLeft(history).dy));
+    expect(tester.takeException(), isNull);
+  });
 
   test('그랑프리 순위는 응답 대기와 오래된 갱신 순이며 세션을 지워도 다른 번호는 유지한다', () {
     final board = BoardState();

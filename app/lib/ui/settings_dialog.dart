@@ -305,6 +305,21 @@ class _SettingsDialogState extends State<SettingsDialog> {
                   ],
                 ),
               ),
+              if (widget.theme.palette == PaletteChoice.mugunghwa)
+                _SettingRow(
+                  icon: Icons.air,
+                  title: L.mugunghwaPetals,
+                  control: Segmented<bool>(
+                    keyPrefix: 'petals',
+                    semanticPrefix: L.mugunghwaPetals,
+                    value: widget.theme.petals,
+                    onChanged: widget.theme.setPetals,
+                    options: [
+                      SegmentOption(true, L.settingsOn, id: 'on'),
+                      SegmentOption(false, L.settingsOff, id: 'off'),
+                    ],
+                  ),
+                ),
               _SettingRow(
                 icon: Icons.local_florist_outlined,
                 title: L.paletteLabel,

@@ -178,6 +178,12 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('palette-mugunghwa')));
     await tester.pumpAndSettle();
     expect(theme.palette, PaletteChoice.mugunghwa);
+    final off = find.byKey(const ValueKey('petals-off'));
+    expect(off, findsOneWidget);
+    await tester.tap(off);
+    await tester.pumpAndSettle();
+    expect(theme.petals, isFalse);
+    expect(find.byKey(const ValueKey('hanji-petal-0')), findsNothing);
     expect(paletteOf(tester), same(Palette.mugunghwaDark));
     expect(find.byKey(const ValueKey('mugunghwa-art')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('theme-light')));
@@ -186,6 +192,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('palette-basic')));
     await tester.pumpAndSettle();
     expect(paletteOf(tester), same(Palette.light));
+    expect(off, findsNothing);
     expect(find.byKey(const ValueKey('mugunghwa-art')), findsNothing);
   });
 
