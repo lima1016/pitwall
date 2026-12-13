@@ -65,7 +65,7 @@ Future<void> confirmApply(BuildContext context, UpdateController update, BoardCo
       ),
     ),
   );
-  if (ok != true) return;
+  if (ok != true || !identical(staged, update.staged)) return;
   await update.apply();
   _reportFailure(notices, update);
 }
@@ -88,6 +88,7 @@ String updateFailText(UpdateFailReason r) => switch (r) {
   UpdateFailReason.version => L.updateFailVersion,
   UpdateFailReason.files => L.updateFailFiles,
   UpdateFailReason.launch => L.updateFailLaunch,
+  UpdateFailReason.stop => L.updateFailStop,
   UpdateFailReason.swap => L.updateFailSwap,
 };
 

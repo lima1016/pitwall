@@ -1,3 +1,4 @@
+import 'dart:async';
 // 업데이트 상태: 자동 확인 설정, 지금 확인, 준비·실행, zip 설치, 지난 결과 (DESIGN.md M6.6, M6.8).
 
 import 'dart:convert';
@@ -60,11 +61,13 @@ void main() {
   late File file;
   late String install;
   late int fetches;
+  Completer<void>? gate;
   late String tag;
   late List<UpdateLaunch> launched;
   late List<Uri> downloads;
   late int quits;
   late int serverStops;
+  bool stopOk = true;
   late Uint8List zip;
   late String sum;
   late String sig;
@@ -110,27 +113,47 @@ void main() {
     installable: installable,
     fetch: (_, _) async {
       fetches++;
+      await gate?.future;
       return (status: 200, body: releaseBody(tag));
     },
     log: UpdateLog(logFile),
-    download: download ?? (uri, max, onProgress) async {
-      downloads.add(uri);
-      final bytes = uri.path.endsWith('.sha256')
-          ? Uint8List.fromList(utf8.encode(sum))
-          : uri.path.endsWith('.sig')
-          ? Uint8List.fromList(utf8.encode(sig))
-          : zip;
-      if (bytes.length > max) throw const UpdateFailure(UpdateFailReason.download);
-      onProgress(bytes.length, bytes.length);
-      return bytes;
-    },
+    download:
+        download ??
+        (uri, max, onProgress) async {
+          downloads.add(uri);
+          final bytes = uri.path.endsWith('.sha256')
+              ? Uint8List.fromList(utf8.encode(sum))
+              : uri.path.endsWith('.sig')
+              ? Uint8List.fromList(utf8.encode(sig))
+              : zip;
+          if (bytes.length > max) throw const UpdateFailure(UpdateFailReason.download);
+          onProgress(bytes.length, bytes.length);
+          return bytes;
+        },
     readZip: (path) async => File(path).readAsBytes(),
     launch: launch ?? (l) async => launched.add(l),
     verifySignature: (zip, sig) => verifyUpdateSignature(zip, sig, keys: [testKey]),
-    stopServer: () async => serverStops++,
+    stopServer: () async {
+      serverStops++;
+      return stopOk;
+    },
     registry: registry,
     quit: () => quits++,
   );
+
+  test('서버를 멈추지 못하면 교체하지 않고 재시도할 수 있다', () async {
+    final c = make();
+    await c.checkNow();
+    await c.prepare();
+    stopOk = false;
+    await c.apply();
+    expect(c.installError, UpdateFailReason.stop);
+    expect(launched, isEmpty);
+    expect(quits, 0);
+    stopOk = true;
+    await c.apply();
+    expect(launched, hasLength(1));
+  });
 
   test('자동 확인은 기본 켬이고 끄면 저장된다(다른 필드는 그대로)', () async {
     file.writeAsStringSync(jsonEncode({'theme': 'dark'}));
@@ -564,8 +587,10 @@ void main() {
     test('지우기 전에 apply.log와 결과를 update.log에 옮겨 남긴다', () async {
       createUpdateWork(install);
       File('$install.update${sep}pending.json').writeAsStringSync(jsonEncode({'version': '0.3.0'}));
-      File('$install.update${sep}apply.log').writeAsStringSync('t1 start version=0.3.0\nt2 move-new gave up os_error=5 tries=61\n');
-      File('$install.update${sep}result.json').writeAsStringSync(jsonEncode({'status': 'failed', 'reason': 'swap', 'os_error': 5}));
+      File('$install.update${sep}apply.log')
+          .writeAsStringSync('t1 start version=0.3.0\nt2 move-new gave up os_error=5 tries=61\n');
+      File('$install.update${sep}result.json')
+          .writeAsStringSync(jsonEncode({'status': 'failed', 'reason': 'swap', 'os_error': 5}));
       final c = make()..recover();
       await c.cleanedUp;
       expect(Directory('$install.update').existsSync(), isFalse);
@@ -581,5 +606,24 @@ void main() {
       expect(c.recovered, isNull);
       expect(c.takeRecoveredNotice(), isNull);
     });
+  });
+
+  test('늦은 버전 조회가 수동 준비 완료 상태에 미치는 영향', () async {
+    final c = make();
+    gate = Completer<void>();
+    final pending = c.checkNow();
+    final f = File('${dir.path}/local.zip')..writeAsBytesSync(zip);
+    await c.prepareZip(f.path);
+    expect(c.phase, UpdatePhase.ready);
+    gate!.complete();
+    await pending;
+    expect(c.phase, UpdatePhase.ready);
+  });
+  test('버전 조회 완료 후 늦은 파일 읽기 실패', () async {
+    final c = make();
+    final pending = c.checkNow();
+    await c.prepareZip('${dir.path}/missing.zip');
+    await pending;
+    expect(c.phase, isNot(UpdatePhase.checking));
   });
 }
