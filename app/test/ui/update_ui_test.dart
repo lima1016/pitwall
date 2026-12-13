@@ -333,6 +333,10 @@ void main() {
     expect(find.byType(UpdateConfirmDialog), findsOneWidget);
     expect(find.text(ko.updateConfirmBody('v0.3.0')), findsOneWidget);
     expect(find.text(ko.updateSessionsEnd(1)), findsOneWidget);
+    expect(find.byKey(const ValueKey('ending-a')), findsOneWidget);
+    expect(find.byKey(const ValueKey('ending-b')), findsNothing);
+    expect(find.byKey(const ValueKey('ending-c')), findsNothing);
+    expect(find.text(ko.updateVerified), findsOneWidget);
 
     await tester.tap(find.byKey(UpdateConfirmDialog.cancelKey));
     await tester.pumpAndSettle();
