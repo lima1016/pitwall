@@ -901,6 +901,14 @@ abstract class Strings {
   String get settingsGroupAppearance;
   String get settingsUpdate;
   String get settingsUpdateDesc;
+  String get codexReviewTitle;
+  String get codexReviewDefault;
+  String get codexReviewInherit;
+  String get codexReviewCli;
+  String get codexReviewUser;
+  String get codexReviewAuto;
+  String get codexReviewHint;
+  String get codexReviewScope;
   String get settingsClaudeDesc;
   String settingsVersionFooter(String version);
   String get settingsDeveloper;

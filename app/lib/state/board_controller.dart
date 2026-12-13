@@ -1101,6 +1101,25 @@ class BoardController extends ChangeNotifier {
   @visibleForTesting
   void debugSetHooks(HookStatus? s, {Agent agent = Agent.claude}) => _setHooks(s, agent: agent);
 
+  // 새 Codex 세션의 승인 검토 방식. 프로젝트 지정이 없으면 전체 기본값을 따른다.
+  CodexReviewStore? reviewStore;
+  late final Map<String, CodexReview> _reviews = reviewStore?.loadReviews() ?? {};
+  CodexReview? reviewOverride(String id) => _reviews[id];
+  CodexReview reviewFor(String id) => _reviews[id] ?? _reviews[''] ?? CodexReview.codex;
+
+  Future<void> setReview(String? projectId, CodexReview? mode) async {
+    final key = projectId ?? '';
+    if (mode == null) {
+      if (_reviews.remove(key) == null) return;
+    } else {
+      _reviews[key] = mode;
+    }
+    await reviewStore?.saveReviews(_reviews);
+  }
+
+  CreateSessionRequest reviewedRequest(CreateSessionRequest req) =>
+      req.agent == Agent.codex ? req.withReviewer(reviewFor(req.projectId)) : req;
+
   // ---- 마지막에 고른 에이전트 (`last_agent`, DESIGN.md 4.8) ----
 
   /// 없으면(테스트) 저장하지 않는다.
@@ -1681,6 +1700,7 @@ class BoardController extends ChangeNotifier {
     try {
       final api = _requireApi();
       await api.removeProject(p.id);
+      await setReview(p.id,null);
       if (_filter case ProjectFilter(:final projectId) when projectId == p.id) _filter = const AllFilter();
       if (_projectHome == p.id) _projectHome = null;
       _forgetLayout(p.id);
@@ -1905,7 +1925,7 @@ class BoardController extends ChangeNotifier {
   /// 새 세션. 성공하면 보드에 넣고 크게 보기를 연다(팀원은 열지 않는다). 실패하면 던진다 (새 세션 창이 오류를 보여 준다).
   /// [intoPane]: 분할 새 칸에서 시작했으면 그 칸 id. 만든 세션이 그 칸에 열린다 ([openInPane]).
   Future<Session> createSession(CreateSessionRequest req, {int? intoPane}) async {
-    final s = await _launched(() => _requireApi().createSession(req));
+    final s = await _launched(() => _requireApi().createSession(reviewedRequest(req)));
     if (req.team != null && s.team == req.team) {
       _memberCreated(s);
     } else {

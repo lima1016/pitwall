@@ -100,7 +100,7 @@ File? settingsFile(Map<String, String> env, {bool? macos}) {
   return File('$dir${appDataSep(macos: macos)}app_settings.json');
 }
 
-class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore, WhatsNewStore, AgentStore {
+class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore, WhatsNewStore, AgentStore, CodexReviewStore {
   SettingsStore(this.file);
 
   /// 이 프로세스 환경의 기본 위치.
@@ -188,6 +188,26 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
       if (size != terminalFontDefault) 'terminal_font_size': size,
     },
   );
+
+  // 빈 키는 앱 기본값이다. 프로젝트 id는 비어 있지 않다.
+  @override
+  Map<String, CodexReview> loadReviews() {
+    final data = _read()?['codex_review'];
+    if (data is! Map) return {};
+    final projects = data['projects'];
+    return {
+      '': CodexReview.parse(data['default']),
+      if (projects is Map<String, dynamic>)
+        for (final e in projects.entries)
+          if (e.key.isNotEmpty) e.key: CodexReview.parse(e.value),
+    };
+  }
+
+  @override
+  Future<void> saveReviews(Map<String, CodexReview> reviews) => _save('codex_review', {
+    'default': (reviews[''] ?? CodexReview.codex).wire,
+    'projects': {for (final e in reviews.entries) if (e.key.isNotEmpty) e.key: e.value.wire},
+  });
 
   @override
   Agent loadLastAgent() => Agent.parse(_read()?['last_agent']);

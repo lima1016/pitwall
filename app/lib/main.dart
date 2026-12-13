@@ -58,6 +58,7 @@ Future<void> main() async {
     ..jiraViews = settings
     ..splitStore = settings
     ..agentStore = settings
+    ..reviewStore = settings
     ..start();
   diag.liveTerminals = () => controller.pty.liveViews;
   // 붙었던 서버가 죽으면 다시 띄운다 (DESIGN.md 7.2). 다시 붙으면 [이어서 하기]가 끊긴 세션을 보인다.

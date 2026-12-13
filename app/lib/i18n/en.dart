@@ -1650,7 +1650,23 @@ class EnStrings extends Strings {
   @override
   final settingsUpdateDesc = 'Your pitwall version and new releases';
   @override
-  final settingsClaudeDesc = 'The hooks Claude Code and Codex use to report session status to pitwall';
+  final codexReviewTitle = 'Approval review';
+  @override
+  final codexReviewDefault = 'All projects';
+  @override
+  final codexReviewInherit = 'Use default';
+  @override
+  final codexReviewCli = 'Use Codex settings';
+  @override
+  final codexReviewUser = 'Ask me';
+  @override
+  final codexReviewAuto = 'Auto-review';
+  @override
+  final codexReviewHint = 'Applies to new Codex sessions. Auto-review lets Codex approve or deny eligible requests without changing sandbox permissions.';
+  @override
+  final codexReviewScope = 'Applies to';
+  @override
+  final settingsClaudeDesc = 'Codex approval review and agent hooks';
   @override
   String settingsVersionFooter(String version) => 'pitwall v$version';
   @override

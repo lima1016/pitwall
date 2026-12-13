@@ -9,3 +9,8 @@ abstract interface class AgentStore {
   /// Claude Code면 키를 뺀다.
   Future<void> saveLastAgent(Agent agent);
 }
+
+abstract interface class CodexReviewStore {
+  Map<String, CodexReview> loadReviews();
+  Future<void> saveReviews(Map<String, CodexReview> reviews);
+}

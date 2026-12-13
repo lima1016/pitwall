@@ -26,6 +26,7 @@ import '../update/update_controller.dart';
 import '../update/version.dart';
 import 'accounts_section.dart';
 import 'common.dart';
+import 'codex_review_settings.dart';
 import 'diag_controls.dart';
 import 'hooks_connect.dart';
 import 'update_dialog.dart';
@@ -409,7 +410,10 @@ class _SettingsDialogState extends State<SettingsDialog> {
       _SettingGroup(
         key: const ValueKey('settings-group-codex'),
         title: 'Codex',
-        children: [HooksSettingsSection(controller: widget.controller, agent: Agent.codex)],
+        children: [
+          CodexReviewSettings(controller: widget.controller),
+          HooksSettingsSection(controller: widget.controller, agent: Agent.codex),
+        ],
       ),
     ],
   );

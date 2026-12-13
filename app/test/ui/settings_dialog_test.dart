@@ -52,6 +52,28 @@ void main() {
     await settle(tester);
   }
 
+  testWidgets('Codex 자동 검토를 선택하고 프로젝트별로 직접 승인과 기본값 복귀를 지정한다', (tester) async {
+    final c = await pumpApp(tester, size: const Size(640, 920));
+    await openSettings(tester);
+    await section(tester, SettingsSection.claude);
+    Future<void> tap(String key) async {
+      final f = find.byKey(ValueKey(key));
+      await tester.ensureVisible(f);
+      await tester.pumpAndSettle();
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+    await tap('codex-review-auto_review');
+    expect(c.reviewFor('p1').wire, 'auto_review');
+    await tap('codex-scope');
+    await tap('codex-project-p1');
+    await tap('codex-review-user');
+    expect(c.reviewFor('p1').wire, 'user');
+    expect(c.reviewFor('p2').wire, 'auto_review');
+    await tap('codex-review-inherit');
+    expect(c.reviewFor('p1').wire, 'auto_review');
+  });
+
   testWidgets('⚙를 누르면 설정 창: 왼쪽 목록(업데이트 컨트롤러가 없으면 업데이트 칸 없음), 처음은 일반. Esc로 닫힌다', (tester) async {
     await pumpApp(tester);
     expect(find.byType(SettingsDialog), findsNothing);

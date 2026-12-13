@@ -1614,7 +1614,23 @@ class KoStrings extends Strings {
   @override
   final settingsUpdateDesc = 'pitwall 버전과 새 버전 확인';
   @override
-  final settingsClaudeDesc = 'Claude Code·Codex가 세션 상태를 pitwall에 알려 주는 hook 연결';
+  final codexReviewTitle = '승인 요청 검토';
+  @override
+  final codexReviewDefault = '전체 기본값';
+  @override
+  final codexReviewInherit = '기본값 사용';
+  @override
+  final codexReviewCli = 'Codex 설정 따르기';
+  @override
+  final codexReviewUser = '직접 승인';
+  @override
+  final codexReviewAuto = '자동 검토';
+  @override
+  final codexReviewHint = '새 Codex 세션에 적용됩니다. 자동 검토를 선택하면 Codex가 검토 가능한 요청을 승인하거나 거절합니다. 샌드박스 권한은 유지됩니다.';
+  @override
+  final codexReviewScope = '적용 대상';
+  @override
+  final settingsClaudeDesc = 'Codex 승인 방식과 에이전트 hook 연결';
   @override
   String settingsVersionFooter(String version) => 'pitwall v$version';
   @override
