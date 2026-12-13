@@ -15,8 +15,8 @@ pub const MAX_TEAMS_PER_PROJECT: usize = 20;
 /// 팀 메시지 본문 바이트 상한.
 pub const TEXT_MAX_BYTES: usize = 8192;
 
-/// 팀원 얼굴 그림 수. 앱의 `assets/faces/0..7.svg`와 같다.
-pub const FACES: u8 = 8;
+/// 팀원 얼굴 그림 수. 앱의 테마별 팀원 그림 수와 같다.
+pub const FACES: u8 = 12;
 /// 맡은 일 글자 수 상한.
 pub const DUTY_MAX_CHARS: usize = 500;
 

@@ -33,7 +33,7 @@ flutter:
     # 에이전트 로고 (출처는 같은 폴더 SOURCES.md)
     - assets/agents/claude.svg
     - assets/agents/codex.svg
-    # 팀원 그림 (헬멧 0~7, 나 = 왕관 헬멧). 직접 그렸다
+    # 테마별 정적 프로필 (팀원 0~11, 나 = me)
     - assets/faces/
     - assets/team.svg
     - assets/pets/default.svg

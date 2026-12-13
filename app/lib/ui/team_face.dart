@@ -1,6 +1,3 @@
-// 팀원 그림 (DESIGN.md 4.9): 레이싱 헬멧 8개, 사용자는 왕관 쓴 금색 헬멧. 그림은 assets/faces/.
-
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/team_types.dart';
@@ -13,17 +10,28 @@ class TeamFace extends StatelessWidget {
   final double size;
 
   @override
-  Widget build(BuildContext context) => ClipOval(
-    child: SvgPicture.asset(
-      'assets/faces/${face ?? 'me'}.svg',
-      width: size,
-      height: size,
-      excludeFromSemantics: true,
-    ),
-  );
+  Widget build(BuildContext context) {
+    final theme = switch (context.pal.look) {
+      Look.forest => 'forest',
+      Look.grandPrix => 'grand_prix',
+      Look.mugunghwa => 'mugunghwa',
+      _ => 'basic',
+    };
+    // 목록과 대화에서 비슷한 크기는 같은 디코딩 캐시를 쓴다.
+    final pixels = size * MediaQuery.devicePixelRatioOf(context);
+    return ClipOval(
+      child: Image.asset(
+        'assets/faces/${theme}_${face ?? 'me'}.webp',
+        width: size,
+        height: size,
+        cacheWidth: pixels <= 48 ? 48 : (pixels <= 80 ? 80 : 128),
+        excludeFromSemantics: true,
+      ),
+    );
+  }
 }
 
-/// 헬멧 8개 가운데 하나 고르기.
+/// 현재 테마에서 팀원 그림 고르기.
 class TeamFacePicker extends StatelessWidget {
   const TeamFacePicker({super.key, required this.value, required this.onChanged});
   final int value;
@@ -32,27 +40,38 @@ class TeamFacePicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    return Wrap(
-      spacing: S.s1,
-      runSpacing: S.s1,
-      children: [
-        for (var i = 0; i < teamFaces; i++)
-          MouseRegion(
-            cursor: SystemMouseCursors.click,
-            child: GestureDetector(
-              key: ValueKey('team-face-$i'),
-              onTap: () => onChanged(i),
-              child: Container(
-                padding: const EdgeInsets.all(3),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(color: i == value ? p.accent : Colors.transparent, width: 2),
+    const diameter = 34.0;
+    const padding = 3.0;
+    const border = 2.0;
+    const slot = diameter + 2 * (padding + border);
+    return Align(
+      alignment: Alignment.centerLeft,
+      heightFactor: 1,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 6 * slot + 5 * S.s1),
+        child: Wrap(
+          spacing: S.s1,
+          runSpacing: S.s1,
+          children: [
+            for (var i = 0; i < teamFaces; i++)
+              MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  key: ValueKey('team-face-$i'),
+                  onTap: () => onChanged(i),
+                  child: Container(
+                    padding: const EdgeInsets.all(padding),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(color: i == value ? p.accent : Colors.transparent, width: border),
+                    ),
+                    child: TeamFace(i, size: diameter),
+                  ),
                 ),
-                child: TeamFace(i, size: 34),
               ),
-            ),
-          ),
-      ],
+          ],
+        ),
+      ),
     );
   }
 }
