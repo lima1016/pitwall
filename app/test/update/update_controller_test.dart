@@ -382,6 +382,18 @@ void main() {
       File(zipPath).writeAsBytesSync(zip);
     });
 
+    test('고른 zip을 적용하지 않고 종료해도 실패로 알리거나 자동 적용하지 않는다', () async {
+      final c = make();
+      await c.prepareZip(zipPath);
+      expect(c.phase, UpdatePhase.ready);
+      final next = make()..recover();
+      await next.cleanedUp;
+      expect(next.recovered, isNull);
+      expect(next.staged, isNull);
+      expect(File(zipPath).existsSync(), isTrue);
+      expect(launched, isEmpty);
+    });
+
     test('.sha256이 옆에 없으면 검증 없이 준비하고, 적용할 때 버전 인자를 넣지 않는다', () async {
       final c = make();
       await c.prepareZip(zipPath);
@@ -459,8 +471,62 @@ void main() {
   });
 
   group('recover', () {
-    test('지난 결과를 한 번 알리고 작업 폴더를 치우고 등록 버전을 맞춘다', () async {
+    test('다른 폴더는 시작과 준비 때 모두 보존한다', () async {
       Directory('$install.update').createSync();
+      File('$install.update/pending.json').writeAsStringSync('{}');
+      File('$install.update/result.json').writeAsStringSync('{}');
+      final note = File('$install.update${sep}notes.txt')..writeAsStringSync('user');
+      final c = make()..recover();
+      await c.cleanedUp;
+      expect(note.existsSync(), isTrue);
+      await c.checkNow();
+      await c.prepare();
+      expect(c.installError, UpdateFailReason.files);
+      expect(note.readAsStringSync(), 'user');
+    });
+
+    test('준비 폴더에 다른 파일이 섞이면 자동 정리도 덮어쓰기도 하지 않는다', () async {
+      final c = make();
+      await c.checkNow();
+      await c.prepare();
+      final note = File('$install.update/notes.txt')..writeAsStringSync('user');
+      final next = make()..recover();
+      await next.cleanedUp;
+      expect(note.readAsStringSync(), 'user');
+      expect(next.staged, isNull);
+      expect(clearWorkDir(install), isFalse);
+    });
+
+    test('보관한 원본이 바뀌면 적용하지 않는다', () async {
+      final c = make();
+      await c.checkNow();
+      await c.prepare();
+      File('$install.update/verified.zip').writeAsBytesSync([1]);
+      final next = make()..recover();
+      await next.cleanedUp;
+      expect(next.installError, UpdateFailReason.signature);
+      expect(next.staged, isNull);
+      expect(serverStops, 0);
+    });
+
+    test('일반 종료 후 내려받은 원본을 다시 검증하고 준비한다', () async {
+      final c = make();
+      await c.checkNow();
+      await c.prepare();
+      expect(c.phase, UpdatePhase.ready);
+      downloads.clear();
+      File('$install.update/new/pitwall_app.exe').writeAsStringSync('changed');
+      final next = make()..recover();
+      await next.cleanedUp;
+      expect(next.recovered, isNull);
+      expect(next.phase, UpdatePhase.ready);
+      expect(File('$install.update/new/pitwall_app.exe').lengthSync(), greaterThan(7));
+      expect(downloads, isEmpty);
+      expect(serverStops, 0);
+    });
+
+    test('지난 결과를 한 번 알리고 작업 폴더를 치우고 등록 버전을 맞춘다', () async {
+      createUpdateWork(install);
       File('$install.update${sep}pending.json').writeAsStringSync(jsonEncode({'version': '0.2.1'}));
       File('$install.update${sep}result.json').writeAsStringSync(jsonEncode({'status': 'ok'}));
       final c = make()..recover();
@@ -475,7 +541,7 @@ void main() {
     });
 
     test('교체 도우미가 이미 update.log에 남겼으면(logged) apply.log를 다시 옮기지 않는다', () {
-      Directory('$install.update').createSync();
+      createUpdateWork(install);
       File('$install.update${sep}pending.json').writeAsStringSync(jsonEncode({'version': '0.3.0'}));
       File('$install.update${sep}apply.log').writeAsStringSync('t1 start version=0.3.0\n');
       File('$install.update${sep}result.json')
@@ -488,7 +554,7 @@ void main() {
     });
 
     test('실패 결과는 남는다', () {
-      Directory('$install.update').createSync();
+      createUpdateWork(install);
       File('$install.update${sep}pending.json').writeAsStringSync(jsonEncode({'version': '0.3.0'}));
       File('$install.update${sep}result.json').writeAsStringSync(jsonEncode({'status': 'failed', 'reason': 'in_use'}));
       final c = make()..recover();
@@ -496,7 +562,7 @@ void main() {
     });
 
     test('지우기 전에 apply.log와 결과를 update.log에 옮겨 남긴다', () async {
-      Directory('$install.update').createSync();
+      createUpdateWork(install);
       File('$install.update${sep}pending.json').writeAsStringSync(jsonEncode({'version': '0.3.0'}));
       File('$install.update${sep}apply.log').writeAsStringSync('t1 start version=0.3.0\nt2 move-new gave up os_error=5 tries=61\n');
       File('$install.update${sep}result.json').writeAsStringSync(jsonEncode({'status': 'failed', 'reason': 'swap', 'os_error': 5}));

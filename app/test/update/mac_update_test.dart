@@ -90,7 +90,7 @@ void main() {
       readZip: (_) async => Uint8List(3),
       readSum: (_) async => null,
       readSig: (_) async => null,
-      stage: ({required installDir, required zip, version, current}) async => steps.add('stage'),
+      stage: ({required installDir, required zip, version, current}) async { createUpdateWork(installDir); steps.add('stage'); },
       swapBundle: (d) {
         steps.add('swap');
         if (swapError != null) throw swapError;

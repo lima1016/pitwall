@@ -1760,7 +1760,7 @@ class KoStrings extends Strings {
   @override
   String updateAvailable(String tag) => '$tag 버전을 설치할 수 있습니다';
   @override
-  final updateFailed = '확인하지 못했습니다';
+  final updateFailed = '연결을 확인하고 다시 시도하세요';
   @override
   final updateCheckNow = '지금 확인';
   @override
@@ -1778,9 +1778,9 @@ class KoStrings extends Strings {
   @override
   String updateSessionsEnd(int n) => '실행 중인 세션 $n개가 끝납니다';
   @override
-  String updateReady(String tag) => '$tag 버전을 받아 두었습니다. 다시 시작하면 바뀝니다';
+  String updateReady(String tag) => '$tag 버전 준비 완료. ‘다시 시작해서 업데이트’를 누르면 적용됩니다';
   @override
-  final updateReadyZip = 'zip 파일을 준비했습니다. 다시 시작하면 바뀝니다';
+  final updateReadyZip = 'zip 준비 완료. 지금 적용하지 않으면 다음 실행 때 다시 선택하세요';
   @override
   final updateApply = '다시 시작해서 업데이트';
   @override
@@ -1792,15 +1792,15 @@ class KoStrings extends Strings {
   @override
   final updateFailDownload = '내려받지 못했습니다';
   @override
-  final updateFailChecksum = '파일 확인(sha256)이 맞지 않습니다';
+  final updateFailChecksum = '파일 확인값이 맞지 않습니다. zip을 다시 받으세요';
   @override
-  final updateFailSignature = '서명이 맞지 않습니다';
+  final updateFailSignature = '서명이 맞지 않습니다. 같은 릴리스의 zip과 서명 파일을 다시 받으세요';
   @override
   final updateFailArchive = 'zip 파일이 올바르지 않습니다';
   @override
   final updateFailVersion = 'zip 안 버전이 맞지 않습니다';
   @override
-  final updateFailFiles = '설치 파일을 준비하지 못했습니다';
+  final updateFailFiles = '디스크 여유 공간과 설치 폴더 옆 .update 폴더에 다른 파일이 있는지 확인하세요';
   @override
   final updateFailLaunch = '교체 도우미를 실행하지 못했습니다';
   @override

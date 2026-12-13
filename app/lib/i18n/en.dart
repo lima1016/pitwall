@@ -1796,7 +1796,7 @@ class EnStrings extends Strings {
   @override
   String updateAvailable(String tag) => '$tag is available';
   @override
-  final updateFailed = 'Could not check';
+  final updateFailed = 'Check your connection and try again';
   @override
   final updateCheckNow = 'Check now';
   @override
@@ -1815,9 +1815,9 @@ class EnStrings extends Strings {
   @override
   String updateSessionsEnd(int n) => _plural(n, '1 running session will end', '$n running sessions will end');
   @override
-  String updateReady(String tag) => '$tag is downloaded. Restart to apply it';
+  String updateReady(String tag) => '$tag is ready. Select “Restart to update” to install it';
   @override
-  final updateReadyZip = 'The zip is ready. Restart to apply it';
+  final updateReadyZip = 'The zip is ready. If you quit, select it again next time';
   @override
   final updateApply = 'Restart to update';
   @override
@@ -1829,15 +1829,15 @@ class EnStrings extends Strings {
   @override
   final updateFailDownload = 'download failed';
   @override
-  final updateFailChecksum = 'the sha256 check did not match';
+  final updateFailChecksum = 'checksum mismatch. Download the zip again';
   @override
-  final updateFailSignature = 'the signature did not match';
+  final updateFailSignature = 'signature mismatch. Download the zip and signature from the same release';
   @override
   final updateFailArchive = 'the zip file is not valid';
   @override
   final updateFailVersion = 'the version inside the zip does not match';
   @override
-  final updateFailFiles = 'could not prepare the files';
+  final updateFailFiles = 'check free disk space and look for unrelated files in the adjacent .update folder';
   @override
   final updateFailLaunch = 'could not start the update helper';
   @override
