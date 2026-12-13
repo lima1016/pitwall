@@ -1812,9 +1812,9 @@ class KoStrings extends Strings {
   @override
   final terminalSamplePassed = '테스트 3개 통과';
   @override
-  final terminalSampleHint = '여기에 입력해 보세요';
+  final terminalSampleHint = '입력 후 Enter로 미리 보기';
   @override
-  final terminalSampleNotice = '입력한 내용은 실행되지 않으며 설정 창을 닫으면 지워집니다.';
+  final terminalSampleNotice = '입력한 문장은 여기에만 표시됩니다. clear로 비우거나 설정 창을 닫으면 지워집니다. 명령은 실행되지 않습니다.';
   @override
   final settingsAbout = '앱 정보 및 업데이트';
   @override
@@ -1848,7 +1848,7 @@ class KoStrings extends Strings {
   @override
   final codexReviewScope = '적용 대상';
   @override
-  final settingsClaudeDesc = 'Codex 승인 방식과 에이전트 hook 연결';
+  final settingsClaudeDesc = '기본 에이전트, 연결 상태 및 외부 계정';
   @override
   String settingsVersionFooter(String version) => 'pitwall v$version';
   @override
@@ -1874,9 +1874,7 @@ class KoStrings extends Strings {
   @override
   final diagBeatHint = '펫·로딩 표시 멈춤, 비교 측정용';
   @override
-  final diagBeatStop = '끄기';
-  @override
-  final diagBeatStart = '켜기';
+  final diagTraceLocked = '기록을 끝낸 뒤 변경할 수 있습니다.';
   @override
   final diagStart = '시작';
   @override
@@ -1889,10 +1887,6 @@ class KoStrings extends Strings {
   final diagTrace = '터미널 출력';
   @override
   final diagTraceHint = '보고 있는 터미널 화면과 출력을 파일에 저장합니다. 비밀번호 등 민감한 내용이 포함될 수 있습니다.';
-  @override
-  final diagTraceStart = '켜기';
-  @override
-  final diagTraceStop = '끄기';
   @override
   final diagOpenFolder = '폴더 열기';
   @override

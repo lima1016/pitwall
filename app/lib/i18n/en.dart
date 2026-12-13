@@ -1848,9 +1848,9 @@ class EnStrings extends Strings {
   @override
   final terminalSamplePassed = '3 tests passed';
   @override
-  final terminalSampleHint = 'Try typing here';
+  final terminalSampleHint = 'Type and press Enter to preview';
   @override
-  final terminalSampleNotice = 'Preview text never runs and is cleared when you close settings.';
+  final terminalSampleNotice = 'Text stays in this preview. Type clear or close settings to erase it. Commands never run.';
   @override
   final settingsAbout = 'About & updates';
   @override
@@ -1884,7 +1884,7 @@ class EnStrings extends Strings {
   @override
   final codexReviewScope = 'Applies to';
   @override
-  final settingsClaudeDesc = 'Codex approval review and agent hooks';
+  final settingsClaudeDesc = 'Default agent, connection status and linked accounts';
   @override
   String settingsVersionFooter(String version) => 'pitwall v$version';
   @override
@@ -1910,9 +1910,7 @@ class EnStrings extends Strings {
   @override
   final diagBeatHint = 'Freezes pet and loading spinners, for comparison';
   @override
-  final diagBeatStop = 'Turn off';
-  @override
-  final diagBeatStart = 'Turn on';
+  final diagTraceLocked = 'Stop recording to change this setting.';
   @override
   final diagStart = 'Start';
   @override
@@ -1925,10 +1923,6 @@ class EnStrings extends Strings {
   final diagTrace = 'Terminal output';
   @override
   final diagTraceHint = 'Saves the focused terminal screen and output to a file. It may contain passwords or other sensitive data.';
-  @override
-  final diagTraceStart = 'Turn on';
-  @override
-  final diagTraceStop = 'Turn off';
   @override
   final diagOpenFolder = 'Open folder';
   @override

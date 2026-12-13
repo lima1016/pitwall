@@ -189,6 +189,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await tester.tap(find.byKey(const ValueKey('settings-nav-claude')));
     await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('agent-tab-codex')));
+    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('settings-codex')), findsOneWidget);
     expect(find.text(ko.codexTrustLine), findsOneWidget);
     expect(find.text('/hooks'), findsOneWidget);

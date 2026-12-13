@@ -49,35 +49,58 @@ extension _TerminalSection on _SettingsDialogState {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              prompt,
-                              Expanded(child: Text('flutter test', style: style)),
-                            ],
-                          ),
-                          Text('✓ ${L.terminalSamplePassed}', style: style.copyWith(color: terminal.green)),
+                          if (_sampleVisible && _previewLines.isEmpty) ...[
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                prompt,
+                                Expanded(child: Text('flutter test', style: style)),
+                              ],
+                            ),
+                            Text('✓ ${L.terminalSamplePassed}', style: style.copyWith(color: terminal.green)),
+                          ],
+                          for (final line in _previewLines) ...[
+                            Text(
+                              '> $line',
+                              style: style.copyWith(color: terminal.cyan),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            Text(line, style: style, maxLines: 2, overflow: TextOverflow.ellipsis),
+                          ],
                           const SizedBox(height: 14),
                           Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               prompt,
                               Expanded(
-                                child: TextField(
-                                  key: const ValueKey('terminal-preview-input'),
-                                  controller: _previewInput,
-                                  style: style,
-                                  cursorColor: terminal.cursor,
-                                  minLines: 2,
-                                  maxLines: 4,
-                                  keyboardType: TextInputType.multiline,
-                                  textInputAction: TextInputAction.newline,
-                                  autocorrect: false,
-                                  enableSuggestions: false,
-                                  enableIMEPersonalizedLearning: false,
-                                  decoration: InputDecoration.collapsed(
-                                    hintText: L.terminalSampleHint,
-                                    hintStyle: style.copyWith(color: terminal.foreground.withValues(alpha: .65)),
+                                child: Focus(
+                                  canRequestFocus: false,
+                                  onKeyEvent: (_, event) {
+                                    if (event is! KeyDownEvent ||
+                                        (event.logicalKey != LogicalKeyboardKey.enter &&
+                                            event.logicalKey != LogicalKeyboardKey.numpadEnter) ||
+                                        !_previewInput.value.composing.isCollapsed) {
+                                      return KeyEventResult.ignored;
+                                    }
+                                    _submitPreview(_previewInput.text);
+                                    return KeyEventResult.handled;
+                                  },
+                                  child: TextField(
+                                    key: const ValueKey('terminal-preview-input'),
+                                    controller: _previewInput,
+                                    style: style,
+                                    cursorColor: terminal.cursor,
+                                    textInputAction: TextInputAction.done,
+                                    onEditingComplete: () {},
+                                    onSubmitted: _submitPreview,
+                                    autocorrect: false,
+                                    enableSuggestions: false,
+                                    enableIMEPersonalizedLearning: false,
+                                    decoration: InputDecoration.collapsed(
+                                      hintText: L.terminalSampleHint,
+                                      hintStyle: style.copyWith(color: terminal.foreground.withValues(alpha: .65)),
+                                    ),
                                   ),
                                 ),
                               ),
@@ -95,7 +118,7 @@ extension _TerminalSection on _SettingsDialogState {
         const SizedBox(height: 8),
         Text(L.terminalSampleNotice, style: F.text(size: 12, color: p.muted)),
         const SizedBox(height: 20),
-        _TerminalControls(theme: theme, initial: _initialTerminal),
+        _TerminalControls(theme: theme),
       ],
     );
   }
@@ -156,7 +179,9 @@ class _TerminalSettingsPanelState extends State<TerminalSettingsPanel> {
                   ),
                 ],
               ),
-              _TerminalControls(theme: widget.theme, initial: _initial),
+              _TerminalControls(theme: widget.theme),
+              const SizedBox(height: 12),
+              _TerminalRestore(theme: widget.theme, initial: _initial),
             ],
           ),
         ),
@@ -166,9 +191,8 @@ class _TerminalSettingsPanelState extends State<TerminalSettingsPanel> {
 }
 
 class _TerminalControls extends StatelessWidget {
-  const _TerminalControls({required this.theme, required this.initial});
+  const _TerminalControls({required this.theme});
   final ThemeController theme;
-  final (int, LineSpacing) initial;
 
   @override
   Widget build(BuildContext context) {
@@ -208,31 +232,29 @@ class _TerminalControls extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: 14),
-        Wrap(
-          spacing: 8,
-          children: [
-            PwIconButton(
-              key: const ValueKey('terminal-undo'),
-              icon: Icons.undo,
-              tooltip: L.undoSettings,
-              onPressed: () {
-                theme.setTerminalFontSize(initial.$1);
-                theme.setSpacing(initial.$2);
-              },
-            ),
-            PwButton(
-              key: const ValueKey('terminal-reset'),
-              label: L.resetDefaults,
-              kind: ButtonKind.secondary,
-              onPressed: () {
-                theme.setTerminalFontSize(terminalFontDefault);
-                theme.setSpacing(LineSpacing.normal);
-              },
-            ),
-          ],
-        ),
       ],
+    );
+  }
+}
+
+class _TerminalRestore extends StatelessWidget {
+  const _TerminalRestore({required this.theme, required this.initial});
+  final ThemeController theme;
+  final (int, LineSpacing) initial;
+
+  @override
+  Widget build(BuildContext context) {
+    final current = (theme.terminalFontSize, theme.spacing);
+    void apply((int, LineSpacing) value) {
+      theme.setTerminalFontSize(value.$1);
+      theme.setSpacing(value.$2);
+    }
+
+    const defaults = (terminalFontDefault, LineSpacing.normal);
+    return _RestoreActions(
+      prefix: 'terminal',
+      undo: current == initial ? null : () => apply(initial),
+      reset: current == defaults ? null : () => apply(defaults),
     );
   }
 }

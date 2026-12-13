@@ -960,8 +960,7 @@ abstract class Strings {
   String get diagLaunchTiming;
   String get diagLaunchTimingHint;
   String get diagBeatHint;
-  String get diagBeatStop;
-  String get diagBeatStart;
+  String get diagTraceLocked;
   String get diagEventManual;
   String get diagEventIme;
   String get diagEventScreen;
@@ -1045,8 +1044,6 @@ abstract class Strings {
   /// 개발자 칸: 다음 진단 기록에 터미널 출력도 파일로 남김 (DESIGN.md 7장 10).
   String get diagTrace;
   String get diagTraceHint;
-  String get diagTraceStart;
-  String get diagTraceStop;
   String get diagOpenFolder;
   String get diagDelete;
   String get diagDeletePrompt;

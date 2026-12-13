@@ -529,7 +529,53 @@ class _HoverSurfaceState extends State<HoverSurface> {
 
 enum ButtonKind { primary, danger, secondary }
 
-/// primary/danger/secondary 버튼. `onPressed`가 null이면 비활성.
+/// 설정은 다음 동작 대신 현재 상태를 글자와 스위치로 표시한다.
+class SettingsSwitch extends StatelessWidget {
+  const SettingsSwitch({super.key, required this.label, required this.on, required this.change, this.busy = false, this.reason});
+  final String label;
+  final bool? on;
+  final ValueChanged<bool>? change;
+  final bool busy;
+  final String? reason;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    if (busy) return const SizedBox.square(dimension: 18, child: RunSpinner(size: 18));
+    if (on == null) {
+      final unknown = Text(L.diagUnknown, style: F.text(size: 12, color: p.muted));
+      return reason == null ? unknown : Tooltip(message: reason!, child: unknown);
+    }
+    final enabled = on!;
+    final state = enabled ? L.settingsOn : L.settingsOff;
+    final control = MergeSemantics(
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Text(state, style: F.text(size: 13, weight: 590, color: enabled ? p.accent : p.muted)),
+          const SizedBox(width: 6),
+          Semantics(
+            label: label,
+            child: Switch(
+              value: enabled,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              activeTrackColor: p.accent,
+              activeThumbColor: p.onBrand,
+              inactiveTrackColor: p.surfaceHover,
+              inactiveThumbColor: p.muted,
+              onChanged: change,
+            ),
+          ),
+        ],
+      ),
+    );
+    if (reason == null) return control;
+    return Tooltip(message: reason!, child: control);
+  }
+}
+
+/// `onPressed`가 null이면 비활성.
 class PwButton extends StatelessWidget {
   const PwButton({super.key, required this.label, required this.onPressed, this.icon, this.kind = ButtonKind.primary});
   final String label;

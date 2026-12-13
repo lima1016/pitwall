@@ -114,7 +114,7 @@ void main() {
     await openSettings(tester);
     expect(find.text(appVersion), findsOneWidget);
     expect(find.text(ko.updateAuto), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('update-auto-off')));
+    await tester.tap(find.byKey(const ValueKey('update-auto-switch')));
     await tester.pumpAndSettle();
     // 저장은 update_controller_test가 본다 (실제 파일 쓰기는 가짜 시계 밖에서 끝난다).
     expect(u.autoCheck, isFalse);

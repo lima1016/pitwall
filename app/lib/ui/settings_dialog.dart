@@ -2,10 +2,13 @@
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show mapEquals;
+import 'package:flutter/services.dart' show KeyDownEvent, LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/agent.dart';
 import '../api/jira_types.dart';
+import '../api/hooks_types.dart';
 import '../i18n/strings.dart';
 import '../notify/notify_prefs.dart';
 import '../notify/notify_rules.dart' show NotifyPrefs;
@@ -24,6 +27,7 @@ import 'accounts_section.dart';
 import 'common.dart';
 import 'codex_review_settings.dart';
 import 'diag_controls.dart';
+import 'dialog_kit.dart' show PwPressable;
 import 'hooks_connect.dart';
 import 'update_dialog.dart';
 import 'whats_new.dart';
@@ -107,6 +111,9 @@ class _SettingsDialogState extends State<SettingsDialog> {
   late NotifyPrefs _notifyPrefs = effectiveNotifyPrefs(_store, widget.notifyFile);
 
   late final Map<SettingsSection, VoidCallback> _undo;
+  late final Map<SettingsSection, bool Function()> _changed;
+  late final Map<SettingsSection, bool Function()> _canReset;
+  late Map<String, bool> _overrides;
   late final (int, LineSpacing) _initialTerminal;
 
   @override
@@ -120,6 +127,21 @@ class _SettingsDialogState extends State<SettingsDialog> {
     final performance = t.performance;
     final notifications = _store.loadNotifyOverrides();
     final prefs = _notifyPrefs;
+    _overrides = {...notifications};
+    _changed = {
+      SettingsSection.general: () => general != (t.confirmExit, t.restoreTabs, widget.language?.choice),
+      SettingsSection.appearance: () => appearance != (t.choice, t.palette, t.showArt, t.petals),
+      SettingsSection.performance: () => performance != t.performance,
+      SettingsSection.notify: () => !mapEquals(notifications, _overrides),
+    };
+    _canReset = {
+      SettingsSection.general: () => !t.confirmExit || !t.restoreTabs ||
+          (widget.language?.choice ?? LanguageChoice.system) != LanguageChoice.system,
+      SettingsSection.appearance: () => t.choice != ThemeChoice.system || t.palette != PaletteChoice.basic ||
+          !t.showArt || !t.petals,
+      SettingsSection.performance: () => t.performance != PerformanceMode.balanced,
+      SettingsSection.notify: () => _overrides.isNotEmpty,
+    };
     _undo = {
       SettingsSection.general: () {
         t.setConfirmExit(general.$1);
@@ -134,6 +156,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
       },
       SettingsSection.performance: () => t.setPerformance(performance),
       SettingsSection.notify: () {
+        _overrides = {...notifications};
         _store.replaceNotifyOverrides(notifications);
         setState(() => _notifyPrefs = prefs);
       },
@@ -145,6 +168,23 @@ class _SettingsDialogState extends State<SettingsDialog> {
   final DayClock _clock = DayClock();
   // 미리보기는 설정 창 안에서만 유지하며 세션의 입력 스트림과 연결하지 않는다.
   final _previewInput = TextEditingController();
+  final _previewLines = <String>[];
+  bool _sampleVisible = true;
+
+  void _submitPreview(String text) {
+    _previewInput.clear();
+    if (text.trim().isEmpty) return;
+    setState(() {
+      if (text.trim() == 'clear') {
+        _previewLines.clear();
+        _sampleVisible = false;
+      } else {
+        _previewLines.add(text);
+        if (_previewLines.length > 2) _previewLines.removeAt(0);
+      }
+    });
+  }
+
   @override
   void dispose() {
     _previewInput.dispose();
@@ -177,7 +217,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
       ].join(' '),
       SettingsSection.terminal => '${L.terminalFontLabel} ${L.lineSpacing}',
       SettingsSection.claude =>
-        'Claude Code Codex GitHub Jira ${L.settingsAccounts} ${L.agentDefault} ${L.codexReviewTitle}',
+        'Claude Code Codex GitHub GitLab Jira ${L.settingsAccounts} ${L.agentDefault} ${L.codexReviewTitle}',
       SettingsSection.notify =>
         '${L.settingsNotifyPermission} ${L.settingsNotifyInput} ${L.settingsNotifyDone} ${L.settingsTestNotice} ${L.settingsJiraNotify}',
       SettingsSection.performance => '${L.modeEco} ${L.modeBalanced} ${L.modeSmooth} ${L.hiddenTabs} ${L.idlePause}',
@@ -228,7 +268,21 @@ class _SettingsDialogState extends State<SettingsDialog> {
     SettingsSection.developer => L.settingsDeveloperDesc,
   };
 
+  // null은 외부 계정 목록이다. 탭 이동은 기본 에이전트를 바꾸지 않는다.
+  late Agent? _agentTab = widget.controller.lastAgent;
+
   void _select(SettingsSection s) {
+    if (s == SettingsSection.claude) {
+      final query = _search.text.trim().toLowerCase();
+      bool matches(String words) => query.isNotEmpty && query.split(_space).any(words.toLowerCase().contains);
+      if (matches('Jira GitHub GitLab ${L.settingsAccounts}')) {
+        _agentTab = null;
+      } else if (matches('Claude')) {
+        _agentTab = Agent.claude;
+      } else if (matches('Codex ${L.codexReviewTitle}')) {
+        _agentTab = Agent.codex;
+      }
+    }
     _search.clear();
     _searchFocus.unfocus();
     setState(() => _section = s);
@@ -258,6 +312,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
     final screen = MediaQuery.sizeOf(context);
     final width = (screen.width - 32).clamp(280.0, 1000.0);
     final height = (screen.height - 32).clamp(240.0, 738.0);
+    final circuitLight = p.racing && p.brightness == Brightness.light;
     final navWidth = width < 560
         ? 136.0
         : width < 800
@@ -282,10 +337,11 @@ class _SettingsDialogState extends State<SettingsDialog> {
               width: navWidth,
               padding: const EdgeInsets.fromLTRB(10, 16, 10, 14),
               decoration: BoxDecoration(
-                color: p.panel,
+                color: circuitLight ? const Color(0xFFF2F5F8) : p.panel,
                 border: Border(right: BorderSide(color: p.line)),
               ),
               child: Stack(
+                clipBehavior: circuitLight ? Clip.none : Clip.hardEdge,
                 fit: StackFit.expand,
                 children: [
                   if (widget.theme.showArt && height > 540)
@@ -401,6 +457,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                 children: [
                   Container(
                     decoration: BoxDecoration(
+                      color: circuitLight ? p.panel : null,
                       border: Border(bottom: BorderSide(color: p.line)),
                     ),
                     child: Stack(
@@ -411,39 +468,13 @@ class _SettingsDialogState extends State<SettingsDialog> {
                           child: Row(
                             children: [
                               Expanded(child: _SectionTitle(_label(_section), _desc(_section))),
-                              if (_undo[_section] case final undo?) ...[
-                                PwIconButton(
-                                  key: const ValueKey('settings-undo'),
-                                  icon: Icons.undo,
-                                  tooltip: L.undoSettings,
-                                  onPressed: undo,
+                              if (_section == SettingsSection.terminal)
+                                _TerminalRestore(theme: widget.theme, initial: _initialTerminal)
+                              else if (_undo[_section] case final undo?)
+                                _RestoreActions(
+                                  undo: _changed[_section]!() ? undo : null,
+                                  reset: _canReset[_section]!() ? _reset : null,
                                 ),
-                                PwIconButton(
-                                  icon: Icons.restore,
-                                  tooltip: L.resetDefaults,
-                                  onPressed: () {
-                                    if (_section == SettingsSection.general) {
-                                      widget.theme.setConfirmExit(true);
-                                      widget.theme.setRestoreTabs(true);
-                                      widget.language?.setChoice(LanguageChoice.system);
-                                      return;
-                                    }
-                                    if (_section == SettingsSection.notify) {
-                                      _store.resetNotifyOverrides();
-                                      setState(() => _notifyPrefs = readNotifyPrefs(widget.notifyFile));
-                                      return;
-                                    }
-                                    if (_section == SettingsSection.performance) {
-                                      widget.theme.setPerformance(PerformanceMode.balanced);
-                                      return;
-                                    }
-                                    widget.theme.setChoice(ThemeChoice.system);
-                                    widget.theme.setPalette(PaletteChoice.basic);
-                                    widget.theme.setArt(true);
-                                    widget.theme.setPetals(true);
-                                  },
-                                ),
-                              ],
                               PwIconButton(
                                 icon: Icons.close,
                                 tooltip: L.windowClose,
@@ -469,6 +500,29 @@ class _SettingsDialogState extends State<SettingsDialog> {
         ),
       ),
     );
+  }
+
+  void _reset() {
+    final theme = widget.theme;
+    switch (_section) {
+      case SettingsSection.general:
+        theme.setConfirmExit(true);
+        theme.setRestoreTabs(true);
+        widget.language?.setChoice(LanguageChoice.system);
+      case SettingsSection.notify:
+        _overrides.clear();
+        _store.resetNotifyOverrides();
+        setState(() => _notifyPrefs = readNotifyPrefs(widget.notifyFile));
+      case SettingsSection.performance:
+        theme.setPerformance(PerformanceMode.balanced);
+      case SettingsSection.appearance:
+        theme.setChoice(ThemeChoice.system);
+        theme.setPalette(PaletteChoice.basic);
+        theme.setArt(true);
+        theme.setPetals(true);
+      default:
+        break;
+    }
   }
 
   Widget _body(BuildContext context) {
@@ -530,15 +584,11 @@ class _SettingsDialogState extends State<SettingsDialog> {
         first: first,
         title: title,
         hint: hint,
-        control: Segmented<bool>(
-          keyPrefix: key,
-          semanticPrefix: title,
-          value: value,
-          onChanged: change,
-          options: [
-            SegmentOption(true, L.settingsOn, id: 'on'),
-            SegmentOption(false, L.settingsOff, id: 'off'),
-          ],
+        control: SettingsSwitch(
+          key: ValueKey('$key-switch'),
+          label: title,
+          on: value,
+          change: change,
         ),
       );
 
@@ -623,38 +673,75 @@ class _SettingsDialogState extends State<SettingsDialog> {
     ],
   );
 
-  // 에이전트마다 한 묶음. 이름은 제품 이름이라 번역하지 않는다 (DESIGN.md 4.8).
+  Widget _agentTabButton(Agent? agent, String label) {
+    final p = context.pal;
+    final selected = agent == _agentTab;
+    final id = agent?.wire ?? 'accounts';
+    return PwPressable(
+      key: ValueKey('agent-tab-$id'),
+      selected: selected,
+      semanticLabel: label,
+      onPressed: () => setState(() => _agentTab = agent),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(width: 2, color: selected ? p.accent : const Color(0x00000000))),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (agent != null) ...[
+              ListenableBuilder(
+                listenable: widget.controller,
+                builder: (context, _) {
+                  final status = widget.controller.hooksFor(agent);
+                  final (color, hint) = switch (status?.state) {
+                    HookState.installed when status!.needsTrust => (p.hot, L.codexTrustPending),
+                    HookState.installed => (p.ok, L.hooksStateInstalled),
+                    HookState.outdated => (p.hot, L.hooksStateOutdated),
+                    HookState.missing => (p.faint, L.hooksStateMissing),
+                    HookState.unavailable => (p.faint, L.hooksStateUnavailable),
+                    null => (p.faint, L.hooksStateUnknown),
+                  };
+                  return Tooltip(message: hint, child: Icon(Icons.circle, color: color, size: 8));
+                },
+              ),
+              const SizedBox(width: 6),
+            ],
+            Flexible(child: Text(label, style: F.text(size: 13, weight: selected ? 590 : 500, color: selected ? p.accent : p.muted))),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _claude() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       _agent(),
-      const SizedBox(height: 16),
-      _SettingGroup(
-        key: const ValueKey('settings-group-claude'),
-        title: 'Claude Code',
-        children: [HooksSettingsSection(controller: widget.controller)],
-      ),
-      const SizedBox(height: S.s4),
-      _SettingGroup(
-        key: const ValueKey('settings-group-codex'),
-        title: 'Codex',
+      const SizedBox(height: 8),
+      Wrap(
         children: [
-          CodexReviewSettings(controller: widget.controller),
-          HooksSettingsSection(controller: widget.controller, agent: Agent.codex),
+          _agentTabButton(Agent.claude, 'Claude Code'),
+          _agentTabButton(Agent.codex, 'Codex'),
+          _agentTabButton(null, L.settingsAccounts),
         ],
       ),
-      _SettingGroup(
-        title: L.settingsAccounts,
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [_Muted(L.settingsAccountsDesc), const SizedBox(height: 8), _accounts()],
-            ),
-          ),
-        ],
-      ),
+      const SizedBox(height: 14),
+      if (_agentTab case final agent?)
+        _SettingGroup(
+          key: ValueKey('settings-group-${agent.wire}'),
+          title: agent == Agent.codex ? 'Codex' : 'Claude Code',
+          children: [
+            HooksSettingsSection(controller: widget.controller, agent: agent),
+            if (agent == Agent.codex) CodexReviewSettings(controller: widget.controller),
+          ],
+        )
+      else ...[
+        _Muted(L.settingsAccountsDesc),
+        const SizedBox(height: 8),
+        _accounts(),
+      ],
     ],
   );
 
@@ -827,15 +914,11 @@ class _SettingsDialogState extends State<SettingsDialog> {
                 icon: Icons.autorenew,
                 title: L.updateAuto,
                 hint: L.updateAutoHint,
-                control: Segmented<bool>(
-                  keyPrefix: 'update-auto',
-                  semanticPrefix: L.updateAuto,
-                  value: u.autoCheck,
-                  onChanged: u.setAutoCheck,
-                  options: [
-                    SegmentOption(true, L.settingsOn, id: 'on'),
-                    SegmentOption(false, L.settingsOff, id: 'off'),
-                  ],
+                control: SettingsSwitch(
+                  key: ValueKey('update-auto-switch'),
+                  label: L.updateAuto,
+                  on: u.autoCheck,
+                  change: u.setAutoCheck,
                 ),
               ),
               if (u.canInstall)
@@ -875,6 +958,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
           done: key == 'done' ? on : prefs.done,
         ),
       );
+      _overrides[key] = on;
       _store.saveNotifyOverride(key, on);
     }
 
@@ -883,15 +967,11 @@ class _SettingsDialogState extends State<SettingsDialog> {
       first: first,
       icon: icon,
       title: title,
-      control: Segmented<bool>(
-        keyPrefix: 'notify-$key',
-        semanticPrefix: title,
-        value: on,
-        onChanged: (v) => set(key, v),
-        options: [
-          SegmentOption(true, L.settingsOn, id: 'on'),
-          SegmentOption(false, L.settingsOff, id: 'off'),
-        ],
+      control: SettingsSwitch(
+        key: ValueKey('notify-$key-switch'),
+        label: title,
+        on: on,
+        change: (v) => set(key, v),
       ),
     );
     return Column(
@@ -941,6 +1021,33 @@ class _SettingsDialogState extends State<SettingsDialog> {
     onChanged: () => widget.controller.jira.accountsChanged(widget.controller.api),
     // 지운 사이트의 알림은 메모리에서도 뺀다(다시 읽을 때 합치지 않게).
     onRemoved: (id) => widget.controller.jira.forgetSite(id),
+  );
+}
+
+class _RestoreActions extends StatelessWidget {
+  const _RestoreActions({required this.undo, required this.reset, this.prefix = 'settings'});
+  final VoidCallback? undo;
+  final VoidCallback? reset;
+  final String prefix;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      if (undo != null) ...[
+        PwIconButton(key: ValueKey('$prefix-undo'), icon: Icons.undo, tooltip: L.undoSettings, onPressed: undo),
+        const SizedBox(width: 6),
+      ],
+      Flexible(
+        child: PwButton(
+          key: ValueKey('$prefix-reset'),
+          label: L.resetDefaults,
+          kind: ButtonKind.secondary,
+          onPressed: reset,
+        ),
+      ),
+      const SizedBox(width: 6),
+    ],
   );
 }
 
@@ -1058,15 +1165,11 @@ class _JiraNotifyGroupState extends State<_JiraNotifyGroup> {
               first: true,
               icon: Icons.diamond_outlined,
               title: L.settingsJiraNotify,
-              control: Segmented<bool>(
-                keyPrefix: 'notify-jira',
-                semanticPrefix: L.settingsJiraNotify,
-                value: s.enabled,
-                onChanged: (v) => _put(JiraNotifySettings(enabled: v, intervalMinutes: s.intervalMinutes)),
-                options: [
-                  SegmentOption(true, L.settingsOn, id: 'on'),
-                  SegmentOption(false, L.settingsOff, id: 'off'),
-                ],
+              control: SettingsSwitch(
+                key: ValueKey('notify-jira-switch'),
+                label: L.settingsJiraNotify,
+                on: s.enabled,
+                change: (v) => _put(JiraNotifySettings(enabled: v, intervalMinutes: s.intervalMinutes)),
               ),
             ),
             _SettingRow(
@@ -1129,7 +1232,7 @@ class _SettingRow extends StatelessWidget {
         border: first ? null : Border(top: BorderSide(color: p.line)),
       ),
       child: LayoutBuilder(
-        builder: (context, box) => box.maxWidth < 420
+        builder: (context, box) => box.maxWidth < (control is SettingsSwitch ? 280 : 420)
             ? Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [

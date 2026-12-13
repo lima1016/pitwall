@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/api/agent.dart';
 import 'package:pitwall_app/i18n/en.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/i18n/strings.dart';
@@ -18,7 +19,7 @@ import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/beat.dart';
-import 'package:pitwall_app/ui/common.dart' show Segmented;
+import 'package:pitwall_app/ui/common.dart' show PwButton;
 import 'package:pitwall_app/ui/diag_controls.dart' show diagUnlock;
 import 'package:pitwall_app/ui/settings_dialog.dart';
 import 'package:pitwall_app/ui/terminal_pane.dart' show TerminalFontScope;
@@ -58,6 +59,9 @@ void main() {
     final c = await pumpApp(tester, size: const Size(640, 920));
     await openSettings(tester);
     await section(tester, SettingsSection.claude);
+    expect(find.byKey(const ValueKey('settings-group-codex')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('agent-tab-codex')));
+    await settle(tester);
     Future<void> tap(String key) async {
       final f = find.byKey(ValueKey(key));
       await tester.ensureVisible(f);
@@ -155,6 +159,23 @@ void main() {
     expect(paletteOf(tester), same(Palette.light));
   });
 
+  testWidgets('그랑프리 라이트만 서킷 배경을 밝게 섞고 그림을 끄면 숨긴다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    await theme.setPalette(PaletteChoice.grandPrix);
+    await theme.setChoice(ThemeChoice.light);
+    await pumpApp(tester, theme: theme, size: const Size(1280, 900));
+    await openSettings(tester);
+    final art = find.byKey(const ValueKey('settings-circuit-light'));
+    expect(art, findsNWidgets(2));
+    await theme.setChoice(ThemeChoice.dark);
+    await settle(tester);
+    expect(art, findsNothing);
+    await theme.setChoice(ThemeChoice.light);
+    await theme.setArt(false);
+    await settle(tester);
+    expect(art, findsNothing);
+  });
+
   testWidgets('터미널 설정에서 창과 메뉴를 유지하고 미리보기 입력을 세션에 보내지 않는다', (tester) async {
     final theme = ThemeController(SettingsStore(null));
     await theme.setPalette(PaletteChoice.grandPrix);
@@ -176,14 +197,21 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('spacing-wide')));
     await tester.pumpAndSettle();
     final field = tester.widget<TextField>(input);
-    expect(field.controller!.text, contains('한글 test 123'));
+    expect(field.controller!.text, isEmpty);
+    expect(find.text('한글 test 123'), findsOneWidget);
     expect(field.style!.fontSize, 14);
     expect(field.style!.height, LineSpacing.wide.height);
     expect(sent.where((m) => m['type'] == 'pty.input'), isEmpty);
     await section(tester, SettingsSection.general);
     expect(input, findsNothing);
     await section(tester, SettingsSection.terminal);
-    expect(tester.widget<TextField>(input).controller!.text, contains('한글 test 123'));
+    expect(find.text('한글 test 123'), findsOneWidget);
+    await tester.enterText(input, 'clear');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(find.text('한글 test 123'), findsNothing);
+    expect(find.text('flutter test'), findsNothing);
+    expect(sent.where((m) => m['type'] == 'pty.input'), isEmpty);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(find.byType(SettingsDialog), findsNothing);
@@ -233,7 +261,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('palette-mugunghwa')));
     await tester.pumpAndSettle();
     expect(theme.palette, PaletteChoice.mugunghwa);
-    final off = find.byKey(const ValueKey('petals-off'));
+    final off = find.byKey(const ValueKey('petals-switch'));
     expect(off, findsOneWidget);
     await tester.tap(off);
     await tester.pumpAndSettle();
@@ -357,20 +385,20 @@ void main() {
     );
     await tester.pumpAndSettle();
     await section(tester, SettingsSection.notify);
-    Segmented<bool> seg(String key) => tester.widget<Segmented<bool>>(
-      find.descendant(of: find.byKey(ValueKey('notify-$key')), matching: find.byType(Segmented<bool>)),
+    Switch toggle(String key) => tester.widget<Switch>(
+      find.descendant(of: find.byKey(ValueKey('notify-$key')), matching: find.byType(Switch)),
     );
-    expect(seg('needs_permission').value, isFalse);
-    expect(seg('needs_input').value, isTrue, reason: '없으면 기본값(켬)');
-    expect(seg('done').value, isTrue);
+    expect(toggle('needs_permission').value, isFalse);
+    expect(toggle('needs_input').value, isTrue, reason: '없으면 기본값(켬)');
+    expect(toggle('done').value, isTrue);
     expect(find.text(ko.settingsNotifyHint), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('notify-done-off')));
+    await tester.tap(find.byKey(const ValueKey('notify-done-switch')));
     await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('notify-needs_permission-on')));
+    await tester.tap(find.byKey(const ValueKey('notify-needs_permission-switch')));
     await tester.pump();
-    expect(seg('done').value, isFalse);
-    expect(seg('needs_permission').value, isTrue);
+    expect(toggle('done').value, isFalse);
+    expect(toggle('needs_permission').value, isTrue);
     // 앱 설정이 config.toml보다 앞선다. config.toml은 고치지 않는다.
     expect(store.loadNotifyOverrides(), {'done': false, 'needs_permission': true});
     expect(config.readAsStringSync(), contains('needs_permission = false'));
@@ -379,14 +407,30 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('settings-undo')));
     await tester.pumpAndSettle();
     expect(store.loadNotifyOverrides(), isEmpty);
-    expect(seg('needs_permission').value, isFalse);
-    expect(seg('done').value, isTrue);
+    expect(toggle('needs_permission').value, isFalse);
+    expect(toggle('done').value, isTrue);
+  });
+
+  testWidgets('기본 에이전트로 열리고 계정 검색은 기본값을 바꾸지 않는다', (tester) async {
+    final c = await pumpApp(tester);
+    c.rememberAgent(Agent.codex);
+    await openSettings(tester);
+    await section(tester, SettingsSection.claude);
+    expect(find.byKey(const ValueKey('settings-group-codex')), findsOneWidget);
+    await tester.enterText(find.byKey(const ValueKey('settings-search')), 'Jira');
+    await tester.pump();
+    await section(tester, SettingsSection.claude);
+    expect(find.text(ko.accNoServer), findsOneWidget);
+    expect(c.lastAgent, Agent.codex);
   });
 
   testWidgets('연결된 계정: 서버에 연결되지 않으면 안내만 (화면은 accounts_section_test)', (tester) async {
     await pumpApp(tester);
     await openSettings(tester);
     await section(tester, SettingsSection.claude);
+    expect(find.text(ko.accNoServer), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('agent-tab-accounts')));
+    await settle(tester);
     expect(find.text(ko.accNoServer), findsOneWidget);
   });
 
@@ -409,12 +453,15 @@ void main() {
     await tester.pump();
     expect(find.byKey(const ValueKey('settings-nav-notify')), findsNothing);
     await section(tester, SettingsSection.general);
-    await tester.tap(find.byTooltip(ko.resetDefaults));
+    expect(find.byKey(const ValueKey('settings-undo')), findsNothing);
+    await tester.tap(find.text(ko.resetDefaults));
     await tester.pumpAndSettle();
     expect(theme.confirmExit, isTrue);
+    expect(tester.widget<PwButton>(find.byKey(const ValueKey('settings-reset'))).onPressed, isNull);
     await tester.tap(find.byKey(const ValueKey('settings-undo')));
     await tester.pumpAndSettle();
     expect(theme.confirmExit, isFalse);
+    expect(find.byKey(const ValueKey('settings-undo')), findsNothing);
     expect(theme.spacing, LineSpacing.wide);
   });
 
@@ -448,8 +495,8 @@ void main() {
     await section(tester, SettingsSection.appearance);
     await tester.tap(find.byKey(const ValueKey('palette-forest')));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byKey(const ValueKey('art-off')));
-    await tester.tap(find.byKey(const ValueKey('art-off')));
+    await tester.ensureVisible(find.byKey(const ValueKey('art-switch')));
+    await tester.tap(find.byKey(const ValueKey('art-switch')));
     await tester.pumpAndSettle();
     expect(theme.showArt, isFalse);
     await section(tester, SettingsSection.performance);

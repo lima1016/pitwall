@@ -32,6 +32,28 @@ extension _Appearance on _SettingsDialogState {
       colorBlendMode: flower ? BlendMode.srcIn : null,
     );
     if (!fade && !header) return image;
+    if (choice == PaletteChoice.grandPrix && light) {
+      // 밝은 패널 위에서는 제목과 조작부를 비우고 서킷 윤곽만 남긴다.
+      return ShaderMask(
+        key: const ValueKey('settings-circuit-light'),
+        blendMode: BlendMode.dstIn,
+        shaderCallback: (rect) => (header
+            ? const LinearGradient(
+                colors: [Color(0x00ffffff), Color(0x00ffffff), Color(0x33ffffff), Color(0x00ffffff)],
+                stops: [0, .36, .7, 1],
+              )
+            : const LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Color(0x00ffffff), Color(0x18ffffff), Color(0x66ffffff)],
+                stops: [0, .36, 1],
+              )).createShader(rect),
+        child: ColorFiltered(
+          colorFilter: const ColorFilter.mode(Color(0x88758292), BlendMode.saturation),
+          child: image,
+        ),
+      );
+    }
     const clear = Color(0x00000000);
     const ink = Color(0xffffffff);
     return ShaderMask(
@@ -81,15 +103,11 @@ extension _Appearance on _SettingsDialogState {
           _SettingRow(
             icon: Icons.air,
             title: L.mugunghwaPetals,
-            control: Segmented<bool>(
-              keyPrefix: 'petals',
-              semanticPrefix: L.mugunghwaPetals,
-              value: theme.petals,
-              onChanged: theme.setPetals,
-              options: [
-                SegmentOption(true, L.settingsOn, id: 'on'),
-                SegmentOption(false, L.settingsOff, id: 'off'),
-              ],
+            control: SettingsSwitch(
+              key: ValueKey('petals-switch'),
+              label: L.mugunghwaPetals,
+              on: theme.petals,
+              change: theme.setPetals,
             ),
           ),
         const SizedBox(height: 10),
@@ -110,15 +128,11 @@ extension _Appearance on _SettingsDialogState {
         const SizedBox(height: 18),
         _SettingRow(
           title: L.backgroundArt,
-          control: Segmented<bool>(
-            keyPrefix: 'art',
-            semanticPrefix: L.backgroundArt,
-            value: theme.showArt,
-            onChanged: theme.setArt,
-            options: [
-              SegmentOption(true, L.settingsOn, id: 'on'),
-              SegmentOption(false, L.settingsOff, id: 'off'),
-            ],
+          control: SettingsSwitch(
+            key: ValueKey('art-switch'),
+            label: L.backgroundArt,
+            on: theme.showArt,
+            change: theme.setArt,
           ),
         ),
       ],
@@ -162,6 +176,16 @@ extension _Appearance on _SettingsDialogState {
                     children: [
                       ColoredBox(color: tone.surface),
                       if (widget.theme.showArt) _art(choice),
+                      if (widget.theme.showArt && choice == PaletteChoice.grandPrix && light)
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [tone.bg.withValues(alpha: .9), tone.bg.withValues(alpha: .25)],
+                            ),
+                          ),
+                        ),
                       Align(
                         alignment: Alignment.centerLeft,
                         child: Container(

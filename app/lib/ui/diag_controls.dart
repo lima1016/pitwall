@@ -342,7 +342,6 @@ class DiagSettingsControl extends StatelessWidget {
   );
 }
 
-/// 설정 [개발자] 탭: 펫·로딩 고리·"N초"가 같이 듣는 박자를 끄고 켠다. 같은 작업을 켜고·끄고 기록해 비교한다.
 class BeatSwitch extends StatefulWidget {
   const BeatSwitch({super.key});
 
@@ -352,11 +351,11 @@ class BeatSwitch extends StatefulWidget {
 
 class _BeatSwitchState extends State<BeatSwitch> {
   @override
-  Widget build(BuildContext context) => PwButton(
+  Widget build(BuildContext context) => SettingsSwitch(
     key: const ValueKey('diag-beat'),
-    label: Beat.off ? L.diagBeatStart : L.diagBeatStop,
-    kind: ButtonKind.secondary,
-    onPressed: () => setState(() => Beat.off = !Beat.off),
+    label: L.diagBeat,
+    on: !Beat.off,
+    change: (value) => setState(() => Beat.off = !value),
   );
 }
 
@@ -403,11 +402,13 @@ class _LaunchTimingSwitchState extends State<LaunchTimingSwitch> {
   Widget build(BuildContext context) {
     final on = _on;
     final set = widget.set;
-    return PwButton(
+    return SettingsSwitch(
       key: const ValueKey('diag-launch-timing'),
-      label: on == true ? L.diagBeatStop : L.diagBeatStart,
-      kind: ButtonKind.secondary,
-      onPressed: on == null || _busy || set == null ? null : () => _run(() => set(!on)),
+      label: L.diagLaunchTiming,
+      on: on,
+      busy: _busy,
+      reason: set == null ? L.accNoServer : null,
+      change: set == null || on == null || _busy ? null : (value) => _run(() => set(value)),
     );
   }
 }
@@ -469,11 +470,12 @@ class TraceSwitch extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: diag,
-    builder: (context, _) => PwButton(
+    builder: (context, _) => SettingsSwitch(
       key: const ValueKey('diag-trace'),
-      label: diag.traceTerminal ? L.diagTraceStop : L.diagTraceStart,
-      kind: ButtonKind.secondary,
-      onPressed: diag.active ? null : () => diag.traceTerminal = !diag.traceTerminal,
+      label: L.diagTrace,
+      on: diag.traceTerminal,
+      reason: diag.active ? L.diagTraceLocked : null,
+      change: diag.active ? null : (value) => diag.traceTerminal = value,
     ),
   );
 }
