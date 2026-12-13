@@ -1136,6 +1136,8 @@ class EnStrings extends Strings {
   @override
   String contextTip(int percent) => 'Context $percent% used';
   @override
+  final refreshTerminalScreen = 'Refresh terminal screen';
+  @override
   final detailContext = 'Context';
   @override
   String chipWorking(int n) => '$n working';

@@ -504,6 +504,17 @@ class PtyHub {
     }
   }
 
+  /// 다른 창의 폭으로 그려진 출력이 남았을 때 현재 칸에 맞춘 화면을 다시 받는다.
+  /// 새 스냅샷이 도착하기 전에는 보관 출력과 화면을 지우지 않는다.
+  void refreshScreen(String tag) {
+    final entry = _entries[tag];
+    final size = entry?.lastSize;
+    if (entry == null || !entry.attached || entry.views.isEmpty || size == null) return;
+    if (resize(tag, size.$1, size.$2)) {
+      _send?.call({'type': 'pty.attach', 'session_id': tag});
+    }
+  }
+
   bool resize(String tag, int cols, int rows) {
     final entry = _entries[tag];
     if (entry != null) {
