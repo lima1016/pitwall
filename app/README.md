@@ -1,17 +1,37 @@
-# pitwall_app
+# Pitwall desktop app
 
-A new Flutter project.
+This Flutter app connects to the local Rust server on Windows and macOS. See the [project overview](../README.md) for installation and the [Windows build guide](../docs/building.md) for a complete build.
 
-## Getting Started
+## Run from source
 
-This project is a starting point for a Flutter application.
+Start the server from the repository root in one terminal.
 
-A few resources to get you started if this is your first Flutter project:
+```sh
+cargo run --locked -p pitwall-cli
+```
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+In a second terminal, run the app from the repository root.
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+```sh
+cd app
+flutter pub get
+flutter run -d windows
+```
+
+On an Apple Silicon Mac, use `flutter run -d macos`. Quit any installed copy before testing so you can tell which server the app is using.
+
+## Checks
+
+Run these commands from `app/`.
+
+```sh
+flutter analyze
+flutter test
+```
+
+## Where to make changes
+
+- [UI](lib/ui/) contains the session board, terminal views and settings.
+- [API](lib/api/) handles local server discovery, HTTP and WebSocket events.
+- [Translations](lib/i18n/) contains the English and Korean interface text.
+- [Updates](lib/update/) checks releases and verifies downloads. The in-app release notes and GitHub release descriptions share [one bilingual file](assets/release_notes.json).

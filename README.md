@@ -1,98 +1,108 @@
+<p align="center">
+  <img src="app/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_128.png" width="80" alt="">
+</p>
 <h1 align="center">Pitwall</h1>
+<p align="center">
+  <strong>One desktop board for Claude Code and Codex CLI.</strong><br>
+  See which sessions need you. Review requests without switching terminals.
+</p>
+<p align="center">
+  <a href="#install">Install</a> · <a href="#first-run">First run</a> · <a href="https://github.com/lima1016/pitwall/releases/latest">Releases</a> · <a href="docs/cli.md">CLI</a> · <a href="README.ko.md">한국어</a>
+</p>
+<p align="center">Windows x64 · macOS on Apple Silicon (preview) · MIT</p>
 
-<p align="center"><b>Keep your terminals. See which session needs you next.</b><br>
-A desktop board for Claude Code and Codex CLI sessions across projects.</p>
+![Pitwall on Windows showing a permission request alongside project sessions, team chat and Jira](docs/images/demo.gif)
 
-<p align="center">Windows x64 alpha · macOS Apple Silicon preview · English / 한국어 · MIT</p>
+You're reviewing a diff in one project. A second session needs permission to run a command, and a third has finished its tests. Open **Waiting for you**, read the command and respond in **Approvals**. Your current terminal stays in view.
 
-<p align="center"><a href="#install">Install</a> · <a href="https://github.com/lima1016/pitwall/releases/latest">Downloads</a></p>
+## How it fits your workflow
 
-![Pitwall on Windows showing project sessions, a Claude Code permission request, team chat, and Jira](docs/images/demo.gif)
+| When you want to… | In Pitwall |
+| --- | --- |
+| Keep using your IDE terminal | Connect hooks to see session status by project and get desktop notifications. |
+| Work on two changes in parallel | Start each session in its own Git worktree. View up to four terminals side by side. |
+| Coordinate a team | Choose Claude Code or Codex for the team, assign working directories and message individual members in a shared channel. Save the setup for reuse. |
+| Pick up yesterday's work | Open a past conversation, or start a fresh session in the same project. |
+| Wrap up a project | Review disk usage, inspect cleanup candidates and remove merged worktrees. |
 
-*Recorded in Pitwall on Windows with sample projects.*
+<details>
+<summary>See the disk usage dashboard</summary>
+
+![Dashboard showing disk usage and cleanup candidates](docs/images/dashboard.png)
+
+</details>
 
 ## Install
 
-For Claude Code sessions, install [Claude Code](https://docs.anthropic.com/en/docs/claude-code) first.
+Have [Claude Code](https://docs.anthropic.com/en/docs/claude-code) or [Codex CLI](https://github.com/openai/codex) installed and ready to use. You only need the tool you plan to run. The app supports English and Korean.
 
-### Windows (x64)
+### Windows x64
 
-In PowerShell ([view the install script](install.ps1)):
+Open PowerShell. [Review the installer](install.ps1) before running it. Signature verification requires Windows OpenSSH Client or Git for Windows with OpenSSL 3.
 
 ```powershell
 irm https://raw.githubusercontent.com/lima1016/pitwall/main/install.ps1 | iex
 ```
 
-If security software blocks that command, run this in Command Prompt instead (same installer, saved to a file first):
+Launch **Pitwall** from the Start menu. Windows may show a SmartScreen warning because the executables may lack an Authenticode signature.
+
+<details>
+<summary>Install from Command Prompt</summary>
+
+Download the [command file](install.cmd), review it and run it from the download directory.
 
 ```bat
-curl.exe -fsSLo install.cmd https://raw.githubusercontent.com/lima1016/pitwall/main/install.cmd && install.cmd && del install.cmd
+curl.exe -fsSLo install.cmd https://raw.githubusercontent.com/lima1016/pitwall/main/install.cmd
+type install.cmd
+install.cmd
 ```
 
-Then start **Pitwall** from the desktop or Start menu. For a first run, open a sample project in Claude Code and review a permission request in Pitwall. Choose **Allow** or **Deny** after reading what the session wants to run.
+</details>
 
-**Update:** choose **Download** in the notification or open **Settings → Updates**. Pitwall verifies the checksum and signature while sessions keep running. Choose **Restart to update** and confirm when you are ready to end the sessions started by Pitwall. If downloading is blocked, put `pitwall-windows-x64.zip`, its `.sig` and its `.sha256` from the [same release](https://github.com/lima1016/pitwall/releases) together and choose the zip in **Settings → Updates**. Quit Pitwall and stop its sessions before running the installer again.
+### macOS preview
 
-The installer can connect Claude Code through `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json` if you set it). If Codex is installed, it also offers to connect Codex. Review the pitwall entries in **Settings → Hooks** in the Codex desktop app or run `/hooks` in the Codex CLI. Pitwall checks for approval while the connection panel is open. For each tool, the installer shows you the change and asks first, keeps a backup, and leaves your other settings alone.
-
-**Uninstall:** quit Pitwall and stop its sessions, then choose Settings → Apps → pitwall → Uninstall. Settings and session history are kept. If a step fails, correct the reported issue and choose Retry.
-
-### macOS (preview)
-
-Apple Silicon, macOS 12 or later. The macOS build is tested automatically but has had little use on real Macs; please [report problems](https://github.com/lima1016/pitwall/issues). In Terminal:
+Requires an Apple Silicon Mac running macOS 12 or later. The app is not notarized. Testing on physical Macs is limited. [Review the installer](install.sh), then run it in Terminal.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/lima1016/pitwall/main/install.sh | sh
 ```
 
-It checks the download's sha256, puts **pitwall** in Applications, and asks before adding Claude Code or Codex hooks, like on Windows. The app is not notarized, so use this command rather than a browser download, which macOS would block.
+Open **pitwall** from Applications. Both platform installers verify the release archive's SHA-256 checksum and Ed25519 signature.
 
-**Update:** use the in-app **Update** button, or quit pitwall and run the install command again.
+## First run
 
-**Uninstall:** run `/Applications/pitwall.app/Contents/MacOS/pitwall init --uninstall` to remove the hooks, then delete pitwall from Applications.
+1. Open **Settings → Agents & accounts**. Choose the CLI you use and review the proposed hook changes. Pitwall backs up the configuration before writing changes.
+2. For Codex, run `/hooks` in the CLI or open **Settings → Hooks** in Codex Desktop. Review and approve the Pitwall entries.
+3. Start a **new** session in your usual terminal and ask it to summarize a sample project. Look for the project on the board. To see terminal output and type directly in Pitwall, start a session with **+** in the app.
 
-## Why
+If the session is missing, check the connection in settings and restart the CLI after enabling hooks. For Codex teams, each member needs the hooks to receive messages.
 
-Running several Claude Code sessions means tab-hopping to find the one that stopped to ask you something. pitwall watches them all and puts the ones that need you first.
+## What stays local
 
-## Features
+Pitwall runs a token-protected server on `127.0.0.1` and collects no telemetry. The CLIs you run still communicate with their respective providers.
 
-- **One board for Claude Code and Codex CLI**: live status (*waiting* / *working* / *done*), grouped by project.
-- **Approve in place**: answer permission prompts with **Allow** / **Deny**, on the board or right over the session's terminal. pitwall never approves on its own.
-- **Local team chat (Claude Code only)**: group sessions into a team and follow their messages in one channel.
-- **Never miss a prompt**: a "Waiting for you" list and desktop notifications.
-- **Start sessions here**: **+** on the tab bar starts one in the project folder. Pick **New worktree…** or **Open past conversation** from the menu next to it. Tabs (Ctrl+1–9), up to 4 terminals side by side, and a terminal font size you can change with Ctrl+wheel.
-- **Organize**: drag projects and sessions, sort sessions into folders, rename them.
-- **Clean up**: see what Claude Code leaves on disk and remove old files and merged worktrees.
-- **Project memory**: view and edit `CLAUDE.md` and `.claude/` rules.
-- **Jira** (optional): browse your issues and get mention notifications next to your sessions.
-- Themes, from plain dark and light to a forest landscape.
-- A small desk pet that reacts to your sessions (bring your own SVG).
+- **Permissions** — You decide how to answer requests shown in Pitwall. Your CLI's own approval settings, including Codex auto-review, still apply.
+- **Accounts** — GitHub and Jira integrations are optional. Account tokens are stored in Windows Credential Manager or macOS Keychain.
+- **Updates** — Pitwall checks GitHub Releases at startup and every six hours. You can disable these checks in settings.
 
-![pitwall dashboard: disk used by Claude Code and what can be freed](docs/images/dashboard.png)
+<details>
+<summary><strong>Update or uninstall Pitwall</strong></summary>
 
-## Privacy & safety
+Open **Settings → Updates** to download an update. Review the sessions that will end before confirming the restart.
 
-- Runs only on your machine (`127.0.0.1`), protected by a random token. No telemetry.
-- The only outside connections are for updates and for accounts you connect:
-  - Updates: at startup and then every 6 hours, the app asks GitHub for the latest release (no token or personal data), and when you click **Update** it downloads that release's zip, `.sha256` and `.sig`. Turn the check off in Settings → General.
-  - Connected accounts (GitHub, Jira): only after you register one in Settings. The server then talks only to the addresses you registered, and tokens stay in Windows Credential Manager (the Keychain on macOS).
-- Permission requests are answered only when you click.
+On Windows, you can also download `pitwall-windows-x64.zip`, its `.sig` and its `.sha256` from the [same release](https://github.com/lima1016/pitwall/releases). Put them in one folder and select the ZIP in **Settings → Updates**.
 
-## Code signing
+Quit Pitwall and stop its sessions before reinstalling or uninstalling.
 
-Windows release binaries (`pitwall.exe`, `pitwall_app.exe`) are not code-signed, and there is no plan to sign them. On first run SmartScreen may say "Windows protected your PC": choose **More info** → **Run anyway**. If endpoint security blocks the install command, use `install.cmd` above.
+- **Windows** — Use **Settings → Apps → Pitwall → Uninstall**. Settings and session history are kept.
+- **macOS** — Run `/Applications/pitwall.app/Contents/MacOS/pitwall init --uninstall` to remove the hooks, then delete the app from Applications.
 
-온라인 설치와 앱 내 자동 업데이트는 ZIP의 SHA-256과 Ed25519 서명을 확인합니다. Windows에서는 Git for Windows의 OpenSSL 3 또는 Windows OpenSSH 클라이언트가 필요합니다. `.sshsig`가 없는 구버전은 Git for Windows로 검증합니다. 검증에 실패하면 압축을 풀지 않습니다.
+</details>
 
-## More
+## Developers
 
-- [Build from source](docs/building.md)
-- [Scripting with the `pitwall` CLI](docs/cli.md)
-- [Roadmap](https://github.com/lima1016/pitwall/milestones) · [Design (Korean)](docs/DESIGN.md)
+[Build from source](docs/building.md) · [Script sessions with the CLI](docs/cli.md) · [Architecture (Korean)](docs/DESIGN.md) · [Roadmap](https://github.com/lima1016/pitwall/milestones)
 
-Not affiliated with Anthropic. "Claude" and "Claude Code" are trademarks of Anthropic.
+[Report an issue](https://github.com/lima1016/pitwall/issues/new) with your OS, Pitwall version, CLI version and steps to reproduce. Remove private paths, prompts and credentials from screenshots and logs.
 
-## License
-
-MIT
+[MIT license](LICENSE). Pitwall is an independent project with no affiliation with Anthropic or OpenAI.
