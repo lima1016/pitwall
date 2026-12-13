@@ -311,7 +311,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 2. 시작 때 256비트 랜덤 토큰. 클라이언트는 `runtime.json`에서 읽어 `Authorization: Bearer <token>`. 쿠키 없음. 토큰은 로그·콘솔에 내지 않는다. WebSocket은 `Sec-WebSocket-Protocol: pitwall, <token>`도 받는다(서버는 `pitwall` 선택). URL 쿼리로는 받지 않는다.
 3. `Origin`이 있으면 `http://127.0.0.1:<port>`만, `Host`는 `127.0.0.1:<port>`만. `Origin`이 없으면 허용하되 토큰은 반드시 검사. API·hook·`/ws` 밖은 404.
 4. 메모리 API는 등록된 프로젝트의 `CLAUDE.md`, `CLAUDE.local.md`, `.claude/**` 텍스트만. 파일 API는 읽기만, worktree 안·`.git` 밖·무시되지 않은 텍스트만. 경로·링크 탈출을 막는다. 파일 경로·내용은 로그에 남기지 않는다.
-5. 서버 로그에 프롬프트 내용과 도구 입력을 기본으로 남기지 않는다.
+5. 서버·앱 로그에 프롬프트 내용과 도구 입력을 기본으로 남기지 않는다. 패닉과 처리하지 못한 예외는 메시지 원문 대신 소스 위치나 오류 종류를 기록한다.
 6. 텔레메트리 없음.
 7. 앱의 외부 접속은 업데이트뿐: 확인 `GET https://api.github.com/repos/lima1016/pitwall/releases/latest`(시작 5초 뒤·6시간마다, `update_check` 끄면 [지금 확인] 전에는 접속 없음)와, [업데이트]를 눌렀을 때 `pitwall-windows-x64.zip`(macOS는 `pitwall-macos-arm64.zip`)·`.zip.sha256`·`.zip.sig` 내려받기. 세 `browser_download_url`은 `…/lima1016/pitwall/releases/download/<tag>/`만. 토큰·사용자 정보를 보내지 않는다. 앱이 sha256과 zip 전체의 ed25519 서명을 확인한다(M6.8).
 8. 연결된 계정의 외부 접속은 **서버**가 등록된 주소로만 한다(7.3). 앱은 `127.0.0.1`(과 7항)에만 접속한다.

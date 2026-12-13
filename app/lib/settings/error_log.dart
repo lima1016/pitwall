@@ -1,5 +1,5 @@
 // 앱 오류 기록.
-// 잡은 오류를 `%APPDATA%\pitwall\logs\app.log`에 머리 한 줄(시각·종류·메시지 앞 500자)과 스택으로 남긴다.
+// 잡은 오류를 `%APPDATA%\pitwall\logs\app.log`에 머리 한 줄(시각·종류·오류 타입)과 소스 위치으로 남긴다.
 // 1MB를 넘으면 `app.log.1` 하나로 돌린다. 프롬프트·터미널 내용은 일부러 넣지 않는다.
 // 쓰기에 실패해도 앱은 계속 돈다. 같은 오류가 잇따르면 횟수만 세고, 1분에 30개까지만 쓴다.
 // 파일 쓰기는 UI 스레드를 막지 않게 모아서 비동기로 한다.
@@ -172,17 +172,30 @@ class ErrorLog {
     return (message, b.toString());
   }
 
+  // 예외 메시지와 파일 경로는 사용자 입력을 포함할 수 있다. 패키지·SDK 소스 위치만 추린다.
+  static final _source = RegExp(r'\(((?:package|dart):[\w./-]+:\d+(?::\d+)?)\)\s*$');
+
+  void _recordException(String kind, Object error, StackTrace? stack) {
+    try {
+      final locations = stack?.toString().split('\n').take(maxStackLines)
+          .map((line) => _source.firstMatch(line)?.group(1)).whereType<String>().join('\n');
+      record(kind, error.runtimeType.toString(), locations == null ? null : StackTrace.fromString(locations));
+    } on Object {
+      // 기록할 수 없어도 기존 오류 처리기는 호출한다.
+    }
+  }
+
   /// 프레임워크 오류와 잡지 못한 비동기 오류를 기록하게 한다. 기존 처리도 그대로 부른다.
   void install() {
     final previousFlutter = FlutterError.onError;
     FlutterError.onError = (details) {
-      record('flutter', details.exception, details.stack);
+      _recordException('flutter', details.exception, details.stack);
       previousFlutter?.call(details);
     };
     final dispatcher = PlatformDispatcher.instance;
     final previousPlatform = dispatcher.onError;
     dispatcher.onError = (error, stack) {
-      record('uncaught', error, stack);
+      _recordException('uncaught', error, stack);
       return previousPlatform?.call(error, stack) ?? false;
     };
   }
