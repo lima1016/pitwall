@@ -309,4 +309,19 @@ void main() {
     src.holdLoad!.complete();
     await pending;
   });
+
+  test('저장 전에 시작한 조회가 저장 후 도착', () async {
+    final source = FakeSource(listing([f('CLAUDE.md', 'old', 'h1')]));
+    final e = source.editor();
+    await e.reload();
+    source.holdLoad = Completer<void>();
+    final pending = e.reload();
+    e.change('new');
+    await e.save();
+    expect(e.file?.content, 'new');
+    source.holdLoad!.complete();
+    await pending;
+    expect(source.disk.file('CLAUDE.md')?.content, 'new');
+    expect(e.file?.content, 'new');
+  });
 }
