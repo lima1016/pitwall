@@ -293,27 +293,26 @@ void main() {
   });
 
   test('working_is_member_with_delivered_message_and_no_reply_yet', () {
-    Session w(String id, String status) => Session.fromJson({
-      'id': id,
-      'project_id': 'p1',
-      'workspace': r'C:\gitpp',
-      'team': 't1',
-      'status': status,
-    })!;
+    Session w(String id, String status) =>
+        Session.fromJson({'id': id, 'project_id': 'p1', 'workspace': r'C:\gitpp', 'team': 't1', 'status': status})!;
     board.replace(const [], [w('s1', 'working'), w('s2', 'working'), w('s3', 'idle')]);
     teams.apply(TeamUpserted(team('t1')));
-    TeamMessage m(int id, {String? from, TeamMessageKind kind = TeamMessageKind.message, Map<String, DeliveryState>? d}) =>
-        TeamMessage(
-          id: id,
-          teamId: 't1',
-          at: null,
-          from: from,
-          fromName: null,
-          to: const [],
-          text: '',
-          deliveries: d ?? const {},
-          kind: kind,
-        );
+    TeamMessage m(
+      int id, {
+      String? from,
+      TeamMessageKind kind = TeamMessageKind.message,
+      Map<String, DeliveryState>? d,
+    }) => TeamMessage(
+      id: id,
+      teamId: 't1',
+      at: null,
+      from: from,
+      fromName: null,
+      to: const [],
+      text: '',
+      deliveries: d ?? const {},
+      kind: kind,
+    );
     expect(teams.working('t1'), isEmpty);
     teams.apply(TeamMessageEvent(m(1, d: {'s1': DeliveryState.delivered, 's3': DeliveryState.delivered})));
     expect(teams.working('t1').map((s) => s.id), ['s1']);
@@ -324,5 +323,21 @@ void main() {
     expect(teams.working('t1'), isEmpty);
     teams.apply(TeamMessageEvent(m(4, d: {'s1': DeliveryState.delivered})));
     expect(teams.working('t1').map((s) => s.id), ['s1']);
+  });
+
+  test('재연결 후 이전 응답 무시', () async {
+    var calls = 0;
+    final old = Completer<List<TeamMessage>>();
+    final t = TeamState(board: board, fetchMessages: (_) => ++calls == 1 ? old.future : Future.value([msg(1), msg(2)]));
+    t.apply(TeamUpserted(team('t1')));
+    t.setOpenTeam('t1');
+    final first = t.loadMessages('t1');
+    t.beginSnapshot();
+    t.apply(TeamUpserted(team('t1')));
+    t.endSnapshot();
+    await t.loadMessages('t1');
+    old.complete([msg(1)]);
+    await first;
+    expect([calls, t.messages('t1').length], [2, 2]);
   });
 }

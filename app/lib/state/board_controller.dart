@@ -23,7 +23,7 @@ import '../api/project_types.dart' show CleanableReport, GitSummary, WorktreeRem
 import '../api/pty.dart';
 import '../api/restore_types.dart';
 import '../api/runtime.dart';
-import '../api/team_types.dart' show Team, TeamMessage;
+import '../api/team_types.dart' show Team, TeamMessage, QueueEntry;
 import '../api/types.dart';
 import '../api/ws_decode.dart';
 import '../diag/diag_recorder.dart';
@@ -1524,6 +1524,12 @@ class BoardController extends ChangeNotifier {
 
   Future<void> removeTeamMember(String teamId, Session s) => _requireApi().removeMember(teamId, s.key);
 
+  Future<List<QueueEntry>> teamQueue(String id) => _requireApi().teamQueue(id);
+  Future<void> cancelTeam(String id, QueueEntry item) => _requireApi().cancelTeam(id, item);
+  Future<void> setDuty(String id, Session s, String duty) async {
+    teams.apply(TeamUpserted(await _requireApi().setDuty(id, s.key, duty)));
+  }
+
   Future<void> setMemberFace(String teamId, Session s, int face) async {
     teams.apply(TeamUpserted(await _requireApi().setMemberFace(teamId, s.key, face)));
   }
@@ -1531,7 +1537,8 @@ class BoardController extends ChangeNotifier {
   /// 사용자 팀 메시지 보내기 ([to]가 null이면 전체). 응답을 바로 넣는다(같은 `team.message`가 뒤따라와도 그대로).
   Future<TeamMessage> sendTeamMessage(String teamId, List<String>? to, String text) async {
     final m = await _requireApi().sendTeamMessage(teamId, to, text);
-    teams.apply(TeamMessageEvent(m));
+    // POST보다 먼저 도착한 제출·취소 이벤트를 이전 상태로 되돌리지 않는다.
+    if (!teams.messages(teamId).any((item) => item.id == m.id)) teams.apply(TeamMessageEvent(m));
     return m;
   }
 

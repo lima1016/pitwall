@@ -365,14 +365,80 @@ class KoStrings extends Strings {
   @override
   final teamMe = '나';
   @override
-  final teamSendHint = '모두에게 보내기 (한 명만: @이름)';
-  @override
   final teamSend = '보내기';
   @override
+  String get teamSeparate => '팀원마다 별도 worktree 만들기';
+  @override
+  String get teamPausedReason => '연속 20건 또는 60초 30건 초과';
+  @override
+  String get routeAll => '전체';
+  @override
+  String get routeNote => '채널에만 기록';
+  @override
+  String get routeChoose => '받는 사람 선택';
+  @override
+  String get routeAuto => '멘션 자동 선택';
+  @override
+  String get routeFixed => '대상 고정';
+  @override
+  String get routeInvalid => '받는 사람 확인';
+  @override
+  String get routeHelp => '멘션을 수정하거나 수신자를 직접 선택하세요';
+  @override
+  String get routePlaceholder => '지시를 입력하세요. @로 팀원을 부를 수 있어요.';
+  @override
+  String get routeKeys => 'Enter 보내기    Shift + Enter 줄바꿈';
+  @override
+  String get teamFind => '대화 검색';
+  @override
+  String get teamRetry => '대화를 불러오지 못했습니다. 다시 시도';
+  @override
+  String get teamRoster => '팀원 상태';
+  @override
+  String get teamConflict => '같은 파일 편집 중';
+  @override
+  String get teamQueue => '대기 목록';
+  @override
+  String get teamEmptyQueue => '대기 중인 메시지가 없습니다';
+  @override
+  String get teamSaveTemplate => '팀 구성 저장';
+  @override
+  String get teamRestoreTemplate => '저장한 구성으로 시작';
+  @override
+  String get teamSaveInfo => '이름, 역할, 프로필을 이 기기에 저장합니다. 같은 이름은 덮어씁니다.';
+  @override
+  String get teamSaved => '팀 구성을 저장했습니다';
+  @override
+  String get teamRoleEdit => '역할 변경';
+  @override
+  String get teamInline => '채널에서 터미널 열기';
+  @override
+  String get teamUsage => '최근 300건 · 제출 / 답변';
+  @override
+  String get teamRestoreInfo => '팀원마다 새 세션을 엽니다. 이전 대화는 복원되지 않습니다.';
+  @override
+  String get teamNext => '다음 지시부터 변경 사항을 알려요.';
+  @override
+  String get teamSource => '원래 지시';
+  @override
+  String get teamNeeds => '확인 필요';
+  @override
+  String get teamSaveFailed => '구성을 저장하지 못했습니다';
+  @override
+  String get teamQueueFail => '대기 목록이 변경됐거나 불러올 수 없습니다.';
+  @override
+  String get teamNoHits => '일치하는 메시지가 없습니다';
+  @override
+  String get teamTemplateDelete => '저장한 구성 삭제';
+  @override
+  String get teamUnsent => '입력 확인';
+  @override
   String teamDelivery(DeliveryState s) => switch (s) {
-    DeliveryState.delivered => '받음',
+    DeliveryState.pasted => '미제출',
+    DeliveryState.cancelled => '취소',
+    DeliveryState.delivered => '제출 완료',
     DeliveryState.queued => '대기',
-    DeliveryState.held => '멈춤',
+    DeliveryState.held => '응답 대기',
     DeliveryState.dropped => '못 받음',
     DeliveryState.unknown => '',
   };

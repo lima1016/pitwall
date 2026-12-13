@@ -371,12 +371,78 @@ class EnStrings extends Strings {
   @override
   final teamMe = 'You';
   @override
-  final teamSendHint = 'Message everyone (one member: @name)';
-  @override
   final teamSend = 'Send';
   @override
+  String get teamSeparate => 'New worktree for each member';
+  @override
+  String get teamPausedReason => 'Message limit exceeded';
+  @override
+  String get routeAll => 'Everyone';
+  @override
+  String get routeNote => 'Channel only';
+  @override
+  String get routeChoose => 'Recipients';
+  @override
+  String get routeAuto => 'Auto by mention';
+  @override
+  String get routeFixed => 'Fixed target';
+  @override
+  String get routeInvalid => 'Check recipients';
+  @override
+  String get routeHelp => 'Fix the mention or choose recipients';
+  @override
+  String get routePlaceholder => 'Write a message or mention a teammate with @';
+  @override
+  String get routeKeys => 'Enter to send    Shift + Enter for a new line';
+  @override
+  String get teamFind => 'Search messages';
+  @override
+  String get teamRetry => 'Could not load messages. Retry';
+  @override
+  String get teamRoster => 'Team status';
+  @override
+  String get teamConflict => 'Editing the same file';
+  @override
+  String get teamQueue => 'Delivery queue';
+  @override
+  String get teamEmptyQueue => 'No queued messages';
+  @override
+  String get teamSaveTemplate => 'Save team template';
+  @override
+  String get teamRestoreTemplate => 'Use saved team';
+  @override
+  String get teamSaveInfo => 'Save names, roles and avatars locally. Replaces a template with the same name.';
+  @override
+  String get teamSaved => 'Team template saved';
+  @override
+  String get teamRoleEdit => 'Edit role';
+  @override
+  String get teamInline => 'Open terminal here';
+  @override
+  String get teamUsage => 'Last 300 · Submitted / Replies';
+  @override
+  String get teamRestoreInfo => 'Starts new sessions without previous conversations.';
+  @override
+  String get teamNext => 'Changes are shared with the next instruction.';
+  @override
+  String get teamSource => 'Original instruction';
+  @override
+  String get teamNeeds => 'Needs attention';
+  @override
+  String get teamSaveFailed => 'Could not save template';
+  @override
+  String get teamQueueFail => 'Queue changed or could not be loaded.';
+  @override
+  String get teamNoHits => 'No matches';
+  @override
+  String get teamTemplateDelete => 'Delete saved team';
+  @override
+  String get teamUnsent => 'Check input';
+  @override
   String teamDelivery(DeliveryState s) => switch (s) {
-    DeliveryState.delivered => 'received',
+    DeliveryState.pasted => 'Not submitted',
+    DeliveryState.cancelled => 'Cancelled',
+    DeliveryState.delivered => 'Submitted',
     DeliveryState.queued => 'queued',
     DeliveryState.held => 'held',
     DeliveryState.dropped => 'not delivered',

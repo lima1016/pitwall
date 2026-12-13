@@ -274,6 +274,14 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   Future<List<TeamMessage>> teamMessages(String teamId) async =>
       parseTeamMessages(await _getJson('/api/teams/${_seg(teamId)}/messages'));
 
+  Future<List<QueueEntry>> teamQueue(String id) async => parseQueue(await _getJson('/api/teams/${_seg(id)}/queue'));
+  Future<void> cancelTeam(String id, QueueEntry item) =>
+      _write('DELETE', '/api/teams/${_seg(id)}/queue/${item.id}/${_seg(item.session)}');
+  Future<Team> setDuty(String id, String tag, String duty) async {
+    final json = await _send('PATCH', '/api/teams/${_seg(id)}/members/${_seg(tag)}', {'duty': duty});
+    return Team.fromJson(json) ?? (throw const FormatException('team'));
+  }
+
   /// 팀원 그림 바꾸기.
   Future<Team> setMemberFace(String teamId, String sessionId, int face) async {
     final json = await _send('PATCH', '/api/teams/${_seg(teamId)}/members/${_seg(sessionId)}', {'face': face});
