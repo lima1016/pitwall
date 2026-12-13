@@ -3,6 +3,7 @@
 
 enum DiskItemId {
   claudeCache('claude_cache'),
+  codexCache('codex_cache'),
   claudeCheckpoints('claude_checkpoints'),
   claudeTranscripts('claude_transcripts'),
   codexTranscripts('codex_transcripts'),

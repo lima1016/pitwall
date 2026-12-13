@@ -316,10 +316,10 @@ void main() {
     for (final word in ['토큰', '비용', 'token', 'Token', 'cost', 'Cost', r'$', 'worktree']) {
       expect(find.textContaining(word), findsNothing, reason: word);
     }
-    // 기본 체크 세 항목 × 2 KB = 6 KB, 여섯 항목 전체(Codex 대화 기록 포함) × 4 KB = 24 KB.
+    // 기본 체크 세 항목 × 2 KB = 6 KB, 일곱 항목 전체 × 4 KB = 28 KB.
     expect(textOf(tester, 'tile-removable'), '6.0 KB');
     expect(find.text(ko.tileRemovableSub(6)), findsOneWidget);
-    expect(textOf(tester, 'tile-disk'), '24.0 KB');
+    expect(textOf(tester, 'tile-disk'), '28.0 KB');
     expect(textOf(tester, 'tile-memory'), '150.0 MB');
     expect(find.text(ko.tileMemorySub('100.0 MB', '50.0 MB')), findsOneWidget);
     expect(textOf(tester, 'tile-terminals'), '1');
@@ -376,7 +376,7 @@ void main() {
     expect(textOf(tester, 'disk-value-claude_transcripts'), '2.0 KB / 4.0 KB · ${ko.diskProtected(4)}');
   });
 
-  testWidgets('디스크: 다섯 줄과 기본 체크(캐시·임시·백업), 보호 수는 체크포인트·대화 기록만', (tester) async {
+  testWidgets('디스크: 일곱 줄과 기본 체크(캐시·임시·백업), 보호 수는 체크포인트·대화 기록만', (tester) async {
     await pump(tester);
     await openDashboard(tester);
     for (final id in DiskItemId.values) {
@@ -410,15 +410,22 @@ void main() {
     for (final d in [1, 3, 5, 7]) {
       expect(find.byKey(ValueKey('disk-history-days-$d-option')), findsOneWidget);
     }
-    // 각 묶음 줄은 그 머리 아래, 대화·되돌리기 묶음은 임시 파일 묶음 아래.
+    // 각 항목은 해당 기간 선택기 아래에 둔다.
     double top(Finder f) => tester.getTopLeft(f).dy;
     final historyHead = top(group('disk-history-days'));
+    expect(historyHead, top(group('disk-days')));
+    final cache = find.byKey(const ValueKey('disk-check-codex_cache'));
+    expect(tester.widget<Checkbox>(cache).value, isFalse);
+    await tester.tap(cache);
+    await tester.pumpAndSettle();
+    expect(textOf(tester, 'tile-removable'), '8.0 KB');
+    expect(tester.widget<Checkbox>(find.byKey(const ValueKey('disk-check-codex_transcripts'))).value, isFalse);
     for (final id in DiskItemId.values) {
       final row = top(find.byKey(ValueKey('disk-row-${id.wire}')));
       if (id.usesHistory) {
         expect(row, greaterThan(historyHead), reason: id.wire);
       } else {
-        expect(row, allOf(greaterThan(top(group('disk-days'))), lessThan(historyHead)), reason: id.wire);
+        expect(row, greaterThan(top(group('disk-days'))), reason: id.wire);
       }
     }
     final three = find.byKey(const ValueKey('disk-history-days-3-option'));
@@ -445,7 +452,11 @@ void main() {
     await tester.tap(clean);
     await tester.pumpAndSettle();
     // 체크한 세 항목 × 파일 2개 = 6개, 2 KB씩.
-    expect(find.text(ko.diskConfirm('6.0 KB', 6)), findsOneWidget);
+    final body = find.textContaining(ko.diskConfirm('6.0 KB', 6));
+    expect(body, findsOneWidget);
+    final summary = tester.widget<Text>(body).data!;
+    expect(summary, contains(ko.diskItem(DiskItemId.claudeCache)));
+    expect(summary, isNot(contains(ko.diskItem(DiskItemId.codexTranscripts))));
     await tester.tap(find.text(ko.permCancel));
     await tester.pumpAndSettle();
     expect(c.fake.cleaned, isEmpty);

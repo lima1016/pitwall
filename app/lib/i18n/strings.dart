@@ -493,6 +493,7 @@ abstract class Strings {
   String tileTerminalsSub(int exited, String uptime);
   String diskCleanSized(String size);
   String get diskPanel;
+  String get diskLegend;
   String get diskOlderThan;
   String get diskGroupTemp;
   String get diskGroupHistory;

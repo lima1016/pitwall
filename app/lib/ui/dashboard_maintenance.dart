@@ -55,7 +55,7 @@ class MaintenanceTiles extends StatelessWidget {
       text,
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
-      style: tabular(F.text(size: 11.5, color: p.faint)),
+      style: tabular(F.text(size: 11.5, color: p.muted)),
     );
     return DashGrid(
       minWidth: 170,
@@ -107,10 +107,17 @@ class DiskPanel extends StatelessWidget {
   final MaintenanceLoader loader;
 
   Future<void> _confirmClean(BuildContext context) async {
+    final details = [
+      loader.checked.map(L.diskItem).join(' · '),
+      for (final id in loader.checked.where((id) => id.usesHistory)) L.diskItemHint(id),
+    ];
     final ok = await showConfirm(
       context,
       title: L.diskClean,
-      body: L.diskConfirm(approxText(formatBytes(loader.selectedBytes), loader.selectedApproximate), loader.selectedFiles),
+      body: [
+        L.diskConfirm(approxText(formatBytes(loader.selectedBytes), loader.selectedApproximate), loader.selectedFiles),
+        ...details,
+      ].join('\n'),
       confirmLabel: L.diskConfirmOk,
       danger: true,
     );
@@ -138,7 +145,14 @@ class DiskPanel extends StatelessWidget {
           spacing: S.s3,
           runSpacing: S.s1,
           children: [
-            Text(label, style: F.text(size: 12.5, weight: 600, color: p.muted)),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(key == 'disk-days' ? Icons.cleaning_services_outlined : Icons.history_rounded, size: 16, color: p.accent),
+                const SizedBox(width: S.s1),
+                Text(label, style: F.text(size: 13, weight: 600, color: p.fg)),
+              ],
+            ),
             IgnorePointer(
               ignoring: loader.cleaning,
               child: Opacity(
@@ -195,7 +209,6 @@ class DiskPanel extends StatelessWidget {
         history,
       ],
     );
-    if (!p.look.scenery && !p.hanji) return stacked;
     return LayoutBuilder(
       builder: (context, box) => box.maxWidth < 820
           ? stacked
@@ -226,6 +239,7 @@ class DiskPanel extends StatelessWidget {
     final result = loader.lastClean;
     return DashPanel(
       title: L.diskPanel,
+      trailing: Text(L.diskLegend, style: F.text(size: 12, color: p.muted)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -324,7 +338,7 @@ class _DiskRow extends StatelessWidget {
     final hint = Text(
       L.diskItemHint(item.id),
       key: ValueKey('disk-hint-${item.id.wire}'),
-      style: F.text(size: 11.5, color: p.faint),
+      style: F.text(size: 11.5, color: p.muted),
     );
     final bar = ClipRRect(
       borderRadius: BorderRadius.circular(4),
