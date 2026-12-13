@@ -33,7 +33,7 @@ Then start **Pitwall** from the desktop or Start menu. For a first run, open a s
 
 **Update:** choose **Download** in the notification or open **Settings → Updates**. Pitwall verifies the checksum and signature while sessions keep running. Choose **Restart to update** and confirm when you are ready to end the sessions started by Pitwall. If downloading is blocked, put `pitwall-windows-x64.zip`, its `.sig` and its `.sha256` from the [same release](https://github.com/lima1016/pitwall/releases) together and choose the zip in **Settings → Updates**. Quit Pitwall and stop its sessions before running the installer again.
 
-The installer can connect Claude Code through `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json` if you set it). If Codex is installed, it also offers to connect Codex. Approve the new hooks in Codex with `/hooks`. For each tool, the installer shows you the change and asks first, keeps a backup, and leaves your other settings alone.
+The installer can connect Claude Code through `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json` if you set it). If Codex is installed, it also offers to connect Codex. Review the pitwall entries in **Settings → Hooks** in the Codex desktop app or run `/hooks` in the Codex CLI. Pitwall checks for approval while the connection panel is open. For each tool, the installer shows you the change and asks first, keeps a backup, and leaves your other settings alone.
 
 **Uninstall:** quit Pitwall and stop its sessions, then choose Settings → Apps → pitwall → Uninstall. Settings and session history are kept. If a step fails, correct the reported issue and choose Retry.
 

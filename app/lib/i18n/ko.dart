@@ -499,13 +499,19 @@ class KoStrings extends Strings {
   @override
   final hooksStateUnavailable = '설치되지 않음';
   @override
-  final codexTrustLine = 'Codex에서 /hooks로 승인하세요';
+  final codexTrustLine = 'Codex 설정의 Hooks에서 pitwall 항목을 승인하세요. CLI에서는 아래 명령을 사용하세요.';
+  @override
+  final codexTrustPending = '승인 대기';
+  @override
+  final codexOpenSettings = 'Codex 설정 열기';
+  @override
+  final codexOpenFailed = '설정을 열 수 없습니다. Codex CLI에서 /hooks를 실행하세요.';
   @override
   final codexPreviewTitle = 'Codex에 hook 추가';
   @override
   final codexBackupNote = '기존 파일은 hooks.json.pitwall-backup-<시각>으로 백업합니다.';
   @override
-  final codexDone = '추가했습니다. Codex에서 /hooks로 승인하세요.';
+  final codexDone = 'Codex에 pitwall 훅을 추가했습니다.';
   @override
   String codexFailed(String m) => 'Codex 설정을 바꾸지 못했습니다: $m';
   @override
@@ -1095,7 +1101,7 @@ class KoStrings extends Strings {
   @override
   final newSession = '새 세션';
   @override
-  final teamCodexHooks = '팀 메시지를 받으려면 설정에서 Codex hook을 연결한 뒤 Codex의 /hooks에서 승인하세요.';
+  final teamCodexHooks = '팀 메시지를 받으려면 설정에서 Codex를 연결하고 훅을 승인하세요.';
   @override
   final teamAgentHint = '모든 팀원이 이 에이전트를 사용합니다. 팀을 만든 뒤에는 변경할 수 없습니다.';
   @override

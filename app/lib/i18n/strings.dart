@@ -326,6 +326,9 @@ abstract class Strings {
   String get hooksDisconnected;
   String get hooksStateUnavailable;
   String get codexTrustLine;
+  String get codexTrustPending;
+  String get codexOpenSettings;
+  String get codexOpenFailed;
   String get codexPreviewTitle;
   String get codexBackupNote;
   String get codexDone;

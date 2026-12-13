@@ -9,6 +9,7 @@ import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
+import 'codex_trust.dart';
 import 'dialog_kit.dart' show InlineError;
 
 /// 앱을 켜고 처음 hook이 없거나 낡았다고 알게 되면 연결 창(미리 보기)을 바로 한 번 연다.
@@ -251,6 +252,10 @@ class _HooksPreviewDialogState extends State<HooksPreviewDialog> {
         const SizedBox(height: S.s3),
         if (done != null) ...[
           Text(_codex ? L.codexDone : L.hooksDone, key: const ValueKey('hooks-done'), style: F.text(size: 13, color: p.fg, height: 1.5)),
+          if (_codex) ...[
+            const SizedBox(height: S.s2),
+            CodexTrustStatus(controller: widget.controller, showConnected: true),
+          ],
           if (done.backupPath case final b?) ...[const SizedBox(height: S.s2), mono(L.hooksBackupAt(b), color: p.muted)],
         ] else if (pv.changes.isEmpty)
           Text(L.hooksNoChanges, style: F.text(size: 13, color: p.fg2))
@@ -303,7 +308,7 @@ class _HooksPreviewDialogState extends State<HooksPreviewDialog> {
 }
 
 /// 설정 창 "에이전트" 칸의 에이전트 한 묶음: 상태 + [다시 연결] [연결 해제].
-/// Codex면 승인 전 한 줄(`/hooks`)을 더 보이고, Codex가 없으면 버튼을 끈다 (DESIGN.md 4.8).
+/// Codex면 승인 대기 중에 설정 열기와 CLI 명령을 보이고, Codex가 없으면 버튼을 끈다 (DESIGN.md 4.8).
 class HooksSettingsSection extends StatefulWidget {
   const HooksSettingsSection({super.key, required this.controller, this.agent = Agent.claude});
   final BoardController controller;
@@ -373,7 +378,9 @@ class _HooksSettingsSectionState extends State<HooksSettingsSection> {
         final p = context.pal;
         final h = c.hooksFor(widget.agent);
         final connected = c.status == ConnectionStatus.open && h?.state != HookState.unavailable;
+        final pending = _codex && h?.state == HookState.installed && h!.needsTrust;
         final (label, color) = switch (h?.state) {
+          HookState.installed when pending => (L.codexTrustPending, p.hot),
           HookState.installed => (L.hooksStateInstalled, p.ok),
           HookState.missing => (L.hooksStateMissing, p.muted),
           HookState.outdated => (L.hooksStateOutdated, p.hot),
@@ -410,22 +417,23 @@ class _HooksSettingsSectionState extends State<HooksSettingsSection> {
                   ],
                 ],
               ),
-              if (h != null && h.needsTrust) ...[
+              if (connected && pending) ...[
                 const SizedBox(height: S.s1),
-                Text(L.codexTrustLine, key: _key('hooks-trust'), style: F.text(size: 12, color: p.hot)),
+                CodexTrust(controller: c),
               ],
               const SizedBox(height: S.s2),
               Wrap(
                 spacing: S.s2,
                 runSpacing: S.s2,
                 children: [
-                  PwButton(
-                    key: _key('hooks-reconnect'),
-                    label: L.hooksReconnect,
-                    icon: Icons.power_outlined,
-                    kind: ButtonKind.secondary,
-                    onPressed: connected && !_busy ? () => showHooksConnectDialog(context, c, agent: widget.agent) : null,
-                  ),
+                  if (!pending)
+                    PwButton(
+                      key: _key('hooks-reconnect'),
+                      label: _codex && h?.state == HookState.missing ? L.hooksConnect : L.hooksReconnect,
+                      icon: Icons.power_outlined,
+                      kind: ButtonKind.secondary,
+                      onPressed: connected && !_busy ? () => showHooksConnectDialog(context, c, agent: widget.agent) : null,
+                    ),
                   PwButton(
                     key: _key('hooks-disconnect'),
                     label: L.hooksDisconnect,

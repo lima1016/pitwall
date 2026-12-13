@@ -511,13 +511,19 @@ class EnStrings extends Strings {
   @override
   final hooksStateUnavailable = 'Not installed';
   @override
-  final codexTrustLine = 'Approve in Codex with /hooks';
+  final codexTrustLine = 'Approve the pitwall hooks under Settings → Hooks in Codex. In the CLI, use the command below.';
+  @override
+  final codexTrustPending = 'Awaiting approval';
+  @override
+  final codexOpenSettings = 'Open Codex settings';
+  @override
+  final codexOpenFailed = 'Could not open settings. Run /hooks in the Codex CLI.';
   @override
   final codexPreviewTitle = 'Add hooks to Codex';
   @override
   final codexBackupNote = 'The current file is backed up as hooks.json.pitwall-backup-<time>.';
   @override
-  final codexDone = 'Added. Approve them in Codex with /hooks.';
+  final codexDone = 'Added the pitwall hooks to Codex.';
   @override
   String codexFailed(String m) => "Couldn't change the Codex settings: $m";
   @override
@@ -1122,7 +1128,7 @@ class EnStrings extends Strings {
   @override
   final newSession = 'New session';
   @override
-  final teamCodexHooks = 'To receive team messages, connect Codex hooks in Settings and approve them in /hooks.';
+  final teamCodexHooks = 'Connect Codex in Settings and approve its hooks to receive team messages.';
   @override
   final teamAgentHint = 'All members use this agent. You cannot change it after creating the team.';
   @override
