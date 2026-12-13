@@ -63,6 +63,7 @@ fn session_hooked(
 
 #[derive(Clone)]
 pub struct AppState {
+    size_owners: Arc<ws::SizeOwners>,
     pub board: Arc<Board>,
     pub launcher: Arc<Launcher>,
     /// 팀과 팀 메시지 (DESIGN.md 4.9). 메모리만. Board 이벤트는 `serve`가 띄우는 [`TeamHub::follow`]로 받는다.
@@ -156,6 +157,7 @@ impl AppState {
                 std::env::temp_dir()
             },
             started_at: std::time::Instant::now(),
+            size_owners: Arc::default(),
             maintenance_busy: Arc::default(),
             disk_cache: Arc::default(),
             ws_feed: Arc::default(),

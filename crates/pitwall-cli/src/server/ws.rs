@@ -252,8 +252,87 @@ impl Heartbeat {
     }
 }
 
+// 같은 PTY의 창끼리만 크기 변경을 직렬화한다. 마지막 창을 닫으면 잠금도 해제된다.
+type Owner = tokio::sync::Mutex<std::sync::Weak<()>>;
+#[derive(Default)]
+pub(super) struct SizeOwners(std::sync::Mutex<HashMap<Uuid, std::sync::Weak<Owner>>>);
+
+impl SizeOwners {
+    fn window(&self, tag: Uuid) -> WindowSize {
+        let mut owners = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        owners.retain(|_, entry| entry.strong_count() != 0);
+        let entry = owners.entry(tag).or_default();
+        let owner = entry.upgrade().unwrap_or_default();
+        *entry = Arc::downgrade(&owner);
+        WindowSize {
+            owner,
+            ..Default::default()
+        }
+    }
+}
+
+#[derive(Default)]
+struct WindowSize {
+    owner: Arc<Owner>,
+    token: Arc<()>,
+    size: Option<(u16, u16)>,
+}
+
+impl WindowSize {
+    // None은 이 창에서 입력을 시작한다는 뜻이다. 같은 창의 연속 입력에는 시스템 호출이 없다.
+    async fn apply<F: Future<Output = bool>>(
+        &mut self,
+        size: Option<(u16, u16)>,
+        resize: impl FnOnce((u16, u16)) -> F,
+    ) {
+        if size.is_some() {
+            self.size = size;
+        }
+        let Some(target) = self.size else { return };
+        let mut current = self.owner.lock().await;
+        if let Some(active) = current.upgrade() {
+            let is_owner = Arc::ptr_eq(&active, &self.token);
+            // 크기 알림은 현재 창만 적용하고, 입력은 창이 바뀔 때만 크기를 복구한다.
+            match size {
+                Some(_) if !is_owner => return,
+                None if is_owner => return,
+                _ => {}
+            }
+        }
+        if resize(target).await {
+            *current = Arc::downgrade(&self.token);
+        } else {
+            *current = Default::default();
+        }
+    }
+
+    #[cfg(test)]
+    async fn request(&mut self, size: Option<(u16, u16)>) -> Option<(u16, u16)> {
+        let mut applied = None;
+        self.apply(size, |v| {
+            applied = Some(v);
+            std::future::ready(true)
+        })
+        .await;
+        applied
+    }
+}
+
+async fn resize_pty(st: &AppState, id: &str, (cols, rows): (u16, u16)) -> bool {
+    let launcher = st.launcher.clone();
+    let id = id.to_owned();
+    match tokio::task::spawn_blocking(move || launcher.resize(&id, cols, rows)).await {
+        Ok(Ok(())) => true,
+        error => {
+            tracing::debug!("pty.resize failed: {error:?}");
+            false
+        }
+    }
+}
+
 /// attach한 터미널 하나의 전달 작업.
 struct Forward {
+    window: WindowSize,
     task: JoinHandle<()>,
     /// 출력에 쓰는 현재 세션 id. 첫 hook에서 tag 문자열이 Claude session_id로 바뀐다.
     /// 출력 조각마다 보드를 뒤지지 않고, 연결이 받는 보드 이벤트로 갱신한다.
@@ -283,6 +362,15 @@ struct Attached {
 }
 
 impl Attached {
+    fn window(&mut self, st: &AppState, id: &str) -> Option<&mut WindowSize> {
+        let tag = id
+            .parse::<Uuid>()
+            .ok()
+            .filter(|t| self.tasks.contains_key(t))
+            .or_else(|| st.board.owned_tag(id))?;
+        Some(&mut self.tasks.get_mut(&tag)?.window)
+    }
+
     fn next_generation(&mut self) -> u64 {
         self.generations += 1;
         self.generations
@@ -294,11 +382,13 @@ impl Attached {
         tag: Uuid,
         generation: u64,
         task: JoinHandle<()>,
+        window: WindowSize,
         id: watch::Sender<String>,
     ) {
         self.tasks.insert(
             tag,
             Forward {
+                window,
                 task,
                 id,
                 generation,
@@ -637,7 +727,11 @@ async fn handle_client(
                 return true;
             };
             // 이전 전달 작업은 Forward를 버릴 때 멈춘다.
-            attached.tasks.remove(&tag);
+            let window = attached
+                .tasks
+                .remove(&tag)
+                .map(|mut old| std::mem::take(&mut old.window))
+                .unwrap_or_else(|| st.size_owners.window(tag));
             // 끝난 PTY의 전달 작업은 스스로 끝난다. 목록에서도 치운다.
             attached.tasks.retain(|_, f| !f.task.is_finished());
             // 그려 둔 화면 먼저, `reset`으로: 다시 attach하면(화면을 다시 열 때) 클라이언트가 지우고 새로 그린다.
@@ -657,7 +751,7 @@ async fn handle_client(
                 text,
             };
             let task = forward(live, id_rx, out_tx.clone(), stamp, resync);
-            attached.insert(tag, generation, task, id_tx);
+            attached.insert(tag, generation, task, window, id_tx);
         }
         ClientMessage::Detach { session_id } => {
             // 보드에서 이미 지운 세션이면 tag 문자열로 온 것만 찾는다.
@@ -670,6 +764,11 @@ async fn handle_client(
             }
         }
         ClientMessage::Input { session_id, data } => {
+            if let Some(window) = attached.window(st, &session_id) {
+                window
+                    .apply(None, |size| resize_pty(st, &session_id, size))
+                    .await;
+            }
             // PTY마다 있는 쓰기 스레드의 큐에 넣기만 한다 (순서는 큐가 지킨다).
             // 프로세스가 입력을 안 읽어 쓰기가 막혀도 이 연결은 멈추지 않는다.
             match st.launcher.input(&session_id, data.as_bytes()) {
@@ -690,12 +789,12 @@ async fn handle_client(
             if cols == 0 || rows == 0 {
                 return true;
             }
-            // 시스템 호출이라 비동기 작업 스레드를 붙잡지 않게 따로 돌린다. 순서를 지키려고 기다린다.
-            let launcher = st.launcher.clone();
-            let result =
-                tokio::task::spawn_blocking(move || launcher.resize(&session_id, cols, rows)).await;
-            if let Ok(Err(e)) = result {
-                tracing::debug!("pty.resize failed: {e}");
+            if let Some(window) = attached.window(st, &session_id) {
+                window
+                    .apply(Some((cols, rows)), |size| resize_pty(st, &session_id, size))
+                    .await;
+            } else {
+                resize_pty(st, &session_id, (cols, rows)).await;
             }
         }
     }
@@ -705,6 +804,25 @@ async fn handle_client(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn input_window_controls_pty_size() {
+        let owners = SizeOwners::default();
+        let tag = Uuid::new_v4();
+        let mut portrait = owners.window(tag);
+        let mut wide = owners.window(tag);
+        assert_eq!(portrait.request(Some((90, 79))).await, Some((90, 79)));
+        assert_eq!(wide.request(Some((120, 36))).await, None);
+        assert_eq!(portrait.request(None).await, None);
+        assert_eq!(wide.request(None).await, Some((120, 36)));
+        assert_eq!(portrait.request(Some((80, 70))).await, None);
+        assert_eq!(portrait.request(None).await, Some((80, 70)));
+        assert_eq!(portrait.request(Some((78, 65))).await, Some((78, 65)));
+        let mut other = owners.window(Uuid::new_v4());
+        assert_eq!(other.request(Some((55, 60))).await, Some((55, 60)));
+        drop(portrait);
+        assert_eq!(wide.request(Some((110, 36))).await, Some((110, 36)));
+    }
 
     #[test]
     fn client_messages_parse() {
@@ -1167,6 +1285,7 @@ mod tests {
         attached.tasks.insert(
             tag,
             Forward {
+                window: WindowSize::default(),
                 task: tokio::spawn(async {}),
                 id: id_tx,
                 generation: 0,
@@ -1185,7 +1304,13 @@ mod tests {
         let attach = |attached: &mut Attached, tag| {
             let generation = attached.next_generation();
             let (id, _) = watch::channel(String::new());
-            attached.insert(tag, generation, tokio::spawn(async {}), id);
+            attached.insert(
+                tag,
+                generation,
+                tokio::spawn(async {}),
+                WindowSize::default(),
+                id,
+            );
             generation
         };
         let old = attach(&mut attached, tag);
