@@ -419,7 +419,7 @@ class EnStrings extends Strings {
   @override
   String get teamInline => 'Open terminal here';
   @override
-  String get teamUsage => 'Last 300 · Submitted / Replies';
+  String teamWaitingCount(int count) => 'Queued: $count';
   @override
   String get teamRestoreInfo => 'Starts new sessions without previous conversations.';
   @override

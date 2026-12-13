@@ -181,6 +181,7 @@ void main() {
     final target = find.byKey(const ValueKey('team-target'));
     await tester.tap(target);
     await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('target-selected-auto')), findsOneWidget);
     await tester.tap(find.text(ko.routeNote).last);
     await tester.pumpAndSettle();
     await tester.enterText(input, '회의 메모');
@@ -188,7 +189,8 @@ void main() {
     expect(c.sends.last.$2, isEmpty);
     await tester.tap(target);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('b-s1').last);
+    expect(find.byKey(const ValueKey('target-selected-note')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('target-option-s1')));
     await tester.pumpAndSettle();
     await tester.enterText(input, '검토해줘');
     c.openTeamChannel('t2');
@@ -238,6 +240,18 @@ void main() {
       expect(c.sends, isEmpty);
     }
   });
+  testWidgets('팀원별 비율 대신 실제 전달 대기 건수만 보인다', (tester) async {
+    final c = await pumpChat(tester, size: const Size(1700, 950));
+    final roster = find.byKey(const ValueKey('team-roster'));
+    expect(find.descendant(of: roster, matching: find.text('0 / 0')), findsNothing);
+    c.teams.apply(TeamMessageEvent(msg(1, deliveries: const {'s1': DeliveryState.queued})));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: roster, matching: find.text(ko.teamWaitingCount(1))), findsOneWidget);
+    c.teams.apply(TeamMessageEvent(msg(1, deliveries: const {'s1': DeliveryState.delivered})));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: roster, matching: find.text(ko.teamWaitingCount(1))), findsNothing);
+  });
+
   testWidgets('팀 상태와 검색', (tester) async {
     final c = await pumpChat(tester, size: const Size(1700, 950));
     expect(find.byKey(const ValueKey('team-roster')), findsOneWidget);

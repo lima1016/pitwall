@@ -102,16 +102,12 @@ extension _Tools on _TeamChannelScreenState {
         padding: const EdgeInsets.all(14),
         children: [
           Text('${L.teamRoster}  ${members.length}', style: F.title(size: 14, weight: 650, color: p.fg)),
-          const SizedBox(height: 4),
-          Text(L.teamUsage, style: F.text(size: 11, color: p.muted)),
           for (final s in members)
             LiveSession(
               session: s,
               controller: c,
               builder: (ctx, s) {
                 final profile = team?.profiles[s.key];
-                final submitted = list.where((m) => m.deliveries[s.id] == DeliveryState.delivered).length;
-                final replies = list.where((m) => m.from == s.id && m.isReply).length;
                 final waiting = list
                     .where((m) => [DeliveryState.held, DeliveryState.queued].contains(m.deliveries[s.id]))
                     .length;
@@ -164,10 +160,8 @@ extension _Tools on _TeamChannelScreenState {
                         overflow: TextOverflow.ellipsis,
                         style: F.text(size: 12, color: p.run),
                       ),
-                    Text(
-                      '$submitted / $replies${waiting == 0 ? "" : "   ·   ${L.teamQueue} $waiting"}',
-                      style: F.text(size: 12, color: p.muted),
-                    ),
+                    if (waiting > 0)
+                      Text(L.teamWaitingCount(waiting), style: F.text(size: 12, color: p.hot)),
                     if (s.contextPercent case final percent?)
                       Tooltip(
                         message: L.contextTip(percent),

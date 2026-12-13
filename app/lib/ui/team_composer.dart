@@ -11,6 +11,8 @@ import '../i18n/strings.dart';
 import '../state/team_mentions.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
+import 'dialog_kit.dart' show PwPressable;
+import 'new_session_dialog.dart' show pwMenuStyle, pwMenuItemStyle;
 
 /// 본문 한도 (서버와 같다, UTF-8 바이트).
 const teamTextMaxBytes = 8192;
@@ -231,6 +233,64 @@ class _TeamComposerState extends State<TeamComposer> {
     );
   }
 
+  Widget _recipientMenu(Palette p, String title) {
+    Widget option(String? value, String id, String label, IconData icon) {
+      final selected = value == _choice;
+      return MenuItemButton(
+        key: ValueKey('target-option-$id'),
+        style: pwMenuItemStyle(context),
+        leadingIcon: Icon(icon, size: 16, color: selected ? p.accent : p.muted),
+        trailingIcon: selected ? Icon(Icons.check_rounded, key: ValueKey('target-selected-$id'), size: 16, color: p.accent) : null,
+        onPressed: () {
+          setState(() => _choice = value);
+          widget.onTarget?.call(value);
+          _focus.requestFocus();
+        },
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 176),
+          child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
+      );
+    }
+
+    final color = _invalid ? p.hot : p.fg;
+    return MenuAnchor(
+      style: pwMenuStyle(context, minWidth: 216),
+      menuChildren: [
+        option(null, 'auto', L.routeAuto, Icons.alternate_email),
+        option('*', 'all', L.routeAll, Icons.groups_outlined),
+        option('', 'note', L.routeNote, Icons.note_alt_outlined),
+        if (widget.members.isNotEmpty) Divider(height: 9, color: p.line),
+        for (final member in widget.members)
+          option(member.key, member.key, member.name, Icons.person_outline),
+      ],
+      builder: (context, menu, _) => Tooltip(
+        message: L.routeChoose,
+        child: PwPressable(
+          key: const ValueKey('team-target'),
+          semanticLabel: L.routeChoose,
+          color: p.surface,
+          borderColor: _invalid ? p.hot : menu.isOpen ? p.accent : p.line,
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(switch (_choice) {
+              null => Icons.alternate_email,
+              '*' => Icons.groups_outlined,
+              '' => Icons.note_alt_outlined,
+              _ => Icons.person_outline,
+            }, size: 15, color: _invalid ? p.hot : p.accent),
+            const SizedBox(width: 6),
+            Flexible(child: Text(_invalid ? L.routeInvalid : title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: F.text(size: 12, weight: 600, color: color))),
+            const SizedBox(width: 6),
+            Icon(menu.isOpen ? Icons.expand_less : Icons.expand_more, size: 16, color: p.muted),
+          ]),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
@@ -253,49 +313,14 @@ class _TeamComposerState extends State<TeamComposer> {
             borderRadius: BorderRadius.circular(10),
           ),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(10, 4, 8, 6),
+            padding: const EdgeInsets.fromLTRB(10, 8, 8, 6),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisSize: MainAxisSize.min,
               children: [
                 Row(
                   children: [
-                    Flexible(
-                      child: PopupMenuButton<String>(
-                        key: const ValueKey('team-target'),
-                        tooltip: L.routeChoose,
-                        onSelected: (v) {
-                          setState(() => _choice = v == 'auto' ? null : v);
-                          widget.onTarget?.call(_choice);
-                          _focus.requestFocus();
-                        },
-                        itemBuilder: (_) => [
-                          PopupMenuItem(value: 'auto', child: Text(L.routeAuto)),
-                          PopupMenuItem(value: '*', child: Text(L.routeAll)),
-                          PopupMenuItem(value: '', child: Text(L.routeNote)),
-                          for (final s in widget.members) PopupMenuItem(value: s.key, child: Text(s.name)),
-                        ],
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 6),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.alternate_email, size: 15, color: p.accent),
-                              const SizedBox(width: 6),
-                              Flexible(
-                                child: Text(
-                                  _invalid ? L.routeInvalid : title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: F.text(size: 12, weight: 600, color: _invalid ? p.hot : p.accent),
-                                ),
-                              ),
-                              Icon(Icons.expand_more, size: 16, color: p.muted),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
+                    Flexible(child: _recipientMenu(p, title)),
                     const SizedBox(width: 10),
                     Text(_choice == null ? L.routeAuto : L.routeFixed, style: F.text(size: 11, color: p.muted)),
                   ],

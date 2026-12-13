@@ -413,7 +413,7 @@ class KoStrings extends Strings {
   @override
   String get teamInline => '채널에서 터미널 열기';
   @override
-  String get teamUsage => '최근 300건 · 제출 / 답변';
+  String teamWaitingCount(int count) => '전달 대기 $count건';
   @override
   String get teamRestoreInfo => '팀원마다 새 세션을 엽니다. 이전 대화는 복원되지 않습니다.';
   @override

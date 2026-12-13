@@ -190,7 +190,7 @@ abstract class Strings {
   String get teamSaved;
   String get teamRoleEdit;
   String get teamInline;
-  String get teamUsage;
+  String teamWaitingCount(int count);
   String get teamRestoreInfo;
   String get teamNext;
   String get teamSource;
