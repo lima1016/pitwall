@@ -1686,13 +1686,17 @@ class EnStrings extends Strings {
   @override
   final agentHint = 'Used for new sessions. Remembers your last choice.';
   @override
-  final terminalExample = 'Session preview';
+  final terminalExample = 'Terminal preview';
+  @override
+  final terminalSamplePassed = '3 tests passed';
+  @override
+  final terminalSampleHint = 'Try typing here';
+  @override
+  final terminalSampleNotice = 'Preview text never runs and is cleared when you close settings.';
   @override
   final settingsAbout = 'About & updates';
   @override
   final settingsTestNotice = 'Test notification';
-  @override
-  final settingsBack = 'Back to settings';
   @override
   final settingsGeneralDesc = 'Language, startup and closing';
   @override

@@ -1650,13 +1650,17 @@ class KoStrings extends Strings {
   @override
   final agentHint = '다음 새 세션에 사용할 에이전트입니다. 마지막 선택을 기억합니다.';
   @override
-  final terminalExample = '세션 미리보기';
+  final terminalExample = '터미널 미리보기';
+  @override
+  final terminalSamplePassed = '테스트 3개 통과';
+  @override
+  final terminalSampleHint = '여기에 입력해 보세요';
+  @override
+  final terminalSampleNotice = '입력한 내용은 실행되지 않으며 설정 창을 닫으면 지워집니다.';
   @override
   final settingsAbout = '앱 정보 및 업데이트';
   @override
   final settingsTestNotice = '알림 테스트';
-  @override
-  final settingsBack = '설정으로 돌아가기';
   @override
   final settingsGeneralDesc = '언어와 시작·종료 동작';
   @override
