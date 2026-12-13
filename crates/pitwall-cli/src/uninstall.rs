@@ -378,6 +378,11 @@ pub fn uninstall(target: &Path, ops: &mut impl Ops, report: &dyn Report) -> Resu
     let Ok(owned) = release_files::owned(target) else {
         return fail(&mut log, STEP_CLOSE, Status::ManifestFailed);
     };
+    // 바로가기와 등록 정보를 지우기 전에 설치 파일을 빠짐없이 읽을 수 있는지 확인한다.
+    let owned_data = owned.contains(&DATA_DIR);
+    let Ok(mut files) = install_files(target, &owned) else {
+        return fail(&mut log, STEP_CLOSE, Status::ManifestFailed);
+    };
     lane(report, STEP_CLOSE, LaneState::Done, "");
 
     lane(report, STEP_HOOKS, LaneState::Run, "");
@@ -414,8 +419,7 @@ pub fn uninstall(target: &Path, ops: &mut impl Ops, report: &dyn Report) -> Resu
     lane(report, STEP_LINKS, LaneState::Done, "");
 
     // 4. 설치 폴더: 릴리스 파일을 하나씩 지우며 막대를 채운다. 남은 파일은 다시 해 본다.
-    let owned_data = owned.contains(&DATA_DIR);
-    let mut files = install_files(target, owned);
+
     // 목록은 다른 파일이 모두 사라진 뒤에만 지운다.
     let manifest = target.join(release_files::MANIFEST);
     let has_manifest = files.contains(&manifest);
@@ -447,6 +451,12 @@ pub fn uninstall(target: &Path, ops: &mut impl Ops, report: &dyn Report) -> Resu
         }
         ops.sleep(RETRY_EVERY);
         left.retain(|f| ops.remove_file(f).is_err());
+    }
+    if left.is_empty() {
+        let Ok(files) = install_files(target, &owned) else {
+            return fail(&mut log, STEP_FILES, Status::ManifestFailed);
+        };
+        left.extend(files.into_iter().filter(|f| *f != manifest));
     }
     if left.is_empty() && has_manifest && ops.remove_file(&manifest).is_err() {
         left.push(manifest);
@@ -544,22 +554,25 @@ fn is_hook_leftover(name: &str) -> bool {
 /// 설치 폴더에서 지울 파일: pitwall 것(`release_files::owned`: 설치 목록 ∩ 릴리스 이름) 중 있는 파일과
 /// (pitwall 것이면) `data` 아래 전부.
 /// 다른 파일·폴더는 남긴다. 링크는 링크 자체만.
-fn install_files(target: &Path, owned: Vec<&'static str>) -> Vec<PathBuf> {
+fn install_files(target: &Path, owned: &[&str]) -> io::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
-    for name in owned {
+    for &name in owned {
         let p = target.join(name);
         match fs::symlink_metadata(&p) {
             Ok(m) if m.is_dir() => {
                 if name == DATA_DIR {
-                    out.extend(list_files(&p));
+                    out.extend(list_files(&p)?);
+                } else {
+                    return Err(io::Error::from(io::ErrorKind::InvalidData));
                 }
             }
             Ok(_) => out.push(p),
-            Err(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
         }
     }
     out.sort();
-    out
+    Ok(out)
 }
 
 /// 업데이트 작업 폴더 `<target>.update`를 지운다. pitwall이 만든 것(`moving`·`apply.exe`·`pending.json`)일 때만.
@@ -608,23 +621,21 @@ fn remove_work_dir(target: &Path) {
 }
 
 /// `dir` 아래 파일 전부(깊은 것부터 순서는 상관없다). 링크는 따라가지 않고 링크 자체를 지운다.
-fn list_files(dir: &Path) -> Vec<PathBuf> {
+fn list_files(dir: &Path) -> io::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&d) else {
-            continue;
-        };
-        for e in entries.flatten() {
-            match e.file_type() {
-                Ok(t) if t.is_dir() => stack.push(e.path()),
-                Ok(_) => out.push(e.path()),
-                Err(_) => {}
+        for e in fs::read_dir(&d)? {
+            let entry = e?;
+            if entry.file_type()?.is_dir() {
+                stack.push(entry.path());
+            } else {
+                out.push(entry.path());
             }
         }
     }
     out.sort();
-    out
+    Ok(out)
 }
 
 /// 파일이나 링크를 지운다. 폴더 링크(정션)는 `remove_file`로 안 지워져 링크 자체만 `remove_dir`로 지운다.
@@ -951,6 +962,22 @@ mod tests {
         assert!(dest.join("pitwall.exe").exists());
         ops.registration_blocked = false;
         assert!(drive(&dest, &mut ops, &Rec::default()));
+    }
+
+    #[test]
+    fn invalid_release_directory_stops_before_disconnect() {
+        let (_tmp, dest) = install();
+        let path = dest.join("pitwall.exe");
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        let mut ops = FakeOps::new();
+        ops.hooks = Err("must not run".into());
+        assert_eq!(
+            uninstall(&dest, &mut ops, &Rec::default()),
+            Err(Status::ManifestFailed)
+        );
+        assert!(dest.join("pitwall_app.exe").exists());
+        assert!(list_files(&dest.join("missing")).is_err());
     }
 
     #[test]

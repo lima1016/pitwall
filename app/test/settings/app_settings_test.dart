@@ -9,6 +9,19 @@ import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/settings/error_log.dart';
 
 void main() {
+  test('설정 저장 실패를 알리고 다음 저장이 성공하면 해제한다', () async {
+    final tmp = Directory.systemTemp.createTempSync('pitwall-save-');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final f = File('${tmp.path}/s.json');
+    final store = SettingsStore(f);
+    final block = Directory('${f.path}.tmp')..createSync();
+    await store.saveUpdateCheck(false);
+    expect(store.saveFailed.value, isTrue);
+    block.deleteSync();
+    await store.saveUpdateCheck(false);
+    expect(store.saveFailed.value, isFalse);
+  });
+
   late Directory dir;
   late File file;
 

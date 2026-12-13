@@ -77,6 +77,75 @@ function Get-PitwallSetupChoice([int]$Code) {
     return @{ Desktop = [bool]($Code -band 1); Launch = [bool]($Code -band 2) }
 }
 
+# Windows에서도 macOS와 같은 공개 키로 확인한다. 원본 ZIP을 텍스트 파이프로 보내지 않는다.
+function Assert-PitwallSignature($ZipPath, $SignaturePath, $Verifier, $PublicKey) {
+    $dir = Split-Path -Parent $ZipPath
+    if ($SignaturePath.EndsWith('.sshsig')) {
+        $signers = Join-Path $dir 'signers'
+        [IO.File]::WriteAllText($signers, ('pitwall namespaces="pitwall-release" ssh-ed25519 ' + $PublicKey + [Environment]::NewLine), [Text.Encoding]::ASCII)
+        $proc = New-Object System.Diagnostics.Process
+        $proc.StartInfo.FileName = $Verifier
+        $proc.StartInfo.Arguments = '-Y verify -f "' + $signers + '" -I pitwall -n pitwall-release -s "' + $SignaturePath + '"'
+        $proc.StartInfo.UseShellExecute = $false
+        $proc.StartInfo.RedirectStandardInput = $true
+        $proc.StartInfo.CreateNoWindow = $true
+        $stream = [IO.File]::OpenRead($ZipPath)
+        try {
+            # Windows PowerShell은 프로세스 시작 시 표준 입력에 콘솔의 BOM을 먼저 쓸 수 있다.
+            $encoding = [Console]::InputEncoding
+            $hasBom = $encoding.GetPreamble().Length -gt 0
+            try {
+                if ($hasBom) { [Console]::InputEncoding = [Text.UTF8Encoding]::new($false) }
+                [void]$proc.Start()
+            } finally {
+                if ($hasBom) { [Console]::InputEncoding = $encoding }
+            }
+            try { $stream.CopyTo($proc.StandardInput.BaseStream) } finally { $proc.StandardInput.Close() }
+            if (-not $proc.WaitForExit(30000) -or $proc.ExitCode -ne 0) { throw 'SSH signature check failed' }
+        } finally {
+            $stream.Dispose()
+            $proc.Dispose()
+        }
+    } else {
+        $pub = Join-Path $dir 'update.pub.pem'
+        $raw = Join-Path $dir 'signature.bin'
+        $bytes = [Convert]::FromBase64String([IO.File]::ReadAllText($SignaturePath))
+        if ($bytes.Length -ne 64) { throw 'Invalid Ed25519 signature' }
+        [IO.File]::WriteAllText($pub, $PublicKey, [Text.Encoding]::ASCII)
+        [IO.File]::WriteAllBytes($raw, $bytes)
+        & $Verifier pkeyutl -verify -pubin -inkey $pub -rawin -in $ZipPath -sigfile $raw
+        if ($LASTEXITCODE -ne 0) { throw 'Ed25519 signature check failed' }
+    }
+}
+
+function Confirm-PitwallRelease($ZipPath, $Assets, $Name) {
+    $ssh = Join-Path $env:SystemRoot 'System32\OpenSSH\ssh-keygen.exe'
+    $sshAsset = $Assets | Where-Object name -eq "$Name.sshsig" | Select-Object -First 1
+    $rawAsset = $Assets | Where-Object name -eq "$Name.sig" | Select-Object -First 1
+    $ssl = @("$env:ProgramFiles\Git\usr\bin\openssl.exe", "$env:ProgramFiles\Git\mingw64\bin\openssl.exe") |
+        Where-Object { (Test-Path -LiteralPath $_ -PathType Leaf) -and ((& $_ version) -match '^OpenSSL 3\.') } | Select-Object -First 1
+    if ($rawAsset -and $ssl) {
+        $key = "-----BEGIN PUBLIC KEY-----`nMCowBQYDK2VwAyEACFsLejgqJ3O8rHtf0Q2qCAfq1zKcLHKJDLgx3cCQ5MI=`n-----END PUBLIC KEY-----`n"
+        Invoke-WebRequest -Uri $rawAsset.browser_download_url -OutFile "$ZipPath.sig" -UseBasicParsing
+        Assert-PitwallSignature $ZipPath "$ZipPath.sig" $ssl $key
+    } elseif ($sshAsset -and (Test-Path -LiteralPath $ssh -PathType Leaf)) {
+        $signer = 'AAAAC3NzaC1lZDI1NTE5AAAAIAhbC3o4KidzvKx7X9ENqggH6tcynCxyiQy4Md3AkOTC'
+        Invoke-WebRequest -Uri $sshAsset.browser_download_url -OutFile "$ZipPath.sshsig" -UseBasicParsing
+        Assert-PitwallSignature $ZipPath "$ZipPath.sshsig" $ssh $signer
+    } else {
+        throw 'Cannot verify this release. Install Git for Windows with OpenSSL 3 or use a release with an OpenSSH signature and Windows OpenSSH Client.'
+    }
+}
+
+function Restore-PitwallInstall($Backup, $Destination) {
+    try {
+        Rename-Item -LiteralPath $Backup -NewName (Split-Path -Leaf $Destination) -ErrorAction Stop
+        if (-not (Test-Path -LiteralPath $Destination -PathType Container)) { throw 'missing destination' }
+    } catch {
+        throw "Restore failed. Keep the backup at $Backup and recover it before retrying."
+    }
+}
+
 foreach ($d in $dest, $staged, $old) {
     if (-not (Test-PitwallFolder $d)) {
         throw "$d already exists and is not a pitwall install (or holds other files); refusing to replace it. Set PITWALL_INSTALL_DIR to an empty or new folder."
@@ -112,7 +181,8 @@ try {
         if ($expected -notmatch '^[0-9a-f]{64}$') { throw "$asset.sha256 is not a SHA-256 checksum; refusing to install" }
         $actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
         if ($expected -ne $actual) { throw "checksum mismatch (expected $expected, got $actual)" }
-        Write-Host "pitwall: checksum OK"
+        Confirm-PitwallRelease $zip $rel.assets $asset
+        Write-Host "pitwall: checksum and signature OK"
     }
 
     $unz = Join-Path $tmp 'unz'
@@ -128,6 +198,9 @@ try {
         if (-not $choice) { Write-Host 'pitwall: installation cancelled'; return }
     }
     Assert-PitwallStopped
+    if (-not (Test-Path -LiteralPath $dest) -and (Test-Path -LiteralPath $old)) {
+        throw "A previous install is still at $old. Restore it before retrying."
+    }
     foreach ($d in $staged, $old) {
         if (-not (Test-PitwallFolder $d)) { throw "Cannot replace $d" }
         if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force }
@@ -153,8 +226,11 @@ try {
     try {
         Rename-Item -LiteralPath $staged -NewName (Split-Path -Leaf $dest) -ErrorAction Stop
     } catch {
-        if ($hadOld) { Rename-Item -LiteralPath $old -NewName (Split-Path -Leaf $dest) -ErrorAction SilentlyContinue }
-        throw "could not move the new version into place; the previous version was kept"
+        if ($hadOld) {
+            Restore-PitwallInstall $old $dest
+            throw "Installation failed. The previous version was restored."
+        }
+        throw "Could not install pitwall at $dest."
     }
     if ($hadOld -and (Test-PitwallFolder $old)) { Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue }
 

@@ -1500,6 +1500,7 @@ class EnStrings extends Strings {
     AccountCheck.invalidUrl => 'Enter an address like https://host',
     AccountCheck.invalidInput => 'Fill in the empty fields',
     AccountCheck.unsupportedOs => 'Tokens cannot be stored securely on this OS',
+    AccountCheck.storage => 'Could not save the account. Check file and credential store permissions.',
     AccountCheck.loginMismatch => "This token belongs to another user. Disconnect, then add it again",
     AccountCheck.other => 'Could not connect',
   };
@@ -2110,6 +2111,10 @@ class EnStrings extends Strings {
   final updateFailFiles = 'check free disk space and look for unrelated files in the adjacent .update folder';
   @override
   final updateFailLaunch = 'could not start the update helper';
+  @override
+  final updateFailStop = 'Could not confirm server shutdown. Check your sessions and try again.';
+  @override
+  final settingsSaveFailed = 'Could not save settings. Check available space and folder permissions.';
   @override
   final updateFailSwap = "couldn't swap in the new version";
   @override

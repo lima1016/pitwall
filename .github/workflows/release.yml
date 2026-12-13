@@ -217,6 +217,8 @@ jobs:
             [IO.File]::WriteAllText($key, $env:UPDATE_SIGNING_KEY)
             & $openssl pkeyutl -sign -rawin -inkey $key -in $zip -out $raw
             if ($LASTEXITCODE -ne 0) { throw "signing failed" }
+            python .github/sshsig.py $openssl $key $zip
+            if ($LASTEXITCODE -ne 0) { throw "SSH signing failed" }
           } finally {
             Remove-Item -Force -ErrorAction SilentlyContinue $key
           }
@@ -250,7 +252,7 @@ jobs:
           }
           $notes = Join-Path $env:RUNNER_TEMP "release-notes.md"
           Set-Content -Encoding utf8 $notes ($md -join "`n")
-          gh release create "${{ github.ref_name }}" dist\pitwall-windows-x64.zip dist\pitwall-windows-x64.zip.sha256 dist\pitwall-windows-x64.zip.sig `
+          gh release create "${{ github.ref_name }}" dist\pitwall-windows-x64.zip dist\pitwall-windows-x64.zip.sha256 dist\pitwall-windows-x64.zip.sig dist\pitwall-windows-x64.zip.sshsig `
             --title "pitwall ${{ github.ref_name }}" --notes-file $notes --generate-notes
 
       - name: upload artifact (manual runs)
@@ -262,6 +264,7 @@ jobs:
           path: |
             dist\pitwall-windows-x64.zip
             dist\pitwall-windows-x64.zip.sig
+            dist\pitwall-windows-x64.zip.sshsig
 
   macos:
     permissions:

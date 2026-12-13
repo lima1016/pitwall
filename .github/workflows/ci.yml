@@ -22,16 +22,9 @@ env:
 
 jobs:
   dependency-review:
-    if: github.event_name == 'pull_request' && github.event.repository.visibility == 'public'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          persist-credentials: false
-      - name: 새 의존성의 보안 공지 확인
-        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
-        with:
-          fail-on-severity: high
+    uses: ./.github/workflows/dependencies.yml
+    permissions:
+      contents: read
 
   # main 브랜치 보호의 필수 체크. main으로 가는 PR은 develop에서만 받는다 (CLAUDE.md 브랜치 흐름).
   main-source:
@@ -72,6 +65,10 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: cargo test
         run: cargo test --workspace --locked
+      - name: Windows 설치와 복구 검사
+        if: matrix.os == 'windows-latest'
+        shell: powershell
+        run: ./scripts/test-install.ps1
       - name: install.sh
         if: matrix.os == 'macos-latest'
         run: bash .github/test-install-sh.sh

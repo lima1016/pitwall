@@ -65,15 +65,21 @@ impl AccountStore {
 
     /// [`load`](Self::load)와 같고, 없앤 provider(`gitlab`) 항목의 id도 돌려준다. 파일은 고쳐 쓰지 않는다.
     pub fn load_all(&self) -> Loaded {
+        self.try_load_all().unwrap_or_default()
+    }
+
+    /// 파일이 없는 경우에만 새 목록으로 시작한다. 읽기 오류가 난 목록은 덮어쓰지 않는다.
+    pub fn try_load_all(&self) -> io::Result<Loaded> {
         let text = match std::fs::read_to_string(&self.path) {
             Ok(t) => t,
-            Err(_) => return Loaded::default(),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Loaded::default()),
+            Err(e) => return Err(e),
         };
         match parse(&text) {
-            Some(loaded) => loaded,
+            Some(loaded) => Ok(loaded),
             None => {
-                let _ = std::fs::rename(&self.path, self.path.with_extension("json.bak"));
-                Loaded::default()
+                std::fs::rename(&self.path, self.path.with_extension("json.bak"))?;
+                Ok(Loaded::default())
             }
         }
     }
@@ -147,6 +153,23 @@ mod tests {
         assert_eq!(loaded.dropped, vec![gitlab_id]);
         assert!(path.exists(), "load does not rewrite the file");
         assert_eq!(AccountStore::new(path).load(), vec![jira]);
+    }
+
+    #[test]
+    fn read_error_is_not_an_empty_account_list() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(
+            AccountStore::new(dir.path().to_owned())
+                .try_load_all()
+                .is_err()
+        );
+        assert!(
+            AccountStore::new(dir.path().join("missing"))
+                .try_load_all()
+                .unwrap()
+                .accounts
+                .is_empty()
+        );
     }
 
     #[test]

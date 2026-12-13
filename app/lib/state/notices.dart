@@ -8,6 +8,8 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
+import '../i18n/strings.dart';
+
 enum NoticeTone { info, ok, bad }
 
 class NoticeAction {
@@ -120,9 +122,10 @@ class NoticeScope extends InheritedNotifier<NoticeCenter> {
 
 /// [NoticeCenter]를 만들고 버린다. 앱 하나에 하나.
 class NoticeHost extends StatefulWidget {
-  const NoticeHost({super.key, required this.child, this.autoHide = const Duration(seconds: 6)});
+  const NoticeHost({super.key, required this.child, this.saveFailed, this.autoHide = const Duration(seconds: 6)});
   final Widget child;
   final Duration autoHide;
+  final ValueNotifier<bool>? saveFailed;
 
   @override
   State<NoticeHost> createState() => _NoticeHostState();
@@ -132,7 +135,34 @@ class _NoticeHostState extends State<NoticeHost> {
   late final NoticeCenter _notices = NoticeCenter(autoHide: widget.autoHide);
 
   @override
+  void initState() {
+    super.initState();
+    widget.saveFailed?.addListener(_report);
+    if (widget.saveFailed?.value == true) _report();
+  }
+
+  @override
+  void didUpdateWidget(NoticeHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.saveFailed != widget.saveFailed) {
+      oldWidget.saveFailed?.removeListener(_report);
+      widget.saveFailed?.addListener(_report);
+      _report();
+    }
+  }
+
+  void _report() {
+    const id = 'settings-save-failed';
+    if (widget.saveFailed?.value == true) {
+      _notices.show(AppNotice(id: id, title: L.settingsSaveFailed, tone: NoticeTone.bad));
+    } else {
+      _notices.close(id);
+    }
+  }
+
+  @override
   void dispose() {
+    widget.saveFailed?.removeListener(_report);
     _notices.dispose();
     super.dispose();
   }

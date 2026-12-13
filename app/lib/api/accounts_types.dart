@@ -38,6 +38,7 @@ enum AccountCheck {
   invalidInput,
   unsupportedOs,
   loginMismatch,
+  storage,
   other;
 
   /// 모르는 코드는 [other].
@@ -52,6 +53,7 @@ enum AccountCheck {
     'invalid_url' => AccountCheck.invalidUrl,
     'invalid_input' => AccountCheck.invalidInput,
     'unsupported_os' => AccountCheck.unsupportedOs,
+    'credential_store' => AccountCheck.storage,
     'login_mismatch' => AccountCheck.loginMismatch,
     _ => AccountCheck.other,
   };

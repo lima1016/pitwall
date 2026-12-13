@@ -369,6 +369,11 @@ void main() {
   });
 
   group('stopForUpdate', () {
+    test('처음부터 서버가 없으면 업데이트할 수 있다', () async {
+      expect(await make().stopForUpdate(), isTrue);
+      expect(ops.killed,isEmpty);
+    });
+
     test('앱이 띄우지 않은 서버도 health pid와 이미지가 맞으면 끈다', () async {
       writeRuntime(port: server.port);
       ops.images[4242] = serverExeName;

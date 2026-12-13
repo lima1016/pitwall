@@ -82,6 +82,21 @@ pub enum Action {
     Close,
 }
 
+/// 기본 선택은 닫기다. 명시적으로 이동해야 제거를 선택할 수 있다.
+pub fn cycle(actions: &[Action], current: Option<Action>, back: bool) -> Option<Action> {
+    let n = actions.len();
+    let index = actions
+        .iter()
+        .position(|a| *a == current.unwrap_or(Action::Close))?;
+    Some(
+        actions[if back {
+            (index + n - 1) % n
+        } else {
+            (index + 1) % n
+        }],
+    )
+}
+
 /// 실패했을 때 버튼(순서 그대로 왼쪽부터).
 pub const FAIL_ACTIONS: [Action; 4] = [
     Action::CopyLog,
@@ -242,6 +257,21 @@ impl Board {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keyboard_starts_with_cancel_and_cycles_available_actions() {
+        let choices = [Action::Close, Action::Remove];
+        assert_eq!(cycle(&choices, None, false), Some(Action::Remove));
+        assert_eq!(
+            cycle(&choices, Some(Action::Remove), false),
+            Some(Action::Close)
+        );
+        assert_eq!(
+            cycle(&FAIL_ACTIONS, Some(Action::Close), true),
+            Some(Action::Retry)
+        );
+        assert_eq!(cycle(&[], None, true), None);
+    }
 
     #[test]
     fn only_success_crosses_the_line() {

@@ -104,6 +104,7 @@ File? settingsFile(Map<String, String> env, {bool? macos}) {
 class SettingsStore
     implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore, WhatsNewStore, AgentStore, CodexReviewStore {
   SettingsStore(this.file);
+  final saveFailed = ValueNotifier(false);
 
   /// 이 프로세스 환경의 기본 위치.
   factory SettingsStore.forEnvironment() => SettingsStore(settingsFile(Platform.environment));
@@ -330,8 +331,7 @@ class SettingsStore
   /// 앱에서 지정한 항목만 지워 config.toml 설정으로 돌아간다.
   Future<void> resetNotifyOverrides() => replaceNotifyOverrides(const {});
 
-  Future<void> replaceNotifyOverrides(Map<String, bool> values) =>
-      _writeNotifyOverrides(Map.of(values), replace: true);
+  Future<void> replaceNotifyOverrides(Map<String, bool> values) => _writeNotifyOverrides(Map.of(values), replace: true);
 
   Future<void> _writeNotifyOverrides(Map<String, bool> changes, {required bool replace}) => _updateAll((old) {
     final next = {...?old};
@@ -350,8 +350,7 @@ class SettingsStore
   });
 
   /// 알림 하나만 바꾼다.
-  Future<void> saveNotifyOverride(String key, bool on) =>
-      _writeNotifyOverrides({key: on}, replace: false);
+  Future<void> saveNotifyOverride(String key, bool on) => _writeNotifyOverrides({key: on}, replace: false);
 
   /// pitwall에 저장한 Jira 보기 (`jira_views`, DESIGN.md M6.5-J2). 깨진 항목은 버리고 30개까지.
   @override
@@ -489,7 +488,10 @@ class SettingsStore
     if (f == null) return Future.value();
     final next = _queue.then((_) async {
       final old = _read();
-      if (_unreadable) return;
+      if (_unreadable) {
+        saveFailed.value = true;
+        return;
+      }
       final json = change(old);
       try {
         // 깨진 파일은 덮어쓰기 전에 `.bad` 하나로 남긴다(사용자가 손으로 되살릴 수 있게). 못 남기면 쓰지 않는다.
@@ -506,8 +508,9 @@ class SettingsStore
         _cacheStamp = stamp;
         _cached = true;
         _broken = false;
+        saveFailed.value = false;
       } on FileSystemException {
-        // 저장 실패는 조용히 넘어간다.
+        saveFailed.value = true;
       }
     });
     // 예상 못 한 오류가 나도 다음 저장은 이어서 한다.
