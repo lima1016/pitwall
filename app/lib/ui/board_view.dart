@@ -176,8 +176,13 @@ class MainArea extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (leading != null) TopBar(leading: leading),
-          if (error != null) ErrorBanner(message: error, onClose: controller.clearActionError),
-          Expanded(child: ApprovalPopupHost(controller: controller, child: body)),
+          Expanded(
+            child: ErrorBannerHost(
+              message: error,
+              onClose: controller.clearActionError,
+              child: ApprovalPopupHost(controller: controller, child: body),
+            ),
+          ),
         ],
       ),
     );

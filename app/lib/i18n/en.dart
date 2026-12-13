@@ -138,7 +138,7 @@ class EnStrings extends Strings {
   @override
   final permSending = 'Sending…';
   @override
-  final permGone = 'This request was already answered or handed to the terminal. If it is still asking, answer there.';
+  final permGone = 'Already handled. If it is still asking, answer in the terminal.';
   @override
   String permFailed(String m) => 'Could not send the answer: $m';
 

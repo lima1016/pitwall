@@ -133,7 +133,7 @@ class KoStrings extends Strings {
   @override
   final permSending = '보내는 중…';
   @override
-  final permGone = '이미 처리됐거나 터미널로 넘어간 요청입니다. 터미널에서 아직 묻고 있으면 거기서 답하세요.';
+  final permGone = '이미 처리된 요청입니다. 아직 묻고 있으면 터미널에서 답하세요.';
   @override
   String permFailed(String m) => '응답을 보내지 못했습니다: $m';
 
