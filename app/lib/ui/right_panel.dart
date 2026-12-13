@@ -581,13 +581,15 @@ class _RightPanelState extends State<RightPanel> {
     _drawn = _signature();
     final p = context.pal;
     final pr = _project;
+    // 보드 옆에 고정된 패널만 풍경을 비춘다. 좁은 창에서 겹쳐 여는 패널은 뒤쪽 글자를 가린다.
+    final circuit = _circuit(p);
     final tab = _onHistory ? 2 : (_onWorktrees ? 1 : 0);
     return Container(
       key: const ValueKey('right-panel'),
       width: rightPanelWidth,
       decoration: BoxDecoration(
-        color: p.panelFill,
-        border: Border(left: BorderSide(color: p.line)),
+        color: circuit ? null : p.panelFill,
+        border: circuit ? null : Border(left: BorderSide(color: p.line)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -597,7 +599,7 @@ class _RightPanelState extends State<RightPanel> {
             key: const ValueKey('right-panel-head'),
             height: 36,
             padding: EdgeInsets.only(left: widget.header == null ? S.s1 : S.s3, right: S.s1),
-            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line))),
+            decoration: BoxDecoration(color: circuit ? p.panel : null, border: Border(bottom: BorderSide(color: p.line))),
             child: Row(
               children: [
                 if (widget.header case final h?)
@@ -709,6 +711,24 @@ class _RightPanelState extends State<RightPanel> {
     return c.board.sessions.any((s) => s.projectId == pr.id && pathKey(s.workspace) == k);
   }
 
+  bool _circuit(Palette p) => p.racing && widget.session == null && widget.showCollapse;
+
+  Widget _worktreeList(BuildContext context, List<Widget> children) {
+    const padding = EdgeInsets.all(S.s2);
+    final p = context.pal;
+    if (!_circuit(p)) {
+      return ListView(padding: padding, children: children);
+    }
+    return CustomScrollView(
+      slivers: [
+        DecoratedSliver(
+          decoration: BoxDecoration(color: p.panelFill),
+          sliver: SliverPadding(padding: padding, sliver: SliverList.list(children: children)),
+        ),
+      ],
+    );
+  }
+
   Widget _body(BuildContext context, ProjectSummary? pr) {
     final p = context.pal;
     if (widget.allProjects) return _allBody(context);
@@ -740,40 +760,37 @@ class _RightPanelState extends State<RightPanel> {
         active.add(w);
       }
     }
-    return ListView(
-      padding: const EdgeInsets.all(S.s2),
-      children: [
-        ..._top(context, cleanup: git != null),
-        if (_errors[pr.id] case final e?) _line(context, e, e == L.rpNotGit ? p.muted : p.bad),
-        if (mainNow) _nowBox(context, pr, main, main: true) else if (now != null) _nowBox(context, pr, now),
-        if (main != null && !mainNow) _row(pr, main, main: true),
-        if (git != null && trees.isEmpty)
-          KeyedSubtree(key: const ValueKey('wt-empty'), child: _line(context, L.rpNoWorktrees, p.muted)),
-        if (active.isNotEmpty) _section(context, key: 'wt-sec-active', label: L.rpActive, count: active.length),
-        for (final w in active) _row(pr, w),
-        // 0개여도 머리줄을 둔다. [모두 정리]는 목록 맨 위([_top])에 있다.
-        if (git != null)
-          _section(
-            context,
-            key: 'wt-sec-cleanable',
-            label: L.rpCleanable,
-            count: cleanable.length,
-            tooltip: L.rpCleanableTip,
+    return _worktreeList(context, [
+      ..._top(context, cleanup: git != null),
+      if (_errors[pr.id] case final e?) _line(context, e, e == L.rpNotGit ? p.muted : p.bad),
+      if (mainNow) _nowBox(context, pr, main, main: true) else if (now != null) _nowBox(context, pr, now),
+      if (main != null && !mainNow) _row(pr, main, main: true),
+      if (git != null && trees.isEmpty)
+        KeyedSubtree(key: const ValueKey('wt-empty'), child: _line(context, L.rpNoWorktrees, p.muted)),
+      if (active.isNotEmpty) _section(context, key: 'wt-sec-active', label: L.rpActive, count: active.length),
+      for (final w in active) _row(pr, w),
+      // 0개여도 머리줄을 둔다. [모두 정리]는 목록 맨 위([_top])에 있다.
+      if (git != null)
+        _section(
+          context,
+          key: 'wt-sec-cleanable',
+          label: L.rpCleanable,
+          count: cleanable.length,
+          tooltip: L.rpCleanableTip,
+        ),
+      for (final w in cleanable) _row(pr, w, dim: true),
+      // 보관됨: worktree를 지웠지만 합치지 않아 남은 브랜치. 없으면 묶음째 없다.
+      if (_archived[pr.id] case final branches? when branches.isNotEmpty) ...[
+        _section(context, key: 'wt-sec-archived', label: L.rpArchived, count: branches.length, tooltip: L.rpArchivedTip),
+        for (final b in branches)
+          _ArchivedRow(
+            key: ValueKey('wt-archived-$b'),
+            branch: b,
+            busy: _restoring.contains(b),
+            onRestore: () => _restore(pr, b),
           ),
-        for (final w in cleanable) _row(pr, w, dim: true),
-        // 보관됨: worktree를 지웠지만 합치지 않아 남은 브랜치. 없으면 묶음째 없다.
-        if (_archived[pr.id] case final branches? when branches.isNotEmpty) ...[
-          _section(context, key: 'wt-sec-archived', label: L.rpArchived, count: branches.length, tooltip: L.rpArchivedTip),
-          for (final b in branches)
-            _ArchivedRow(
-              key: ValueKey('wt-archived-$b'),
-              branch: b,
-              busy: _restoring.contains(b),
-              onRestore: () => _restore(pr, b),
-            ),
-        ],
       ],
-    );
+    ]);
   }
 
   /// [되살리기]: 확인 없이(지우는 일이 아니다) 보내고, 결과는 말풍선, 그다음 다시 읽는다.
@@ -919,15 +936,12 @@ class _RightPanelState extends State<RightPanel> {
         }
       }
     }
-    return ListView(
-      padding: const EdgeInsets.all(S.s2),
-      children: [
-        ..._top(context),
-        if (groups.isEmpty && _gits.isNotEmpty)
-          KeyedSubtree(key: const ValueKey('wt-empty'), child: _line(context, L.rpNoWorktrees, p.muted)),
-        ...groups,
-      ],
-    );
+    return _worktreeList(context, [
+      ..._top(context),
+      if (groups.isEmpty && _gits.isNotEmpty)
+        KeyedSubtree(key: const ValueKey('wt-empty'), child: _line(context, L.rpNoWorktrees, p.muted)),
+      ...groups,
+    ]);
   }
 
   /// 묶음 머리줄: 꺾쇠 · 프로젝트 이름 · worktree 개수. 누르면 접고 편다.

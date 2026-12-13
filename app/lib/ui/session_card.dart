@@ -111,7 +111,7 @@ class SessionCard extends StatelessWidget {
             ),
           ),
           const SizedBox(width: S.s2),
-          ContextChip(session: s, controller: live, barWidth: 48),
+          if (!p.racing) ContextChip(session: s, controller: live, barWidth: 48),
           if (waiting && s.updatedAt != null)
             Flexible(
               child: Text(
@@ -121,7 +121,7 @@ class SessionCard extends StatelessWidget {
                 style: F.text(size: 11.5, color: p.muted),
               ),
             ),
-          if (waiting || p.racing) ...[const SizedBox(width: S.s1 + 2), Flexible(child: StatusPill(s.status))],
+          if (waiting && !p.racing) ...[const SizedBox(width: S.s1 + 2), Flexible(child: StatusPill(s.status))],
           if (s.canDismiss) ...[
             const SizedBox(width: S.s1),
             PwIconButton(icon: Icons.close, tooltip: L.sessionDismiss, onPressed: dismissing ? null : onDismiss),
@@ -129,10 +129,21 @@ class SessionCard extends StatelessWidget {
         ],
       ),
       // 이름이 브랜치면 브랜치 줄은 겹치므로 뺀다.
-      if (p.racing || projectName == null || s.stale || (s.branch != null && s.branch != s.name))
+      if (p.racing)
+        Row(
+          children: [
+            StatusPill(s.status),
+            const SizedBox(width: 8),
+            Expanded(
+              child: SessionMeta(projectName: projectName, branch: s.branch == s.name ? null : s.branch, stale: s.stale),
+            ),
+            ContextChip(session: s, controller: live, barWidth: 28),
+          ],
+        )
+      else if (projectName == null || s.stale || (s.branch != null && s.branch != s.name))
         SessionMeta(
           projectName: projectName,
-          showProject: p.racing || projectName == null,
+          showProject: projectName == null,
           branch: s.branch == s.name ? null : s.branch,
           stale: s.stale,
         ),
@@ -301,8 +312,8 @@ class _CardSurfaceState extends State<_CardSurface> {
             margin: widget.hot ? const EdgeInsets.all(4) : EdgeInsets.zero,
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: p.surface,
-              borderRadius: BorderRadius.circular(10),
+              color: p.racing && _hover ? p.surfaceHover : p.surface,
+              borderRadius: BorderRadius.circular(p.racing ? R.sm : 10),
               border: Border.all(color: border),
               boxShadow: widget.hot
                   ? [BoxShadow(color: widget.question ? p.questionBg : p.hotBg, spreadRadius: 4)]

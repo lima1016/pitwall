@@ -238,7 +238,7 @@ void main() {
   testWidgets('그랑프리에서만 번호판·차량·순위표를 보이고 다른 스타일로 돌아가면 없앤다', (tester) async {
     final styles = ThemeController(SettingsStore(null));
     final c = await pump(tester, styles: styles, sessions: liveSessions);
-    final car = find.byKey(const ValueKey('grand-prix-car'));
+    final car = find.byKey(const ValueKey('circuit-scenery'));
     final race = find.byKey(const ValueKey('grand-prix-standings'));
     final number = find.byKey(const ValueKey('race-number-s1'));
     expect(car, findsNothing);
