@@ -11,7 +11,8 @@ import 'package:pitwall_app/pet/pet_controller.dart';
 import 'package:pitwall_app/pet/pet_settings.dart';
 import 'package:pitwall_app/pet/pet_svg.dart';
 
-const ok = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" fill="#f00"/></svg>';
+const ok =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" fill="#f00"/></svg>';
 
 const png1x1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 
@@ -176,13 +177,19 @@ void main() {
     }
   });
 
-  test('내장 펫: 기본(쉼)은 SVG 자체 움직임이 없고, 상태별 2장은 움직인다', () {
-    String read(PetSlot s) => File(builtinPetAssets[s]!).readAsStringSync();
-    expect(buildPetArt(read(PetSlot.base)).animated, isFalse, reason: '쉬는 동안 펫 시계가 초당 4장에 머물게');
-    for (final s in [PetSlot.working, PetSlot.waiting]) {
-      final art = buildPetArt(read(s));
-      expect(art.animated, isTrue, reason: '$s');
-      expect(art.layers.where((l) => l.chain.isNotEmpty), isNotEmpty, reason: '$s');
+  test('피트의 각 동작이 Flutter에서 층을 나눈 뒤에도 재생된다', () async {
+    const motions = {
+      PetSlot.base: {'breathe', 'blink', 'flick'},
+      PetSlot.working: {'bank', 'race'},
+      PetSlot.waiting: {'tilt', 'wave', 'bounce'},
+    };
+    for (final slot in PetSlot.values) {
+      final art = await preparePetArt(File(builtinPetAssets[slot]!).readAsStringSync());
+      final names = {
+        for (final layer in art.layers)
+          for (final link in layer.chain) link.animation.name,
+      };
+      expect(names, motions[slot], reason: slot.name);
     }
   });
 }
