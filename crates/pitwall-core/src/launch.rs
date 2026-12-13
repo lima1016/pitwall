@@ -669,6 +669,7 @@ fn team_args(exe: &Path, brief: &str, allow_rules: bool) -> Vec<String> {
         "ListAgents".to_owned(),
     ];
     if allow_rules {
+        let posix = paths::git_bash_form(exe);
         let exe = exe.display();
         args.push("--allowedTools".to_owned());
         args.push(format!("Bash(\"{exe}\" team send:*)"));
@@ -676,6 +677,11 @@ fn team_args(exe: &Path, brief: &str, allow_rules: bool) -> Vec<String> {
         // Windows의 Claude Code는 PowerShell로도 실행한다. 같은 두 명령만 허용한다.
         args.push(format!("PowerShell(& \"{exe}\" team send:*)"));
         args.push(format!("PowerShell(& \"{exe}\" team members)"));
+        // Git Bash에서는 `/c/…`로 바꿔 쓴다. Bash 규칙은 글자 그대로 맞춘다 (DESIGN.md 4.5).
+        if let Some(posix) = posix {
+            args.push(format!("Bash(\"{posix}\" team send:*)"));
+            args.push(format!("Bash(\"{posix}\" team members)"));
+        }
         args.push("--append-system-prompt".to_owned());
         args.push(brief.to_owned());
     }
@@ -1796,7 +1802,16 @@ mod tests {
             args[7],
             r#"PowerShell(& "C:\Users\홍 길동\Program Files (x86)\pitwall.exe" team members)"#
         );
-        assert_eq!(args[9], "b");
+        assert_eq!(
+            args[8],
+            r#"Bash("/c/Users/홍 길동/Program Files (x86)/pitwall.exe" team send:*)"#
+        );
+        assert_eq!(
+            args[9],
+            r#"Bash("/c/Users/홍 길동/Program Files (x86)/pitwall.exe" team members)"#
+        );
+        assert_eq!(args[10], "--append-system-prompt");
+        assert_eq!(args[11], "b");
     }
 
     #[test]
