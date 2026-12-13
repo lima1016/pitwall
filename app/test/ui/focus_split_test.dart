@@ -281,6 +281,22 @@ void main() {
     int attaches(List<Map<String, Object?>> sent, String tag) =>
         sent.where((m) => m['type'] == 'pty.attach' && m['session_id'] == tag).length;
 
+    testWidgets('열린 터미널에서 줄 간격을 바꿔도 연결과 화면은 유지한다', (tester) async {
+      windows();
+      final c = await pumpApp(tester, sessions: [owned('taga1111')]);
+      final sent = connectFakeSocket(c);
+      c.openSession(c.board.byKey('taga1111')!);
+      await tester.pump();
+      final before = tester.state(find.byType(TerminalView));
+      await tester.tap(find.byTooltip(ko.terminalSettings));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('spacing-wide')));
+      await tester.pump();
+      expect(tester.widget<TerminalView>(find.byType(TerminalView)).textStyle.height, 1.5);
+      expect(tester.state(find.byType(TerminalView)), same(before));
+      expect(attaches(sent, 'taga1111'), 1);
+    });
+
     testWidgets('숨은 탭의 출력이 많아지면 구독을 놓고 다시 열 때 화면을 요청한다', (tester) async {
       windows();
       final c = await pumpApp(tester, sessions: [owned('taga1111'), owned('tagc3333')]);

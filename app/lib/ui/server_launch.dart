@@ -69,7 +69,8 @@ class _Progress extends StatelessWidget {
 
 /// 창 닫기 요청을 가로챈다. [child]는 Navigator 아래에 있어야 대화상자를 띄울 수 있다.
 class ExitGuard extends StatefulWidget {
-  const ExitGuard({super.key, required this.supervisor, required this.child});
+  const ExitGuard({super.key, required this.supervisor, required this.child, this.confirm = true});
+  final bool confirm;
   final ServerSupervisor supervisor;
   final Widget child;
 
@@ -91,7 +92,9 @@ class _ExitGuardState extends State<ExitGuard> {
     if (_busy) return AppExitResponse.cancel; // 처리 중에 X를 또 눌렀다.
     _busy = true;
     try {
-      final close = await widget.supervisor.handleExit((n) => mounted ? showExitDialog(context, n) : Future.value(ExitChoice.keepServer));
+      final close = await widget.supervisor.handleExit(
+        (n) => mounted && widget.confirm ? showExitDialog(context, n) : Future.value(ExitChoice.keepServer),
+      );
       return close ? AppExitResponse.exit : AppExitResponse.cancel;
     } catch (_) {
       // 무엇이 잘못돼도 서버·세션을 건드리지 않고 닫는다.

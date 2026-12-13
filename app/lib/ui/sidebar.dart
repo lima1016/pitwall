@@ -44,6 +44,7 @@ import 'sidebar_tree.dart';
 import 'slop_draggable.dart';
 import 'stop_confirm.dart';
 import 'team_sidebar.dart';
+import 'terminal_pane.dart' show TerminalFontScope;
 import 'theme_art.dart' show GrandPrixCar;
 import 'top_bar.dart' show SettingsButton, SidebarSessionCounts;
 
@@ -746,7 +747,7 @@ class _SidebarState extends State<Sidebar> {
                   )
                 else
                   menu,
-                if (p.racing) const GrandPrixCar(),
+                if (p.racing && (TerminalFontScope.maybeOf(context)?.showArt ?? true)) const GrandPrixCar(),
               ],
             ),
           ),

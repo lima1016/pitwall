@@ -477,7 +477,7 @@ class KoStrings extends Strings {
   @override
   String hooksFailed(String m) => 'Claude Code 설정을 바꾸지 못했습니다: $m';
   @override
-  final settingsClaude = '에이전트';
+  final settingsClaude = '에이전트 및 계정';
   @override
   final hooksSettingsHint = '세션 상태와 권한 요청을 받는 hook';
   @override
@@ -1600,7 +1600,61 @@ class KoStrings extends Strings {
   @override
   final settingsJiraHint = 'pitwall이 켜져 있을 때만 Jira에 묻습니다.';
   @override
-  final settingsGeneralDesc = '화면 테마와 언어';
+  final restoreTabs = '이전 탭 배치 복원';
+  @override
+  final restoreHint = '다음 시작 시 실행 중인 세션의 탭 순서와 화면 분할을 복원합니다.';
+  @override
+  final confirmExit = '종료 전 확인';
+  @override
+  final confirmHint = '끄면 실행 중인 세션과 서버를 유지하고 창만 닫습니다.';
+  @override
+  final appearance = '화면 및 테마';
+  @override
+  final settingsSearch = '설정 검색';
+  @override
+  final terminalSettings = '터미널';
+  @override
+  final lineSpacing = '줄 간격';
+  @override
+  final spacingTight = '좁게';
+  @override
+  final spacingNormal = '기본';
+  @override
+  final spacingWide = '넓게';
+  @override
+  final resetDefaults = '기본값 복원';
+  @override
+  final backgroundArt = '배경 그림';
+  @override
+  final performance = '성능';
+  @override
+  final modeEco = '절전';
+  @override
+  final modeBalanced = '균형';
+  @override
+  final modeSmooth = '부드럽게';
+  @override
+  final idlePause = '유휴 상태에서 정지';
+  @override
+  String idleHint(int seconds) => '입력이 $seconds초 동안 없으면 펫과 로딩 애니메이션을 멈춥니다. 입력하면 다시 움직입니다.';
+  @override
+  final hiddenTabs = '숨은 터미널 유지';
+  @override
+  final hiddenHint = '최근 탭을 더 많이 유지하면 전환이 빨라지고 메모리와 CPU 사용량이 늘어납니다. 세션은 종료되지 않습니다.';
+  @override
+  final agentDefault = '기본 에이전트';
+  @override
+  final agentHint = '다음 새 세션에 사용할 에이전트입니다. 마지막 선택을 기억합니다.';
+  @override
+  final terminalExample = '세션 미리보기';
+  @override
+  final settingsAbout = '앱 정보 및 업데이트';
+  @override
+  final settingsTestNotice = '알림 테스트';
+  @override
+  final settingsBack = '설정으로 돌아가기';
+  @override
+  final settingsGeneralDesc = '언어와 시작·종료 동작';
   @override
   final settingsNotifyDesc = '어떤 상황에서 Windows 알림을 띄울지';
   @override

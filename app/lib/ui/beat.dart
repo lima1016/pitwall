@@ -24,8 +24,8 @@ abstract final class Beat {
   static const interval = Duration(microseconds: 1000000 ~/ perSecond);
 
   /// 입력이 이만큼 없으면 쉰다. 펫이 쉬는 시간과 같다.
-  static const idleAfter = Duration(seconds: 30);
-  static const _idleBeats = 30 * perSecond;
+  static Duration idleAfter = const Duration(seconds: 30);
+  static int get _idleBeats => idleAfter.inSeconds * perSecond;
 
   static final _listeners = <void Function(int beat)>{};
   static final _pending = <void Function()>[];
