@@ -371,12 +371,78 @@ class EnStrings extends Strings {
   @override
   final teamMe = 'You';
   @override
-  final teamSendHint = 'Message everyone (one member: @name)';
-  @override
   final teamSend = 'Send';
   @override
+  String get teamSeparate => 'New worktree for each member';
+  @override
+  String get teamPausedReason => 'Message limit exceeded';
+  @override
+  String get routeAll => 'Everyone';
+  @override
+  String get routeNote => 'Channel only';
+  @override
+  String get routeChoose => 'Recipients';
+  @override
+  String get routeAuto => 'Auto by mention';
+  @override
+  String get routeFixed => 'Fixed target';
+  @override
+  String get routeInvalid => 'Check recipients';
+  @override
+  String get routeHelp => 'Fix the mention or choose recipients';
+  @override
+  String get routePlaceholder => 'Write a message or mention a teammate with @';
+  @override
+  String get routeKeys => 'Enter to send    Shift + Enter for a new line';
+  @override
+  String get teamFind => 'Search messages';
+  @override
+  String get teamRetry => 'Could not load messages. Retry';
+  @override
+  String get teamRoster => 'Team status';
+  @override
+  String get teamConflict => 'Editing the same file';
+  @override
+  String get teamQueue => 'Delivery queue';
+  @override
+  String get teamEmptyQueue => 'No queued messages';
+  @override
+  String get teamSaveTemplate => 'Save team template';
+  @override
+  String get teamRestoreTemplate => 'Use saved team';
+  @override
+  String get teamSaveInfo => 'Save names, roles and avatars locally. Replaces a template with the same name.';
+  @override
+  String get teamSaved => 'Team template saved';
+  @override
+  String get teamRoleEdit => 'Edit role';
+  @override
+  String get teamInline => 'Open terminal here';
+  @override
+  String get teamUsage => 'Last 300 · Submitted / Replies';
+  @override
+  String get teamRestoreInfo => 'Starts new sessions without previous conversations.';
+  @override
+  String get teamNext => 'Changes are shared with the next instruction.';
+  @override
+  String get teamSource => 'Original instruction';
+  @override
+  String get teamNeeds => 'Needs attention';
+  @override
+  String get teamSaveFailed => 'Could not save template';
+  @override
+  String get teamQueueFail => 'Queue changed or could not be loaded.';
+  @override
+  String get teamNoHits => 'No matches';
+  @override
+  String get teamTemplateDelete => 'Delete saved team';
+  @override
+  String get teamUnsent => 'Check input';
+  @override
   String teamDelivery(DeliveryState s) => switch (s) {
-    DeliveryState.delivered => 'received',
+    DeliveryState.pasted => 'Not submitted',
+    DeliveryState.cancelled => 'Cancelled',
+    DeliveryState.delivered => 'Submitted',
     DeliveryState.queued => 'queued',
     DeliveryState.held => 'held',
     DeliveryState.dropped => 'not delivered',
@@ -958,9 +1024,9 @@ class EnStrings extends Strings {
   String tileRemovableSub(int files, {bool approx = false}) =>
       'Checked items · ${approx ? '~' : ''}${_plural(files, '1 file', '$files files')}';
   @override
-  final tileDisk = 'Disk used';
+  final tileDisk = 'Scanned items';
   @override
-  final tileDiskSub = 'Claude Code folders + temp folder';
+  final tileDiskSub = 'Claude Code · Codex · Temp';
   @override
   final tileMemory = 'Memory';
   @override
@@ -972,7 +1038,27 @@ class EnStrings extends Strings {
   @override
   String diskCleanSized(String size) => 'Free up $size';
   @override
-  final diskPanel = 'Disk';
+  final diskPanel = 'Disk cleanup';
+  @override
+  String diskFileCount(int count) => '$count files';
+  @override
+  final resourceLive = 'Live monitoring';
+  @override
+  final resourceApp = 'App process';
+  @override
+  final resourceGpu = 'Busiest app GPU engine';
+  @override
+  final resourceMissing = 'Unavailable';
+  @override
+  final resourceDetails = 'Cleanup details';
+  @override
+  final resourceKeep = 'Keep';
+  @override
+  final resourceRemove = 'Removable';
+  @override
+  final resourceSeconds = 's interval';
+  @override
+  final diskLegend = 'Removable / Total';
   @override
   final diskOlderThan = 'Files not modified for';
   @override
@@ -985,15 +1071,17 @@ class EnStrings extends Strings {
   String diskDaysShort(int days) => '${days}d';
   @override
   String diskItem(DiskItemId id) => switch (id) {
+    DiskItemId.codexCache => 'Codex tool cache',
     DiskItemId.claudeCache => 'Claude Code cache',
     DiskItemId.claudeCheckpoints => 'File backups for rewind',
-    DiskItemId.claudeTranscripts => 'Past conversations',
+    DiskItemId.claudeTranscripts => 'Past Claude Code conversations',
     DiskItemId.codexTranscripts => 'Past Codex conversations',
     DiskItemId.temp => 'Windows temp folder',
     DiskItemId.pitwallBackups => 'Claude Code settings backups',
   };
   @override
   String diskItemHint(DiskItemId id) => switch (id) {
+    DiskItemId.codexCache => 'Only cached tool lists and server details. Conversations and generated images are kept.',
     DiskItemId.claudeCache => 'Short-lived Claude Code files: pastes, shell snapshots, debug logs',
     DiskItemId.claudeCheckpoints =>
       'Originals saved before Claude edits a file. Deleting them ends /rewind for that session',
@@ -1010,7 +1098,7 @@ class EnStrings extends Strings {
   final diskClean = 'Clean selected';
   @override
   String diskConfirm(String size, int files) =>
-      'Permanently delete $files files ($size). This cannot be undone, and deleted sessions can no longer be resumed or rewound.';
+      'Permanently delete $files files ($size). This cannot be undone.';
   @override
   final diskConfirmOk = 'Delete';
   @override

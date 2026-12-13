@@ -30,16 +30,20 @@ class TeamComposer extends StatefulWidget {
     required this.onSend,
     this.draft = '',
     this.onDraft,
+    this.target,
+    this.onTarget,
   });
   final List<Session> members;
   final bool sending;
 
   /// 전에 쓰다 만 글. 바뀌면 [onDraft]로 알린다.
   final String draft;
+  final String? target;
+  final ValueChanged<String?>? onTarget;
   final ValueChanged<String>? onDraft;
 
   /// true면 (그 사이 고쳐 쓰지 않았을 때만) 입력칸을 비운다.
-  final Future<bool> Function(String text) onSend;
+  final Future<bool> Function(String text, List<String>? targets) onSend;
 
   @override
   State<TeamComposer> createState() => _TeamComposerState();
@@ -75,7 +79,23 @@ class _TeamComposerState extends State<TeamComposer> {
 
   int get _bytes => utf8.encode(_text.text).length;
 
-  bool get _canSend => !widget.sending && _text.text.trim().isNotEmpty && _bytes <= teamTextMaxBytes;
+  late String? _choice = widget.target;
+  bool get _missing =>
+      _choice != null && _choice != '' && _choice != '*' && !widget.members.any((s) => s.key == _choice);
+  bool get _invalid => _missing || (_choice == null && unresolvedMention(_text.text, widget.members));
+  List<String>? get _targets {
+    if (_choice == '') return [];
+    if (_choice == '*') return null;
+    if (_choice != null) {
+      return [
+        for (final s in widget.members)
+          if (s.key == _choice) s.id,
+      ];
+    }
+    return mentionTargets(_text.text, widget.members);
+  }
+
+  bool get _canSend => !_invalid && !widget.sending && _text.text.trim().isNotEmpty && _bytes <= teamTextMaxBytes;
 
   ({int start, String query})? get _query {
     final sel = _text.selection;
@@ -132,7 +152,7 @@ class _TeamComposerState extends State<TeamComposer> {
   Future<void> _send() async {
     if (!_canSend) return;
     final sent = _text.text;
-    final ok = await widget.onSend(sent);
+    final ok = await widget.onSend(sent, _targets);
     // 기다리는 사이 고쳐 쓴 글은 지우지 않는다.
     if (ok && mounted && _text.text == sent) _text.clear();
   }
@@ -218,64 +238,133 @@ class _TeamComposerState extends State<TeamComposer> {
       listenable: _text,
       builder: (context, _) {
         final bytes = _bytes;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            LayoutBuilder(
-              builder: (context, box) => OverlayPortal(
-                controller: _overlay,
-                overlayChildBuilder: (_) => _list(box.maxWidth),
-                child: CompositedTransformTarget(
-                  link: _link,
-                  child: Focus(
-                    onKeyEvent: _key,
-                    child: TextField(
-                      key: const ValueKey('team-chat-input'),
-                      controller: _text,
-                      focusNode: _focus,
-                      minLines: 1,
-                      maxLines: 6,
-                      keyboardType: TextInputType.multiline,
-                      style: F.text(size: 12.5, color: p.fg),
-                      cursorColor: p.accent,
-                      decoration: InputDecoration(
-                        isDense: true,
-                        hintText: L.teamSendHint,
-                        hintStyle: F.text(size: 12.5, color: p.faint),
-                        filled: true,
-                        fillColor: p.bg,
-                        contentPadding: const EdgeInsets.fromLTRB(10, 9, 4, 9),
-                        suffixIcon: Padding(
-                          padding: const EdgeInsets.only(right: 4),
-                          child: PwIconButton(
-                            key: const ValueKey('team-chat-send'),
-                            icon: Icons.send_rounded,
-                            tooltip: L.teamSend,
-                            onPressed: _canSend ? _send : null,
+        final ids = _targets;
+        final title = _missing
+            ? L.teamNotIn
+            : ids == null
+            ? '${L.routeAll} · ${widget.members.length}'
+            : ids.isEmpty
+            ? L.routeNote
+            : widget.members.where((s) => ids.contains(s.id)).map((s) => s.name).join(', ');
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            color: p.bg,
+            border: Border.all(color: _invalid ? p.hot : p.line),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(10, 4, 8, 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: PopupMenuButton<String>(
+                        key: const ValueKey('team-target'),
+                        tooltip: L.routeChoose,
+                        onSelected: (v) {
+                          setState(() => _choice = v == 'auto' ? null : v);
+                          widget.onTarget?.call(_choice);
+                          _focus.requestFocus();
+                        },
+                        itemBuilder: (_) => [
+                          PopupMenuItem(value: 'auto', child: Text(L.routeAuto)),
+                          PopupMenuItem(value: '*', child: Text(L.routeAll)),
+                          PopupMenuItem(value: '', child: Text(L.routeNote)),
+                          for (final s in widget.members) PopupMenuItem(value: s.key, child: Text(s.name)),
+                        ],
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.alternate_email, size: 15, color: p.accent),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  _invalid ? L.routeInvalid : title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: F.text(size: 12, weight: 600, color: _invalid ? p.hot : p.accent),
+                                ),
+                              ),
+                              Icon(Icons.expand_more, size: 16, color: p.muted),
+                            ],
                           ),
                         ),
-                        suffixIconConstraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(R.sm),
-                          borderSide: BorderSide(color: p.line),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(R.sm),
-                          borderSide: BorderSide(color: p.accent),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Text(_choice == null ? L.routeAuto : L.routeFixed, style: F.text(size: 11, color: p.muted)),
+                  ],
+                ),
+                LayoutBuilder(
+                  builder: (context, box) => OverlayPortal(
+                    controller: _overlay,
+                    overlayChildBuilder: (_) => _list(box.maxWidth),
+                    child: CompositedTransformTarget(
+                      link: _link,
+                      child: Focus(
+                        onKeyEvent: _key,
+                        child: TextField(
+                          key: const ValueKey('team-chat-input'),
+                          controller: _text,
+                          focusNode: _focus,
+                          minLines: 2,
+                          maxLines: 5,
+                          keyboardType: TextInputType.multiline,
+                          style: F.text(size: 14, color: p.fg),
+                          cursorColor: p.accent,
+                          decoration: InputDecoration(
+                            isDense: true,
+                            hintText: L.routePlaceholder,
+                            hintStyle: F.text(size: 13, color: p.faint),
+                            border: InputBorder.none,
+                            contentPadding: const EdgeInsets.symmetric(vertical: 5),
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _invalid ? L.routeHelp : L.routeKeys,
+                        overflow: TextOverflow.ellipsis,
+                        maxLines: 1,
+                        style: F.text(size: 11, color: _invalid ? p.hot : p.muted),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: PwButton(
+                          key: const ValueKey('team-chat-send'),
+                          icon: Icons.arrow_upward_rounded,
+                          label: _invalid
+                              ? L.teamSend
+                              : ids != null && ids.isEmpty
+                              ? L.routeNote
+                              : '$title · ${L.teamSend}',
+                          onPressed: _canSend ? _send : null,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (bytes > teamTextMaxBytes)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(L.teamTooLong(bytes), style: F.text(size: 11.5, color: p.bad)),
+                  ),
+              ],
             ),
-            if (bytes > teamTextMaxBytes)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(L.teamTooLong(bytes), style: F.text(size: 11.5, color: p.bad)),
-              ),
-          ],
+          ),
         );
       },
     );

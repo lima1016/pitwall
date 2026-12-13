@@ -125,6 +125,7 @@ mod tests {
         assert_eq!(v["team"]["id"], "ab12cd34");
         assert_eq!(v["team"]["members"][0], Uuid::nil().to_string());
         let message = TeamMessage {
+            reply_to: None,
             id: 1,
             team_id: "ab12cd34".into(),
             at: chrono::DateTime::UNIX_EPOCH,

@@ -440,6 +440,22 @@ class SettingsStore
   /// 저장은 한 번에 하나씩 차례로 한다 (같은 임시 파일을 두 저장이 동시에 쓰지 않게, 앞 저장의 값을 지우지 않게).
   Future<void> _queue = Future.value();
 
+  Map<String, Object?> teamTemplates() {
+    final raw = _read()?['team_templates'];
+    return raw is Map<String, Object?> ? raw : {};
+  }
+
+  Future<void> writeTemplate(String name, Map<String, Object?>? value) => _update('team_templates', (old) {
+    final raw = old?['team_templates'];
+    final items = <String, Object?>{if (raw is Map<String, Object?>) ...raw};
+    if (value == null) {
+      items.remove(name);
+    } else {
+      items[name] = value;
+    }
+    return items;
+  });
+
   Future<void> _save(String key, Object value) => _update(key, (_) => value);
 
   /// [key] 값을 지금 파일 내용으로 계산해 바꾼다. 계산도 차례 안에서 해서 앞 저장의 값을 잃지 않는다.

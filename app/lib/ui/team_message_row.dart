@@ -20,7 +20,9 @@ const _groupGap = Duration(minutes: 5);
 
 /// [m]을 바로 앞 말 [prev]에 붙여 보일지.
 bool continuesSpeaker(TeamMessage? prev, TeamMessage m) {
-  if (prev == null || prev.kind == TeamMessageKind.join || prev.from != m.from || prev.fromName != m.fromName) return false;
+  if (prev == null || prev.kind == TeamMessageKind.join || prev.from != m.from || prev.fromName != m.fromName) {
+    return false;
+  }
   final (a, b) = (prev.at, m.at);
   return a == null || b == null || b.difference(a) < _groupGap;
 }
@@ -86,7 +88,10 @@ class TeamSpeaker extends StatelessWidget {
                       ],
                     ),
                   ),
-                ConstrainedBox(constraints: const BoxConstraints(maxWidth: _maxBody), child: child),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: _maxBody),
+                  child: child,
+                ),
               ],
             ),
           ),
@@ -127,6 +132,7 @@ class TeamMessageRow extends StatefulWidget {
   const TeamMessageRow({
     super.key,
     required this.message,
+    this.source,
     required this.fromLabel,
     required this.avatar,
     required this.toNames,
@@ -137,6 +143,7 @@ class TeamMessageRow extends StatefulWidget {
     this.onAvatarTap,
   });
   final TeamMessage message;
+  final String? source;
   final String fromLabel;
   final Widget avatar;
   final bool head;
@@ -222,7 +229,22 @@ class _TeamMessageRowState extends State<TeamMessageRow> {
       onAvatarTap: widget.onAvatarTap,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        children: [content, _Receipts(message: m, nameOf: widget.nameOf, faceOf: widget.faceOf)],
+        children: [
+          if (m.replyTo case final id?)
+            Tooltip(
+              message: widget.source ?? '#$id',
+              child: Text(
+                '↳ ${L.teamSource} #$id  ${widget.source ?? ""}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: F.text(size: 11.5, color: context.pal.muted),
+              ),
+            ),
+          if (m.isReply) Text(L.routeNote, style: F.text(size: 11, color: context.pal.muted)),
+          if (m.fromUser && m.to.isEmpty) Text(L.routeNote, style: F.text(size: 11, color: context.pal.muted)),
+          content,
+          _Receipts(message: m, nameOf: widget.nameOf, faceOf: widget.faceOf),
+        ],
       ),
     );
   }
@@ -256,11 +278,9 @@ class _Receipts extends StatelessWidget {
                 key: ValueKey('team-receipt-${message.id}-${e.key.wire}'),
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  for (final id in e.value)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 3),
-                      child: TeamFace(faceOf(id), size: 18),
-                    ),
+                  if (e.value.length > 4) Text("+${e.value.length - 4} ", style: F.text(size: 11, color: p.muted)),
+                  for (final id in e.value.take(4))
+                    Padding(padding: const EdgeInsets.only(right: 3), child: TeamFace(faceOf(id), size: 18)),
                   Text(L.teamDelivery(e.key), style: F.text(size: 11.5, color: p.muted)),
                 ],
               ),

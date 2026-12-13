@@ -1,4 +1,4 @@
-// 무궁화 테마의 바탕 그림 (창 왼쪽 아래, 사이드바 경계를 넘어 그린다).
+// 테마 배경의 화면 배율, 자르기, 시간대 전환과 무궁화 꽃잎을 검증한다.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +10,60 @@ import 'package:pitwall_app/ui/frame_cost.dart';
 import 'package:pitwall_app/ui/theme_art.dart';
 
 void main() {
+  for (final palette in [Palette.forestDark, Palette.grandPrixLight]) {
+    testWidgets('풍경은 창 비율과 배율이 달라도 원본 비율로 하단에 맞추고 과도하게 확대하지 않는다 ${palette.racing ? '서킷' : '숲'}', (tester) async {
+      final clock = DayClock.fixed(DayPhase.dusk);
+      addTearDown(clock.dispose);
+      addTearDown(tester.view.reset);
+      final source = palette.racing ? const Size(2172, 724) : const Size(2400, 705);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: themeFor(palette),
+          home: Scaffold(body: ThemeArt(sidebarWidth: 56, collapsed: true, clock: clock)),
+        ),
+      );
+      for (final (size, dpr) in const [
+        (Size(1080, 1920), 1.0),
+        (Size(1920, 1080), 1.0),
+        (Size(3440, 1440), 1.0),
+        (Size(3840, 2160), 2.0),
+        (Size(5120, 1440), 1.25),
+        (Size(2160, 3840), 2.0),
+      ]) {
+        tester.view.devicePixelRatio = dpr;
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+        final image = find.byType(Image);
+        final widget = tester.widget<Image>(image);
+        expect(widget.fit, BoxFit.cover);
+        final rect = tester.getRect(image);
+        expect(rect.center.dx, closeTo(size.width / dpr / 2, .01));
+        expect(rect.bottom, closeTo(size.height / dpr, .01));
+        expect(rect.width * dpr, closeTo(size.width.clamp(0, source.width * 1.25), .01));
+        expect(rect.height * dpr, lessThanOrEqualTo(source.height * 1.25 + .01));
+        if (size.width > source.width * 1.25) {
+          expect(find.ancestor(of: image, matching: find.byType(ShaderMask)), findsNWidgets(palette.racing ? 1 : 2));
+        }
+        expect(tester.takeException(), isNull);
+      }
+    });
+  }
+
+  testWidgets('고배율에서 무궁화 원화가 과도하게 확대되지 않는다', (tester) async {
+    addTearDown(tester.view.reset);
+    tester.view.devicePixelRatio = 3;
+    tester.view.physicalSize = const Size(3840, 2400);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: themeFor(Palette.mugunghwaDark),
+        home: const Scaffold(body: ThemeArt(sidebarWidth: 248, petals: false)),
+      ),
+    );
+    final art = find.byKey(const ValueKey('mugunghwa-art'));
+    expect(tester.widget<Image>(art).fit, BoxFit.contain);
+    expect(tester.getSize(art).width * 3, lessThanOrEqualTo(471 * 1.25 + .01));
+  });
+
   for (final palette in [Palette.grandPrixDark, Palette.grandPrixLight]) {
     testWidgets('그랑프리 ${palette.brightness.name}는 좁은 창과 넓은 창에서 시간에 맞춰 서킷을 교체한다', (tester) async {
       final clock = DayClock.fixed(DayPhase.dawn);

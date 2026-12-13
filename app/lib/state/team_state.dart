@@ -23,6 +23,16 @@ class TeamState extends ChangeNotifier {
   DateTime? _since;
 
   /// 팀마다 채널 입력칸에 쓰던 글. 화면이 바뀌어도 남는다.
+  final _targets = <String, String>{};
+  String? target(String id) => _targets[id];
+  void setTarget(String id, String? value) {
+    if (value == null) {
+      _targets.remove(id);
+    } else {
+      _targets[id] = value;
+    }
+  }
+
   final _drafts = <String, String>{};
 
   String draft(String teamId) => _drafts[teamId] ?? '';
@@ -39,6 +49,9 @@ class TeamState extends ChangeNotifier {
   final _unread = <String, int>{};
   // 읽는 중에 이벤트로 받은 메시지 (읽은 값보다 새것이라 이긴다).
   final _during = <String, Map<int, TeamMessage>>{};
+  final _failed = <String>{};
+  bool loadFailed(String id) => _failed.contains(id);
+  bool _disposed = false;
   final _loaded = <String>{};
   final _loading = <String, Future<void>>{};
 
@@ -64,6 +77,7 @@ class TeamState extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _sidebar.dispose();
     _paused.close();
     super.dispose();
@@ -123,25 +137,35 @@ class TeamState extends ChangeNotifier {
   }
 
   /// 팀 메시지를 처음 열 때(다시 연결한 뒤에도) 읽는다. 서버 값이 이기고, 읽는 동안 이벤트로 받은 것만 그 위에 덮는다.
-  /// 실패하면 조용히 두고 다음에 다시 읽는다.
+  /// 실패하면 다시 읽을 수 있도록 알린다.
   Future<void> loadMessages(String teamId) {
     final fetch = fetchMessages;
     if (fetch == null || _loaded.contains(teamId)) return Future.value();
-    return _loading[teamId] ??= _load(teamId, fetch).whenComplete(() {
-      _loading.remove(teamId);
-    });
+    return _loading[teamId] ??= _load(teamId, fetch);
   }
 
   Future<void> _load(String teamId, FetchTeamMessages fetch) async {
+    var gotInvalidated = false;
     final during = _during[teamId] = {};
     final List<TeamMessage> got;
     try {
-      got = await fetch(teamId);
+      got = await Future.sync(() => fetch(teamId));
     } catch (_) {
+      if (!_disposed && identical(_during[teamId], during)) {
+        _failed.add(teamId);
+        _changed(sidebar: false);
+      }
       return;
     } finally {
-      _during.remove(teamId);
+      if (identical(_during[teamId], during)) {
+        _during.remove(teamId);
+        _loading.remove(teamId);
+      } else {
+        gotInvalidated = true;
+      }
     }
+    if (_disposed || gotInvalidated) return;
+    _failed.remove(teamId);
     // 읽는 사이 팀이 지워졌다.
     if (!_teams.containsKey(teamId)) return;
     final byId = {for (final m in _messages[teamId] ?? const <TeamMessage>[]) m.id: m};
@@ -166,6 +190,8 @@ class TeamState extends ChangeNotifier {
     _snapshot = null;
     // 끊긴 사이 놓친 메시지가 있을 수 있다: 열린 팀은 바로, 나머지는 다음에 열 때 다시 읽는다.
     _loaded.clear();
+    _loading.clear();
+    _during.clear();
     if (got != null) {
       final gone = _teams.keys.where((id) => !got.containsKey(id)).toList();
       _teams
@@ -232,8 +258,11 @@ class TeamState extends ChangeNotifier {
   void _forget(String teamId) {
     _messages.remove(teamId);
     _unread.remove(teamId);
+    _targets.remove(teamId);
     _drafts.remove(teamId);
     _during.remove(teamId);
+    _failed.remove(teamId);
+    _loading.remove(teamId);
     _loaded.remove(teamId);
     if (_openTeam == teamId) _openTeam = null;
   }

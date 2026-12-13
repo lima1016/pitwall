@@ -78,3 +78,14 @@ List<MentionSpan> mentionSpans(String text, Iterable<String> names) => [
   if (i >= caret || text[i] != '@') return null;
   return (start: i, query: text.substring(i + 1, caret));
 }
+
+/// 공백으로 시작하는 미확인 멘션을 일부 수신자 또는 전체 전송으로 해석하지 않는다.
+bool unresolvedMention(String text, List<Session> members) {
+  final spans = mentionSpans(text, members.map((s) => s.name));
+  for (var i = 0; i < text.length; i++) {
+    if (text[i] == '@' && (i == 0 || _isSpace(text[i - 1])) && !spans.any((s) => s.start <= i && i < s.end)) {
+      return true;
+    }
+  }
+  return false;
+}

@@ -174,7 +174,8 @@ pub async fn remove_member(
 
 #[derive(Deserialize)]
 pub struct MemberPatch {
-    face: u8,
+    face: Option<u8>,
+    duty: Option<String>,
 }
 
 /// 팀원 얼굴 바꾸기.
@@ -183,8 +184,29 @@ pub async fn patch_member(
     Path((team_id, session)): Path<(String, String)>,
     Json(body): Json<MemberPatch>,
 ) -> Response {
-    match st.teams.set_face(&team_id, &session, body.face) {
+    let result = match (body.face, body.duty) {
+        (Some(face), None) => st.teams.set_face(&team_id, &session, face),
+        (None, Some(duty)) => st.teams.set_duty(&team_id, &session, &duty),
+        _ => return team_error(TeamError::InvalidDuty),
+    };
+    match result {
         Ok(team) => Json(team).into_response(),
+        Err(e) => team_error(e),
+    }
+}
+
+pub async fn queue(State(st): State<AppState>, Path(id): Path<String>) -> Response {
+    match st.teams.queue(&id) {
+        Ok(rows) => Json(rows).into_response(),
+        Err(e) => team_error(e),
+    }
+}
+pub async fn cancel(
+    State(st): State<AppState>,
+    Path((id, msg, sid)): Path<(String, u64, String)>,
+) -> Response {
+    match st.teams.cancel(&id, msg, &sid) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => team_error(e),
     }
 }
@@ -977,7 +999,24 @@ mod tests {
         assert_eq!(s, StatusCode::CREATED, "{out}");
         // 치던 b는 큐에, 안 치던 c는 바로 넣는다.
         assert_eq!(parse(&out)["deliveries"][&b.id], "queued");
-        assert_eq!(parse(&out)["deliveries"][&c.id], "delivered");
+        assert_eq!(parse(&out)["deliveries"][&c.id], "pasted");
+        let msg = parse(&out)["id"].as_u64().unwrap();
+        let (s, _, out) = send(
+            &st,
+            authed("GET", &format!("/api/teams/{team}/queue"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(parse(&out)[0]["session"], b.id);
+        let cancel = || {
+            authed("DELETE", &format!("/api/teams/{team}/queue/{msg}/{}", b.id))
+                .body(Body::empty())
+                .unwrap()
+        };
+        assert_eq!(send(&st, cancel()).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(send(&st, cancel()).await.0, StatusCode::NOT_FOUND);
         stop_all(&st);
     }
 
@@ -1140,6 +1179,21 @@ mod tests {
         assert_eq!(s, StatusCode::OK, "{out}");
         assert_eq!(parse(&out)["profiles"][&tag]["face"], 11);
         assert_eq!(send(&st, patch(12)).await.0, StatusCode::BAD_REQUEST);
+        let role = |duty: &str| {
+            json_req(
+                "PATCH",
+                &format!("/api/teams/{team}/members/{tag}"),
+                json!({"duty":duty}),
+            )
+        };
+        assert_eq!(
+            send(&st, role(&"가".repeat(501))).await.0,
+            StatusCode::BAD_REQUEST
+        );
+        let (s, _, out) = send(&st, role("회귀 테스트")).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(parse(&out)["profiles"][&tag]["duty"], "회귀 테스트");
+        assert_eq!(parse(&out)["profiles"][&tag]["face"], 11);
         stop_all(&st);
     }
 

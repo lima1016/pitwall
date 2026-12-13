@@ -4,6 +4,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/client.dart' show ApiException;
 import '../api/agent.dart';
+import '../api/launch_types.dart';
+import '../state/team_templates.dart';
+import '../settings/app_settings.dart';
 import '../api/hooks_types.dart';
 import '../api/team_types.dart';
 import 'new_session_dialog.dart' show AgentSegments;
@@ -58,6 +61,12 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
   late final _text = TextEditingController(text: widget.team?.name ?? '');
   String? _error;
   bool _busy = false;
+  final _store = SettingsStore.forEnvironment();
+  late final _saved = TeamTemplate.load(_store);
+  TeamTemplate? _template;
+  bool _separate = false;
+  Team? _created;
+  int _done = 0;
   Agent _agent = Agent.claude;
   bool get _missing => widget.controller.hooksFor(Agent.codex)?.state == HookState.unavailable;
 
@@ -69,6 +78,10 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
 
   Future<void> _submit() async {
     if (_busy) return;
+    if (widget.team == null && _agent == Agent.codex && _missing) {
+      setState(() => _error = L.newCodexMissing);
+      return;
+    }
     final name = _text.text.trim();
     final len = name.characters.length;
     if (len < 1 || len > teamNameMaxChars) {
@@ -86,8 +99,23 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
     });
     try {
       if (team == null) {
-        final made = await widget.controller.createTeam(widget.projectId, name, agent: _agent);
-        widget.controller.openTeamChannel(made.id);
+        final made = _created ??= await widget.controller.createTeam(widget.projectId, name, agent: _agent);
+        final members = _template?.members ?? const <TeamMemberSpec>[];
+        while (_done < members.length) {
+          if (!mounted) return;
+          await widget.controller.createSession(
+            CreateSessionRequest(
+              projectId: widget.projectId,
+              team: made.id,
+              agent: made.agent,
+              location: _separate ? LaunchLocation.newWorktree : LaunchLocation.mainFolder,
+              member: members[_done],
+            ),
+          );
+          _done++;
+          if (mounted) setState(() {});
+        }
+        if (mounted) widget.controller.openTeamChannel(made.id);
       } else {
         await widget.controller.renameTeam(team.id, name);
       }
@@ -117,17 +145,61 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        PwTextField(
-          key: const ValueKey('team-name-field'),
-          controller: _text,
-          hint: L.teamName,
-          autofocus: true,
-          onChanged: (_) {
-            if (_error != null) setState(() => _error = null);
-          },
-          onSubmitted: (_) => _submit(),
-        ),
-        if (widget.team == null) ...[
+        if (widget.team == null && _saved.isNotEmpty) ...[
+          DropdownButton<TeamTemplate>(
+            isExpanded: true,
+            value: _template,
+            hint: Text(L.teamRestoreTemplate),
+            items: [
+              for (final t in _saved)
+                DropdownMenuItem(value: t, child: Text('${t.name} · ${t.agent.wire} · ${t.members.length}')),
+            ],
+            onChanged: _busy || _created != null
+                ? null
+                : (t) => setState(() {
+                    _template = t;
+                    _text.text = t!.name;
+                    _agent = t.agent;
+                    _error = null;
+                  }),
+          ),
+          if (_template case final saved?) ...[
+            Text(saved.members.map((m) => m.name).join(', '), maxLines: 3, overflow: TextOverflow.ellipsis),
+            Text(L.teamRestoreInfo),
+            if (_busy || _created != null) Text('$_done / ${saved.members.length}'),
+            CheckboxListTile(
+              value: _separate,
+              title: Text(L.teamSeparate),
+              onChanged: _busy || _created != null ? null : (v) => setState(() => _separate = v!),
+            ),
+            TextButton(
+              onPressed: _busy || _created != null
+                  ? null
+                  : () async {
+                      await _store.writeTemplate(saved.name, null);
+                      if (mounted) {
+                        setState(() {
+                          _saved.remove(saved);
+                          _template = null;
+                        });
+                      }
+                    },
+              child: Text(L.teamTemplateDelete),
+            ),
+          ],
+        ],
+        if (_created == null)
+          PwTextField(
+            key: const ValueKey('team-name-field'),
+            controller: _text,
+            hint: L.teamName,
+            autofocus: true,
+            onChanged: (_) {
+              if (_error != null) setState(() => _error = null);
+            },
+            onSubmitted: (_) => _submit(),
+          ),
+        if (widget.team == null && _template == null) ...[
           const SizedBox(height: S.s3),
           FieldLabel(L.newAgent),
           AgentSegments(
@@ -143,6 +215,8 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
           ),
           const SizedBox(height: S.s1),
           Text(L.teamAgentHint, style: F.text(size: 12, color: context.pal.muted)),
+        ],
+        if (widget.team == null) ...[
           if (_agent == Agent.codex && widget.controller.hooksFor(Agent.codex)?.state.needsConnect == true)
             Text(L.teamCodexHooks, style: F.text(size: 12, color: context.pal.hot)),
           if (_agent == Agent.codex) CodexTrustStatus(controller: widget.controller),
