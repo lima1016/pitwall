@@ -84,7 +84,7 @@ void main() {
       expect(lang.choice, LanguageChoice.en);
       expect(find.text(en.boardEmptyTitle), findsOneWidget);
       expect(find.text(en.projectsAll), findsOneWidget, reason: '사이드바도 바로 바뀐다');
-      expect(find.text(en.themeLight), findsOneWidget, reason: '테마 전환도 바로 바뀐다');
+      expect(find.text(en.appearance), findsOneWidget, reason: '화면 및 테마 메뉴도 바로 바뀐다');
       expect(hangulTexts(tester), ['한국어'], reason: '언어 이름 말고는 한글이 남지 않는다');
 
       await tester.tap(find.byKey(const ValueKey('language-ko')));
