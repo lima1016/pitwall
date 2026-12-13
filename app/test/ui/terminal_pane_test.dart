@@ -32,6 +32,18 @@ String screen(WidgetTester tester) =>
     tester.widget<TerminalView>(find.byType(TerminalView)).terminal.buffer.getText();
 
 void main() {
+  testWidgets('그랑프리는 터미널 뒤로 서킷이 옅게 비치고 기본 테마는 불투명하다', (tester) async {
+    for (final p in [Palette.grandPrixDark, Palette.grandPrixLight, Palette.dark]) {
+      await tester.pumpWidget(MaterialApp(
+        theme: ThemeData(extensions: [p]),
+        home: Scaffold(body: TerminalPane(hub: PtyHub(), tag: 't1', readOnly: true)),
+      ));
+      await tester.pumpAndSettle();
+      final view = tester.widget<TerminalView>(find.byType(TerminalView));
+      expect(view.backgroundOpacity, p.racing ? inInclusiveRange(.8, .94) : equals(1));
+    }
+  });
+
   for (final (label, resume, drag) in [
     ('다른 창에서 돌아오면 첫 입력 전에 세로 창 크기를 한 번 다시 알린다', true, false),
     ('세로 창으로 바꾸고 바로 한글을 입력하면 크기를 먼저 보낸다', false, false),
@@ -75,9 +87,16 @@ void main() {
     });
   }
 
-  testWidgets('숲에서만 터미널 바탕을 비추고 글자와 선택 색은 그대로 둔다', (tester) async {
+  testWidgets('숲과 그랑프리에서만 터미널 바탕을 비추고 글자와 선택 색은 그대로 둔다', (tester) async {
     final hub = PtyHub();
-    for (final p in [Palette.dark, Palette.forestDark, Palette.forestLight, Palette.grandPrixDark, Palette.mugunghwaLight]) {
+    for (final (p, opacity) in [
+      (Palette.dark, 1.0),
+      (Palette.forestDark, .82),
+      (Palette.forestLight, .86),
+      (Palette.grandPrixDark, .80),
+      (Palette.grandPrixLight, .86),
+      (Palette.mugunghwaLight, 1.0),
+    ]) {
       await tester.pumpWidget(MaterialApp(
         theme: ThemeData(extensions: [p]),
         themeAnimationDuration: Duration.zero,
@@ -85,7 +104,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
       final view = tester.widget<TerminalView>(find.byType(TerminalView));
-      expect(view.backgroundOpacity, p.look.scenery ? inExclusiveRange(.65, 1) : equals(1));
+      expect(view.backgroundOpacity, opacity);
       expect(view.theme.foreground, p.terminal.foreground);
       expect(view.theme.selection, p.terminal.selection);
     }

@@ -65,6 +65,32 @@ final mixed = [
 Finder projectHeader(String id) => find.byKey(ValueKey('board-project-$id'));
 
 void main() {
+  testWidgets('좁은 보드에서 더보기로 보기 방식을 바꾸고 종료 세션 정리에 접근한다', (t) async {
+    final controller = await pumpApp(t, size: const Size(560, 960), sessions: mixed);
+    await t.tap(find.byKey(const ValueKey('board-more')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('clear-finished')).hitTestable(), findsOneWidget);
+    await t.tap(find.text(ko.viewList).last);
+    await t.pumpAndSettle();
+    expect(controller.boardList, isTrue);
+  });
+
+  for (final width in [480.0, 540.0, 617.0]) {
+    testWidgets('세로 창 $width에서 사이드바를 열어도 본문 너비를 유지하고 선택하면 닫는다', (t) async {
+      final tree = SidebarTree(SettingsStore(null));
+      await pumpApp(t, tree: tree, size: Size(width, 960), sessions: mixed);
+      final header = find.byKey(const ValueKey('board-head'));
+      final before = t.getRect(header);
+      await t.tap(find.byKey(const ValueKey('topbar-sidebar')));
+      await t.pumpAndSettle();
+      expect(t.getRect(header), before);
+      await t.tap(find.byKey(const ValueKey('project-all')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('sidebar-rail')), findsOneWidget);
+      expect(find.byKey(const ValueKey('clear-finished')).hitTestable(), findsOneWidget);
+      expect(tree.collapsed, isFalse);
+    });
+  }
   testWidgets('좁은 창 자동 접기와 수동 펼치기는 기존 설정을 보존한다', (tester) async {
     final tree = SidebarTree(SettingsStore(null));
     await pumpApp(tester, tree: tree, size: const Size(640, 540), sessions: mixed);

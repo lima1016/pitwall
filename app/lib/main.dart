@@ -264,29 +264,31 @@ class PitwallApp extends StatelessWidget {
                 // 맨 아래 세션 수 줄. 접으면 좁은 띠. 창 버튼은 가운데 영역 위 줄.
                 return _SidebarLayout(
                   tree: tree,
-                  builder: (collapsed, toggle) {
+                  builder: (collapsed, toggle, overlay) {
+                    final sidebar = RepaintBoundary(
+                      child: collapsed
+                          ? SidebarRail(
+                              controller: controller,
+                              chrome: chrome,
+                              update: update,
+                              onOpenSettings: () => openSettingsOrUpdate(context),
+                              onExpand: toggle,
+                            )
+                          : Sidebar(
+                              controller: controller,
+                              tree: tree,
+                              onNavigate: overlay ? toggle : null,
+                              jira: jira,
+                              onOpenPanels: (id) => openProjectPanels(context, controller, id),
+                              update: update,
+                              onOpenSettings: () => openSettingsOrUpdate(context),
+                              header: SidebarHeader(controller: controller, chrome: chrome, onCollapse: toggle),
+                            ),
+                    );
                     final row = Row(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        RepaintBoundary(
-                          child: collapsed
-                              ? SidebarRail(
-                                  controller: controller,
-                                  chrome: chrome,
-                                  update: update,
-                                  onOpenSettings: () => openSettingsOrUpdate(context),
-                                  onExpand: toggle,
-                                )
-                              : Sidebar(
-                                  controller: controller,
-                                  tree: tree,
-                                  jira: jira,
-                                  onOpenPanels: (id) => openProjectPanels(context, controller, id),
-                                  update: update,
-                                  onOpenSettings: () => openSettingsOrUpdate(context),
-                                  header: SidebarHeader(controller: controller, chrome: chrome, onCollapse: toggle),
-                                ),
-                        ),
+                        if (overlay) const SizedBox(width: SidebarRail.width) else sidebar,
                         Expanded(
                           child: WindowStripScope(
                             controller: controller,
@@ -322,11 +324,22 @@ class PitwallApp extends StatelessWidget {
                         // 바탕 층: 무궁화 그림(펼쳤을 때만), 숲 풍경(창 전체).
                         if (theme.showArt)
                           ThemeArt(
-                            sidebarWidth: collapsed ? SidebarRail.width : Sidebar.width,
-                            collapsed: collapsed,
+                            sidebarWidth: collapsed || overlay ? SidebarRail.width : Sidebar.width,
+                            collapsed: collapsed || overlay,
                             clock: dayClock,
                           ),
                         row,
+                        if (overlay)
+                          Positioned(
+                            left: 0,
+                            top: 0,
+                            bottom: 0,
+                            width: Sidebar.width,
+                            child: TapRegion(
+                              onTapOutside: (_) => toggle!(),
+                              child: Material(color: context.pal.bg, elevation: 10, child: sidebar),
+                            ),
+                          ),
                         collapsed
                             ? Positioned(
                                 left: SidebarRail.width + 8,
@@ -442,7 +455,7 @@ class _MainSlotState extends State<_MainSlot> {
 class _SidebarLayout extends StatefulWidget {
   const _SidebarLayout({required this.tree, required this.builder});
   final SidebarTree? tree;
-  final Widget Function(bool, VoidCallback?) builder;
+  final Widget Function(bool, VoidCallback?, bool) builder;
 
   @override
   State<_SidebarLayout> createState() => _SidebarLayoutState();
@@ -450,13 +463,18 @@ class _SidebarLayout extends StatefulWidget {
 
 class _SidebarLayoutState extends State<_SidebarLayout> {
   bool expanded = false;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.sizeOf(context).width >= 760) expanded = false;
+  }
 
   @override
   Widget build(BuildContext context) {
     final tree = widget.tree;
     if (tree == null || MediaQuery.sizeOf(context).width >= 760) {
-      return widget.builder(tree?.collapsed ?? false, tree?.toggleCollapsed);
+      return widget.builder(tree?.collapsed ?? false, tree?.toggleCollapsed, false);
     }
-    return widget.builder(!expanded, () => setState(() => expanded = !expanded));
+    return widget.builder(!expanded, () => setState(() => expanded = !expanded), expanded);
   }
 }

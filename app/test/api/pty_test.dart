@@ -80,6 +80,32 @@ Session owned(String id, String tag) => Session(
 );
 
 void main() {
+  test('화면 복구는 해당 세션 크기를 먼저 보내고 서버가 새 화면을 보낼 때까지 기존 화면을 보존한다', () {
+    final hub = PtyHub();
+    final wire = Wire();
+    final view = FakeView();
+    hub.connected(wire.send);
+    hub.subscribe('t1', view);
+    hub.subscribe('t2', FakeView());
+    hub.resize('t1', 79, 68);
+    hub.handleOutput('t1', b64('old'));
+    wire.sent.clear();
+    hub.refreshScreen('t1');
+    expect(wire.sent, [
+      {'type': 'pty.resize', 'session_id': 't1', 'cols': 79, 'rows': 68},
+      {'type': 'pty.attach', 'session_id': 't1'},
+    ]);
+    expect(view.text, 'old');
+    hub.handleOutput('t1', b64('restored'), reset: true);
+    expect(view.text, 'restored');
+    expect(view.resets, 1);
+    wire.sent.clear();
+    hub.refreshScreen('missing');
+    hub.disconnected();
+    hub.refreshScreen('t1');
+    expect(wire.sent, isEmpty);
+  });
+
   test('전달 대기량이 높을 때 입력을 늦추고 비워지거나 구독이 끝나면 해제한다', () {
     final tasks = <void Function()>[];
     final changes = <bool>[];
