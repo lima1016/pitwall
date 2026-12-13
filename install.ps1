@@ -91,7 +91,15 @@ function Assert-PitwallSignature($ZipPath, $SignaturePath, $Verifier, $PublicKey
         $proc.StartInfo.CreateNoWindow = $true
         $stream = [IO.File]::OpenRead($ZipPath)
         try {
-            [void]$proc.Start()
+            # Windows PowerShell은 프로세스 시작 시 표준 입력에 콘솔의 BOM을 먼저 쓸 수 있다.
+            $encoding = [Console]::InputEncoding
+            $hasBom = $encoding.GetPreamble().Length -gt 0
+            try {
+                if ($hasBom) { [Console]::InputEncoding = [Text.UTF8Encoding]::new($false) }
+                [void]$proc.Start()
+            } finally {
+                if ($hasBom) { [Console]::InputEncoding = $encoding }
+            }
             try { $stream.CopyTo($proc.StandardInput.BaseStream) } finally { $proc.StandardInput.Close() }
             if (-not $proc.WaitForExit(30000) -or $proc.ExitCode -ne 0) { throw 'SSH signature check failed' }
         } finally {

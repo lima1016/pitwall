@@ -36,7 +36,14 @@ try {
     if ($LASTEXITCODE) { throw 'ssh signing failed' }
     $der = [Convert]::FromBase64String(($public -replace '-----[A-Z ]+-----',''))
     $sshKey = [Convert]::ToBase64String([byte[]](@(0,0,0,11) + [Text.Encoding]::ASCII.GetBytes('ssh-ed25519') + @(0,0,0,32) + $der[12..43]))
-    Assert-PitwallSignature $sample "$sample.sshsig" $ssh $sshKey
+    $originalEncoding = [Console]::InputEncoding
+    try {
+        foreach ($withBom in $false, $true) {
+            [Console]::InputEncoding = [Text.UTF8Encoding]::new($withBom)
+            Assert-PitwallSignature $sample "$sample.sshsig" $ssh $sshKey
+            if ([Console]::InputEncoding.GetPreamble().Length -ne (3 * [int]$withBom)) { throw 'console encoding changed' }
+        }
+    } finally { [Console]::InputEncoding = $originalEncoding }
     [IO.File]::AppendAllText($sample, 'changed')
     foreach ($ext in 'sig','sshsig') {
         $failed = $false
