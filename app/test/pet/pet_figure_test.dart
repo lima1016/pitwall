@@ -33,6 +33,7 @@ Future<void> pumpFigure(
   PetArt? art,
   double size = 96,
   bool reduce = false,
+  bool builtin = false,
 }) async {
   // 테스트 공통 설정은 플랫폼 "애니메이션 줄이기"를 켜 둔다(flutter_test_config.dart). 켜져 있으면
   // AnimationController가 forward를 빨리 끝내므로 실제 앱처럼 시간을 재려면 플랫폼 값도 맞춘다.
@@ -42,7 +43,7 @@ Future<void> pumpFigure(
       theme: themeFor(Palette.dark),
       home: MediaQuery(
         data: MediaQueryData(disableAnimations: reduce),
-        child: Center(child: PetFigure(mood: mood, art: art, size: size)),
+        child: Center(child: PetFigure(mood: mood, art: art, size: size, builtin: builtin)),
       ),
     ),
   );
@@ -51,6 +52,14 @@ Future<void> pumpFigure(
 void setLife(WidgetTester tester, AppLifecycleState s) => tester.binding.handleAppLifecycleStateChanged(s);
 
 void main() {
+  test('내장 펫은 호흡만 느리게 그리고 눈과 귀가 움직일 때 매 박자 그린다', () {
+    expect(peteDetailMoving(1), isFalse);
+    expect(peteDetailMoving(2.34), isTrue);
+    expect(peteDetailMoving(3.13), isTrue);
+    expect(peteDetailMoving(6.25), isTrue);
+    expect(peteDetailMoving(9.34), isTrue);
+  });
+
   group('상태 움직임 값', () {
     test('idle도 눈에 보이게 숨쉰다: 위아래 크기의 3%, 0.95~1.0배, 불투명도 0.9', () {
       final low = petPose(PetMood.idle, 0, size: 100);
@@ -324,6 +333,18 @@ void main() {
       }
       return frames;
     }
+
+    testWidgets('기본 펫은 호흡만 천천히 그리고 깜빡일 때와 작업·대기 상태는 부드럽게 그린다', (tester) async {
+      final art = buildPetArt(animatedPetSvg);
+      await pumpFigure(tester, art: art, builtin: true);
+      await tester.pump();
+      expect(await framesOver(tester, const Duration(seconds: 2)), inInclusiveRange(21, 26));
+      expect(await framesOver(tester, const Duration(milliseconds: 500)), inInclusiveRange(9, 13));
+      for (final mood in [PetMood.working, PetMood.waiting]) {
+        await pumpFigure(tester, art: art, mood: mood, builtin: true);
+        expect(await framesOver(tester, const Duration(seconds: 1)), inInclusiveRange(21, 26));
+      }
+    });
 
     testWidgets('움직이는 SVG는 1초에 24장 안팎만 그린다 (60장이 아니라)', (tester) async {
       await pumpFigure(tester, art: buildPetArt(animatedPetSvg), mood: PetMood.working);

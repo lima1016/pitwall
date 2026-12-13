@@ -99,28 +99,49 @@ impl Cache {
     }
 }
 
+type FileInfo = (PathBuf, SystemTime, u64);
+
+/// 가장 오래된 항목부터 빼고 같은 시각이면 먼저 발견한 파일을 남긴다.
+pub(super) fn most_recent(files: impl Iterator<Item = FileInfo>) -> Vec<FileInfo> {
+    use std::cmp::Reverse;
+    let mut newest = std::collections::BinaryHeap::with_capacity(MAX_FILES + 1);
+    for (index, (path, modified, len)) in files.enumerate() {
+        let key = (Reverse(modified), index, path, len);
+        if newest.len() < MAX_FILES {
+            newest.push(key);
+        } else if let Some(mut oldest) = newest.peek_mut()
+            && key < *oldest
+        {
+            *oldest = key;
+        }
+    }
+    newest
+        .into_sorted_vec()
+        .into_iter()
+        .map(|(Reverse(time), _, path, len)| (path, time, len))
+        .collect()
+}
+
 /// `projects` 아래 대화 기록을 최근 순으로 읽는다. 폴더가 없으면 빈 목록. 블로킹.
 pub(crate) fn scan(projects: &Path, cache: &Cache) -> Vec<Scanned> {
     let Ok(dirs) = std::fs::read_dir(projects) else {
         return Vec::new();
     };
-    let mut files: Vec<(PathBuf, SystemTime, u64)> = dirs
-        .flatten()
-        .filter(|d| d.file_type().is_ok_and(|t| t.is_dir()))
-        .filter_map(|d| std::fs::read_dir(d.path()).ok())
-        .flat_map(|it| it.flatten())
-        .filter_map(|e| {
-            let path = e.path();
-            let id = path.file_stem()?.to_str()?;
-            if path.extension()? != "jsonl" || !is_safe_session_id(id) {
-                return None;
-            }
-            let meta = e.metadata().ok().filter(|m| m.is_file())?;
-            Some((path, meta.modified().ok()?, meta.len()))
-        })
-        .collect();
-    files.sort_by_key(|f| std::cmp::Reverse(f.1));
-    files.truncate(MAX_FILES);
+    let files = most_recent(
+        dirs.flatten()
+            .filter(|d| d.file_type().is_ok_and(|t| t.is_dir()))
+            .filter_map(|d| std::fs::read_dir(d.path()).ok())
+            .flat_map(|it| it.flatten())
+            .filter_map(|e| {
+                let path = e.path();
+                let id = path.file_stem()?.to_str()?;
+                if path.extension()? != "jsonl" || !is_safe_session_id(id) {
+                    return None;
+                }
+                let meta = e.metadata().ok().filter(|m| m.is_file())?;
+                Some((path, meta.modified().ok()?, meta.len()))
+            }),
+    );
     let out = files
         .iter()
         .filter_map(|(p, m, l)| cache.get_or_scan(p, *m, *l))
@@ -351,6 +372,20 @@ mod tests {
 
     fn now() -> SystemTime {
         SystemTime::now()
+    }
+
+    #[test]
+    fn recent_files_preserve_order_at_ties() {
+        let input = (0..1000).map(|i| {
+            (
+                PathBuf::from(i.to_string()),
+                SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(i % 7),
+                i,
+            )
+        });
+        let mut expected: Vec<_> = input.clone().collect();
+        expected.sort_by_key(|f| std::cmp::Reverse(f.1));
+        assert_eq!(most_recent(input), expected[..MAX_FILES]);
     }
 
     #[test]

@@ -641,8 +641,10 @@ fn pump_output(mut reader: Box<dyn Read + Send>, pty: &Pty, on_context: Option<C
                 context = screen.take_context();
             }
         }
-        // 구독자가 없어도 오류가 아니다.
-        if let Some(tx) = &out.tx {
+        // attach도 같은 잠금 안에서 구독과 스냅샷을 묶으므로 첫 구독 전에는 전송용 복사가 필요 없다.
+        if let Some(tx) = &out.tx
+            && tx.receiver_count() != 0
+        {
             let _ = tx.send(Arc::from(chunk));
         }
         drop(out);

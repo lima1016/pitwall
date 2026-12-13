@@ -87,6 +87,27 @@ Future<void> until(bool Function() cond, {String? what}) async {
 }
 
 void main() {
+  test('로컬 API는 리디렉션을 따라가지 않는다', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final api = PitwallApi(RuntimeInfo(port: server.port, token: token, pid: 1));
+    addTearDown(() async {
+      api.close();
+      await server.close(force: true);
+    });
+    var calls = 0;
+    server.listen((r) {
+      if (++calls == 1) {
+        r.response.statusCode = HttpStatus.found;
+        r.response.headers.set(HttpHeaders.locationHeader, '/other');
+      } else {
+        r.response.write('[]');
+      }
+      r.response.close();
+    });
+    await expectLater(api.sessions(), throwsA(isA<ApiException>()));
+    expect(calls, 1);
+  });
+
   group('파싱', () {
     test('메모리 목록: 파일과 건너뛴 파일, 못 읽는 항목은 그 항목만 건너뛴다', () {
       final l = MemoryListing.parse({

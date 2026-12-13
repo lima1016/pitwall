@@ -930,6 +930,9 @@ abstract class Strings {
   String get diagTraceStart;
   String get diagTraceStop;
   String get diagOpenFolder;
+  String get diagDelete;
+  String get diagDeletePrompt;
+  String get diagDeleteFailed;
   String get settingsGroupNotify;
   // 앱 안 업데이트 (DESIGN.md M6.6)
   String get updateCurrent;

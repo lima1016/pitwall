@@ -167,6 +167,25 @@ Future<void> showDiagSummary(BuildContext context, DiagSummary summary) {
       width: 620,
       onClose: () => Navigator.of(context).pop(),
       actions: [
+        if (summary.tracePath != null)
+          PwButton(
+            key: const ValueKey('diag-delete'),
+            label: L.diagDelete,
+            kind: ButtonKind.secondary,
+            onPressed: () async {
+              if (!await showConfirm(context, title: L.diagDelete, body: L.diagDeletePrompt,
+                  confirmLabel: L.diagDelete, danger: true)) {
+                return;
+              }
+              final deleted = await deleteTerminalTrace(summary);
+              if (!context.mounted) return;
+              if (deleted) {
+                Navigator.of(context).pop();
+              } else {
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(L.diagDeleteFailed)));
+              }
+            },
+          ),
         if (summary.tracePath case final path?)
           PwButton(
             key: const ValueKey('diag-open-folder'),
@@ -287,6 +306,25 @@ File? defaultTraceFile() {
 
 @visibleForTesting
 File? Function() traceFile = defaultTraceFile;
+
+/// 이전 요약을 열어 둔 사이 같은 경로에 새 기록이 생겼으면 지우지 않는다.
+Future<bool> deleteTerminalTrace(DiagSummary summary) async {
+  final file = traceFile();
+  final trace = summary.trace;
+  if (file == null || trace == null || summary.tracePath != file.path) return false;
+  try {
+    if (await file.length() != trace.bytes || await file.readAsString() != trace.toJsonl()) return false;
+    await file.delete();
+    summary.trace = null;
+    summary.tracePath = null;
+    summary.traceNote = null;
+    return true;
+  } on FileSystemException {
+    return false;
+  } on FormatException {
+    return false;
+  }
+}
 
 /// 기록을 끝낼 때: 터미널 출력 기록이 있으면 파일에 덮어쓰고 요약에 경로·크기(또는 실패)를 적는다.
 Future<void> saveTerminalTrace(DiagSummary s) async {

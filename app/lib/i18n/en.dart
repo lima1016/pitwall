@@ -1688,13 +1688,19 @@ class EnStrings extends Strings {
   @override
   final diagTrace = 'Terminal output';
   @override
-  final diagTraceHint = 'When on, saves the focused terminal output to a file while recording';
+  final diagTraceHint = 'Saves the focused terminal screen and output to a file. It may contain passwords or other sensitive data.';
   @override
   final diagTraceStart = 'Turn on';
   @override
   final diagTraceStop = 'Turn off';
   @override
   final diagOpenFolder = 'Open folder';
+  @override
+  final diagDelete = 'Delete trace';
+  @override
+  final diagDeletePrompt = 'Delete the terminal output file saved for this recording?';
+  @override
+  final diagDeleteFailed = 'The trace has changed or could not be deleted.';
   @override
   final settingsGroupNotify = 'Notify me when';
   @override

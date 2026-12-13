@@ -281,6 +281,22 @@ void main() {
     int attaches(List<Map<String, Object?>> sent, String tag) =>
         sent.where((m) => m['type'] == 'pty.attach' && m['session_id'] == tag).length;
 
+    testWidgets('숨은 탭의 출력이 많아지면 구독을 놓고 다시 열 때 화면을 요청한다', (tester) async {
+      windows();
+      final c = await pumpApp(tester, sessions: [owned('taga1111'), owned('tagc3333')]);
+      final sent = connectFakeSocket(c);
+      c.openSession(c.board.byKey('taga1111')!);
+      await tester.pump();
+      c.openSession(c.board.byKey('tagc3333')!);
+      await tester.pump();
+      c.pty.handleOutput('taga1111', base64Encode(List.filled(1024 * 1024, 0)));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(TerminalKeep.of(c.pty).keptTags, isEmpty);
+      c.openSession(c.board.byKey('taga1111')!);
+      await tester.pump();
+      expect(attaches(sent, 'taga1111'), 2);
+    });
+
     testWidgets('탭을 바꿨다 돌아오면 다시 attach하지 않고, 숨은 동안 온 출력도 이어서 보인다', (tester) async {
       windows();
       final c = await pumpApp(tester, sessions: [owned('taga1111'), owned('tagc3333')]);

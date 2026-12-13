@@ -96,10 +96,9 @@ fn write_private_in(
             _ => {}
         }
         std::fs::File::create_new(path)?;
-        // 네트워크 드라이브·FAT/exFAT처럼 ACL을 못 거는 곳이면 경고만 하고 그대로 쓴다(서버는 뜬다).
-        if let Err(e) = restrict(path) {
-            tracing::warn!("could not restrict runtime.json to the current user: {e}");
-        }
+        // 보호할 수 없는 위치에는 토큰을 남기지 않는다.
+        restrict(path).map_err(|e| std::io::Error::new(e.kind(),
+            format!("runtime.json 권한 제한 실패. PITWALL_HOME을 사용자 프로필 아래로 옮겨 주세요. {e}")))?;
     }
     std::fs::write(path, data)
 }
@@ -249,16 +248,16 @@ mod tests {
         assert!(!text.contains("(I)"), "{text}");
     }
 
-    /// ACL을 못 걸어도(FAT·네트워크 드라이브) 파일을 지우거나 실패하지 않고 그대로 쓴다.
+    /// 접근 권한을 제한하지 못하면 비밀값을 기록하지 않는다.
     #[cfg(windows)]
     #[test]
-    fn acl_failure_still_writes() {
+    fn acl_failure_stops_before_writing() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("runtime.json");
         std::fs::write(&p, "old").unwrap();
         let fail: fn(&Path) -> std::io::Result<()> = |_| Err(std::io::Error::other("no acl"));
-        write_private_in(&p, b"new", None, fail).unwrap();
-        assert_eq!(std::fs::read_to_string(&p).unwrap(), "new");
+        assert!(write_private_in(&p, b"new", None, fail).is_err());
+        assert!(std::fs::read(&p).unwrap().is_empty());
     }
 
     #[cfg(unix)]

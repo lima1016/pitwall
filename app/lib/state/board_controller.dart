@@ -28,6 +28,7 @@ import '../api/types.dart';
 import '../api/ws_decode.dart';
 import '../diag/diag_recorder.dart';
 import '../i18n/strings.dart';
+import '../ui/beat.dart';
 import 'board_state.dart';
 import 'default_agent.dart';
 import 'jira_notices.dart';
@@ -97,7 +98,26 @@ class BoardController extends ChangeNotifier {
   final board = BoardState();
 
   /// owned 세션 터미널 입출력. 보드와 같은 `/ws` 연결을 쓴다.
-  final pty = PtyHub(outputInterval: PtyHub.paced);
+  late final pty = PtyHub(
+    outputInterval: PtyHub.paced,
+    onFrame: Beat.onSlowFrame,
+    onPressure: (high) {
+      _outputFull = high;
+      _syncReading();
+    },
+  );
+  bool _outputFull = false;
+
+  void _syncReading() {
+    final sub = _sub;
+    if (sub == null) return;
+    final pause = _outputFull || (_decoder?.congested ?? false);
+    if (pause && !sub.isPaused) {
+      sub.pause();
+    } else if (!pause && sub.isPaused) {
+      sub.resume();
+    }
+  }
 
   /// 프로젝트별 `memory.changed` 번호. 메모리/Git 패널(M5.5)이 듣는다.
   final memory = MemoryRevisions();
@@ -944,14 +964,19 @@ class BoardController extends ChangeNotifier {
           early.add(e);
         }
     });
+    decoder.onDrained = _syncReading;
     _sub = ws.listen(
       _timedWs((data) {
-        if (data is String) decoder.add(data);
+        if (data is String) {
+          decoder.add(data);
+          if (decoder.congested) _syncReading();
+        }
       }),
       onDone: () => _onClosed(gen),
       onError: (Object _) => _onClosed(gen),
       cancelOnError: true,
     );
+    _syncReading();
 
     final List<ProjectSummary> projects;
     final List<Session> sessions;

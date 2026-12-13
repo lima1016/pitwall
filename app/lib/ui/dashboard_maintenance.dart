@@ -62,6 +62,7 @@ class MaintenanceTiles extends StatelessWidget {
       children: [
         StatTile(
           valueKey: 'tile-removable',
+          forestIcon: Icons.eco_outlined,
           label: L.tileRemovable,
           value: scanned ? approxText(formatBytes(loader.selectedBytes), loader.selectedApproximate) : _dash,
           good: scanned && loader.selectedBytes > 0,
@@ -70,18 +71,21 @@ class MaintenanceTiles extends StatelessWidget {
         ),
         StatTile(
           valueKey: 'tile-disk',
+          forestIcon: Icons.storage_rounded,
           label: L.tileDisk,
           value: scanned ? approxText(formatBytes(total), items.any((i) => i.approximate)) : _dash,
           sub: sub(L.tileDiskSub),
         ),
         StatTile(
           valueKey: 'tile-memory',
+          forestIcon: Icons.memory_rounded,
           label: L.tileMemory,
           value: formatBytes(loader.appMemory + (server ?? 0)),
           sub: sub(L.tileMemorySub(formatBytes(loader.appMemory), server == null ? L.pwUnknown : formatBytes(server))),
         ),
         StatTile(
           valueKey: 'tile-terminals',
+          forestIcon: Icons.terminal_rounded,
           label: L.tileTerminals,
           value: status == null ? _dash : '${status.ptysLive}',
           sub: sub(status == null ? '' : L.tileTerminalsSub(status.ptysExited, L.pwUptimeValue(status.uptimeSecs))),
@@ -161,6 +165,47 @@ class DiskPanel extends StatelessWidget {
     ),
   );
 
+  Widget _diskGroups(Palette p, DiskScan value) {
+    final temporary = _group(
+      p,
+      label: L.diskGroupTemp,
+      key: 'disk-days',
+      options: _days,
+      value: loader.days,
+      onChanged: loader.setDays,
+      items: [for (final i in value.items) if (!i.id.usesHistory) i],
+    );
+    final history = _group(
+      p,
+      label: L.diskGroupHistory,
+      key: 'disk-history-days',
+      options: _historyDays,
+      value: loader.historyDays,
+      onChanged: loader.setHistoryDays,
+      items: [for (final i in value.items) if (i.id.usesHistory) i],
+    );
+    final stacked = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        temporary,
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: S.s2),
+          child: Divider(height: 1, thickness: 1, color: p.line),
+        ),
+        history,
+      ],
+    );
+    if (!p.look.scenery) return stacked;
+    return LayoutBuilder(
+      builder: (context, box) => box.maxWidth < 820
+          ? stacked
+          : Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [Expanded(child: temporary), const SizedBox(width: 32), Expanded(child: history)],
+            ),
+    );
+  }
+
   /// [선택 항목 정리]가 꺼진 이유. 누를 수 있으면 null.
   String? _disabledReason(Load<DiskScan> disk) {
     if (loader.cleaning) return null; // 버튼이 "정리하는 중…"으로 말한다.
@@ -188,33 +233,7 @@ class DiskPanel extends StatelessWidget {
             Loading() => _Note(L.diskLoading),
             Failed(:final message) => _Note(L.diskFailed(message), bad: true),
             // 두 묶음, 묶음마다 기간(2026-12-05 사용자 선택): 임시 파일(1/3/5일), 대화·되돌리기(1/3/5/7일, 기본 7).
-            Loaded(:final value) => Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _group(
-                  p,
-                  label: L.diskGroupTemp,
-                  key: 'disk-days',
-                  options: _days,
-                  value: loader.days,
-                  onChanged: loader.setDays,
-                  items: [for (final i in value.items) if (!i.id.usesHistory) i],
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: S.s2),
-                  child: Divider(height: 1, thickness: 1, color: p.line),
-                ),
-                _group(
-                  p,
-                  label: L.diskGroupHistory,
-                  key: 'disk-history-days',
-                  options: _historyDays,
-                  value: loader.historyDays,
-                  onChanged: loader.setHistoryDays,
-                  items: [for (final i in value.items) if (i.id.usesHistory) i],
-                ),
-              ],
-            ),
+            Loaded(:final value) => _diskGroups(p, value),
           },
           const SizedBox(height: S.s3),
           // 아래 줄: 결과·안내 → [선택 항목 정리].

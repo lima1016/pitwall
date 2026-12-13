@@ -3,8 +3,10 @@
 // - Origin은 붙이지 않는다 (서버는 Origin 없는 비브라우저 클라이언트를 토큰만으로 검사한다).
 // - 토큰은 REST와 /ws 모두 `Authorization: Bearer`. 하위 프로토콜에 싣지 않는다.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data' show BytesBuilder;
 
 import '../diag/diag_recorder.dart';
 import 'accounts_types.dart';
@@ -27,9 +29,15 @@ const loopbackHost = '127.0.0.1';
 String loopbackFindProxy(Uri _) => 'DIRECT';
 
 /// 127.0.0.1 전용 [HttpClient]. REST와 `/ws`가 같이 쓴다.
-HttpClient loopbackHttpClient() => HttpClient()
+HttpClient loopbackHttpClient(int port) => HttpClient()
   ..connectionTimeout = const Duration(seconds: 3)
-  ..findProxy = loopbackFindProxy;
+  ..findProxy = loopbackFindProxy
+  ..connectionFactory = (uri, proxyHost, proxyPort) {
+    if (uri.host != loopbackHost || uri.port != port || proxyHost != null || proxyPort != null) {
+      throw const HttpException('loopback_only');
+    }
+    return Socket.startConnect(InternetAddress.loopbackIPv4, port);
+  };
 
 /// HTTP 오류. 서버 오류 본문 `{ error }`의 문구만 담는다 (예: git 오류). 토큰은 담기지 않는다.
 class ApiException implements Exception {
@@ -75,7 +83,7 @@ List<String>? _conflictPaths(Object e, String key) {
 const wsPingInterval = Duration(seconds: 15);
 
 class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
-  PitwallApi(this._runtime) : _http = loopbackHttpClient();
+  PitwallApi(this._runtime) : _http = loopbackHttpClient(_runtime.port);
 
   final RuntimeInfo _runtime;
   final HttpClient _http;
@@ -84,16 +92,40 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
 
   String get _bearer => 'Bearer ${_runtime.token}';
 
+  // 로컬 서버는 3xx를 쓰지 않는다. 헤더와 본문에 같은 시간 예산을 적용한다.
+  Future<(int, String)> _receive(HttpClientRequest req, Duration timeout) async {
+    final clock = Stopwatch()..start();
+    final res = await req.close().timeout(timeout, onTimeout: () {
+      req.abort();
+      throw TimeoutException('response_timeout');
+    });
+    final limit = res.statusCode >= 300 ? 1024 * 1024 : 32 * 1024 * 1024;
+    final chunks = StreamIterator(res);
+    final body = BytesBuilder(copy: false);
+    try {
+      while (true) {
+        final left = timeout - clock.elapsed;
+        if (left <= Duration.zero) throw TimeoutException('body_timeout');
+        if (!await chunks.moveNext().timeout(left)) break;
+        if (body.length + chunks.current.length > limit) throw const HttpException('response_too_large');
+        body.add(chunks.current);
+      }
+    } finally {
+      unawaited(chunks.cancel());
+    }
+    return (res.statusCode, utf8.decode(body.takeBytes()));
+  }
+
   Uri _uri(String path, [Map<String, String>? query]) =>
       Uri(scheme: 'http', host: loopbackHost, port: _runtime.port, path: path, queryParameters: query);
 
   Future<Object?> _getJson(String path) async {
     final req = await _http.getUrl(_uri(path));
+    req.followRedirects = false;
     req.headers.set(HttpHeaders.authorizationHeader, _bearer);
     req.headers.set(HttpHeaders.acceptHeader, 'application/json');
-    final res = await req.close().timeout(const Duration(seconds: 10));
-    final body = await res.transform(utf8.decoder).join();
-    if (res.statusCode != HttpStatus.ok) throw ApiException(res.statusCode, _errorMessage(body));
+    final (status, body) = await _receive(req, const Duration(seconds: 10));
+    if (status != HttpStatus.ok) throw ApiException(status, _errorMessage(body));
     try {
       return _decode(body);
     } on FormatException {
@@ -117,14 +149,14 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
     Duration timeout = const Duration(seconds: 15),
   ]) async {
     final req = await _http.openUrl(method, _uri(path));
+    req.followRedirects = false;
     req.headers.set(HttpHeaders.authorizationHeader, _bearer);
     if (body != null) {
       req.headers.contentType = ContentType.json;
       req.write(jsonEncode(body));
     }
-    final res = await req.close().timeout(timeout);
-    final text = await res.transform(utf8.decoder).join();
-    if (res.statusCode >= 200 && res.statusCode < 300) {
+    final (status, text) = await _receive(req, timeout);
+    if (status >= 200 && status < 300) {
       if (text.isEmpty) return null;
       try {
         return _decode(text);
@@ -132,7 +164,7 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
         return null;
       }
     }
-    throw ApiException(res.statusCode, _errorMessage(text));
+    throw ApiException(status, _errorMessage(text));
   }
 
   /// 응답 JSON 풀기. 진단 기록 중이면 걸린 시간을 센다(멈춤 원인).
@@ -327,22 +359,22 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
     Duration timeout = const Duration(seconds: 15),
   ]) async {
     final req = await _http.openUrl(method, _uri(path, query));
+    req.followRedirects = false;
     req.headers.set(HttpHeaders.authorizationHeader, _bearer);
     req.headers.set(HttpHeaders.acceptHeader, 'application/json');
     if (body != null) {
       req.headers.contentType = ContentType.json;
       req.add(utf8.encode(jsonEncode(body)));
     }
-    final res = await req.close().timeout(timeout);
-    final text = await res.transform(utf8.decoder).join();
+    final (status, text) = await _receive(req, timeout);
     Object? json;
     try {
       json = text.isEmpty ? null : _decode(text);
     } on FormatException {
       json = null;
     }
-    if (res.statusCode >= 200 && res.statusCode < 300) return json;
-    throw ApiException(res.statusCode, json is Map && json['error'] is String ? json['error'] as String : null, json);
+    if (status >= 200 && status < 300) return json;
+    throw ApiException(status, json is Map && json['error'] is String ? json['error'] as String : null, json);
   }
 
   /// 메모리 파일 목록과 내용.

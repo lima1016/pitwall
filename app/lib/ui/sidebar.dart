@@ -709,6 +709,10 @@ class _SidebarState extends State<Sidebar> {
   /// [top]: 스크롤 목록 위에 고정하는 줄 (사이드바 오류). 목록이 길거나 펫이 아래를 가려도 보인다.
   Widget _frame(BuildContext context, List<Widget> slivers, {Widget? body, Widget? top}) {
     final p = context.pal;
+    final menu = SliverPadding(
+      padding: const EdgeInsets.fromLTRB(S.s2, 10, S.s2, 10),
+      sliver: SliverMainAxisGroup(slivers: slivers),
+    );
     return Container(
       width: Sidebar.width,
       decoration: BoxDecoration(
@@ -727,10 +731,21 @@ class _SidebarState extends State<Sidebar> {
               key: _listKey,
               controller: _scroll,
               slivers: [
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(S.s2, 10, S.s2, 10),
-                  sliver: SliverMainAxisGroup(slivers: slivers),
-                ),
+                // 긴 목록 아래로 산과 호수가 비칠 때도 세션 이름이 읽히도록 한다.
+                if (p.look.scenery)
+                  DecoratedSliver(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [p.panel.withValues(alpha: 0), p.panel.withValues(alpha: .92)],
+                        stops: const [.32, .75],
+                      ),
+                    ),
+                    sliver: menu,
+                  )
+                else
+                  menu,
                 if (p.racing) const GrandPrixCar(),
               ],
             ),
@@ -740,6 +755,7 @@ class _SidebarState extends State<Sidebar> {
           Container(
             padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
             decoration: BoxDecoration(
+              color: p.look.scenery ? p.panel.withValues(alpha: .94) : null,
               border: Border(top: BorderSide(color: p.line)),
             ),
             // 한 줄(23px): 연결돼 있으면 세션 수(대기·작업·준비·완료, 2026-12-05 머리에서 맨 아래로), 아니면 연결 상태.
