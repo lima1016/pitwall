@@ -457,13 +457,13 @@ class BoardController extends ChangeNotifier {
 
   // ---- 크게 보기 탭 닫기 ----
 
-  /// 탭 줄에서 닫은 observed 세션 key. 다시 열면([openSession]) 돌아온다. 저장하지 않는다.
+  /// 보드에 남기고 탭만 닫은 세션 key. 다시 열면([openSession]) 돌아온다. 저장하지 않는다.
   final _closedTabs = <String>{};
 
   @visibleForTesting
   int get closedTabCount => _closedTabs.length;
 
-  /// observed 세션 탭만 닫는다(세션은 그대로, 보드 카드도 그대로).
+  /// 탭만 닫는다(세션은 그대로, 보드 카드도 그대로).
   void hideTab(String key) {
     _closedTabs.add(key);
     leaveTab(key);
@@ -1735,9 +1735,39 @@ class BoardController extends ChangeNotifier {
 
   final _resumeErrors = <String, String>{};
 
-  /// 끝난 owned 세션을 크게 보기에서 이어서 열 수 있는가. Claude 세션 id가 묶이기 전(id = tag)이면 대화가 없다.
-  bool canResumeEnded(Session s) =>
-      s.isOwned && s.status.isFinished && s.id != s.key && s.projectId != null && board.projectName(s.projectId) != null;
+  bool canRestartEnded(Session s) =>
+      s.isOwned && s.status.isFinished && s.projectId != null && board.projectName(s.projectId) != null;
+
+  /// 대화 ID가 연결되기 전에는 특정 대화를 바로 열 수 없다.
+  bool canResumeEnded(Session s) => canRestartEnded(s) && s.id != s.key;
+
+  /// 같은 에이전트와 작업 폴더로 열고, 성공한 뒤에만 이전 탭을 접는다.
+  Future<void> restartEnded(Session s, {bool pickConversation = false}) async {
+    if (!canRestartEnded(s) || !_resuming.add(s.id)) return;
+    final project = board.projects.firstWhere((p) => p.id == s.projectId);
+    final main = pathKey(s.workspace) == pathKey(project.path);
+    _resumeErrors.remove(s.id);
+    actionError = null;
+    _notify();
+    try {
+      await createSession(
+        CreateSessionRequest(
+          projectId: project.id,
+          agent: s.agent,
+          location: main ? LaunchLocation.mainFolder : LaunchLocation.existingWorktree,
+          worktree: main ? null : s.workspace,
+          resume: pickConversation,
+        ),
+        intoPane: split?.paneOf(s.key),
+      );
+      if (board.byKey(s.key) != null) hideTab(s.key);
+    } on Object catch (e) {
+      _reportFor(s, _resumeErrors, L.quickStartFailed(project.name, _failure(e)));
+    } finally {
+      _resuming.remove(s.id);
+      _notify();
+    }
+  }
 
   /// 마지막 [resumeEnded] 실패 문구. 다시 누르면 지운다.
   String? resumeError(String sessionId) => _resumeErrors[sessionId];

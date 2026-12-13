@@ -97,6 +97,8 @@ class KoStrings extends Strings {
   @override
   final focusFinished = '세션이 끝났습니다. 마지막 화면입니다.';
   @override
+  final focusRestart = '새로 시작';
+  @override
   final answerInIde = 'IDE 터미널에서 답하세요.';
   @override
   final answerInTerminal = '세션을 열어 터미널에서 답하세요.';

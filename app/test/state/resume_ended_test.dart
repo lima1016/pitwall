@@ -21,7 +21,7 @@ void main() {
     server.sessions = [
       owned('done1', 'tag-done', status: 'ended'),
       owned('live1', 'tag-live', status: 'working'),
-      owned('tag-unbound', 'tag-unbound', status: 'failed'),
+      {...owned('tag-unbound', 'tag-unbound', status: 'failed'), 'agent': 'codex'},
     ];
     await server.start();
   });
@@ -51,6 +51,35 @@ void main() {
     expect(c.canResumeEnded(byId(c, 'done1')), isTrue);
     expect(c.canResumeEnded(byId(c, 'live1')), isFalse);
     expect(c.canResumeEnded(byId(c, 'tag-unbound')), isFalse, reason: '대화가 시작되지 않았다');
+  });
+
+  test('대화 ID 없는 Codex도 같은 칸에서 새로 시작하고 중복 클릭을 막는다', () async {
+    final c = await connected();
+    final s = byId(c, 'tag-unbound');
+    c.openSession(s);
+    final pane = c.split!.paneOf(s.key);
+    server.onWrite = (m, p, b) => (status: 201, body: owned('new', 'new'));
+    await Future.wait([c.restartEnded(s), c.restartEnded(s, pickConversation: true)]);
+    expect(server.writes.single.path, '/api/sessions');
+    expect(server.writes.single.body, {'project_id': 'p1', 'location': 'main_folder', 'agent': 'codex'});
+    expect(c.focused?.key, 'new');
+    expect(c.split!.paneOf('new'), pane);
+    expect(c.split!.paneOf(s.key), isNull);
+  });
+
+  test('Codex 이전 대화 선택은 원래 작업 폴더에서 열고 실패하면 마지막 화면을 유지한다', () async {
+    const path = r'C:\git\wt';
+    (server.sessions.last as Map)['workspace'] = path;
+    final c = await connected();
+    final s = byId(c, 'tag-unbound');
+    c.openSession(s);
+    server.onWrite = (m, p, b) => (status: 404, body: {'error': 'missing folder'});
+    await c.restartEnded(s, pickConversation: true);
+    expect(server.writes.single.body, {
+      'project_id': 'p1', 'location': 'existing_worktree', 'worktree': path, 'agent': 'codex', 'resume': true,
+    });
+    expect(c.focused?.key, s.key);
+    expect(c.resumeError(s.id), contains('missing folder'));
   });
 
   test('성공: 그 폴더로 기록 API를 부르고 새 세션을 크게 본다', () async {

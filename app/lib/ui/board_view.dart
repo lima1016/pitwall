@@ -662,13 +662,19 @@ class FocusView extends StatelessWidget {
         border: Border.all(color: color.withValues(alpha: 0.35)),
         boxShadow: shadow,
       ),
-      child: Row(
+      child: Column(
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          Icon(icon, size: 14, color: color),
-          const SizedBox(width: S.s2),
-          Flexible(child: Text(text, style: F.text(size: 12, color: color))),
-          if (action != null) ...[const SizedBox(width: S.s3), action],
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 14, color: color),
+              const SizedBox(width: S.s2),
+              Flexible(child: Text(text, style: F.text(size: 12, color: color))),
+            ],
+          ),
+          if (action != null) ...[const SizedBox(height: S.s2), action],
         ],
       ),
     );
@@ -700,6 +706,7 @@ class FocusView extends StatelessWidget {
       // 한 칸은 카드·여백 없이 탭 줄 아래부터 오른쪽 패널 선까지 꽉 (2026-12-05). 키 안내는 아래 줄 아이콘 툴팁.
       // 분할 칸은 칸 테두리 안에 작은 여백.
       // 권한 요청·안내는 터미널 오른쪽 위에 겹쳐 띄운다. 터미널을 줄이면 Claude Code가 화면 전체를 다시 그린다(2026-12-08).
+      final ready = connected && !controller.isResuming(s.id);
       final banners = [
         ?permission,
         if (finished)
@@ -707,12 +714,33 @@ class FocusView extends StatelessWidget {
             Icons.info_outline,
             L.focusFinished,
             p.muted,
-            action: controller.canResumeEnded(s)
-                ? PwButton(
-                    key: ValueKey('focus-resume-${s.key}'),
-                    label: L.resumeAction,
-                    icon: Icons.play_arrow,
-                    onPressed: connected && !controller.isResuming(s.id) ? () => controller.resumeEnded(s) : null,
+            action: controller.canRestartEnded(s)
+                ? Wrap(
+                    spacing: S.s2,
+                    runSpacing: S.s1,
+                    alignment: WrapAlignment.end,
+                    children: [
+                      PwButton(
+                        key: ValueKey('focus-restart-${s.key}'),
+                        label: L.focusRestart,
+                        icon: Icons.add,
+                        onPressed: ready ? () => controller.restartEnded(s) : null,
+                      ),
+                      if (controller.canResumeEnded(s))
+                        PwButton(
+                          key: ValueKey('focus-resume-${s.key}'),
+                          label: L.resumeAction,
+                          icon: Icons.play_arrow,
+                          onPressed: ready ? () => controller.resumeEnded(s) : null,
+                        )
+                      else if (s.agent == Agent.codex)
+                        PwButton(
+                          key: ValueKey('focus-pick-${s.key}'),
+                          label: L.projectsPastConversationMenu,
+                          icon: Icons.history,
+                          onPressed: ready ? () => controller.restartEnded(s, pickConversation: true) : null,
+                        ),
+                    ],
                   )
                 : null,
           ),
