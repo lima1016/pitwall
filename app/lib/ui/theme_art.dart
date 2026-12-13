@@ -45,6 +45,15 @@ class GrandPrixCar extends StatelessWidget {
   );
 }
 
+/// 호수 원본은 2400×705다. 두 축 모두 화면보다 작아지지 않게 하고
+/// 창 크기를 조절할 때마다 캐시가 늘지 않도록 256픽셀 단위로 올린다.
+int? lakeDecodeWidth(double width, double height, double dpr) {
+  final needed = math.max(width, height * 2400 / 705) * dpr;
+  if (!needed.isFinite || needed <= 0) return null;
+  final pixels = (needed / 256).ceil() * 256;
+  return pixels >= 2400 ? null : pixels;
+}
+
 /// 시간대가 바뀔 때 겹쳐 넘어가는 시간.
 const sceneryFade = Duration(milliseconds: 1400);
 
@@ -149,6 +158,8 @@ class _ThemeArtState extends State<ThemeArt> {
                             child: Image.asset(
                               sky.asset,
                               key: ValueKey('lake-${sky.id}'),
+                              cacheWidth: lakeDecodeWidth(box.maxWidth, height, MediaQuery.devicePixelRatioOf(context)),
+                              gaplessPlayback: true,
                               width: box.maxWidth,
                               height: height,
                               fit: BoxFit.fill,

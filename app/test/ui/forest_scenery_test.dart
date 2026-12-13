@@ -57,6 +57,10 @@ void main() {
     expect(painter(tester).phase, DayPhase.day);
     expect(painter(tester).dark, isTrue);
     expect(find.byKey(const ValueKey('lake-day-dark')), findsOneWidget);
+    final lake = tester.widget<Image>(find.byKey(const ValueKey('lake-day-dark')));
+    expect((lake.image as ResizeImage).width, 1280);
+    expect(lakeDecodeWidth(1200, 350, 2), isNull);
+    expect(lakeDecodeWidth(1200, 408, 1), 1536);
   });
 
   testWidgets('시간대가 바뀌면 그 시간대로 다시 그린다', (tester) async {
