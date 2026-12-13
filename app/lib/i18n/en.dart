@@ -18,6 +18,156 @@ String _plural(int n, String one, String many) => n == 1 ? one : many;
 
 class EnStrings extends Strings {
   const EnStrings();
+  @override
+  String get diagEventManual => 'Manual mark';
+  @override
+  String get diagEventIme => 'IME';
+  @override
+  String get diagEventScreen => 'Display issue';
+  @override
+  String get diagEventInput => 'Input latency';
+  @override
+  String get diagEventMissing => 'No output';
+  @override
+  String get diagEventStall => 'UI stall';
+  @override
+  String get diagEventRender => 'Slow frame';
+  @override
+  String get diagEventCpu => 'CPU load';
+  @override
+  String get diagEventMemory => 'Memory growth';
+  @override
+  String get diagEventSession => 'Session error';
+  @override
+  String get diagEventReconnect => 'Reconnect';
+  @override
+  String get diagEventReset => 'Terminal reset';
+  @override
+  String get diagEventDuplicate => 'Possible duplicate';
+  @override
+  String get diagEventDiverged => 'IME mismatch';
+  @override
+  String get diagEventDropped => 'Input disconnected';
+  @override
+  String get diagEventJump => 'Cursor jump';
+  @override
+  String get diagEventMismatch => 'Size mismatch';
+  @override
+  String get diagEventFramework => 'Flutter error';
+  @override
+  String get diagEventAsyncError => 'Async error';
+  @override
+  String get diagEventApi => 'Request failed';
+  @override
+  String get diagEventSlowApi => 'Slow request';
+  @override
+  String get diagEventRestart => 'Server changed';
+  @override
+  String get diagEventGap => 'Sample gap';
+  @override
+  String get diagEventHook => 'Ignored hook';
+  @override
+  String get diagEventQueue => 'Input queue full';
+  @override
+  String get diagEventFocus => 'Focus changed';
+  @override
+  String get diagEventResize => 'Window resized';
+  @override
+  String get diagEventLaunch => 'Session started';
+  @override
+  String get diagEventExit => 'Session ended';
+  @override
+  String get diagEventObserved => 'External session';
+  @override
+  String get diagEventOutput => 'Slow output frame';
+  @override
+  String get diagReplay => 'Replay';
+  @override
+  String get diagDetail => 'Detailed';
+  @override
+  String get diagDaily => 'Daily';
+  @override
+  String get diagUnknown => 'Unavailable';
+  @override
+  String get diagDetailRate => 'Detailed · 1s';
+  @override
+  String get diagDailyRate => 'Daily · 5s';
+  @override
+  String get diagReplayHelp => 'Replay · 1s · Saves raw output separately when stopped.';
+  @override
+  String get diagModeHelp => 'Use daily for long runs or detailed to reproduce an issue. Turn on terminal output below for replay.';
+  @override
+  String get diagShortcut => 'Click Mark issue in the top bar to capture 30 seconds before and 15 seconds after. In narrow windows, click the flag.';
+  @override
+  String get diagWaiting => 'Waiting for the second sample. Unavailable metrics are omitted.';
+  @override
+  String get diagAppCpu => 'App CPU';
+  @override
+  String get diagAppMem => 'App memory';
+  @override
+  String get diagGpu => 'App GPU';
+  @override
+  String get diagServerCpu => 'Server CPU';
+  @override
+  String get diagTreeCpu => 'Child CPU';
+  @override
+  String get diagTreeMem => 'Child memory';
+  @override
+  String get diagUnits => 'Last 30s · busiest GPU engine · private memory';
+  @override
+  String diagSlow(Object a, Object b, Object c, Object d) => 'Slow frames $a/$b · stalls $c · longest wait for output $d ms';
+  @override
+  String diagInput(Object a, Object b, Object c) => 'IME conflicts $a · size mismatches $b · reconnects $c';
+  @override
+  String get diagMark => 'Mark issue';
+  @override
+  String diagMarkHint(Object a) => 'Ctrl + Alt + F12 · $a marks · keep recording for 15s after marking.';
+  @override
+  String diagSaved(Object a) => 'Saved · $a';
+  @override
+  String get diagSaveFail => 'Check folder permissions and free space.';
+  @override
+  String get diagNotice => 'The ZIP excludes terminal contents. Comparison metrics are saved alongside it.';
+  @override
+  String get diagSaving => 'Saving';
+  @override
+  String get diagExport => 'Export ZIP';
+  @override
+  String get diagOpen => 'Open folder';
+  @override
+  String diagOpenFail(Object a) => 'Cannot open folder $a';
+  @override
+  String get diagCpuDelta => 'App CPU (pp)';
+  @override
+  String get diagMemoryDelta => 'Peak memory (MB)';
+  @override
+  String get diagFrameDelta => 'Slow frames (pp)';
+  @override
+  String get diagEchoDelta => 'First output p95 (ms)';
+  @override
+  String get diagStallDelta => 'Longest stall (ms)';
+  @override
+  String diagPrevious(Object a, Object b) => 'Previous export $a → $b · Workload and duration may differ.';
+  @override
+  String diagSessionSummary(Object a, Object b, Object c) => 'Duration $a · marks $b · events $c';
+  @override
+  String diagEchoSummary(Object a, Object b, Object c, Object d) => 'First output $a times · maximum $b ms · over 2s $c · next frame up to $d ms';
+  @override
+  String diagAvgCpu(Object a) => 'Average app CPU $a%';
+  @override
+  String get diagNoGpu => 'GPU unavailable';
+  @override
+  String diagOmitted(Object a, Object b) => 'Older samples and events omitted $a · marks omitted $b';
+  @override
+  String diagMarker(Object a, Object b, Object c) => '$a  $b · samples $c';
+  @override
+  String get diagStallHint => 'Check app CPU and UI work during the stall.';
+  @override
+  String get diagResizeHint => 'Check for overlapping resize and terminal reset events.';
+  @override
+  String get diagEchoHint => 'First output can include unrelated activity and does not confirm that input was applied.';
+  @override
+  String get diagReportHint => 'Times are relative to the recording start. Missing metrics use -1. GPU shows the busiest app engine. Each group starts at a direct child of the server and may differ from a session.';
 
   @override
   final connConnecting = 'Connecting…';
@@ -1670,6 +1820,8 @@ class EnStrings extends Strings {
   @override
   final resetDefaults = 'Reset defaults';
   @override
+  final undoSettings = 'Undo changes';
+  @override
   final backgroundArt = 'Background art';
   @override
   final performance = 'Performance';
@@ -1686,7 +1838,7 @@ class EnStrings extends Strings {
   @override
   final hiddenTabs = 'Retained terminals';
   @override
-  final hiddenHint = 'Keeping more recent tabs speeds up switching but uses more memory and CPU. Sessions keep running.';
+  final hiddenHint = 'Keeping more tabs speeds up switching and uses more memory. Eco and Balanced slow output refresh under load. Keystrokes are sent immediately.';
   @override
   final agentDefault = 'Default agent';
   @override
@@ -1742,7 +1894,7 @@ class EnStrings extends Strings {
   @override
   final settingsGroupDiag = 'Diagnostics';
   @override
-  final diagHint = 'Counts only, nothing saved';
+  final diagHint = 'In memory by default · export after recording';
   @override
   final diagNoticeTest = 'Notice bubble test';
   @override

@@ -349,6 +349,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/maintenance/disk", get(api::disk_scan))
         .route("/api/maintenance/disk/clean", post(api::disk_clean))
         .route("/api/status", get(api::server_status))
+        .route("/api/diag/counters", get(api::diag_counters))
         .route(
             "/api/diag/launch-timing",
             get(api::get_launch_timing).put(api::put_launch_timing),
@@ -3854,6 +3855,7 @@ trusted_hash = \"sha256:x\"
             ("GET", "/api/maintenance/disk"),
             ("POST", "/api/maintenance/disk/clean"),
             ("GET", "/api/status"),
+            ("GET", "/api/diag/counters"),
             ("GET", "/api/diag/launch-timing"),
             ("PUT", "/api/diag/launch-timing"),
         ] {

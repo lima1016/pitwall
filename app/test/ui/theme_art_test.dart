@@ -35,6 +35,7 @@ void main() {
           expect(resized.width, {640: 1024, 1360: 1536, 1920: 2048}[size.width]);
           expect((resized.imageProvider as AssetImage).assetName, 'assets/theme/circuit/${phase.name}.webp');
           expect(asset.fit, BoxFit.cover);
+          expect(asset.gaplessPlayback, isTrue);
           final rect = tester.getRect(image);
           expect(rect.width, size.width);
           expect(rect.bottom, size.height);
@@ -62,6 +63,16 @@ void main() {
   final petals = find.byWidgetPredicate(
     (w) => w.key is ValueKey<String> && (w.key as ValueKey<String>).value.startsWith('hanji-petal-'),
   );
+
+  testWidgets('꽃잎은 펫과 박자를 공유하고 화면에서 사라지면 구독을 해제한다', (tester) async {
+    final before = Beat.debugListeners;
+    await pump(tester, Palette.mugunghwaDark);
+    expect(Beat.debugListeners, before + 1);
+    await pump(tester, Palette.dark);
+    await tester.pumpAndSettle();
+    expect(petals, findsNothing);
+    expect(Beat.debugListeners, before);
+  });
 
   testWidgets('그리기 부하가 크면 꽃잎 갱신을 초당 여섯 번으로 줄인다', (tester) async {
     FrameCost.debugHeavy = true;

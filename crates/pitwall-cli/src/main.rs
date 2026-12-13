@@ -231,8 +231,18 @@ fn init_server_logging() {
         );
     }
     std::panic::set_hook(Box::new(|info| {
-        tracing::error!("panic: {info}");
+        // 패닉 메시지에는 입력 원문이 섞일 수 있어 소스 위치만 남긴다.
+        if let Some(loc) = info.location() {
+            tracing::error!(site = %panic_site(loc.file(), loc.line()), "panic");
+        } else {
+            tracing::error!("panic");
+        }
     }));
+}
+
+fn panic_site(file: &str, line: u32) -> String {
+    let name = file.rsplit(['/', '\\']).next().unwrap_or("?");
+    format!("{name}:{line}")
 }
 
 fn run_init(yes: bool, uninstall: bool, settings: Option<PathBuf>) -> ExitCode {
@@ -283,6 +293,11 @@ fn run_init(yes: bool, uninstall: bool, settings: Option<PathBuf>) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panic_log_uses_only_the_source_basename_and_line() {
+        assert_eq!(panic_site("private/path/server.rs", 42), "server.rs:42");
+    }
 
     #[test]
     fn server_uses_two_to_four_worker_threads() {

@@ -120,7 +120,7 @@ class _MarkPainter extends CustomPainter {
     }
   }
 
-  /// 앱 아이콘(tool/app_icon.dart)과 같은 64단위 좌표: 둥근 사각형 안에 프롬프트 `>`, 주황 커서, 체커기.
+  /// 기본 테마의 사이드바 로고. 둥근 사각형 안에 프롬프트 `>`, 주황 커서, 체커기.
   void _terminal(Canvas canvas, Size size) {
     final k = size.width / 64;
     canvas.drawRRect(

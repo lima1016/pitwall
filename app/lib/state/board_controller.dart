@@ -150,6 +150,10 @@ class BoardController extends ChangeNotifier {
     _notify();
   }
 
+  /// 마지막으로 연결된 서버. 진단 중 서버가 바뀌면 표본 기준을 새로 잡는다.
+  int? _connectedPid;
+  int? get connectedPid => _connectedPid;
+
   /// 메모리/Git 패널이 REST를 부를 때 쓴다. 연결되어 있지 않으면 null.
   PitwallApi? get api => _status == ConnectionStatus.open ? _api : null;
 
@@ -896,6 +900,7 @@ class BoardController extends ChangeNotifier {
       unawaited(ws.close());
       return;
     }
+    _connectedPid = info.pid;
     _socket = ws;
     // 보고 있는 터미널을 다시 attach한다 (재연결이면 화면을 지우고 서버가 그려 둔 화면부터 다시 받는다).
     pty.connected(_sendWs);
@@ -1268,6 +1273,10 @@ class BoardController extends ChangeNotifier {
     final changed = board.apply(e);
     if (ownedEnded) _scheduleResumableReload();
     if (e is SessionUpserted) {
+      if (diag.active) {
+        if (prevStatus == null) diag.note(e.session.isOwned ? Incident.launch : Incident.observed);
+        if (e.session.status.isFinished && !(prevStatus?.isFinished ?? false)) diag.note(Incident.exit);
+      }
       _trackDone(prevStatus, e.session);
       _maybeOfferCleanup(prevStatus, e.session);
     }

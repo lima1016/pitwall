@@ -57,6 +57,8 @@ pub struct Accounts {
     gate: Arc<Semaphore>,
     inflight: Mutex<HashMap<Uuid, Arc<OnceCell<Outcome>>>>,
     save_lock: Mutex<()>,
+    // 외부 검증은 병렬로 하되 같은 계정의 토큰 쓰기와 목록 변경이 엇갈리지 않게 한다.
+    mutation: tokio::sync::Mutex<()>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -103,6 +105,7 @@ impl Accounts {
             gate: Arc::new(Semaphore::new(MAX_CONCURRENT)),
             inflight: Mutex::new(HashMap::new()),
             save_lock: Mutex::new(()),
+            mutation: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -449,6 +452,7 @@ pub async fn add(State(st): State<AppState>, Json(body): Json<NewAccount>) -> Re
     account.display_name = Some(identity.display.clone());
     account.verified_at = Some(Utc::now());
     // 같은 계정이면 그 id에 토큰을 덮어쓴다. 토큰을 먼저 쓰고, 성공해야 목록에 넣는다.
+    let _mutation = accounts.mutation.lock().await;
     let found = existing_id(&lock(&accounts.list), &account);
     if let Some(id) = found {
         account.id = id;
@@ -528,14 +532,14 @@ pub async fn replace_token(
     {
         return check_error(CheckError::LoginMismatch);
     }
+    // 확인하는 동안 연결이 해제됐다면 자격 증명을 다시 쓰지 않는다.
+    let _mutation = accounts.mutation.lock().await;
+    if !accounts.contains(id) {
+        return not_found();
+    }
     let token = body.token;
     if let Err(e) = accounts.blocking_secrets(move |s| s.set(id, &token)).await {
         return secret_error(e);
-    }
-    // 확인하는 동안 연결 해제됐으면 방금 쓴 토큰을 지우고 없다고 답한다.
-    if !accounts.contains(id) {
-        let _ = accounts.blocking_secrets(move |s| s.delete(id)).await;
-        return not_found();
     }
     accounts.bump(id);
     accounts.record(id, &Ok(identity));
@@ -550,6 +554,7 @@ pub async fn remove(State(st): State<AppState>, Path(id): Path<String>) -> Respo
         return not_found();
     };
     let accounts = &st.accounts;
+    let mutation = accounts.mutation.lock().await;
     if !accounts.contains(id) {
         return not_found();
     }
@@ -561,6 +566,7 @@ pub async fn remove(State(st): State<AppState>, Path(id): Path<String>) -> Respo
     lock(&accounts.status).remove(&id);
     accounts.bump(id);
     accounts.persist();
+    drop(mutation);
     // 목록에서 뺀 뒤에 지운다: 돌고 있던 확인이 그 사이트 기록을 다시 쓰지 않는다.
     super::jira::forget_site(&st, id).await;
     StatusCode::NO_CONTENT.into_response()
@@ -897,6 +903,21 @@ mod tests {
         }
         let saved = AccountStore::new(f.accounts.store.path().to_owned()).load();
         assert_eq!(saved.len(), 6);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn simultaneous_connections_share_one_credential() {
+        let f = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let st = app(&f, dir.path());
+        let connect = || call(&st, "POST", "/api/accounts", Some(jira("good-kim")));
+        let (first, second, third) = tokio::join!(connect(), connect(), connect());
+        assert_eq!(first.0, StatusCode::CREATED);
+        assert_eq!(second.0, StatusCode::CREATED);
+        assert_eq!(third.0, StatusCode::CREATED);
+        assert_eq!(first.1["id"], second.1["id"]);
+        assert_eq!(first.1["id"], third.1["id"]);
+        assert_eq!(lock(&f.accounts.list).len(), 1);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -92,19 +92,19 @@ void main() {
     expect(crc32('IEND'.codeUnits), 0xAE426082);
   });
 
-  test('모양: 모서리 투명, 어두운 바탕, 밝은 > 와 체커기, 주황 커서 (BrandMark와 같은 64단위 좌표)', () {
+  test('모서리는 투명하고 서킷의 두 차선과 주황 화살표·커서가 보인다', () {
     for (final (size, _, img) in entries(ico).where((e) => e.$1 < 256)) {
-      int at(double x64, double y64) => bmpPixel(img, size, (x64 * size / 64).floor(), (y64 * size / 64).floor());
-      expect(bmpPixel(img, size, 0, 0) & 0xFF, 0, reason: '$size 모서리');
-      expect(at(32, 54), rgba(bgColor), reason: '$size 바탕');
-      // 16px에서는 획이 1.5px라 가장자리가 섞인다
-      if (size >= 24) {
-        expect(at(20, 27), rgba(fgColor), reason: '$size > 위쪽 획');
-        expect(at(20, 37), rgba(fgColor), reason: '$size > 아래쪽 획');
+      int at(double x, double y) => bmpPixel(img, size, (x * size / 64).floor(), (y * size / 64).floor());
+      expect(at(0, 0) & 255, 0, reason: '$size 모서리');
+      expect(at(30, 14), rgba(fgColor), reason: '$size 위 차선');
+      expect(at(30, 22), rgba(hotColor), reason: '$size 화살표');
+      expect(at(38, 50), rgba(hotColor), reason: '$size 커서');
+      expect(at(30, 46) >> 24, lessThan(40), reason: '$size 바탕');
+      if (size >= 32) {
+        expect(at(11, 51) >> 24, greaterThan(200), reason: '$size 왼쪽 차선');
+        expect(at(15, 51) >> 24, lessThan(60), reason: '$size 차선 사이');
+        expect(at(19, 51) >> 24, greaterThan(200), reason: '$size 오른쪽 차선');
       }
-      expect(at(37.5, 41.75), rgba(hotColor), reason: '$size 커서');
-      expect(at(41.5, 13.5), rgba(fgColor), reason: '$size 체커 칸');
-      if (size >= 32) expect(at(46.5, 13.5), rgba(bgColor), reason: '$size 체커 빈 칸');
     }
   });
 

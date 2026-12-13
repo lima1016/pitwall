@@ -2,6 +2,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/ui/frame_cost.dart';
+import 'package:pitwall_app/settings/app_settings.dart';
 
 void main() {
   setUp(FrameCost.debugReset);
@@ -12,6 +13,17 @@ void main() {
       FrameCost.record(Duration(milliseconds: ms));
     }
   }
+
+  test('그리기 부하에 따라 절전과 균형의 출력 빈도를 낮추고 부하가 풀리면 복구한다', () {
+    List<int> delays() => [
+      for (final mode in PerformanceMode.values) mode.outputDelay(heavy: FrameCost.heavy).inMicroseconds,
+    ];
+    expect(delays(), [125000, 83333, 83333]);
+    frames(200, 8);
+    expect(delays(), [166666, 125000, 83333]);
+    frames(200, 2);
+    expect(delays(), [125000, 83333, 83333]);
+  });
 
   test('처음에는 가볍다고 본다', () {
     expect(FrameCost.heavy, isFalse);

@@ -179,6 +179,27 @@ void main() {
     expect(c.writes, 0, reason: '알림 경로는 권한 응답·중지를 부르지 않는다');
   });
 
+  test('창 상태 확인 중 한 세션의 알림이 바뀌면 최신 상태만 보낸다', () async {
+    notifier.start();
+    for (final status in [Status.needsInput, Status.needsPermission, Status.working, Status.needsPermission]) {
+      c.board.apply(SessionUpserted(s('aaaa1111', status: status)));
+      c.debugSet();
+    }
+    await settle();
+    expect(shell.toasts.single.body, L.notifyPermission);
+    expect(shell.flashes, 1);
+  });
+
+  test('창 상태를 기다리다 음소거하면 전송을 중단한다', () async {
+    notifier.start();
+    c.board.apply(SessionUpserted(s('aaaa1111', status: Status.needsInput)));
+    c.debugSet();
+    shell.onMute!();
+    await settle();
+    expect(shell.toasts, isEmpty);
+    expect(shell.flashes, 0);
+  });
+
   test('제목은 대기 수가 바뀔 때만 다시 쓴다', () async {
     notifier.start();
     await settle();

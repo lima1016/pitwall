@@ -31,6 +31,7 @@ import 'agent_logo.dart';
 import 'session_card.dart' show promptSnippet;
 import 'session_rename_dialog.dart';
 import 'slop_draggable.dart';
+import 'settings_dialog.dart' show TerminalSettingsPanel;
 import 'terminal_pane.dart' show tabShortcutDigit, TerminalFontScope;
 import 'title_bar.dart' show WindowDragArea;
 import 'top_bar.dart' show WindowStripScope, WindowStripTrailing;
@@ -90,6 +91,9 @@ class _FocusScreenState extends State<FocusScreen> {
       widget.controller.content.addListener(_sync);
     }
     _bind();
+    if (!_canType) {
+      _settingsOpen = false;
+    }
   }
 
   @override
@@ -150,6 +154,18 @@ class _FocusScreenState extends State<FocusScreen> {
     if (!liveTerminal) _focusSink.requestFocus();
   }
 
+  bool get _canType => widget.session.isOwned && !widget.session.status.isFinished && c.status == ConnectionStatus.open;
+  bool _settingsOpen = false;
+
+  void _showSettings() {
+    setState(() => _settingsOpen = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _settingsOpen && _canType) c.pty.focus(widget.session.key);
+    });
+  }
+
+  void _closeSettings() => setState(() => _settingsOpen = false);
+
   // ---- 화면 ----
 
   @override
@@ -189,18 +205,44 @@ class _FocusScreenState extends State<FocusScreen> {
       // 오른쪽 worktree 패널.
       child: LayoutBuilder(
         builder: (context, box) {
-          final wide = box.maxWidth >= rightPanelAutoMin;
-          final opened = _panelOpen(wide);
-          final panel = RightPanel(
-            controller: c,
-            projectId: current.projectId,
-            session: current,
-            onCollapse: () => _setPanel(false),
-            showCollapse: wide,
-          );
+          final theme = _settingsOpen ? TerminalFontScope.maybeOf(context) : null;
+          final wide = box.maxWidth >= (theme == null ? rightPanelAutoMin : 720);
+          final opened = theme != null || _panelOpen(wide);
+          final preview = context.dependOnInheritedWidgetOfExactType<TerminalFontScope>()?.openSettings;
+          // 조절 버튼을 눌러도 글자 입력과 한글 조합은 터미널이 계속 받는다.
+          final panel = theme != null
+              ? ExcludeFocus(
+                  child: TerminalSettingsPanel(
+                    theme: theme,
+                    bottom: !wide,
+                    close: _closeSettings,
+                    preview: preview == null
+                        ? null
+                        : () {
+                            _closeSettings();
+                            preview(context);
+                          },
+                  ),
+                )
+              : RightPanel(
+                  controller: c,
+                  projectId: current.projectId,
+                  session: current,
+                  onCollapse: () => _setPanel(false),
+                  showCollapse: wide,
+                );
           final rail = RightPanelRail(opened: opened, onExpand: () => _setPanel(!opened));
           // 칸들은 _root의 LayoutBuilder 안에서 나중에 만들어진다: 아래 값은 이번 빌드 끝까지 그대로 둔다.
           _bodyInset = 0;
+          if (theme != null && !wide) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: main(trailing())),
+                ConstrainedBox(constraints: BoxConstraints(maxHeight: box.maxHeight * .44), child: panel),
+              ],
+            );
+          }
           if (opened && wide) {
             final p = context.pal;
             return Row(
@@ -595,6 +637,8 @@ class _PaneTabsState extends State<_PaneTabs> {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    final screen = context.findAncestorStateOfType<_FocusScreenState>();
+    final scope = context.dependOnInheritedWidgetOfExactType<TerminalFontScope>();
     final keys = {for (final s in widget.sessions) s.key};
     _tabKeys.removeWhere((k, _) => !keys.contains(k));
     final canMove = widget.sessions.length > 1;
@@ -677,12 +721,20 @@ class _PaneTabsState extends State<_PaneTabs> {
                     ),
                   ),
                   if (!widget.split)
-                    if (context.dependOnInheritedWidgetOfExactType<TerminalFontScope>()?.openSettings case final open?)
+                    if (screen != null && scope != null)
                       PwIconButton(
                         key: ValueKey('terminal-settings-${widget.paneId}'),
                         icon: Icons.tune,
                         tooltip: L.terminalSettings,
-                        onPressed: () => open(context),
+                        onPressed: () {
+                          if (!screen._canType) {
+                            scope.openSettings?.call(context);
+                          } else if (screen._settingsOpen) {
+                            screen._closeSettings();
+                          } else {
+                            screen._showSettings();
+                          }
+                        },
                       ),
                   if (widget.afterAnswer case final chip?) ...[
                     const SizedBox(width: S.s2),

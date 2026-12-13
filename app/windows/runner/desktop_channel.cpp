@@ -340,6 +340,8 @@ void DesktopChannel::HandleMethodCall(
       }
     }
     result->Success(proc_sample::Sample(pid));
+  } else if (method == "diagSampleReady") {
+    result->Success(proc_sample::Poll());
   } else if (method == "diagRingStart") {
     int64_t pid = 0;
     if (const auto* map = std::get_if<EncodableMap>(call.arguments())) {
