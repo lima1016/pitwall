@@ -114,6 +114,7 @@ struct Shared {
     /// 마지막으로 그린 버튼 자리(물리 픽셀). 끝나기 전에는 비어 있다.
     hits: Vec<(Action, w::RECT)>,
     hover: Option<Action>,
+    focus: Option<Action>,
 }
 
 fn lock(s: &Mutex<Shared>) -> std::sync::MutexGuard<'_, Shared> {
@@ -143,6 +144,7 @@ impl Report for WinControl {
                 s.started = Instant::now();
                 s.log.clear();
                 s.hits.clear();
+                s.focus = None;
             }
             if matches!(event, Event::Status(Some(_))) {
                 s.finish_from = s
@@ -248,6 +250,7 @@ where
         log: Vec::new(),
         hits: Vec::new(),
         hover: None,
+        focus: None,
     }));
 
     let job_title = job.title(lang);
@@ -343,13 +346,31 @@ where
         });
     }
     {
-        // Enter·Esc는 끝났을 때만 [닫기]와 같다.
+        // 작업 중에는 키 입력을 받지 않고, 제거 확인의 기본 동작은 취소다.
         let wnd2 = wnd.clone();
         let shared = shared.clone();
         let tx = tx.clone();
         wnd.on().wm_key_down(move |k| {
-            if matches!(k.vkey_code, co::VK::RETURN | co::VK::ESCAPE) {
-                press(Action::Close, &wnd2, &shared, &tx);
+            let action = {
+                let mut s = lock(&shared);
+                if !s.board.can_close() {
+                    return Ok(());
+                }
+                match k.vkey_code {
+                    co::VK::TAB | co::VK::LEFT | co::VK::RIGHT | co::VK::UP | co::VK::DOWN => {
+                        let back = matches!(k.vkey_code, co::VK::LEFT | co::VK::UP);
+                        s.focus = super::model::cycle(&s.board.actions, s.focus, back);
+                        None
+                    }
+                    co::VK::RETURN | co::VK::SPACE => Some(s.focus.unwrap_or(Action::Close)),
+                    co::VK::ESCAPE => Some(Action::Close),
+                    _ => return Ok(()),
+                }
+            };
+            if let Some(a) = action {
+                press(a, &wnd2, &shared, &tx);
+            } else {
+                let _ = wnd2.hwnd().InvalidateRect(None, false);
             }
             Ok(())
         });
@@ -800,6 +821,21 @@ fn paint(
                     pal.fg,
                 )
             };
+            if s.focus == Some(*a) {
+                let d = gui::dpi_x(3);
+                round(
+                    hdc,
+                    w::RECT {
+                        left: rc.left - d,
+                        right: rc.right + d,
+                        top: rc.top - d,
+                        bottom: rc.bottom + d,
+                    },
+                    gui::dpi_x(8),
+                    pal.bg,
+                    Some(pal.fg),
+                );
+            }
             round(hdc, rc, gui::dpi_x(6), fill, line);
             text(hdc, &f_btn, fg, rc, label, co::DT::CENTER | co::DT::VCENTER);
             s.hits.push((*a, rc));
