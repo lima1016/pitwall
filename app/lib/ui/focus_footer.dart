@@ -14,8 +14,9 @@ import 'live_session.dart';
 import 'pr_chip.dart';
 
 class FocusFooter extends StatelessWidget {
-  const FocusFooter({super.key, required this.session, this.controller, this.loadPr});
+  const FocusFooter({super.key, required this.session, this.controller, this.loadPr, this.onSettings});
   final Session session;
+  final VoidCallback? onSettings;
 
   /// 있으면 사용률만 바뀐 갱신에도 다시 그린다 (M6.7: 그런 갱신은 크게 보기를 다시 빌드하지 않는다).
   final BoardController? controller;
@@ -75,6 +76,13 @@ class FocusFooter extends StatelessWidget {
                 const SizedBox(width: S.s4),
                 PrChipView(sessionId: s.id, load: load),
               ],
+              if (onSettings != null)
+                PwIconButton(
+                  key: const ValueKey('terminal-settings-footer'),
+                  icon: Icons.tune,
+                  tooltip: L.terminalSettings,
+                  onPressed: onSettings!,
+                ),
             ],
           );
         },

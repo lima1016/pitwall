@@ -173,6 +173,7 @@ class _FocusScreenState extends State<FocusScreen> {
     final current = widget.session;
     // 한 칸이면 탭 줄이 창 맨 위 줄을 겸한다(빈 곳을 끌면 창 이동, 창 버튼도 이 줄). 셸은 창 버튼 줄을 두지 않는다
     // (board_view `mainOwnsTopRow`, 2026-12-05). 창 버튼은 오른쪽 패널이 펴져 있으면 패널 위, 아니면 탭 줄 끝.
+    final terminal = context.dependOnInheritedWidgetOfExactType<TerminalFontScope>();
     final scope = WindowStripScope.maybeOf(context);
     final topRow = scope != null && !_layout.isSplit;
     // 나눈 화면은 오른쪽 위 칸 탭 줄이 창 줄을 겸한다(창 버튼 줄 따로 없음, 2026-12-05).
@@ -193,7 +194,19 @@ class _FocusScreenState extends State<FocusScreen> {
           // 아래 세션 정보 줄. 활성 칸의 활성 탭 세션.
           Padding(
             padding: EdgeInsets.only(right: _bodyInset),
-            child: FocusFooter(session: current, controller: c),
+            child: FocusFooter(
+              session: current,
+              controller: c,
+              onSettings: terminal == null ? null : () {
+                if (!_canType) {
+                  terminal.openSettings?.call(context);
+                } else if (_settingsOpen) {
+                  _closeSettings();
+                } else {
+                  _showSettings();
+                }
+              },
+            ),
           ),
         ],
       );
@@ -637,8 +650,6 @@ class _PaneTabsState extends State<_PaneTabs> {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final screen = context.findAncestorStateOfType<_FocusScreenState>();
-    final scope = context.dependOnInheritedWidgetOfExactType<TerminalFontScope>();
     final keys = {for (final s in widget.sessions) s.key};
     _tabKeys.removeWhere((k, _) => !keys.contains(k));
     final canMove = widget.sessions.length > 1;
@@ -720,22 +731,6 @@ class _PaneTabsState extends State<_PaneTabs> {
                       ),
                     ),
                   ),
-                  if (!widget.split)
-                    if (screen != null && scope != null)
-                      PwIconButton(
-                        key: ValueKey('terminal-settings-${widget.paneId}'),
-                        icon: Icons.tune,
-                        tooltip: L.terminalSettings,
-                        onPressed: () {
-                          if (!screen._canType) {
-                            scope.openSettings?.call(context);
-                          } else if (screen._settingsOpen) {
-                            screen._closeSettings();
-                          } else {
-                            screen._showSettings();
-                          }
-                        },
-                      ),
                   if (widget.afterAnswer case final chip?) ...[
                     const SizedBox(width: S.s2),
                     Flexible(

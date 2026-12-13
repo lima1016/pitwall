@@ -288,6 +288,7 @@ void main() {
       c.openSession(c.board.byKey('taga1111')!);
       await tester.pump();
       final before = tester.state(find.byType(TerminalView));
+      expect(find.descendant(of: find.byKey(const ValueKey('focus-footer')), matching: find.byTooltip(ko.terminalSettings)), findsOneWidget);
       await tester.tap(find.byTooltip(ko.terminalSettings));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('spacing-wide')));
