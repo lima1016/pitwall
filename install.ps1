@@ -123,13 +123,26 @@ try {
 
     $app = Join-Path $dest 'pitwall_app.exe'
     $exe = Join-Path $dest 'pitwall.exe'
-    $sh = New-Object -ComObject WScript.Shell
+    # Shell.Application, not WScript.Shell: the latter turns letters outside the system code page into '?',
+    # so a Korean desktop folder on an English Windows failed. It only edits existing files, hence the empty one.
+    # A missing shortcut must not stop the install halfway: warn and go on.
     function New-PitwallShortcut($path) {
-        $s = $sh.CreateShortcut($path)
-        $s.TargetPath = $app
-        $s.WorkingDirectory = $dest
-        $s.IconLocation = "$app,0"
-        $s.Save()
+        $made = $false
+        try {
+            if (-not (Test-Path -LiteralPath $path)) {
+                [IO.File]::WriteAllBytes($path, [byte[]]@())
+                $made = $true
+            }
+            $folder = (New-Object -ComObject Shell.Application).NameSpace((Split-Path -Parent $path))
+            $s = $folder.ParseName((Split-Path -Leaf $path)).GetLink
+            $s.Path = $app
+            $s.WorkingDirectory = $dest
+            $s.SetIconLocation($app, 0)
+            $s.Save()
+        } catch {
+            if ($made) { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
+            Write-Warning "pitwall: could not create the shortcut $path ($($_.Exception.Message))"
+        }
     }
 
     # Start menu shortcut (+ desktop unless PITWALL_NO_DESKTOP=1)
