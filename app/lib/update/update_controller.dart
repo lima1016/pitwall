@@ -41,13 +41,12 @@ Future<String> _sha256(Uint8List bytes) =>
     bytes.length > _hashInIsolateBytes ? Isolate.run(() => sha256Hex(bytes)) : Future.value(sha256Hex(bytes));
 
 /// 작업 폴더 준비([stageUpdate]). 화면 테스트는 파일을 쓰지 않는 가짜를 쓴다.
-typedef StageFn =
-    Future<void> Function({
-      required String installDir,
-      required Uint8List zip,
-      ReleaseVersion? version,
-      ReleaseVersion? current,
-    });
+typedef StageFn = Future<void> Function({
+  required String installDir,
+  required Uint8List zip,
+  ReleaseVersion? version,
+  ReleaseVersion? current,
+});
 
 /// 고른 zip을 읽는다. 테스트는 가짜를 쓴다.
 typedef ZipReader = Future<Uint8List> Function(String path);
@@ -110,7 +109,7 @@ class UpdateController extends ChangeNotifier {
     StageFn? stage,
     this._swapBundle = swapMacBundle,
     this._pickZip = pickUpdateZip,
-    Future<void> Function()? stopServer,
+    Future<bool> Function()? stopServer,
     DisplayVersionStore? registry,
     VoidCallback? quit,
     UpdateLog? log,
@@ -125,7 +124,7 @@ class UpdateController extends ChangeNotifier {
        canInstall =
            installable ??
            (isMac ? canSelfUpdateMac(Platform.resolvedExecutable) : canSelfUpdate(Platform.resolvedExecutable)),
-       _stopServer = stopServer ?? (() async {}),
+       _stopServer = stopServer ?? (() async => true),
        _registry = registry ?? const Win32DisplayVersionStore(),
        _quit = quit ?? (() => exit(0)),
        _autoCheck = store.loadUpdateCheck();
@@ -157,7 +156,7 @@ class UpdateController extends ChangeNotifier {
 
   /// zip 고르기 대화상자. 취소하면 null.
   Future<String?> pickZip() => _pickZip();
-  final Future<void> Function() _stopServer;
+  final Future<bool> Function() _stopServer;
   final DisplayVersionStore _registry;
   final VoidCallback _quit;
 
@@ -223,7 +222,8 @@ class UpdateController extends ChangeNotifier {
     if (ownsUpdateWork(installDir)) {
       final work = updateWorkDir(installDir);
       if (File('$work/.pitwall-update').existsSync() &&
-          !File('$work/applying').existsSync() && !File('$work/result.json').existsSync()) {
+          !File('$work/applying').existsSync() &&
+          !File('$work/result.json').existsSync()) {
         if (File('$work/verified.sig').existsSync()) {
           _phase = UpdatePhase.preparing;
           _cleanup = _restoreDownload(work);
@@ -353,13 +353,17 @@ class UpdateController extends ChangeNotifier {
     });
   }
 
+  int _checkGeneration = 0;
+  bool _applying = false;
+
   /// 설정과 상관없이 한 번 확인한다. 확인·준비 중이거나 준비됨이면 무시한다.
   Future<void> checkNow() async {
     if (_phase == UpdatePhase.checking || _phase == UpdatePhase.preparing || _phase == UpdatePhase.ready) return;
+    final generation = ++_checkGeneration;
     _phase = UpdatePhase.checking;
     _notify();
     final r = await checkForUpdate(current: current, fetch: _fetch);
-    if (_disposed) return;
+    if (_disposed || generation != _checkGeneration) return;
     switch (r) {
       case UpdateAvailable():
         _found = r;
@@ -400,7 +404,7 @@ class UpdateController extends ChangeNotifier {
   /// 사용자가 고른 zip을 준비한다. 옆에 `.sha256`·`.sig`가 있으면 확인하고 맞지 않으면 거부한다.
   /// 검증됨은 `.sig`가 맞을 때뿐이다. 같은 곳의 `.sha256`은 무결성만 보여 주고 출처는 보여 주지 못한다.
   Future<void> prepareZip(String path) async {
-    if (!canInstall || _phase == UpdatePhase.preparing) return;
+    if (_applying || !canInstall || _phase == UpdatePhase.preparing) return;
     final name = path.split(RegExp(r'[\\/]')).last;
     var verified = false;
     await _prepare(null, () async {
@@ -433,7 +437,13 @@ class UpdateController extends ChangeNotifier {
     StagedUpdate Function()? zipStaged,
     String Function()? signature,
   }) async {
-    final before = _phase == UpdatePhase.ready ? (_found != null ? UpdatePhase.available : UpdatePhase.idle) : _phase;
+    // 수동 설치가 먼저 끝나더라도 이전 조회 응답이 준비 상태를 덮지 못한다.
+    ++_checkGeneration;
+    final before = _phase == UpdatePhase.checking
+        ? UpdatePhase.idle
+        : _phase == UpdatePhase.ready
+        ? (_found != null ? UpdatePhase.available : UpdatePhase.idle)
+        : _phase;
     _phase = UpdatePhase.preparing;
     _progress = null;
     _installError = null;
@@ -466,7 +476,16 @@ class UpdateController extends ChangeNotifier {
   /// 도우미를 띄우지 못하면 작업 폴더를 치우고 새 버전 있음(또는 처음 상태)으로 돌아간다.
   Future<void> apply() async {
     final staged = this.staged;
-    if (staged == null || !canInstall) return;
+    if (staged == null || !canInstall || _applying) return;
+    _applying = true;
+    try {
+      await _apply(staged);
+    } finally {
+      _applying = false;
+    }
+  }
+
+  Future<void> _apply(StagedUpdate staged) async {
     try {
       final work = updateWorkDir(installDir);
       if (!ownsUpdateWork(installDir)) throw const UpdateFailure(UpdateFailReason.files);
@@ -488,9 +507,30 @@ class UpdateController extends ChangeNotifier {
       }
     }
     // 사용자가 적용을 확인한 뒤에만 앱이 띄운 서버를 끈다.
+    var stopped = false;
     try {
-      await _stopServer();
-    } catch (_) {}
+      stopped = await _stopServer();
+    } on Object {
+      stopped = false;
+    }
+    if (!stopped) {
+      try {
+        var marker = File('${updateWorkDir(installDir)}/applying');
+        if (isMac) {
+          // 재복원 도중 중단되어도 자동 정리가 이전 번들을 지우지 못하게 한다.
+          marker = marker.renameSync('${updateWorkDir(installDir)}/restoring');
+          _swapBundle(installDir);
+        }
+        marker.deleteSync();
+      } on Object {
+        _staged = null;
+        _fail(isMac ? UpdateFailReason.swap : UpdateFailReason.files, UpdatePhase.failed);
+        return;
+      }
+      _fail(UpdateFailReason.stop, UpdatePhase.ready);
+      return;
+    }
+    _installError = null;
     try {
       await _launch(
         isMac ? macRelaunch(installDir, pid) : updateLaunch(installDir, staged.version, lang: currentLanguage.name),

@@ -422,7 +422,7 @@ class PitwallApp extends StatelessWidget {
           builder: (context, child) => TerminalFontScope(
             theme: theme,
             openSettings: (host) => openSettings(host, section: SettingsSection.terminal),
-            child: NoticeHost(child: child!),
+            child: NoticeHost(saveFailed: settings?.saveFailed, child: child!),
           ),
           home: Scaffold(
             body: CleanupOfferListener(

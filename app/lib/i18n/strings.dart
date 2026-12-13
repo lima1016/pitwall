@@ -1135,6 +1135,8 @@ abstract class Strings {
   String get updateFailVersion;
   String get updateFailFiles;
   String get updateFailLaunch;
+  String get updateFailStop;
+  String get settingsSaveFailed;
   String get updateFailSwap;
   String get updateFailZipHint;
   String get updateZipTitle;

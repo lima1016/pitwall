@@ -1,0 +1,27 @@
+name: 의존성 검사
+on:
+  workflow_call:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 2 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: 잠금 파일과 GitHub Actions 보안 공지 검사
+        run: |
+          set -eu
+          scanner="$RUNNER_TEMP/osv-scanner"
+          curl -fsSL --retry 3 https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64 -o "$scanner"
+          echo "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8  $scanner" | sha256sum -c -
+          chmod +x "$scanner"
+          python3 -B .github/test_dependencies.py
+          python3 -B .github/dependencies.py "$scanner"

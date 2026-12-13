@@ -1039,6 +1039,8 @@ class BoardController extends ChangeNotifier {
 
   /// 상태를 다시 읽는다. 실패하면 null로 둔다(카드를 그리지 않는다).
   Future<void> refreshHooks() async {
+    final request = ++_hooksRead;
+    final revisions = {..._hooksRevision};
     final api = this.api;
     if (api == null) return;
     Future<HookStatus?> read(Agent agent) async {
@@ -1050,10 +1052,13 @@ class BoardController extends ChangeNotifier {
     }
 
     final (claude, codex) = await (read(Agent.claude), read(Agent.codex)).wait;
-    _setHooks(claude);
-    _setHooks(codex, agent: Agent.codex);
+    if (_disposed || request != _hooksRead || !identical(api, this.api)) return;
+    if (revisions[Agent.claude] == _hooksRevision[Agent.claude]) _setHooks(claude);
+    if (revisions[Agent.codex] == _hooksRevision[Agent.codex]) _setHooks(codex, agent: Agent.codex);
   }
 
+  int _hooksRead = 0;
+  final _hooksRevision = <Agent, int>{};
   bool _checkingTrust = false;
 
   /// 승인 창을 보여 주는 동안 Codex만 확인한다. 실패하면 마지막 상태를 유지한다.
@@ -1091,7 +1096,9 @@ class BoardController extends ChangeNotifier {
 
   /// 바뀌었을 때만 알린다. 사이드바 연결 줄의 "hook 미연결"도 보므로 사이드바(shell)도 다시 그린다(드물게 바뀐다).
   void _setHooks(HookStatus? s, {Agent agent = Agent.claude}) {
-    if (_disposed || s == hooksFor(agent)) return;
+    if (_disposed) return;
+    _hooksRevision.update(agent, (n) => n + 1, ifAbsent: () => 1);
+    if (s == hooksFor(agent)) return;
     if (agent == Agent.codex) {
       _codexHooks = s;
     } else {
@@ -1119,7 +1126,7 @@ class BoardController extends ChangeNotifier {
     final api = this.api;
     if (api == null) throw const NotConnectedException();
     final done = await call(api);
-    _setHooks(done.status, agent: agent);
+    if (identical(api, this.api)) _setHooks(done.status, agent: agent);
     return done;
   }
 
