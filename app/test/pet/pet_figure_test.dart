@@ -466,81 +466,18 @@ void main() {
       expect(layerMatrix(tester, 1), isNot(frozen));
     });
 
-    testWidgets('inactive가 3초 이어지면 멈추고, resumed가 되면 바로 다시 움직인다', (tester) async {
+    testWidgets('대기 30초가 지나거나 다른 창을 봐도 보이는 펫은 계속 움직인다', (tester) async {
       addTearDown(() => setLife(tester, AppLifecycleState.resumed));
-      await pumpFigure(tester, art: buildPetArt(animatedPetSvg));
-      expect(petInactiveGrace, const Duration(seconds: 3));
+      await pumpFigure(tester, mood: PetMood.idle);
+      await tester.pump(const Duration(seconds: 31));
+      expect(debugPetClocksRunning, greaterThan(0));
       setLife(tester, AppLifecycleState.inactive);
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 2));
-      expect(debugPetClocksRunning, greaterThan(0), reason: '3초 전에는 움직인다');
-      await tester.pump(const Duration(seconds: 2));
-      await tester.pump();
-      final frozen = layerMatrix(tester, 1).clone();
-      final pose = moodMatrix(tester).clone();
+      await tester.pump(const Duration(seconds: 5));
+      final before = moodMatrix(tester).clone();
       await tester.pump(const Duration(milliseconds: 500));
-      expect(layerMatrix(tester, 1), frozen);
-      expect(moodMatrix(tester), pose);
-      expect(debugPetClocksRunning, 0, reason: '뒤에 깔린 창이 프레임을 요청하지 않는다');
-
-      setLife(tester, AppLifecycleState.resumed);
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(layerMatrix(tester, 1), isNot(frozen));
-      // resumed에서는 시간이 지나도 멈추지 않는다.
-      await tester.pump(const Duration(seconds: 15));
-      expect(debugPetClocksRunning, greaterThan(0));
-    });
-
-    testWidgets('inactive로 멈춘 뒤 펫 상태가 바뀌면 바로 움직이고, 다시 3초 뒤 멈춘다', (tester) async {
-      addTearDown(() => setLife(tester, AppLifecycleState.resumed));
-      await pumpFigure(tester, mood: PetMood.idle);
-      setLife(tester, AppLifecycleState.inactive);
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 4));
-      expect(debugPetClocksRunning, 0);
-
-      await pumpFigure(tester, mood: PetMood.waiting);
-      final pose = moodMatrix(tester).clone();
-      await tester.pump(const Duration(milliseconds: 200));
-      expect(moodMatrix(tester), isNot(pose), reason: '상태가 바뀌면 바로 움직인다');
-      await tester.pump(const Duration(seconds: 4));
-      await tester.pump();
-      expect(debugPetClocksRunning, 0, reason: '다시 3초 뒤 멈춘다');
-    });
-
-    testWidgets('쉬는(idle) 상태가 30초 이어지면 창이 앞이어도 멈추고, 상태가 바뀌면 다시 움직인다 (#199)', (tester) async {
-      await pumpFigure(tester, mood: PetMood.idle);
-      expect(petIdleRest, const Duration(seconds: 30));
-      await tester.pump(const Duration(seconds: 29));
-      expect(debugPetClocksRunning, greaterThan(0), reason: '30초 전에는 숨쉰다');
-      await tester.pump(const Duration(seconds: 2));
-      await tester.pump();
-      expect(debugPetClocksRunning, 0);
-      final frozen = moodMatrix(tester).clone();
-      await tester.pump(const Duration(seconds: 1));
-      expect(moodMatrix(tester), frozen);
-
-      await pumpFigure(tester, mood: PetMood.working);
-      final pose = moodMatrix(tester).clone();
-      await tester.pump(const Duration(milliseconds: 200));
-      expect(moodMatrix(tester), isNot(pose), reason: '상태가 바뀌면 바로 움직인다');
-      await tester.pump(const Duration(seconds: 40));
-      expect(debugPetClocksRunning, greaterThan(0), reason: '작업 중에는 쉬지 않는다');
-    });
-
-    testWidgets('쉬다 멈춘 펫은 창이 다시 활성이 되면 잠깐 움직였다 30초 뒤 다시 멈춘다', (tester) async {
-      addTearDown(() => setLife(tester, AppLifecycleState.resumed));
-      await pumpFigure(tester, mood: PetMood.idle);
-      await tester.pump(const Duration(seconds: 31));
-      await tester.pump();
-      expect(debugPetClocksRunning, 0);
-      setLife(tester, AppLifecycleState.inactive);
-      setLife(tester, AppLifecycleState.resumed);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(debugPetClocksRunning, greaterThan(0));
-      await tester.pump(const Duration(seconds: 31));
+      expect(moodMatrix(tester), isNot(before));
+      setLife(tester, AppLifecycleState.hidden);
       await tester.pump();
       expect(debugPetClocksRunning, 0);
     });

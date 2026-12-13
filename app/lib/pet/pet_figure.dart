@@ -4,16 +4,14 @@
 // 무거운 PC(`FrameCost.heavy`)는 초당 6장·4장.
 // Windows Flutter는 프레임마다 창 전체를 다시 그리므로 고리와 같은 프레임에 모은다(orca처럼). 입력이 30초 없으면
 // 박자가 쉰다. 위치는 프레임 시각(실제 경과 시간)으로 계산한다.
-// 창이 숨겨지거나 최소화(hidden/paused/detached)면 둘 다 멈춘다. 포커스만 잃은 inactive에서는 3초까지만
-// 움직인다(Windows는 옆 창을 보기만 해도 inactive이고, 다른 창에 가려져도 hidden을 알리지 않는다).
-// resumed나 펫 상태가 바뀌면 바로 다시 움직인다. 시스템이 애니메이션 줄이기를 켰으면 원래 그림 한 장으로 정지.
+// 창이 숨겨지거나 최소화(hidden/paused/detached)면 둘 다 멈춘다. 포커스만 잃으면 초당 4장 이하로 줄인다.
+// 시스템이 애니메이션 줄이기를 켰으면 원래 그림 한 장으로 정지.
 // done은 한 번 뛰고 멈춘다.
 // 층 그림과 정지 그림(내장 펫, 층 없는 SVG, 애니메이션 줄이기의 한 장)은 처음 한 번 비트맵으로 굽는다
 // (Impeller는 RepaintBoundary를 캐시하지 않아, 그림 안의 마스크·블러를 창이 다시 그려질 때마다 다시 그렸다.
 // DESIGN.md 13장 2026-12-01). 구운 비트맵은 (층인지, 그림, 크기, dpr)마다 최근 몇 벌을 두고, 새로 굽는 동안은
 // 바로 전 비트맵을 그린다(상태별 그림이 바뀔 때마다 SvgPicture로 떨어지지 않게). 구운 것이 하나도 없을 때만 SvgPicture.
 
-import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -250,13 +248,6 @@ class PetFigure extends StatefulWidget {
 bool _visible(AppLifecycleState? s) =>
     s == null || s == AppLifecycleState.resumed || s == AppLifecycleState.inactive;
 
-/// inactive(포커스만 잃음)가 이만큼 이어지면 멈춘다. 뒤에 있는 창이 펫 때문에
-/// 창 전체를 계속 다시 그리지 않게 짧게 둔다(2026-12-02 측정).
-const petInactiveGrace = Duration(seconds: 3);
-
-/// 쉬는(idle) 상태가 이만큼 이어지면 창이 앞이어도 멈춘다. 상태가 바뀌거나 창이 다시 활성이 되면 다시 센다(#199).
-const petIdleRest = Duration(seconds: 30);
-
 class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
   late final AppLifecycleListener _life;
 
@@ -279,25 +270,6 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
   bool _visibleInTree = true;
   bool _reduce = false;
   AppLifecycleState? _life0;
-  Timer? _inactiveTimer;
-
-  /// 오래 쉬어서 멈췄다([petIdleRest]).
-  bool _resting = false;
-  Timer? _restTimer;
-
-  /// 쉬는 상태면 [petIdleRest] 뒤 멈추게 다시 센다. 쉬는 상태가 아니면 세지 않는다.
-  void _armRest() {
-    _restTimer?.cancel();
-    _restTimer = null;
-    _resting = false;
-    if (widget.mood != PetMood.idle) return;
-    _restTimer = Timer(petIdleRest, () {
-      _restTimer = null;
-      if (!mounted || widget.mood != PetMood.idle) return;
-      _resting = true;
-      _sync(restart: false);
-    });
-  }
 
   /// 구운 비트맵. 층이면 층마다 하나, 정지 그림이면 한 장. 삽입 순서 = 오래 안 쓴 순서(LRU).
   final _cache = <_BakeKey, List<ui.Image>>{};
@@ -392,11 +364,8 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     if (svg.cache.maximumByteSize > petSvgCacheBytes) svg.cache.maximumByteSize = petSvgCacheBytes;
     _setLife(WidgetsBinding.instance.lifecycleState);
-    _armRest();
     _life = AppLifecycleListener(
       onStateChange: (s) {
-        // 창이 다시 활성이 되면 쉬던 펫도 잠깐 움직인다.
-        if (s == AppLifecycleState.resumed && _life0 != AppLifecycleState.resumed) _armRest();
         _setLife(s);
         _sync(restart: false);
       },
@@ -406,24 +375,6 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
   void _setLife(AppLifecycleState? s) {
     _life0 = s;
     _active = _visible(s);
-    if (s == AppLifecycleState.inactive) {
-      _armInactive();
-    } else {
-      _inactiveTimer?.cancel();
-      _inactiveTimer = null;
-    }
-  }
-
-  /// inactive가 [petInactiveGrace] 이어지면 멈춘다. 이미 세고 있으면 그대로 둔다.
-  void _armInactive({bool restart = false}) {
-    if (_inactiveTimer != null && !restart) return;
-    _inactiveTimer?.cancel();
-    _inactiveTimer = Timer(petInactiveGrace, () {
-      _inactiveTimer = null;
-      if (!mounted || _life0 != AppLifecycleState.inactive) return;
-      _active = false;
-      _sync(restart: false);
-    });
   }
 
   @override
@@ -440,12 +391,6 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
     final artChanged = old.art != widget.art;
     if (artChanged) _svgStart = _clockNow; // 새 그림의 애니메이션은 0초부터
     final moodChanged = old.mood != widget.mood;
-    if (moodChanged && _life0 == AppLifecycleState.inactive) {
-      // inactive로 멈춰 있어도 상태가 바뀌면 바로 움직이고, 다시 3초를 센다.
-      _active = true;
-      _armInactive(restart: true);
-    }
-    if (moodChanged) _armRest();
     _sync(restart: moodChanged);
     // 간격이 바뀌었을 수 있다(idle 250ms → working 67ms 등): 예약해 둔 다음 장을 새 간격으로 다시 맞춘다.
     if ((moodChanged || artChanged) && _running && _origin != null && _frameCallback == null) _scheduleNext();
@@ -464,7 +409,7 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
       widget.mood == PetMood.done && _clock.value - _moodStart >= petPeriod(widget.mood).inMicroseconds / 1e6;
 
   /// 지금 움직여야 하는가: 보이고, 오래 쉬지 않았고, 애니메이션 줄이기가 아니고, SVG가 움직이거나 상태 움직임이 끝나지 않았다.
-  bool get _shouldRun => _visibleInTree && _active && !_resting && !_reduce && (_layered || !_doneFinished);
+  bool get _shouldRun => _visibleInTree && _active && !_reduce && (_layered || !_doneFinished);
 
   /// 지금 프레임을 그리는 중이면 그 프레임 시각. 아니면 null(생명 주기 알림 등 프레임 밖).
   static Duration? get _frameStamp {
@@ -539,10 +484,14 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
   void _scheduleNext() {
     if (_onBeat) return;
     _onBeat = true;
-    Beat.add(_beatTick);
+    Beat.add(_beatTick, keepAlive: true);
   }
 
   void _beatTick(int beat) {
+    if (Beat.idle || _life0 == AppLifecycleState.inactive) {
+      if (Beat.idle || beat % 6 == 0) _requestFrame();
+      return;
+    }
     final heavy = FrameCost.heavy;
     if (beat % petFrameBeats(widget.mood, animatedSvg: _layered, heavy: heavy) != 0) return;
     if (!heavy && widget.builtin && widget.mood == PetMood.idle &&
@@ -561,8 +510,6 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
       _disposeAll(l);
     }
     _cache.clear();
-    _inactiveTimer?.cancel();
-    _restTimer?.cancel();
     _life.dispose();
     _clock.dispose();
     super.dispose();

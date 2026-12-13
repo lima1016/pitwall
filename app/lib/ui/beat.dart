@@ -23,7 +23,7 @@ abstract final class Beat {
   static const slow = 2;
   static const interval = Duration(microseconds: 1000000 ~/ perSecond);
 
-  /// 입력이 이만큼 없으면 쉰다. 펫이 쉬는 시간과 같다.
+  /// 입력이 이만큼 없으면 일반 박자는 쉬고 보이는 펫만 느리게 그린다.
   static Duration idleAfter = const Duration(seconds: 30);
   static int get _idleBeats => idleAfter.inSeconds * perSecond;
 
@@ -37,6 +37,8 @@ abstract final class Beat {
   }
 
   static Timer? _timer;
+  static Timer? _idleTimer;
+  static final _idleListeners = <void Function(int)>{};
   static int _beat = 0;
   static int _quiet = 0;
   static bool _pointerRoute = false;
@@ -65,7 +67,8 @@ abstract final class Beat {
   static int get debugListeners => _listeners.length;
 
   /// [listener]를 박자마다 부른다. 인자는 지금까지의 박자 수(나눠서 더 느린 간격을 만든다).
-  static void add(void Function(int beat) listener) {
+  static void add(void Function(int beat) listener, {bool keepAlive = false}) {
+    if (keepAlive) _idleListeners.add(listener);
     if (_listeners.isEmpty) {
       _quiet = 0;
       _watchInput();
@@ -75,6 +78,11 @@ abstract final class Beat {
   }
 
   static void remove(void Function(int beat) listener) {
+    _idleListeners.remove(listener);
+    if (_idleListeners.isEmpty) {
+      _idleTimer?.cancel();
+      _idleTimer = null;
+    }
     if (_listeners.remove(listener)) _snapshot = null;
     if (_listeners.isEmpty) _stop();
   }
@@ -86,7 +94,20 @@ abstract final class Beat {
   }
 
   static void _start() {
-    if (_off || _timer != null || _listeners.isEmpty || idle) return;
+    if (_off || _timer != null || _listeners.isEmpty) return;
+    if (idle) {
+      if (_idleListeners.isNotEmpty) {
+        _idleTimer ??= Timer.periodic(const Duration(milliseconds: 250), (_) {
+          _beat += 6;
+          for (final listener in _idleListeners.toList()) {
+            if (_idleListeners.contains(listener)) listener(_beat);
+          }
+        });
+      }
+      return;
+    }
+    _idleTimer?.cancel();
+    _idleTimer = null;
     _timer = Timer.periodic(interval, (_) {
       _beat++;
       _quiet++;
@@ -103,11 +124,16 @@ abstract final class Beat {
       for (final l in listeners) {
         if (_listeners.contains(l)) l(_beat);
       }
-      if (idle) _stop();
+      if (idle) {
+        _stop();
+        _start();
+      }
     });
   }
 
   static void _stop() {
+    _idleTimer?.cancel();
+    _idleTimer = null;
     _pending.clear();
     _timer?.cancel();
     _timer = null;
