@@ -262,7 +262,7 @@ class _SidebarState extends State<Sidebar> {
         id: key,
         name: name,
         icon: icon,
-        live: counts.live,
+        live: counts.live + counts.finished,
         waiting: counts.waiting,
         selected: scoped && filter == f,
         onTap: () => controller.setFilter(f),

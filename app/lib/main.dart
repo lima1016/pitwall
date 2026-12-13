@@ -229,18 +229,17 @@ class PitwallApp extends StatelessWidget {
         // (`LiveSession`)만 다시 그린다. 터미널·보드 전체가 hook마다 다시 빌드되지 않는다 (DESIGN.md M6.7).
         // 사이드바 접기(8.1 "사이드바 접기")는 `tree`가 기억한다. 없으면(테스트) 늘 펼침, 접기 버튼도 없다.
         // 대화상자는 MaterialApp 안쪽 context로 연다(사이드바 빌더의 context).
-        void openSettings(BuildContext context, {SettingsSection? section, Set<String>? expand}) =>
-            showSettingsDialog(
-              context,
-              controller: controller,
-              theme: theme,
-              language: language,
-              update: update,
-              settings: settings,
-              whatsNew: whatsNew,
-              section: section,
-              expandVersions: expand,
-            );
+        void openSettings(BuildContext context, {SettingsSection? section, Set<String>? expand}) => showSettingsDialog(
+          context,
+          controller: controller,
+          theme: theme,
+          language: language,
+          update: update,
+          settings: settings,
+          whatsNew: whatsNew,
+          section: section,
+          expandVersions: expand,
+        );
         // ⚙에 업데이트 점이 있으면(#273 U2) 설정 [업데이트] 칸을 바로 연다.
         void openSettingsOrUpdate(BuildContext context) =>
             openSettings(context, section: updatePending(update) ? SettingsSection.update : null);
@@ -259,79 +258,85 @@ class PitwallApp extends StatelessWidget {
                 final main = _MainSlot(controller: controller, jira: jira);
                 // 상단 바가 없다 (8장 "상단 바 없음", 2026-12-05): 사이드바가 창 높이 전체를 쓰고 맨 위에 로고,
                 // 맨 아래 세션 수 줄. 접으면 좁은 띠. 창 버튼은 가운데 영역 위 줄.
-                final collapsed = tree?.collapsed ?? false;
-                final row = Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    RepaintBoundary(
-                      child: collapsed
-                          ? SidebarRail(
-                              controller: controller,
-                              chrome: chrome,
-                              update: update,
-                              onOpenSettings: () => openSettingsOrUpdate(context),
-                              onExpand: tree?.toggleCollapsed,
-                            )
-                          : Sidebar(
-                              controller: controller,
-                              tree: tree,
-                              jira: jira,
-                              onOpenPanels: (id) => openProjectPanels(context, controller, id),
-                              update: update,
-                              onOpenSettings: () => openSettingsOrUpdate(context),
-                              header: SidebarHeader(controller: controller, chrome: chrome, onCollapse: tree?.toggleCollapsed),
-                            ),
-                    ),
-                    Expanded(
-                      child: WindowStripScope(
-                        controller: controller,
-                        chrome: chrome,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            // 화면 머리 줄(탭 줄)이 맨 위 줄을 겸하면 이 줄을 두지 않는다 (2026-12-05 "맨 위 줄 하나").
-                            ListenableBuilder(
-                              listenable: controller.content,
-                              builder: (context, _) => mainOwnsTopRow(controller)
-                                  ? const SizedBox.shrink()
-                                  : RepaintBoundary(
-                                      child: WindowStrip(controller: controller, chrome: chrome),
-                                    ),
-                            ),
-                            Expanded(
-                              child: sup == null ? main : LaunchGate(supervisor: sup, onRetry: controller.retry, child: main),
-                            ),
-                          ],
+                return _SidebarLayout(
+                  tree: tree,
+                  builder: (collapsed, toggle) {
+                    final row = Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        RepaintBoundary(
+                          child: collapsed
+                              ? SidebarRail(
+                                  controller: controller,
+                                  chrome: chrome,
+                                  update: update,
+                                  onOpenSettings: () => openSettingsOrUpdate(context),
+                                  onExpand: toggle,
+                                )
+                              : Sidebar(
+                                  controller: controller,
+                                  tree: tree,
+                                  jira: jira,
+                                  onOpenPanels: (id) => openProjectPanels(context, controller, id),
+                                  update: update,
+                                  onOpenSettings: () => openSettingsOrUpdate(context),
+                                  header: SidebarHeader(controller: controller, chrome: chrome, onCollapse: toggle),
+                                ),
                         ),
-                      ),
-                    ),
-                  ],
-                );
-                // 펫이 없거나 꺼져 있으면 알림 말풍선은 사이드바 아래 펫 아이콘 위(접힌 띠면 띠 옆)에 뜬다 (#273).
-                // 펫이 켜져 있으면 펫 오버레이가 펫 머리 위에 그린다.
-                return Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    // 바탕 층: 무궁화 그림(펼쳤을 때만), 숲 풍경(창 전체).
-                    ThemeArt(
-                      sidebarWidth: collapsed ? SidebarRail.width : Sidebar.width,
-                      collapsed: collapsed,
-                      clock: dayClock,
-                    ),
-                    row,
-                    collapsed
-                        ? Positioned(
-                            left: SidebarRail.width + 8,
-                            bottom: 10,
-                            child: NoticeDock(pet: this.pet, collapsed: true),
-                          )
-                        : Positioned(
-                            left: 8,
-                            width: Sidebar.width - 16,
-                            bottom: 42,
-                            child: NoticeDock(pet: this.pet, collapsed: false, width: Sidebar.width - 16),
+                        Expanded(
+                          child: WindowStripScope(
+                            controller: controller,
+                            chrome: chrome,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                // 화면 머리 줄(탭 줄)이 맨 위 줄을 겸하면 이 줄을 두지 않는다 (2026-12-05 "맨 위 줄 하나").
+                                ListenableBuilder(
+                                  listenable: controller.content,
+                                  builder: (context, _) => mainOwnsTopRow(controller)
+                                      ? const SizedBox.shrink()
+                                      : RepaintBoundary(
+                                          child: WindowStrip(controller: controller, chrome: chrome),
+                                        ),
+                                ),
+                                Expanded(
+                                  child: sup == null
+                                      ? main
+                                      : LaunchGate(supervisor: sup, onRetry: controller.retry, child: main),
+                                ),
+                              ],
+                            ),
                           ),
-                  ],
+                        ),
+                      ],
+                    );
+                    // 펫이 없거나 꺼져 있으면 알림 말풍선은 사이드바 아래 펫 아이콘 위(접힌 띠면 띠 옆)에 뜬다 (#273).
+                    // 펫이 켜져 있으면 펫 오버레이가 펫 머리 위에 그린다.
+                    return Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        // 바탕 층: 무궁화 그림(펼쳤을 때만), 숲 풍경(창 전체).
+                        ThemeArt(
+                          sidebarWidth: collapsed ? SidebarRail.width : Sidebar.width,
+                          collapsed: collapsed,
+                          clock: dayClock,
+                        ),
+                        row,
+                        collapsed
+                            ? Positioned(
+                                left: SidebarRail.width + 8,
+                                bottom: 10,
+                                child: NoticeDock(pet: this.pet, collapsed: true),
+                              )
+                            : Positioned(
+                                left: 8,
+                                width: Sidebar.width - 16,
+                                bottom: 42,
+                                child: NoticeDock(pet: this.pet, collapsed: false, width: Sidebar.width - 16),
+                              ),
+                      ],
+                    );
+                  },
                 );
               },
             );
@@ -373,7 +378,10 @@ class PitwallApp extends StatelessWidget {
           themeAnimationDuration: Duration.zero,
           // 알림 목록은 Navigator 위에 둔다: 설정 창 같은 대화상자에서도 같은 목록에 넣는다 (#273).
           // 세션 터미널 글꼴 크기도 Navigator 위에 둔다: 설정 창에서 바꾸면 열린 터미널에 바로 보인다 (#338).
-          builder: (context, child) => TerminalFontScope(theme: theme, child: NoticeHost(child: child!)),
+          builder: (context, child) => TerminalFontScope(
+            theme: theme,
+            child: NoticeHost(child: child!),
+          ),
           home: Scaffold(
             body: CleanupOfferListener(
               controller: controller,
@@ -423,4 +431,27 @@ class _MainSlotState extends State<_MainSlot> {
       builder: (context, _) => MainArea(controller: widget.controller, jira: widget.jira),
     ),
   );
+}
+
+/// 좁은 창에서만 별도로 펼침을 기억한다. 창 크기 변경은 저장 설정을 건드리지 않는다.
+class _SidebarLayout extends StatefulWidget {
+  const _SidebarLayout({required this.tree, required this.builder});
+  final SidebarTree? tree;
+  final Widget Function(bool, VoidCallback?) builder;
+
+  @override
+  State<_SidebarLayout> createState() => _SidebarLayoutState();
+}
+
+class _SidebarLayoutState extends State<_SidebarLayout> {
+  bool expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tree = widget.tree;
+    if (tree == null || MediaQuery.sizeOf(context).width >= 760) {
+      return widget.builder(tree?.collapsed ?? false, tree?.toggleCollapsed);
+    }
+    return widget.builder(!expanded, () => setState(() => expanded = !expanded));
+  }
 }

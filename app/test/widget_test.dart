@@ -362,7 +362,7 @@ void main() {
 
   // M6.0 카: 마지막 지시는 카드에서 빠지고(크게 보기에 있다)
   // 현재 활동은 "도구"와 "대상"으로 나눠 보인다. 완료 묶음은 목록 줄이다(board_test).
-  testWidgets('카드: 이름, 프로젝트, 브랜치. 상태 글자·현재 활동은 없다(2026-12-02)', (tester) async {
+  testWidgets('카드에 현재 작업을 보이고 프로젝트 이름과 마지막 지시는 반복하지 않는다', (tester) async {
     await pumpApp(
       tester,
       sessions: [
@@ -371,9 +371,9 @@ void main() {
     );
     final card = find.byKey(const ValueKey('card-abcdef1234'));
     expect(find.descendant(of: card, matching: find.text('feat/abcdef1234')), findsOneWidget, reason: '이름이 브랜치면 브랜치 줄은 없다');
-    expect(find.descendant(of: card, matching: find.text('app')), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text('app')), findsNothing);
     expect(find.descendant(of: card, matching: find.text(ko.status(Status.working))), findsNothing);
-    expect(find.descendant(of: card, matching: find.textContaining('cargo test')), findsNothing);
+    expect(find.descendant(of: card, matching: find.textContaining('cargo test')), findsOneWidget);
     // 2026-12-01: 마지막 지시는 카드에 글자로 보이지 않는다(툴팁에만, session_hint_test).
     expect(find.descendant(of: card, matching: find.text('테스트 돌려줘')), findsNothing);
   });
