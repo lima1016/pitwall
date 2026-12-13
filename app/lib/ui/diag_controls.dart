@@ -48,6 +48,13 @@ class DiagUnlock {
 final diagUnlock = DiagUnlock();
 final _markCount = ValueNotifier<int>(0);
 
+void _markIssue([Incident type = Incident.manual]) {
+  final timeline = diag.current?.timeline;
+  if (timeline == null) return;
+  diag.mark(type);
+  _markCount.value = timeline.marks.length + timeline.expiredMarks;
+}
+
 /// 기록을 시작한다. 요약 첫 줄의 환경도 여기서 잰다.
 void startDiag(BuildContext context, [BoardController? controller]) {
   if (diag.active) return;
@@ -61,8 +68,7 @@ void startDiag(BuildContext context, [BoardController? controller]) {
       return KeyEventResult.ignored;
     }
     if (event is KeyDownEvent) {
-      diag.mark();
-      _markCount.value = diag.current?.timeline.marks.length ?? 0;
+      _markIssue();
     }
     return KeyEventResult.handled;
   }
@@ -168,13 +174,14 @@ Future<Object?> _runnerDiag(String method, [Object? args]) async {
   }
 }
 
-/// 기록 중 위 줄 알약: ● 경과 분 · [끝내기]. 분이 바뀔 때만 다시 그린다
+/// 기록 중 위 줄 알약: ● 경과 분 · [문제 표시] · [끝내기]. 분 또는 표시 횟수가 바뀌면 갱신한다
 /// (초마다 그리면 창 전체를 다시 그려 기록이 재는 값을 바꾼다).
 class DiagPill extends StatefulWidget {
-  const DiagPill({super.key, this.stopKey = const ValueKey('diag-stop')});
+  const DiagPill({super.key, this.stopKey = const ValueKey('diag-stop'), this.showMark = true});
 
   /// [끝내기] 버튼 키. 설정 탭과 위 줄에 같이 있을 수 있어 따로 둔다.
   final Key stopKey;
+  final bool showMark;
 
   @override
   State<DiagPill> createState() => _DiagPillState();
@@ -236,6 +243,18 @@ class _DiagPillState extends State<DiagPill> {
               Text('${e.inMinutes}m${n == 0 ? '' : ' · #$n'}', style: F.code(size: 12, color: p.muted)),
         ),
         const SizedBox(width: 8),
+        if (widget.showMark) ...[
+          if (MediaQuery.sizeOf(context).width < 900)
+            PwIconButton(
+              key: const ValueKey('diag-mark'),
+              icon: Icons.flag_outlined,
+              tooltip: L.diagMark,
+              onPressed: _markIssue,
+            )
+          else
+            PwButton(key: const ValueKey('diag-mark'), label: L.diagMark, onPressed: _markIssue),
+          const SizedBox(width: 6),
+        ],
         PwButton(key: widget.stopKey, label: L.diagStop, kind: ButtonKind.secondary, onPressed: _stop),
       ],
     );
@@ -313,7 +332,7 @@ class DiagSettingsControl extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: diag,
     builder: (context, _) => diag.active
-        ? const DiagPill(stopKey: ValueKey('settings-diag-stop'))
+        ? const DiagPill(stopKey: ValueKey('settings-diag-stop'), showMark: false)
         : PwButton(
             key: const ValueKey('diag-start'),
             label: L.diagStart,

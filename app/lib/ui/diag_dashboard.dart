@@ -144,15 +144,12 @@ class _DiagDashboardState extends State<DiagDashboard> {
                   PwButton(
                     label: k == Incident.manual ? L.diagMark : k.label,
                     kind: ButtonKind.secondary,
-                    onPressed: () => setState(() {
-                      diag.mark(k);
-                      _markCount.value = t.marks.length;
-                    }),
+                    onPressed: () => setState(() => _markIssue(k)),
                   ),
               ],
             ),
             const SizedBox(height: 8),
-            small(L.diagMarkHint(t.marks.length)),
+            small(L.diagMarkHint(t.marks.length + t.expiredMarks)),
             for (final e in ([...t.events, ...t.marks]..sort((a, b) => b.at.compareTo(a.at))).take(6))
               Text(
                 '${stamp(e.at)}   ${e is Mark ? '● ' : ''}${e.kind.label} ${e.value > 0 ? e.value : ''}',

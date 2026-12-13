@@ -93,7 +93,7 @@ class KoStrings extends Strings {
   @override
   String get diagModeHelp => '장시간은 일상, 짧은 재현은 정밀을 사용하세요. 아래 터미널 출력을 켜면 재현 모드로 바뀝니다.';
   @override
-  String get diagShortcut => '기록 중 Ctrl + Alt + F12로 문제 전 30초와 후 15초를 표시합니다.';
+  String get diagShortcut => '기록 중 상단의 [문제 표시]를 누르면 전 30초와 후 15초를 함께 기록합니다. 좁은 창에서는 깃발을 누르세요.';
   @override
   String get diagWaiting => '두 번째 표본을 기다리는 중 · 이 PC에서 사용할 수 없는 항목은 제외됩니다.';
   @override

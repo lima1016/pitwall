@@ -97,7 +97,7 @@ class EnStrings extends Strings {
   @override
   String get diagModeHelp => 'Use daily for long runs or detailed to reproduce an issue. Turn on terminal output below for replay.';
   @override
-  String get diagShortcut => 'Press Ctrl + Alt + F12 to mark 30 seconds before and 15 seconds after an issue.';
+  String get diagShortcut => 'Click Mark issue in the top bar to capture 30 seconds before and 15 seconds after. In narrow windows, click the flag.';
   @override
   String get diagWaiting => 'Waiting for the second sample. Unavailable metrics are omitted.';
   @override
