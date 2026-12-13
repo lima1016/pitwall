@@ -223,7 +223,7 @@ class WindowTopRow extends StatelessWidget {
     return Container(
       height: windowTopRowHeight,
       decoration: BoxDecoration(
-        color: p.panel,
+        color: p.look.scenery ? p.panel.withValues(alpha: .35) : p.panel,
         border: Border(bottom: BorderSide(color: p.line)),
       ),
       child: WindowDragArea(
