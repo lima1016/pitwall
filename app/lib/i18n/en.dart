@@ -408,7 +408,7 @@ class EnStrings extends Strings {
   @override
   final teamMemberDuty = 'Job';
   @override
-  final teamMemberFace = 'Helmet';
+  final teamMemberFace = 'Avatar';
   @override
   final teamMemberAdd = 'Add';
   @override

@@ -7,8 +7,8 @@ import 'agent.dart';
 
 T? _as<T>(Object? v) => v is T ? v : null;
 
-/// 팀원 그림 수 (`assets/faces/0..7.svg`, 서버 `FACES`와 같다).
-const teamFaces = 8;
+/// 테마별 팀원 그림 수 (서버 `FACES`와 같다).
+const teamFaces = 12;
 
 /// 팀원 소개: 그림 번호와 맡은 일.
 class TeamProfile {

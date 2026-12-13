@@ -279,9 +279,9 @@ void main() {
     expect(tester.widget<TeamFace>(find.descendant(of: row, matching: find.byType(TeamFace))).face, 4);
     await tester.tap(find.descendant(of: row, matching: find.byKey(const ValueKey('team-avatar'))));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('team-face-6')));
+    await tester.tap(find.byKey(const ValueKey('team-face-11')));
     await tester.pumpAndSettle();
-    expect(c.faces, [('t1', 's2', 6)]);
+    expect(c.faces, [('t1', 's2', 11)]);
   });
 
   testWidgets('narrow_channel_does_not_overflow', (tester) async {

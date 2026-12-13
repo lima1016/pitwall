@@ -236,7 +236,7 @@ void main() {
         },
       };
       final t = await api.setMemberFace('t1', 's 1', 6);
-      expect(t.profiles, {'s 1': const TeamProfile(face: 6, duty: '화면만'), 's2': const TeamProfile(face: 7)});
+      expect(t.profiles, {'s 1': const TeamProfile(face: 6, duty: '화면만'), 's2': const TeamProfile(face: 11)});
       expect((seen.single.$1, seen.single.$2), ('PATCH', '/api/teams/t1/members/s%201'));
       expect(seen.single.$3, {'face': 6});
     });

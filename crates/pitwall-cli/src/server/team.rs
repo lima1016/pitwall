@@ -1136,10 +1136,10 @@ mod tests {
                 json!({"face": face}),
             )
         };
-        let (s, _, out) = send(&st, patch(5)).await;
+        let (s, _, out) = send(&st, patch(11)).await;
         assert_eq!(s, StatusCode::OK, "{out}");
-        assert_eq!(parse(&out)["profiles"][&tag]["face"], 5);
-        assert_eq!(send(&st, patch(99)).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(parse(&out)["profiles"][&tag]["face"], 11);
+        assert_eq!(send(&st, patch(12)).await.0, StatusCode::BAD_REQUEST);
         stop_all(&st);
     }
 

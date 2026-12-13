@@ -402,7 +402,7 @@ class KoStrings extends Strings {
   @override
   final teamMemberDuty = '맡을 일';
   @override
-  final teamMemberFace = '헬멧';
+  final teamMemberFace = '프로필 그림';
   @override
   final teamMemberAdd = '추가';
   @override
