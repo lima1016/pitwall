@@ -1,6 +1,6 @@
 part of 'settings_dialog.dart';
 
-class TerminalSettingsPanel extends StatelessWidget {
+class TerminalSettingsPanel extends StatefulWidget {
   const TerminalSettingsPanel({
     super.key,
     required this.theme,
@@ -16,7 +16,23 @@ class TerminalSettingsPanel extends StatelessWidget {
   final bool sample;
 
   @override
+  State<TerminalSettingsPanel> createState() => _TerminalSettingsPanelState();
+}
+
+class _TerminalSettingsPanelState extends State<TerminalSettingsPanel> {
+  late final int _size;
+  late final LineSpacing _spacing;
+
+  @override
+  void initState() {
+    super.initState();
+    _size = widget.theme.terminalFontSize;
+    _spacing = widget.theme.spacing;
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final TerminalSettingsPanel(:theme, :bottom, :sample, :back, :close) = widget;
     final p = context.pal;
     final narrow = bottom || (close == null && MediaQuery.sizeOf(context).width < 700);
     return ListenableBuilder(
@@ -58,6 +74,15 @@ class TerminalSettingsPanel extends StatelessWidget {
                             ),
                           Expanded(
                             child: Text(L.terminalSettings, style: F.title(size: 17, weight: 590, color: p.fg)),
+                          ),
+                          PwIconButton(
+                            key: const ValueKey('terminal-undo'),
+                            icon: Icons.undo,
+                            tooltip: L.undoSettings,
+                            onPressed: () {
+                              theme.setTerminalFontSize(_size);
+                              theme.setSpacing(_spacing);
+                            },
                           ),
                           PwIconButton(
                             icon: Icons.close,

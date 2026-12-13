@@ -107,6 +107,38 @@ class _SettingsDialogState extends State<SettingsDialog> {
   late final SettingsStore _store = widget.settings ?? SettingsStore(null);
   late NotifyPrefs _notifyPrefs = effectiveNotifyPrefs(_store, widget.notifyFile);
 
+  late final Map<SettingsSection, VoidCallback> _undo;
+
+  @override
+  void initState() {
+    super.initState();
+    // 기본값과 달리 창을 열기 전의 사용자 선택과 알림 상속 여부까지 기억한다.
+    final t = widget.theme;
+    final general = (t.confirmExit, t.restoreTabs, widget.language?.choice);
+    final appearance = (t.choice, t.palette, t.showArt, t.petals);
+    final performance = t.performance;
+    final notifications = _store.loadNotifyOverrides();
+    final prefs = _notifyPrefs;
+    _undo = {
+      SettingsSection.general: () {
+        t.setConfirmExit(general.$1);
+        t.setRestoreTabs(general.$2);
+        if (general.$3 case final choice?) widget.language?.setChoice(choice);
+      },
+      SettingsSection.appearance: () {
+        t.setChoice(appearance.$1);
+        t.setPalette(appearance.$2);
+        t.setArt(appearance.$3);
+        t.setPetals(appearance.$4);
+      },
+      SettingsSection.performance: () => t.setPerformance(performance),
+      SettingsSection.notify: () {
+        _store.replaceNotifyOverrides(notifications);
+        setState(() => _notifyPrefs = prefs);
+      },
+    };
+  }
+
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
   final DayClock _clock = DayClock();
@@ -402,10 +434,13 @@ class _SettingsDialogState extends State<SettingsDialog> {
                           child: Row(
                             children: [
                               Expanded(child: _SectionTitle(_label(_section), _desc(_section))),
-                              if (_section == SettingsSection.appearance ||
-                                  _section == SettingsSection.performance ||
-                                  _section == SettingsSection.general ||
-                                  _section == SettingsSection.notify)
+                              if (_undo[_section] case final undo?) ...[
+                                PwIconButton(
+                                  key: const ValueKey('settings-undo'),
+                                  icon: Icons.undo,
+                                  tooltip: L.undoSettings,
+                                  onPressed: undo,
+                                ),
                                 PwIconButton(
                                   icon: Icons.restore,
                                   tooltip: L.resetDefaults,
@@ -431,6 +466,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                                     widget.theme.setPetals(true);
                                   },
                                 ),
+                              ],
                               PwIconButton(
                                 icon: Icons.close,
                                 tooltip: L.windowClose,

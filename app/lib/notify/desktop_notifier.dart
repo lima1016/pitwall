@@ -22,6 +22,7 @@ class DesktopNotifier {
   final NotifyPrefs Function() _loadPrefs;
 
   final _tracker = NotifyTracker();
+  final _pending = <String, NotifyEntry>{};
   int _lastWaiting = -1;
   bool _started = false;
   bool _disposed = false;
@@ -45,6 +46,7 @@ class DesktopNotifier {
   void _toggleMute() {
     if (_disposed) return;
     _muted = !_muted;
+    if (_muted) _pending.clear();
     _syncMenu();
   }
 
@@ -78,7 +80,14 @@ class DesktopNotifier {
       sessionsHidden:
           controller.view == AppView.dashboard || (controller.view == AppView.jira && controller.jira.hasJira),
     );
-    unawaited(_quiet(_deliver(entered, screen)));
+    for (final entry in entered) {
+      _pending[entry.session.key] = entry;
+    }
+    unawaited(_quiet(_deliver(entered, screen).whenComplete(() {
+      for (final entry in entered) {
+        if (identical(_pending[entry.session.key], entry)) _pending.remove(entry.session.key);
+      }
+    })));
   }
 
   /// 플랫폼 호출(창 제목·알림·깜빡임)은 창이 닫히는 중이거나 플러그인이 실패하면 던질 수 있다.
@@ -97,21 +106,30 @@ class DesktopNotifier {
     }
     if (!entered.any((e) => prefs.allows(e.kind))) return;
     final foreground = await shell.isForeground();
-    if (_disposed) return;
-    final plan = planNotifications(
-      entered,
-      prefs,
-      ScreenView(
-        foreground: foreground,
-        focusKey: screen.focusKey,
-        paneKeys: screen.paneKeys,
-        filter: screen.filter,
-        sessionsHidden: screen.sessionsHidden,
-      ),
+    if (_disposed || _muted) return;
+    final view = ScreenView(
+      foreground: foreground,
+      focusKey: screen.focusKey,
+      paneKeys: screen.paneKeys,
+      filter: screen.filter,
+      sessionsHidden: screen.sessionsHidden,
     );
-    if (plan.flash) await shell.flash();
-    final toast = plan.toast;
-    if (toast != null) await shell.notify(toast);
+    // 플랫폼 응답을 기다리는 동안 상태가 바뀌면 새 요청만 남긴다.
+    NotifyPlan latest() {
+      final current = entered.where((entry) {
+        final key = entry.session.key;
+        final session = controller.board.byKey(key);
+        return identical(_pending[key], entry) && session != null && notifyKindOf(session.status) == entry.kind;
+      });
+      return planNotifications(current.toList(), prefs, view);
+    }
+    var plan = latest();
+    if (plan.flash) {
+      await shell.flash();
+      if (_disposed || _muted) return;
+      plan = latest();
+    }
+    if (plan.toast case final toast?) await shell.notify(toast);
   }
 
   /// Jira 묶음 알림 키. 누르면 Jira 알림 화면을 연다.
@@ -126,7 +144,7 @@ class DesktopNotifier {
     if (_disposed || _muted || batch.isEmpty) return;
     // Jira 화면을 보고 있으면 목록이 바로 보인다.
     if (controller.view == AppView.jira && await shell.isForeground()) return;
-    if (_disposed) return;
+    if (_disposed || _muted) return;
     final ToastSpec toast;
     if (batch.length == 1) {
       final n = batch.first;

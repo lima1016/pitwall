@@ -336,6 +336,11 @@ void main() {
     expect(config.readAsStringSync(), contains('needs_permission = false'));
     expect(effectiveNotifyPrefs(store, config).done, isFalse);
     expect(effectiveNotifyPrefs(store, config).needsPermission, isTrue);
+    await tester.tap(find.byKey(const ValueKey('settings-undo')));
+    await tester.pumpAndSettle();
+    expect(store.loadNotifyOverrides(), isEmpty);
+    expect(seg('needs_permission').value, isFalse);
+    expect(seg('done').value, isTrue);
   });
 
   testWidgets('연결된 계정: 서버에 연결되지 않으면 안내만 (화면은 accounts_section_test)', (tester) async {
@@ -367,6 +372,9 @@ void main() {
     await tester.tap(find.byTooltip(ko.resetDefaults));
     await tester.pumpAndSettle();
     expect(theme.confirmExit, isTrue);
+    await tester.tap(find.byKey(const ValueKey('settings-undo')));
+    await tester.pumpAndSettle();
+    expect(theme.confirmExit, isFalse);
     expect(theme.spacing, LineSpacing.wide);
   });
 
@@ -423,6 +431,44 @@ void main() {
     expect(theme.spacing.height, 1.2);
   });
 
+  testWidgets('외형과 성능은 각 칸을 열기 전 값으로 따로 되돌린다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    await pumpApp(tester, theme: theme);
+    await openSettings(tester);
+    await section(tester, SettingsSection.appearance);
+    await tester.tap(find.byKey(const ValueKey('palette-forest')));
+    await tester.pumpAndSettle();
+    await section(tester, SettingsSection.performance);
+    await tester.tap(find.byKey(const ValueKey('speed-eco')));
+    await tester.pumpAndSettle();
+    final undo = find.byKey(const ValueKey('settings-undo'));
+    await tester.tap(undo);
+    await tester.pumpAndSettle();
+    expect(theme.performance, PerformanceMode.balanced);
+    expect(theme.palette, PaletteChoice.forest);
+    await section(tester, SettingsSection.appearance);
+    await tester.tap(undo);
+    await tester.pumpAndSettle();
+    expect(theme.palette, PaletteChoice.basic);
+  });
+
+  testWidgets('터미널 기본값 복원과 변경 취소는 크기와 줄 간격을 함께 바꾼다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    await theme.setTerminalFontSize(17);
+    await theme.setSpacing(LineSpacing.wide);
+    await pumpApp(tester, theme: theme);
+    await openSettings(tester);
+    await section(tester, SettingsSection.terminal);
+    await tester.tap(find.byKey(const ValueKey('terminal-reset')));
+    await tester.pumpAndSettle();
+    expect(theme.terminalFontSize, terminalFontDefault);
+    expect(theme.spacing, LineSpacing.normal);
+    await tester.tap(find.byKey(const ValueKey('terminal-undo')));
+    await tester.pumpAndSettle();
+    expect(theme.terminalFontSize, 17);
+    expect(theme.spacing, LineSpacing.wide);
+  });
+
   group('넘치지 않는다', () {
     for (final lang in AppLanguage.values) {
       for (final light in [false, true]) {
@@ -471,6 +517,11 @@ void main() {
 /// 알림 켬/끔을 메모리에만 두는 앱 설정.
 class _MemoryStore extends SettingsStore {
   _MemoryStore() : super(null);
+
+  @override
+  Future<void> replaceNotifyOverrides(Map<String, bool> values) async {
+    _notify..clear()..addAll(values);
+  }
   final _notify = <String, bool>{};
 
   @override

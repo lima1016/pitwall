@@ -908,6 +908,7 @@ abstract class Strings {
   String get spacingNormal;
   String get spacingWide;
   String get resetDefaults;
+  String get undoSettings;
   String get backgroundArt;
   String get performance;
   String get modeEco;
