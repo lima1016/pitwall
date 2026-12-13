@@ -31,11 +31,11 @@ curl.exe -fsSLo install.cmd https://raw.githubusercontent.com/lima1016/pitwall/m
 
 Then start **Pitwall** from the desktop or Start menu. For a first run, open a sample project in Claude Code and review a permission request in Pitwall. Choose **Allow** or **Deny** after reading what the session wants to run.
 
-**Update:** when a new release is out, pitwall shows an **Update** button (top bar, or Settings → General). One click downloads it, checks its sha256, swaps it in and restarts the app — no PowerShell involved. If the swap cannot finish, the previous version stays. If your network blocks the download, get `pitwall-windows-x64.zip` from the [releases page](https://github.com/lima1016/pitwall/releases) and use Settings → General → **Install from zip**. Running the install command again also works.
+**Update:** choose **Download** in the notification or open **Settings → Updates**. Pitwall verifies the checksum and signature while sessions keep running. Choose **Restart to update** and confirm when you are ready to end the sessions started by Pitwall. If downloading is blocked, put `pitwall-windows-x64.zip`, its `.sig` and its `.sha256` from the [same release](https://github.com/lima1016/pitwall/releases) together and choose the zip in **Settings → Updates**. Quit Pitwall and stop its sessions before running the installer again.
 
-The installer connects pitwall to Claude Code by adding hooks to `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json` if you set it). It shows you the change and asks first, keeps a backup, and leaves your other settings alone.
+The installer can connect Claude Code through `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json` if you set it). If Codex is installed, it also offers to connect Codex. Approve the new hooks in Codex with `/hooks`. For each tool, the installer shows you the change and asks first, keeps a backup, and leaves your other settings alone.
 
-**Uninstall:** Settings → Apps → pitwall → Uninstall.
+**Uninstall:** quit Pitwall and stop its sessions, then choose Settings → Apps → pitwall → Uninstall. Settings and session history are kept. If a step fails, correct the reported issue and choose Retry.
 
 ### macOS (preview)
 
@@ -45,7 +45,7 @@ Apple Silicon, macOS 12 or later. The macOS build is tested automatically but ha
 curl -fsSL https://raw.githubusercontent.com/lima1016/pitwall/main/install.sh | sh
 ```
 
-It checks the download's sha256, puts **pitwall** in Applications, and asks before adding the Claude Code hooks, like on Windows. The app is not notarized, so use this command rather than a browser download, which macOS would block.
+It checks the download's sha256, puts **pitwall** in Applications, and asks before adding Claude Code or Codex hooks, like on Windows. The app is not notarized, so use this command rather than a browser download, which macOS would block.
 
 **Update:** use the in-app **Update** button, or quit pitwall and run the install command again.
 
