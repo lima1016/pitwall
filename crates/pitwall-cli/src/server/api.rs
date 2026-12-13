@@ -119,7 +119,7 @@ fn codex_needs_trust(file: &std::path::Path, state: init::HookState) -> bool {
         return false;
     }
     let Ok(root) = init::read_root(file) else {
-        return false;
+        return true;
     };
     let config = file
         .parent()
