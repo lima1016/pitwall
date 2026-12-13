@@ -22,10 +22,15 @@ int? themeDecodeWidth(double width, double dpr, int source) {
 /// 호수 원본은 2400×705다. 두 축 모두 화면보다 작아지지 않게 하고
 /// 창 크기를 조절할 때마다 캐시가 늘지 않도록 256픽셀 단위로 올린다.
 int? lakeDecodeWidth(double width, double height, double dpr) {
-  final needed = math.max(width, height * 2400 / 705) * dpr;
+  return _coverWidth(width, height, dpr, 2400, 705);
+}
+
+// 서킷은 2172×724, 호수는 2400×705다. 잘리는 축까지 채울 해상도를 확보한다.
+int? _coverWidth(double width, double height, double dpr, int sourceWidth, int sourceHeight) {
+  final needed = math.max(width, height * sourceWidth / sourceHeight) * dpr;
   if (!needed.isFinite || needed <= 0) return null;
   final pixels = (needed / 256).ceil() * 256;
-  return pixels >= 2400 ? null : pixels;
+  return pixels >= sourceWidth ? null : pixels;
 }
 
 /// 시간대가 바뀔 때 겹쳐 넘어가는 시간.
@@ -107,6 +112,7 @@ class _ThemeArtState extends State<ThemeArt> {
                           child: Image.asset(
                             art,
                             key: const ValueKey('mugunghwa-art'),
+                            gaplessPlayback: true,
                             cacheWidth: themeDecodeWidth(354 * k, MediaQuery.devicePixelRatioOf(context), 471),
                             fit: BoxFit.contain,
                             color: p.petalInk.withValues(alpha: p.brightness == Brightness.dark ? .28 : .32),
@@ -198,6 +204,8 @@ class _ThemeArtState extends State<ThemeArt> {
                           ),
                           child: Image.asset(
                             'assets/theme/circuit/${phase.name}.webp',
+                            cacheWidth: _coverWidth(box.maxWidth, height, MediaQuery.devicePixelRatioOf(context), 2172, 724),
+                            gaplessPlayback: true,
                             fit: BoxFit.cover,
                             alignment: const Alignment(.65, .58),
                             filterQuality: FilterQuality.medium,

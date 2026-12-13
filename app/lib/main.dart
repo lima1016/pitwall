@@ -247,6 +247,8 @@ class PitwallApp extends StatelessWidget {
         void openSettingsOrUpdate(BuildContext context) =>
             openSettings(context, section: updatePending(update) ? SettingsSection.update : null);
         Beat.idleAfter = Duration(seconds: theme.performance.seconds);
+        final mode = theme.performance;
+        controller.pty.nextOutputInterval = () => mode.outputDelay(heavy: FrameCost.heavy);
         TerminalKeep.of(controller.pty).capacity = theme.performance.keep;
         final tree = this.tree;
         Widget body = ListenableBuilder(
@@ -437,10 +439,29 @@ class _MainSlot extends StatefulWidget {
 
 class _MainSlotState extends State<_MainSlot> {
   Widget? _child;
+  late final AppLifecycleListener _life;
+
+  void _visibility(AppLifecycleState? state) {
+    widget.controller.pty.setForeground(state == null || state == AppLifecycleState.resumed);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _life = AppLifecycleListener(onStateChange: _visibility);
+    _visibility(WidgetsBinding.instance.lifecycleState);
+  }
+
+  @override
+  void dispose() {
+    _life.dispose();
+    super.dispose();
+  }
 
   @override
   void didUpdateWidget(_MainSlot old) {
     super.didUpdateWidget(old);
+    if (!identical(old.controller, widget.controller)) _visibility(WidgetsBinding.instance.lifecycleState);
     if (!identical(old.controller, widget.controller) || !identical(old.jira, widget.jira)) _child = null;
   }
 

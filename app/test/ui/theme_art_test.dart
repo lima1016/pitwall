@@ -30,8 +30,12 @@ void main() {
           expect(tester.widget(scene), isA<IgnorePointer>());
           final image = find.descendant(of: scene, matching: find.byType(Image));
           final asset = tester.widget<Image>(image);
-          expect((asset.image as AssetImage).assetName, 'assets/theme/circuit/${phase.name}.webp');
+          final provider = asset.image;
+          final original = provider is ResizeImage ? provider.imageProvider : provider;
+          expect((original as AssetImage).assetName, 'assets/theme/circuit/${phase.name}.webp');
           expect(asset.fit, BoxFit.cover);
+          expect(asset.gaplessPlayback, isTrue);
+          if (size.width == 640) expect((provider as ResizeImage).width, 1024);
           final rect = tester.getRect(image);
           expect(rect.width, size.width);
           expect(rect.bottom, size.height);

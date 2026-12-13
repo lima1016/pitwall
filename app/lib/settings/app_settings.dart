@@ -321,23 +321,30 @@ class SettingsStore
   }
 
   /// 앱에서 지정한 항목만 지워 config.toml 설정으로 돌아간다.
-  Future<void> resetNotifyOverrides() => _updateAll((old) {
+  Future<void> resetNotifyOverrides() => replaceNotifyOverrides(const {});
+
+  Future<void> replaceNotifyOverrides(Map<String, bool> values) =>
+      _writeNotifyOverrides(Map.of(values), replace: true);
+
+  Future<void> _writeNotifyOverrides(Map<String, bool> changes, {required bool replace}) => _updateAll((old) {
     final next = {...?old};
     final values = next['notifications'];
-    if (values is Map) {
-      final kept = Map.of(values)..removeWhere((key, _) => notifyKeys.contains(key));
-      if (kept.isEmpty) {
-        next.remove('notifications');
-      } else {
-        next['notifications'] = kept;
-      }
+    final kept = values is Map ? Map.of(values) : <String, Object?>{};
+    if (replace) kept.removeWhere((key, _) => notifyKeys.contains(key));
+    for (final key in notifyKeys) {
+      if (changes[key] case final value?) kept[key] = value;
+    }
+    if (kept.isEmpty) {
+      next.remove('notifications');
+    } else {
+      next['notifications'] = kept;
     }
     return next;
   });
 
   /// 알림 하나만 바꾼다.
   Future<void> saveNotifyOverride(String key, bool on) =>
-      _update('notifications', (json) => {..._notifyOverrides(json), key: on});
+      _writeNotifyOverrides({key: on}, replace: false);
 
   /// pitwall에 저장한 Jira 보기 (`jira_views`, DESIGN.md M6.5-J2). 깨진 항목은 버리고 30개까지.
   @override
@@ -508,6 +515,16 @@ enum PerformanceMode {
   const PerformanceMode(this.keep, this.seconds);
   final int seconds;
   final int keep;
+
+  /// 출력 묶음만 늦춘다. 키 입력과 펫 애니메이션은 이 간격을 쓰지 않는다.
+  Duration outputDelay({required bool heavy}) {
+    final hz = switch (this) {
+      eco => heavy ? 6 : 8,
+      balanced => heavy ? 8 : 12,
+      smooth => 12,
+    };
+    return Duration(microseconds: 1000000 ~/ hz);
+  }
 }
 
 /// 테마 선택 상태. 바꾸면 화면에 알리고 설정 파일에 저장한다.
