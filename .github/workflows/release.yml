@@ -47,7 +47,7 @@ jobs:
     runs-on: windows-latest
     steps:
       # 태그 실행은 main 조상인지 보려고 전체 기록을 받는다. 문자열 '0'은 참이라 && || 식에서 그대로 나온다.
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: ${{ startsWith(github.ref, 'refs/tags/v') && '0' || '1' }}
 
@@ -79,7 +79,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: server build
         run: cargo build --locked --profile dist -p pitwall-cli -p pitwall-hook
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.ref != 'refs/heads/main'
         with:
           name: server
@@ -92,7 +92,7 @@ jobs:
   app:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           channel: stable
@@ -102,7 +102,7 @@ jobs:
         if: github.ref != 'refs/heads/main'
         working-directory: app
         run: flutter build windows --${{ inputs.mode == 'profile' && 'profile' || 'release' }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.ref != 'refs/heads/main'
         with:
           name: app
@@ -117,15 +117,15 @@ jobs:
     if: github.ref != 'refs/heads/main'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # 앱 Runner 폴더 내용과 pitwall.exe·pitwall-hook.exe를 dist\pitwall 한곳에 받는다.
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: app
           path: dist/pitwall
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: server
           path: dist/pitwall
@@ -151,7 +151,7 @@ jobs:
       - name: upload unsigned files for signing
         id: unsigned
         if: startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pitwall-unsigned
           path: dist/pitwall/
@@ -257,7 +257,7 @@ jobs:
 
       - name: upload artifact (manual runs)
         if: "!startsWith(github.ref, 'refs/tags/v')"
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pitwall-windows-x64${{ inputs.mode == 'profile' && '-profile' || '' }}
           # .sig는 비밀이 있을 때만 생긴다.
@@ -274,7 +274,7 @@ jobs:
     if: github.ref != 'refs/heads/main'
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -349,7 +349,7 @@ jobs:
 
       - name: upload artifact (manual runs)
         if: "!startsWith(github.ref, 'refs/tags/v')"
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pitwall-macos-arm64${{ inputs.mode == 'profile' && '-profile' || '' }}
           path: |
