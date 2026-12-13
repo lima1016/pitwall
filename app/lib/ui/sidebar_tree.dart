@@ -93,7 +93,7 @@ class ProjectAvatar extends StatelessWidget {
         height: size,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: c.withValues(alpha: projectTintAlpha),
+          color: c.withValues(alpha: projectTintAlpha(context.pal)),
           borderRadius: BorderRadius.circular(size * 0.3),
         ),
         child: Text(
@@ -249,7 +249,10 @@ class SidebarSessionRow extends StatelessWidget {
     // 탭과 같은 이름 (DESIGN.md 8장). 브랜치를 그대로 보일 때만 코드 글꼴.
     final label = s.name;
     final isBranch = s.customName == null && label == s.branch;
-    final rowBg = Color.alphaBlend(tint.withValues(alpha: 0.14), p.panel);
+    final rowBg = Color.alphaBlend(
+      p.look == Look.basic ? p.sidebarSelection : tint.withValues(alpha: 0.14),
+      p.panel,
+    );
     // 끝났는데 안 본 세션: 뒤 점 대신 진한 이름(안 읽은 편지처럼).
     final nameColor = selected || unseen ? p.fg : (open ? p.fg2 : (finished ? p.muted : p.fg2));
     final nameWeight = selected || unseen ? 590.0 : 400.0;
@@ -476,7 +479,7 @@ class SidebarGroupHeader extends StatelessWidget {
             onPressed: onOpen ?? onToggle,
             semanticLabel: label,
             selected: selected,
-            color: selected ? Color.alphaBlend(p.fillHover, p.panel) : const Color(0x00000000),
+            color: selected ? Color.alphaBlend(p.sidebarSelection, p.panel) : const Color(0x00000000),
             padding: const EdgeInsets.fromLTRB(S.s2, 5, 6, 5),
             child: content,
           );

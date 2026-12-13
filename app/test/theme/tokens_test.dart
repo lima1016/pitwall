@@ -55,19 +55,28 @@ void main() {
     expect(Palette.light.termBg, const Color(0xFFFFFFFF));
   });
 
-  test('다크는 Dracula 색이다 (DESIGN.md 8.1 "다크 = Dracula")', () {
-    const d = Palette.dark;
-    expect(d.bg, const Color(0xFF282A36));
-    expect(d.panel, const Color(0xFF21222C));
-    expect(d.fg, const Color(0xFFF8F8F2));
-    expect(d.brand, const Color(0xFFBD93F9));
-    expect(d.onBrand, const Color(0xFF282A36));
-    expect(d.hot, const Color(0xFFFFB86C));
-    expect(d.ok, const Color(0xFF50FA7B));
-    expect(d.bad, const Color(0xFFFF5555));
-    expect(d.ready, const Color(0xFF8BE9FD));
+  test('기본 테마는 흑연색과 라벤더를 쓰고 터미널 색을 유지한다', () {
+    const d = Palette.dark, l = Palette.light;
+    expect(d.bg, const Color(0xFF1E1F24));
+    expect(d.panel, const Color(0xFF18191D));
+    expect(d.surface, const Color(0xFF27292F));
+    expect(d.brand, const Color(0xFFB39AF8));
+    expect(d.hot, const Color(0xFFFFB663));
+    expect(d.ok, const Color(0xFF68C9A0));
+    expect(l.bg, const Color(0xFFF8F8F6));
+    expect(l.panel, const Color(0xFFEFEFEC));
+    expect(l.surface, const Color(0xFFFFFFFF));
+    expect(l.brand, const Color(0xFF694DBB));
+    expect(l.hot, const Color(0xFFA85209));
+    expect(l.ok, const Color(0xFF24785B));
+    for (final p in [d, l]) {
+      expect(p.sidebarSelection, p.accent.withValues(alpha: .12));
+      expect(p.sidebarSelection, isNot(p.fillHover));
+    }
     expect(d.terminal.background, const Color(0xFF282A36));
     expect(d.terminal.magenta, const Color(0xFFFF79C6));
+    expect(l.terminal.background, const Color(0xFFFFFFFF));
+    expect(l.terminal.blue, const Color(0xFF1D4ED8));
   });
 
   test('준비됨(starting)과 작업 중(working)은 다른 색이다', () {
@@ -89,6 +98,17 @@ void main() {
     final x = lum(a), y = lum(b);
     return (math.max(x, y) + 0.05) / (math.min(x, y) + 0.05);
   }
+
+  test('기본 테마의 보조 글자와 상태 색은 패널·카드·배경 위에서 대비가 4.5 이상이다', () {
+    for (final p in [Palette.dark, Palette.light]) {
+      for (final bg in [p.panel, p.surface, p.bg]) {
+        for (final fg in [p.faint, p.muted, p.brand, p.ready, p.hot, p.ok, p.bad]) {
+          expect(contrast(fg, bg), greaterThanOrEqualTo(4.5), reason: '$fg / $bg');
+        }
+      }
+      expect(contrast(p.onBrand, p.brand), greaterThanOrEqualTo(4.5));
+    }
+  });
 
   group('무궁화 테마 (색은 dancheong.nvim)', () {
     test('한지와 먹 바탕에 단청의 터미널 색을 유지한다', () {
