@@ -12,6 +12,24 @@ import 'package:xterm2/xterm.dart';
 const _dim = 8 | CellColor.named; // brightBlack
 
 void main() {
+  testWidgets('크기 변경을 먼저 적용해도 끌기 중 마지막 크기만 뒤이어 반영한다', (tester) async {
+    final terminal = FaintTerminal();
+    terminal.resize(80, 30);
+    terminal.resize(90, 30);
+    terminal.flushResize();
+    expect(terminal.viewWidth, 90);
+    terminal.resize(95, 30);
+    terminal.resize(100, 30);
+    expect(terminal.viewWidth, 90);
+    await tester.pump(FaintTerminal.resizeSettle);
+    expect(terminal.viewWidth, 100);
+    terminal.resize(110, 30);
+    terminal.resize(120, 30);
+    terminal.cancelResize();
+    await tester.pump(FaintTerminal.resizeSettle);
+    expect(terminal.viewWidth, 110);
+  });
+
   group('FaintTerminal', () {
     late FaintTerminal t;
     setUp(() => t = FaintTerminal(maxLines: 10)..resize(40, 3));

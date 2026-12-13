@@ -20,7 +20,6 @@ class FaintTerminal extends Terminal {
   static const resizeSettle = Duration(milliseconds: 80);
 
   Timer? _quiet;
-  Timer? _settle;
   (int, int, int?, int?)? _pending;
 
   /// 화면 크기 변경. 끌기 중이 아니면 바로, 끌기 중이면 멈춘 뒤 한 번.
@@ -28,14 +27,11 @@ class FaintTerminal extends Terminal {
   void resize(int newWidth, int newHeight, [int? pixelWidth, int? pixelHeight]) {
     if (_quiet?.isActive ?? false) {
       _pending = (newWidth, newHeight, pixelWidth, pixelHeight);
-      _settle?.cancel();
-      _settle = Timer(resizeSettle, flushResize);
       _quiet!.cancel();
-      _quiet = Timer(resizeSettle, () {});
+      _quiet = Timer(resizeSettle, flushResize);
       return;
     }
     _pending = null;
-    _settle?.cancel();
     _quiet = Timer(resizeSettle, () {});
     super.resize(newWidth, newHeight, pixelWidth, pixelHeight);
   }
@@ -49,7 +45,6 @@ class FaintTerminal extends Terminal {
 
   /// 미뤄 둔 크기 변경이 있으면 지금 적용한다.
   void flushResize() {
-    _settle?.cancel();
     final p = _pending;
     _pending = null;
     if (p == null) return;
@@ -66,7 +61,6 @@ class FaintTerminal extends Terminal {
 
   /// 미뤄 둔 크기 변경을 버린다(칸이 사라질 때).
   void cancelResize() {
-    _settle?.cancel();
     _quiet?.cancel();
     _pending = null;
   }

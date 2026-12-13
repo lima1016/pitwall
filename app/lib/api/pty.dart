@@ -104,12 +104,44 @@ class _Feed {
   /// 모아 두기 시작했다. 허브가 다음 박자에 [release]를 부른다.
   final void Function(_Feed) onHold;
   bool _held = false;
+
   /// 바이트, 크기([SizeMark]), 다시 그리기 끝([_replayEnd]).
   final _queue = ListQueue<Object>();
   bool _scheduled = false;
   bool _closed = false;
 
-  void add(Uint8List bytes) => addAll([bytes]);
+  bool get _canHold => !_scheduled && (_held || _queue.isEmpty) && !urgent();
+
+  void add(Uint8List bytes) {
+    if (_closed) return;
+    if (_marks[bytes] != null) {
+      addAll([bytes]);
+    } else if (_canHold) {
+      _enqueueSlices(bytes);
+      _hold();
+    } else if (_queue.isEmpty && !_scheduled && bytes.length <= slice) {
+      _deliver(bytes);
+    } else {
+      _enqueueSlices(bytes);
+      _pump();
+    }
+  }
+
+  void _hold() {
+    if (_held || _queue.isEmpty) return;
+    _held = true;
+    onHold(this);
+  }
+
+  void _enqueueSlices(Uint8List bytes) {
+    if (bytes.length <= slice) {
+      if (bytes.isNotEmpty) _enqueue(bytes);
+      return;
+    }
+    for (var i = 0; i < bytes.length; i += slice) {
+      _enqueue(Uint8List.sublistView(bytes, i, i + slice < bytes.length ? i + slice : bytes.length));
+    }
+  }
 
   /// 여러 조각(화면을 다시 열 때의 보관 출력)을 한 묶음으로. 합이 [slice] 이하이고 줄이 비어 있으면 바로 넘긴다.
   /// 크기 표시가 붙은 조각이 있으면 다시 그리기다: 구간마다 그 크기로 그리고 끝을 알린다 (DESIGN.md 4.5).
@@ -118,16 +150,9 @@ class _Feed {
     final marked = _replayItems(chunks);
     final Iterable<Object> items = marked ?? chunks;
     // 평소 출력: 박자까지 모아 둔다. 이미 넘기는 중(_scheduled)이면 그 뒤에 붙여 같이 넘긴다.
-    if (marked == null && !_scheduled && (_held || _queue.isEmpty) && !urgent()) {
-      for (final c in chunks) {
-        for (var i = 0; i < c.length; i += slice) {
-          _enqueue(Uint8List.sublistView(c, i, i + slice < c.length ? i + slice : c.length));
-        }
-      }
-      if (!_held && _queue.isNotEmpty) {
-        _held = true;
-        onHold(this);
-      }
+    if (marked == null && _canHold) {
+      chunks.forEach(_enqueueSlices);
+      _hold();
       return;
     }
     final total = items.fold<int>(0, (n, c) => n + (c is Uint8List ? c.length : 0));
@@ -140,9 +165,7 @@ class _Feed {
         _queue.add(item);
         continue;
       }
-      for (var i = 0; i < item.length; i += slice) {
-        _enqueue(Uint8List.sublistView(item, i, i + slice < item.length ? i + slice : item.length));
-      }
+      _enqueueSlices(item);
     }
     _pump();
   }
@@ -461,11 +484,15 @@ class PtyHub {
   /// [handleOutput]과 같고, base64를 이미 푼 바이트를 받는다(큰 메시지는 다른 isolate에서 푼다, `ws_decode.dart`).
   void handleOutputBytes(String sessionId, Uint8List bytes, {bool reset = false, List<SizeMark> sizes = const []}) {
     if (diag.launching) diag.launchOutput(_idToTag[sessionId] ?? sessionId);
-    final marks = [
-      for (final m in sizes)
-        if (m.offset <= bytes.length) m,
-    ]..sort((a, b) => a.offset.compareTo(b.offset));
-    if (marks.isNotEmpty) _marks[bytes] = marks;
+    if (sizes.isNotEmpty) {
+      final marks = [
+        for (final m in sizes)
+          if (m.offset <= bytes.length) m,
+      ]..sort((a, b) => a.offset.compareTo(b.offset));
+      if (marks.isNotEmpty) _marks[bytes] = marks;
+    } else if (bytes.isEmpty && !reset) {
+      return;
+    }
     _sweep();
     final tag = _entries.containsKey(sessionId) ? sessionId : _idToTag[sessionId];
     if (tag != null) {
@@ -476,9 +503,15 @@ class PtyHub {
     if (_detached.contains(sessionId)) return;
     if (reset) {
       _takePending(sessionId);
-      _pendingReset.add(sessionId);
+      _pendingReset.remove(sessionId);
     }
-    if (_pendingCount >= maxPending || _pendingBytes + bytes.length > maxPendingBytes) return;
+    if (_pendingCount >= maxPending) return;
+    if (_pendingBytes + bytes.length > maxPendingBytes) {
+      if (!reset) return;
+      // 데이터가 너무 커도 초기화는 한 칸에 보관한다. 초기화 표지만 무한히 쌓이지 않게 한다.
+      bytes = Uint8List(0);
+    }
+    if (reset) _pendingReset.add(sessionId);
     (_pending[sessionId] ??= []).add(bytes);
     _pendingCount++;
     _pendingBytes += bytes.length;
@@ -619,6 +652,7 @@ class PtyHub {
   void _append(String tag, Uint8List bytes) {
     final entry = _entries[tag];
     if (entry == null) return;
+    if (bytes.isEmpty && _marks[bytes] == null) return;
     entry.chunks.add(bytes);
     entry.size += bytes.length;
     SizeMark? dropped;
@@ -632,6 +666,11 @@ class PtyHub {
       final start = Uint8List(0);
       _marks[start] = [SizeMark(offset: 0, cols: dropped.cols, rows: dropped.rows)];
       entry.chunks.addFirst(start);
+    }
+    if (entry.views.isEmpty) return;
+    if (entry.views.length == 1) {
+      entry.views.values.first.add(bytes);
+      return;
     }
     for (final feed in entry.views.values.toList()) {
       feed.add(bytes);
