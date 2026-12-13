@@ -291,7 +291,7 @@ class _SidebarState extends State<Sidebar> {
       );
       // 놓일 자리 선: 그 묶음 위(맨 끝이면 마지막 묶음 아래)에 2px accent. 줄 높이를 바꾸지 않게 위에 그린다.
       // 위젯 구조는 끌기 전후로 같게 둔다(바뀌면 끌기 제스처가 끊긴다).
-      final line = BorderSide(color: p.accent, width: 2);
+      final line = BorderSide(color: p.navigation, width: 2);
       final mark = slot == index
           ? Border(top: line)
           : (slot == ordered.length && index == ordered.length - 1 ? Border(bottom: line) : null);
@@ -718,7 +718,7 @@ class _SidebarState extends State<Sidebar> {
       decoration: BoxDecoration(
         // 바탕 층이 있는 테마는 창 맨 아래 층(ThemeArt)이 panel을 칠한다: 그림·풍경이 사이드바 위에 보인다.
         color: p.sidebarFill,
-        border: Border(right: BorderSide(color: p.line)),
+        border: p.hanji ? null : Border(right: BorderSide(color: p.line)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -835,7 +835,7 @@ class _ViewMenu extends StatelessWidget {
       onTap: () => c.setView(v),
       trailing: trailing,
     );
-    Widget glyph(IconData icon, AppView v) => Icon(icon, size: 15, color: c.view == v ? p.accent : p.faint);
+    Widget glyph(IconData icon, AppView v) => Icon(icon, size: 15, color: c.view == v ? p.navigation : p.faint);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -888,7 +888,14 @@ class _ViewRow extends StatelessWidget {
             selected: selected,
             semanticLabel: label,
             color: selected
-                ? Color.alphaBlend(p.racing ? p.brand.withValues(alpha: .12) : p.fillHover, p.panel)
+                ? Color.alphaBlend(
+                    p.hanji
+                        ? p.navigation.withValues(alpha: .11)
+                        : p.racing
+                        ? p.brand.withValues(alpha: .12)
+                        : p.fillHover,
+                    p.panel,
+                  )
                 : const Color(0x00000000),
             padding: const EdgeInsets.symmetric(horizontal: S.s2, vertical: S.s1 + 3),
             child: Row(
@@ -900,21 +907,40 @@ class _ViewRow extends StatelessWidget {
                     label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: F.text(size: 13, weight: selected ? 590 : 400, color: selected ? p.fg : p.fg2),
+                    style: F.text(
+                      size: 13,
+                      weight: selected ? 590 : 400,
+                      color: selected ? (p.hanji ? p.navigation : p.fg) : p.fg2,
+                    ),
                   ),
                 ),
                 if (trailing case final t?) ...[const SizedBox(width: 6), t],
+                if (selected && p.hanji)
+                  Transform.rotate(
+                    angle: .42,
+                    child: Container(
+                      width: 7,
+                      height: 11,
+                      decoration: BoxDecoration(
+                        color: p.navigation,
+                        borderRadius: const BorderRadius.only(
+                          topLeft: Radius.circular(8),
+                          bottomRight: Radius.circular(8),
+                        ),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
-          if (selected)
+          if (selected && !p.hanji)
             Positioned(
               left: 0,
               top: 6,
               bottom: 6,
               child: Container(
                 width: 2,
-                decoration: BoxDecoration(color: p.accent, borderRadius: BorderRadius.circular(1)),
+                decoration: BoxDecoration(color: p.navigation, borderRadius: BorderRadius.circular(1)),
               ),
             ),
         ],
@@ -1086,7 +1112,10 @@ class _ProjectRowState extends State<_ProjectRow> {
     final p = context.pal;
     final hasActions = widget.menu != null;
     final active = hasActions && _active;
-    final rowBg = Color.alphaBlend(p.fillHover, p.panel);
+    final rowBg = Color.alphaBlend(
+      widget.selected && p.hanji ? p.navigation.withValues(alpha: .11) : p.fillHover,
+      p.panel,
+    );
     final bg = widget.selected || _hover ? rowBg : const Color(0x00000000);
 
     Widget main = PwPressable(
@@ -1099,7 +1128,7 @@ class _ProjectRowState extends State<_ProjectRow> {
       child: Row(
         children: [
           widget.leading ??
-              Icon(widget.icon ?? Icons.folder_outlined, size: 15, color: widget.selected ? p.accent : p.faint),
+              Icon(widget.icon ?? Icons.folder_outlined, size: 15, color: widget.selected ? p.navigation : p.faint),
           const SizedBox(width: S.s2),
           Expanded(
             child: Text(
@@ -1142,7 +1171,7 @@ class _ProjectRowState extends State<_ProjectRow> {
             bottom: 6,
             child: Container(
               width: 2,
-              decoration: BoxDecoration(color: p.accent, borderRadius: BorderRadius.circular(1)),
+              decoration: BoxDecoration(color: p.navigation, borderRadius: BorderRadius.circular(1)),
             ),
           ),
       ],

@@ -320,6 +320,7 @@ class PitwallApp extends StatelessWidget {
                           sidebarWidth: collapsed ? SidebarRail.width : Sidebar.width,
                           collapsed: collapsed,
                           clock: dayClock,
+                          petals: theme.petals,
                         ),
                         row,
                         collapsed

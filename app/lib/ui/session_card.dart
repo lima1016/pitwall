@@ -280,7 +280,7 @@ class _CardSurfaceState extends State<_CardSurface> {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final border = widget.question && (p.racing || p.look.scenery)
+    final border = widget.question && (p.racing || p.look.scenery || p.hanji)
         ? p.question.withValues(alpha: .45)
         : widget.hot
         ? p.hotLine
@@ -301,7 +301,7 @@ class _CardSurfaceState extends State<_CardSurface> {
             margin: widget.hot ? const EdgeInsets.all(4) : EdgeInsets.zero,
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: p.surface,
+              color: p.hanji ? p.surface.withValues(alpha: .94) : p.surface,
               borderRadius: BorderRadius.circular(10),
               border: Border.all(color: border),
               boxShadow: widget.hot

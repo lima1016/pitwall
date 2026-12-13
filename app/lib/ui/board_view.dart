@@ -856,7 +856,7 @@ class FocusView extends StatelessWidget {
       final terminal = Container(
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
-          color: p.look.scenery ? null : p.terminal.background,
+          color: p.hanji || p.look.scenery ? null : p.terminal.background,
           borderRadius: compact ? BorderRadius.circular(R.sm) : null,
         ),
         child: TerminalPane(

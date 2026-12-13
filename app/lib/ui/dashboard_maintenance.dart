@@ -117,7 +117,6 @@ class DiskPanel extends StatelessWidget {
     if (ok) await loader.clean();
   }
 
-  /// 디스크 줄 한 묶음: 머리(이름 · 기간 칸) + 줄들. 정리하는 동안은 기간을 잠근다. 좁으면 이름과 칸을 두 줄로.
   Widget _group(
     Palette p, {
     required String label,
@@ -195,7 +194,7 @@ class DiskPanel extends StatelessWidget {
         history,
       ],
     );
-    if (!p.look.scenery) return stacked;
+    if (!p.look.scenery && !p.hanji) return stacked;
     return LayoutBuilder(
       builder: (context, box) => box.maxWidth < 820
           ? stacked
