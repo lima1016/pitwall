@@ -101,7 +101,8 @@ File? settingsFile(Map<String, String> env, {bool? macos}) {
   return File('$dir${appDataSep(macos: macos)}app_settings.json');
 }
 
-class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore, WhatsNewStore, AgentStore, CodexReviewStore {
+class SettingsStore
+    implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore, WhatsNewStore, AgentStore, CodexReviewStore {
   SettingsStore(this.file);
 
   /// 이 프로세스 환경의 기본 위치.
@@ -319,7 +320,22 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
     };
   }
 
-  /// 알림 하나만 바꾼다. 다른 알림 값과 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
+  /// 앱에서 지정한 항목만 지워 config.toml 설정으로 돌아간다.
+  Future<void> resetNotifyOverrides() => _updateAll((old) {
+    final next = {...?old};
+    final values = next['notifications'];
+    if (values is Map) {
+      final kept = Map.of(values)..removeWhere((key, _) => notifyKeys.contains(key));
+      if (kept.isEmpty) {
+        next.remove('notifications');
+      } else {
+        next['notifications'] = kept;
+      }
+    }
+    return next;
+  });
+
+  /// 알림 하나만 바꾼다.
   Future<void> saveNotifyOverride(String key, bool on) =>
       _update('notifications', (json) => {..._notifyOverrides(json), key: on});
 
@@ -485,8 +501,8 @@ enum LineSpacing {
 }
 
 enum PerformanceMode {
-  eco(2, 15),
-  balanced(6, 30),
+  eco(1, 15),
+  balanced(4, 30),
   smooth(8, 60);
 
   const PerformanceMode(this.keep, this.seconds);

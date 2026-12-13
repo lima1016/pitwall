@@ -1,13 +1,16 @@
 part of 'settings_dialog.dart';
 
-Future<void> showTerminalSettings(BuildContext context, ThemeController theme) => showDialog<void>(
-  context: context,
-  barrierColor: const Color(0x00000000),
-  builder: (_) => _TerminalSettings(theme: theme),
-);
-
-class _TerminalSettings extends StatelessWidget {
-  const _TerminalSettings({required this.theme, this.back, this.sample = false});
+class TerminalSettingsPanel extends StatelessWidget {
+  const TerminalSettingsPanel({
+    super.key,
+    required this.theme,
+    this.back,
+    this.close,
+    this.sample = false,
+    this.bottom = false,
+  });
+  final VoidCallback? close;
+  final bool bottom;
   final ThemeController theme;
   final VoidCallback? back;
   final bool sample;
@@ -15,7 +18,7 @@ class _TerminalSettings extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final narrow = MediaQuery.sizeOf(context).width < 700;
+    final narrow = bottom || (close == null && MediaQuery.sizeOf(context).width < 700);
     return ListenableBuilder(
       listenable: theme,
       builder: (context, _) {
@@ -34,12 +37,12 @@ class _TerminalSettings extends StatelessWidget {
             alignment: narrow ? Alignment.bottomCenter : Alignment.centerRight,
             child: Material(
               color: p.panel,
-              elevation: 16,
+              elevation: close == null ? 16 : 0,
               child: SizedBox(
                 width: narrow ? double.infinity : 310,
                 height: narrow ? null : double.infinity,
                 child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(16),
+                  padding: EdgeInsets.all(bottom ? 6 : 16),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     mainAxisSize: MainAxisSize.min,
@@ -59,7 +62,8 @@ class _TerminalSettings extends StatelessWidget {
                           PwIconButton(
                             icon: Icons.close,
                             tooltip: L.windowClose,
-                            onPressed: () => Navigator.pop(context),
+                            key: const ValueKey('terminal-settings-close'),
+                            onPressed: close ?? () => Navigator.pop(context),
                           ),
                         ],
                       ),
@@ -70,7 +74,7 @@ class _TerminalSettings extends StatelessWidget {
                           padding: const EdgeInsets.all(12),
                           child: sampleText,
                         ),
-                      const SizedBox(height: 12),
+                      SizedBox(height: bottom ? 0 : 12),
                       _SettingRow(
                         title: L.terminalFontLabel,
                         control: _TerminalFontStepper(theme: theme),

@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/tokens.dart';
+import 'beat.dart';
 
 class PetalBreeze extends StatefulWidget {
   const PetalBreeze({super.key});
@@ -14,7 +15,7 @@ class PetalBreeze extends StatefulWidget {
 }
 
 class _PetalBreezeState extends State<PetalBreeze> with WidgetsBindingObserver {
-  static const _step = Duration(milliseconds: 50);
+  int _ticks = 0;
   final _random = math.Random();
   Timer? _timer;
   int _ms = 0;
@@ -47,6 +48,7 @@ class _PetalBreezeState extends State<PetalBreeze> with WidgetsBindingObserver {
     if (run) {
       _scatter();
     } else {
+      Beat.remove(_advance);
       _timer?.cancel();
       _petals = const [];
     }
@@ -68,21 +70,28 @@ class _PetalBreezeState extends State<PetalBreeze> with WidgetsBindingObserver {
         duration: 9300 + _random.nextInt(2401),
       ),
     );
-    _timer = Timer.periodic(_step, (timer) {
-      setState(() {
-        _ms = timer.tick * _step.inMilliseconds;
-        if (_petals.every((p) => _ms >= p.delay + p.duration)) {
-          timer.cancel();
-          _petals = const [];
-          _timer = Timer(Duration(seconds: 14 + _random.nextInt(13)), () => setState(_scatter));
-        }
-      });
+    _ticks = 0;
+    Beat.add(_advance);
+  }
+
+  // 쉬는 펫과 같은 프레임에만 그려 꽃잎 때문에 창을 따로 갱신하지 않는다.
+  void _advance(int beat) {
+    _ticks++;
+    if (beat % Beat.slow != 0) return;
+    setState(() {
+      _ms = _ticks * 1000 ~/ Beat.perSecond;
+      if (_petals.every((p) => _ms >= p.delay + p.duration)) {
+        Beat.remove(_advance);
+        _petals = const [];
+        _timer = Timer(Duration(seconds: 14 + _random.nextInt(13)), () => setState(_scatter));
+      }
     });
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    Beat.remove(_advance);
     _timer?.cancel();
     super.dispose();
   }

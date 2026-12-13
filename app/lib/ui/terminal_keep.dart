@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 
 import '../api/pty.dart';
 import '../diag/diag_recorder.dart';
+import '../settings/app_settings.dart' show PerformanceMode;
 import 'terminal_faint.dart';
 
 /// 허브에 붙는 화면. 칸이 있으면 칸에 넘기고, 없으면(숨은 탭) 남겨 둔 터미널에 바로 쓴다.
@@ -86,7 +87,7 @@ class TerminalKeep {
   static TerminalKeep of(PtyHub hub) => _byHub[hub] ??= TerminalKeep._(hub);
 
   /// 붙여 둘 숨은 탭 수. 탭 하나에 수 MB(스크롤백), 출력이 많을 때 CPU를 조금 더 쓴다.
-  int _capacity = 6;
+  int _capacity = PerformanceMode.balanced.keep;
 
   set capacity(int value) {
     if (value == _capacity) return;

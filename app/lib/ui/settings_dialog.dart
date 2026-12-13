@@ -25,6 +25,7 @@ import 'common.dart';
 import 'codex_review_settings.dart';
 import 'diag_controls.dart';
 import 'hooks_connect.dart';
+import 'focus_screen.dart' show FocusScreen;
 import 'update_dialog.dart';
 import 'whats_new.dart';
 
@@ -118,7 +119,11 @@ class _SettingsDialogState extends State<SettingsDialog> {
     super.dispose();
   }
 
+  static final _space = RegExp(r'\s+');
+
   bool _matches(SettingsSection s) {
+    final query = _search.text.trim();
+    if (query.isEmpty) return true;
     final words = switch (s) {
       SettingsSection.general => '${L.languageLabel} ${L.restoreTabs} ${L.confirmExit}',
       SettingsSection.appearance => [
@@ -133,14 +138,19 @@ class _SettingsDialogState extends State<SettingsDialog> {
         L.backgroundArt,
         L.themeDark,
         L.themeLight,
+        L.themeSystem,
       ].join(' '),
       SettingsSection.terminal => '${L.terminalFontLabel} ${L.lineSpacing}',
-      SettingsSection.claude => 'Claude Code Codex GitHub Jira ${L.settingsAccounts} ${L.agentDefault}',
-      SettingsSection.notify => '${L.settingsNotifyPermission} ${L.settingsNotifyInput} ${L.settingsNotifyDone}',
-      SettingsSection.performance => '${L.modeEco} ${L.modeBalanced} ${L.modeSmooth} ${L.hiddenTabs}',
+      SettingsSection.claude =>
+        'Claude Code Codex GitHub Jira ${L.settingsAccounts} ${L.agentDefault} ${L.codexReviewTitle}',
+      SettingsSection.notify =>
+        '${L.settingsNotifyPermission} ${L.settingsNotifyInput} ${L.settingsNotifyDone} ${L.settingsTestNotice} ${L.settingsJiraNotify}',
+      SettingsSection.performance => '${L.modeEco} ${L.modeBalanced} ${L.modeSmooth} ${L.hiddenTabs} ${L.idlePause}',
+      SettingsSection.update => '${L.updateAuto} ${L.whatsNewTitle}',
       _ => '',
     };
-    return '${_label(s)} ${_desc(s)} $words'.toLowerCase().contains(_search.text.trim().toLowerCase());
+    final searchable = '${_label(s)} ${_desc(s)} $words'.toLowerCase().replaceAll(_space, '');
+    return query.toLowerCase().split(_space).every(searchable.contains);
   }
 
   /// 업데이트 컨트롤러가 없으면(테스트 셸) 업데이트 칸은 없다.
@@ -184,7 +194,29 @@ class _SettingsDialogState extends State<SettingsDialog> {
   };
 
   void _select(SettingsSection s) {
-    if (s == SettingsSection.terminal) _previous = _section;
+    if (s == SettingsSection.terminal) {
+      final config = widget;
+      final previous = _section;
+      if (FocusScreen.openSettings(
+        config.controller,
+        (host) => showSettingsDialog(
+          host,
+          controller: config.controller,
+          theme: config.theme,
+          language: config.language,
+          update: config.update,
+          notifyFile: config.notifyFile,
+          settings: config.settings,
+          whatsNew: config.whatsNew,
+          section: previous,
+          expandVersions: config.expandVersions,
+        ),
+      )) {
+        Navigator.pop(context);
+        return;
+      }
+      _previous = previous;
+    }
     _search.clear();
     _searchFocus.unfocus();
     setState(() => _section = s);
@@ -199,11 +231,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
       listenable: Listenable.merge([widget.theme, ?widget.language, _clock]),
       builder: (context, _) {
         if (_section == SettingsSection.terminal) {
-          return _TerminalSettings(
-            theme: widget.theme,
-            back: () => _select(_previous),
-            sample: widget.controller.focused == null,
-          );
+          return TerminalSettingsPanel(theme: widget.theme, back: () => _select(_previous), sample: true);
         }
         return Stack(
           fit: StackFit.expand,
@@ -217,6 +245,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
   }
 
   Widget _dialog(BuildContext context, Palette p) {
+    final sections = _sections;
     final screen = MediaQuery.sizeOf(context);
     final width = (screen.width - 32).clamp(280.0, 1000.0);
     final height = (screen.height - 32).clamp(240.0, 738.0);
@@ -316,8 +345,8 @@ class _SettingsDialogState extends State<SettingsDialog> {
                                 ),
                               ),
                             ),
-                            if (_sections.isEmpty) _Muted(L.addNoMatchTitle),
-                            for (final s in _sections)
+                            if (sections.isEmpty) _Muted(L.addNoMatchTitle),
+                            for (final s in sections)
                               _NavItem(
                                 key: ValueKey('settings-nav-${s.name}'),
                                 id: s.name,
@@ -373,11 +402,25 @@ class _SettingsDialogState extends State<SettingsDialog> {
                           child: Row(
                             children: [
                               Expanded(child: _SectionTitle(_label(_section), _desc(_section))),
-                              if (_section == SettingsSection.appearance || _section == SettingsSection.performance)
+                              if (_section == SettingsSection.appearance ||
+                                  _section == SettingsSection.performance ||
+                                  _section == SettingsSection.general ||
+                                  _section == SettingsSection.notify)
                                 PwIconButton(
                                   icon: Icons.restore,
                                   tooltip: L.resetDefaults,
                                   onPressed: () {
+                                    if (_section == SettingsSection.general) {
+                                      widget.theme.setConfirmExit(true);
+                                      widget.theme.setRestoreTabs(true);
+                                      widget.language?.setChoice(LanguageChoice.system);
+                                      return;
+                                    }
+                                    if (_section == SettingsSection.notify) {
+                                      _store.resetNotifyOverrides();
+                                      setState(() => _notifyPrefs = readNotifyPrefs(widget.notifyFile));
+                                      return;
+                                    }
                                     if (_section == SettingsSection.performance) {
                                       widget.theme.setPerformance(PerformanceMode.balanced);
                                       return;

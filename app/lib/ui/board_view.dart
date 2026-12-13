@@ -131,7 +131,7 @@ class MainArea extends StatelessWidget {
       body = TeamChannelScreen(key: ValueKey('team-channel-$t'), controller: controller, teamId: t);
     } else if (focused != null) {
       leading = null;
-      body = FocusScreen(controller: controller, session: focused);
+      body = FocusScreen(key: FocusScreen.keyFor(controller), controller: controller, session: focused);
     } else if (homeProjectOf(controller) case final pr?) {
       // 살아 있는 세션이 없는 프로젝트: 터미널 자리에 빈 화면. 이름·[+] 줄이 창 맨 위 줄을 겸한다.
       leading = null;

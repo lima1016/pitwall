@@ -6,6 +6,7 @@ import 'package:pitwall_app/main.dart' show themeFor;
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/theme/day_phase.dart';
 import 'package:pitwall_app/ui/theme_art.dart';
+import 'package:pitwall_app/ui/beat.dart';
 
 void main() {
   for (final palette in [Palette.grandPrixDark, Palette.grandPrixLight]) {
@@ -54,6 +55,16 @@ void main() {
   final petals = find.byWidgetPredicate(
     (w) => w.key is ValueKey<String> && (w.key as ValueKey<String>).value.startsWith('hanji-petal-'),
   );
+
+  testWidgets('꽃잎은 펫과 박자를 공유하고 화면에서 사라지면 구독을 해제한다', (tester) async {
+    final before = Beat.debugListeners;
+    await pump(tester, Palette.mugunghwaDark);
+    expect(Beat.debugListeners, before + 1);
+    await pump(tester, Palette.dark);
+    await tester.pumpAndSettle();
+    expect(petals, findsNothing);
+    expect(Beat.debugListeners, before);
+  });
 
   testWidgets('한 번에 서너 장만 흩날리고 모두 사라진 뒤 쉬었다가 다시 시작한다', (tester) async {
     await pump(tester, Palette.mugunghwaDark);

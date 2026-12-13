@@ -345,6 +345,31 @@ void main() {
     expect(find.text(ko.accNoServer), findsOneWidget);
   });
 
+  test('알림 복원은 사용자가 지정한 앱 알림 값만 제거한다', () async {
+    final file = File('${dir.path}/app_settings.json')
+      ..writeAsStringSync('{"notifications":{"done":false,"other":true}}');
+    final store = SettingsStore(file);
+    await store.resetNotifyOverrides();
+    expect(store.loadNotifyOverrides(), isEmpty);
+    expect(file.readAsStringSync(), contains('other'));
+  });
+
+  testWidgets('여러 낱말 검색과 일반 기본값 복원은 다른 메뉴를 유지한다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    await theme.setConfirmExit(false);
+    await theme.setSpacing(LineSpacing.wide);
+    await pumpApp(tester, theme: theme);
+    await openSettings(tester);
+    await tester.enterText(find.byKey(const ValueKey('settings-search')), '  종료   일반 ');
+    await tester.pump();
+    expect(find.byKey(const ValueKey('settings-nav-notify')), findsNothing);
+    await section(tester, SettingsSection.general);
+    await tester.tap(find.byTooltip(ko.resetDefaults));
+    await tester.pumpAndSettle();
+    expect(theme.confirmExit, isTrue);
+    expect(theme.spacing, LineSpacing.wide);
+  });
+
   test('새 화면 옵션은 앱 설정에서 다시 읽는다', () async {
     final file = File('${dir.path}/app_settings.json');
     final theme = ThemeController(SettingsStore(file));
@@ -387,7 +412,9 @@ void main() {
     await tester.pumpAndSettle();
     final restored = theme;
     expect(restored.showArt, isFalse);
-    expect(restored.performance.keep, 2);
+    expect(restored.performance.keep, 1);
+    expect(PerformanceMode.balanced.keep, 4);
+    expect(PerformanceMode.smooth.keep, 8);
     expect(Beat.idleAfter, const Duration(seconds: 15));
     addTearDown(() => Beat.idleAfter = const Duration(seconds: 30));
     expect(restored.spacing.height, greaterThan(1.2));
