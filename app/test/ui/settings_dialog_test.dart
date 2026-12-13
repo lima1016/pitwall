@@ -2,7 +2,9 @@
 // 상단 바의 테마·언어 전환은 여기로 옮겨 왔다. 펫 설정은 사이드바 아래쪽 빠른 패널에 있다(#30, test/pet/pet_quick_test.dart).
 
 import 'dart:io';
+import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -157,6 +159,36 @@ void main() {
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
     await tester.pumpAndSettle();
     expect(paletteOf(tester), same(Palette.light));
+  });
+
+  testWidgets('홀수 크기 창에서 그랑프리 라이트 사진 위에 어두운 한 줄이 생기지 않는다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    await theme.setPalette(PaletteChoice.grandPrix);
+    await theme.setChoice(ThemeChoice.light);
+    await pumpApp(tester, theme: theme, size: const Size(1081, 801));
+    await openSettings(tester);
+    final art = find.byKey(const ValueKey('settings-circuit-light')).first;
+    final image = tester.widget<Image>(find.descendant(of: art, matching: find.byType(Image)));
+    await tester.runAsync(() => precacheImage(image.image, tester.element(art)));
+    await tester.pumpAndSettle();
+    final boundary = tester.renderObject<RenderRepaintBoundary>(
+      find.ancestor(of: art, matching: find.byType(RepaintBoundary)).last,
+    );
+    final top = tester.getTopLeft(art) - boundary.localToGlobal(Offset.zero);
+    await tester.runAsync(() async {
+      final frame = await boundary.toImage();
+      try {
+        final pixels = (await frame.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+        final x = top.dx.floor() + 80;
+        int green(int y) => pixels.getUint8(4 * (y * frame.width + x) + 1);
+        final y = top.dy.floor();
+        for (var row = y; row <= y + 4; row++) {
+          expect((green(row) - green(y - 1)).abs(), lessThan(5), reason: '사진 위쪽 경계 $row');
+        }
+      } finally {
+        frame.dispose();
+      }
+    });
   });
 
   testWidgets('그랑프리 라이트만 서킷 배경을 밝게 섞고 그림을 끄면 숨긴다', (tester) async {

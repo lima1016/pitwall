@@ -46,19 +46,28 @@ extension _Appearance on _SettingsDialogState {
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: [Color(0x00ffffff), Color(0x18ffffff), Color(0x6Bffffff), Color(0x00ffffff)],
-                stops: [0, .32, .73, 1],
+                stops: [.04, .32, .73, .96],
               )).createShader(rect),
         child: ShaderMask(
           blendMode: BlendMode.dstIn,
-          shaderCallback: (rect) => LinearGradient(
-            begin: header ? Alignment.topCenter : Alignment.centerLeft,
-            end: header ? Alignment.bottomCenter : Alignment.centerRight,
-            colors: const [Color(0xffffffff), Color(0x00ffffff)],
-            stops: [header ? .42 : .62, 1],
-          ).createShader(rect),
-          child: ColorFiltered(
-            colorFilter: const ColorFilter.mode(Color(0x88758292), BlendMode.saturation),
-            child: image,
+          shaderCallback: (rect) => (header
+              ? const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color(0x00ffffff), Color(0xffffffff), Color(0xffffffff), Color(0x00ffffff)],
+                  stops: [.04, .24, .52, .96],
+                )
+              : const LinearGradient(
+                  colors: [Color(0xffffffff), Color(0x00ffffff)],
+                  stops: [.62, .98],
+                )).createShader(rect),
+          // 반 픽셀에 걸린 마스크 경계에 원본 사진이 한 줄 남지 않도록 투명한 여백을 둔다.
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(header ? 2 : 0, 2, 2, 2),
+            child: ColorFiltered(
+              colorFilter: const ColorFilter.mode(Color(0x88758292), BlendMode.saturation),
+              child: image,
+            ),
           ),
         ),
       );
