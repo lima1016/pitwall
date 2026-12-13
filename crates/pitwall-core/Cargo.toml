@@ -13,7 +13,7 @@ workspace = true
 base64 = "0.23.1"
 jiff = { version = "1.1.1", features = ["serde"] }
 dunce = "1.0.5"
-notify = "8.2.2"
+notify = "9.0.0"
 portable-pty = "0.9.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
