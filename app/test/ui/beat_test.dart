@@ -35,13 +35,13 @@ void main() {
     await pumpBoth(tester);
     expect(Beat.debugRunning, isTrue);
     expect(Beat.debugListeners, 2, reason: '고리 시계 하나 + 펫 하나');
-    // 박자(83ms)마다 한 번만 다시 그린다: 박자 사이(1/4·3/4 지점)에는 예약된 프레임이 없다.
-    for (var i = 0; i < 6; i++) {
-      await tester.pump(const Duration(microseconds: 20833));
+    // 박자(42ms)마다 한 번만 다시 그린다: 박자 사이(1/4·3/4 지점)에는 예약된 프레임이 없다.
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(microseconds: 10417));
       expect(tester.binding.hasScheduledFrame, isFalse, reason: '박자 $i 직후');
-      await tester.pump(const Duration(microseconds: 41667));
-      expect(tester.binding.hasScheduledFrame, isFalse, reason: '박자 $i 사이');
       await tester.pump(const Duration(microseconds: 20833));
+      expect(tester.binding.hasScheduledFrame, isFalse, reason: '박자 $i 사이');
+      await tester.pump(const Duration(microseconds: 10416));
     }
     expect(turns(tester), greaterThan(0));
     await tester.pumpWidget(const SizedBox());

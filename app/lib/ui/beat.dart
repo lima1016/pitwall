@@ -4,6 +4,7 @@
 // 마우스·키보드 입력이 [Beat.idleAfter] 동안 없으면 박자가 쉬고(자리를 비운 동안 다시 그리지 않음), 입력이 오면 다시 뛴다.
 // 듣는 것이 없다가 처음 생기면(새로 작업 중이 된 세션 등) 그때부터 다시 센다.
 // 세션 상태는 돌지 않는 아이콘이라(#236) 사용 중 박자를 계속 쓰는 것은 사실상 펫이다.
+// 박자는 초당 24번: 움직이는 펫만 매 박자 그리고, 고리·쉬는 펫은 [slow]박자마다(초당 12번) 같은 프레임에 모인다.
 // 개발자 탭에서 끌 수 있다([Beat.off]): 같은 작업을 켜고·끄고 진단 기록해 박자가 그리기에 드는 몫을 잰다. 저장하지 않는다.
 
 import 'dart:async';
@@ -15,8 +16,11 @@ import 'package:flutter/services.dart';
 import '../diag/diag_recorder.dart';
 
 abstract final class Beat {
-  /// 초당 박자 수 (orca 고리와 같은 12).
-  static const perSecond = 12;
+  /// 초당 박자 수. 움직이는 펫이 이만큼 그린다.
+  static const perSecond = 24;
+
+  /// 고리·쉬는 펫은 이만큼 박자마다(초당 12번, orca 고리와 같다). 짝수 박자라 펫과 같은 프레임에 모인다.
+  static const slow = 2;
   static const interval = Duration(microseconds: 1000000 ~/ perSecond);
 
   /// 입력이 이만큼 없으면 쉰다. 펫이 쉬는 시간과 같다.
