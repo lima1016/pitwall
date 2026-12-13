@@ -53,6 +53,19 @@ bool selected(WidgetTester tester, Finder row) =>
     tester.getSemantics(row).flagsCollection.isSelected == Tristate.isTrue;
 
 void main() {
+  testWidgets('대시보드에서는 전체 세션 강조가 사라지고 보드로 돌아오면 복원된다', (tester) async {
+    await pumpApp(tester);
+    final all = find.byKey(const ValueKey('project-all'));
+    expect(selected(tester, all), isTrue);
+    await tester.tap(dashboardRow);
+    await tester.pumpAndSettle();
+    expect(selected(tester, all), isFalse);
+    await tester.tap(all);
+    await tester.pumpAndSettle();
+    expect(selected(tester, all), isTrue);
+    expect(selected(tester, sessionsRow), isTrue);
+  });
+
   testWidgets('연결되면 사이드바 맨 위에 세션·대시보드 두 줄. Jira 계정이 없으면 Jira 줄이 없다', (tester) async {
     await pumpApp(tester);
     expect(find.descendant(of: find.byType(Sidebar), matching: sessionsRow), findsOneWidget);

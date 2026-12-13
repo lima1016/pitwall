@@ -255,9 +255,10 @@ class _SidebarState extends State<Sidebar> {
     final filter = controller.filter;
     final error = controller.sidebarError;
     final tree = _tree;
-    // 크게 보기·빈 화면이 아닐 때만 범위 줄(전체·미분류·거른 프로젝트)을 강조한다.
-    final focusKey = controller.focusKey;
-    final scoped = focusKey == null && controller.teamChannel == null;
+    // 세션 보드에서 개별 세션이나 팀을 열지 않았을 때만 범위 줄(전체·미분류·거른 프로젝트)을 강조한다.
+    final onBoard = controller.view == AppView.board;
+    final focusKey = onBoard ? controller.focusKey : null;
+    final scoped = onBoard && focusKey == null && controller.teamChannel == null;
     final layout = controller.split;
     final openKeys = layout == null ? const <String>{} : {...layout.visibleKeys};
     final inbox = inboxSessions(board.sessions);
@@ -396,7 +397,7 @@ class _SidebarState extends State<Sidebar> {
     final p = context.pal;
     final board = controller.board;
     final filter = controller.filter;
-    final focusedProject = scoped ? null : controller.focused?.projectId;
+    final focusedProject = focusKey == null ? null : controller.focused?.projectId;
     final tint = projectColor(p, pr.id);
     final guide = tint.withValues(alpha: 0.45);
     final f = ProjectFilter(pr.id);
