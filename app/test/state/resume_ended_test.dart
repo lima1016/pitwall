@@ -61,7 +61,10 @@ void main() {
     server.onWrite = (m, p, b) => (status: 201, body: owned('new', 'new'));
     await Future.wait([c.restartEnded(s), c.restartEnded(s, pickConversation: true)]);
     expect(server.writes.single.path, '/api/sessions');
-    expect(server.writes.single.body, {'project_id': 'p1', 'location': 'main_folder', 'agent': 'codex'});
+    expect(server.writes.single.body, {
+      'project_id': 'p1', 'location': 'main_folder', 'agent': 'codex',
+      'codex_reviewer': 'auto_review',
+    });
     expect(c.focused?.key, 'new');
     expect(c.split!.paneOf('new'), pane);
     expect(c.split!.paneOf(s.key), isNull);
@@ -77,6 +80,7 @@ void main() {
     await c.restartEnded(s, pickConversation: true);
     expect(server.writes.single.body, {
       'project_id': 'p1', 'location': 'existing_worktree', 'worktree': path, 'agent': 'codex', 'resume': true,
+      'codex_reviewer': 'auto_review',
     });
     expect(c.focused?.key, s.key);
     expect(c.resumeError(s.id), contains('missing folder'));

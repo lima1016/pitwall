@@ -209,7 +209,7 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
     if (data is! Map) return {};
     final projects = data['projects'];
     return {
-      '': CodexReview.parse(data['default']),
+      if (data.containsKey('default')) '': CodexReview.parse(data['default']),
       if (projects is Map<String, dynamic>)
         for (final e in projects.entries)
           if (e.key.isNotEmpty) e.key: CodexReview.parse(e.value),
@@ -218,7 +218,7 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
 
   @override
   Future<void> saveReviews(Map<String, CodexReview> reviews) => _save('codex_review', {
-    'default': (reviews[''] ?? CodexReview.codex).wire,
+    'default': ?reviews['']?.wire,
     'projects': {for (final e in reviews.entries) if (e.key.isNotEmpty) e.key: e.value.wire},
   });
 

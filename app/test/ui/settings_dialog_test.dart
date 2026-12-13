@@ -64,6 +64,9 @@ void main() {
       await tester.tap(f);
       await tester.pumpAndSettle();
     }
+    expect(c.reviewFor('p1').wire, 'auto_review');
+    await tap('codex-review-user');
+    expect(c.reviewFor('p1').wire, 'user');
     await tap('codex-review-auto_review');
     expect(c.reviewFor('p1').wire, 'auto_review');
     await tap('codex-scope');

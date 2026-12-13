@@ -22,8 +22,6 @@ void main() {
       team: 't',
       prompt: '작업',
     );
-    expect(c.reviewedRequest(req).toJson(), req.toJson());
-    await c.setReview(null, CodexReview.autoReview);
     expect(c.reviewedRequest(req).toJson(), {...req.toJson(), 'codex_reviewer': 'auto_review'});
     const claude = CreateSessionRequest(projectId: 'p1', location: LaunchLocation.mainFolder);
     expect(c.reviewedRequest(claude).toJson(), claude.toJson());
@@ -36,6 +34,14 @@ void main() {
     expect(restored.reviewFor('p3'), CodexReview.autoReview);
     await restored.setReview('p1', null);
     expect(restored.reviewFor('p1'), CodexReview.autoReview);
+    for (final mode in [CodexReview.user, CodexReview.codex]) {
+      await restored.setReview(null, mode);
+      final reopened = FakeController()..reviewStore = SettingsStore(file);
+      addTearDown(reopened.dispose);
+      expect(reopened.reviewFor('p1'), mode);
+      expect(reopened.reviewFor('p2'), CodexReview.codex);
+      expect(reopened.reviewedRequest(req).toJson()['codex_reviewer'], mode == CodexReview.user ? 'user' : null);
+    }
     expect(jsonDecode(file.readAsStringSync())['other'], true);
   });
 }

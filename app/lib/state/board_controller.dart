@@ -1105,7 +1105,7 @@ class BoardController extends ChangeNotifier {
   CodexReviewStore? reviewStore;
   late final Map<String, CodexReview> _reviews = reviewStore?.loadReviews() ?? {};
   CodexReview? reviewOverride(String id) => _reviews[id];
-  CodexReview reviewFor(String id) => _reviews[id] ?? _reviews[''] ?? CodexReview.codex;
+  CodexReview reviewFor(String id) => _reviews[id] ?? _reviews[''] ?? CodexReview.autoReview;
 
   Future<void> setReview(String? projectId, CodexReview? mode) async {
     final key = projectId ?? '';
