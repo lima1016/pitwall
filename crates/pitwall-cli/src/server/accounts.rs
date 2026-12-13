@@ -46,6 +46,7 @@ struct Checked {
 
 pub struct Accounts {
     store: AccountStore,
+    read_failed: bool,
     secrets: Arc<dyn SecretStore>,
     gh: Arc<dyn GhRunner>,
     verify: VerifyFn,
@@ -81,7 +82,12 @@ impl Accounts {
         gh: Arc<dyn GhRunner>,
         verify: VerifyFn,
     ) -> Self {
-        let loaded = store.load_all();
+        let result = store.try_load_all();
+        let read_failed = result.is_err();
+        if read_failed {
+            tracing::warn!("계정 목록을 읽지 못해 계정 변경을 중단합니다");
+        }
+        let loaded = result.unwrap_or_default();
         let list = loaded.accounts;
         if !loaded.dropped.is_empty() {
             for id in &loaded.dropped {
@@ -95,6 +101,7 @@ impl Accounts {
         }
         Accounts {
             store,
+            read_failed,
             secrets,
             gh,
             verify,
@@ -142,6 +149,32 @@ impl Accounts {
                 false
             }
         }
+    }
+
+    /// 현재 목록을 바탕으로 저장하고 성공한 스냅샷만 공개한다.
+    fn commit_list(&self, change: impl FnOnce(&mut Vec<Account>)) -> bool {
+        let _guard = lock(&self.save_lock);
+        let mut list = lock(&self.list);
+        let mut next = list.clone();
+        change(&mut next);
+        if self.read_failed || self.store.save(&next).is_err() {
+            return false;
+        }
+        *list = next;
+        true
+    }
+
+    async fn rollback_secret(&self, id: Uuid, previous: Option<Secret>) -> Response {
+        let result = self
+            .blocking_secrets(move |s| match previous {
+                Some(token) => s.set(id, &token),
+                None => s.delete(id),
+            })
+            .await;
+        if result.is_err() {
+            tracing::error!("계정 변경 실패 후 자격 증명을 복구하지 못했습니다");
+        }
+        secret_error(SecretError::Store)
     }
 
     fn generation(&self, id: Uuid) -> u64 {
@@ -279,6 +312,11 @@ impl Accounts {
                 self.persist();
             }
         }
+        self.cache_result(id, outcome);
+    }
+
+    fn cache_result(&self, id: Uuid, outcome: &Outcome) {
+        let now = Utc::now();
         lock(&self.status).insert(
             id,
             Checked {
@@ -381,6 +419,9 @@ fn parse_id(raw: &str) -> Option<Uuid> {
 // ---- 핸들러 ----
 
 pub async fn list(State(st): State<AppState>) -> Response {
+    if st.accounts.read_failed {
+        return secret_error(SecretError::Store);
+    }
     Json(st.accounts.overview()).into_response()
 }
 
@@ -411,6 +452,9 @@ fn blank_to_none(v: Option<String>) -> Option<String> {
 
 pub async fn add(State(st): State<AppState>, Json(body): Json<NewAccount>) -> Response {
     let accounts = &st.accounts;
+    if accounts.read_failed {
+        return secret_error(SecretError::Store);
+    }
     let base_url = match normalize_base_url(&body.base_url, body.allow_insecure) {
         Ok(u) => u,
         Err(UrlError::Invalid) => return code_error(StatusCode::BAD_REQUEST, "invalid_url"),
@@ -459,13 +503,24 @@ pub async fn add(State(st): State<AppState>, Json(body): Json<NewAccount>) -> Re
     }
     let id = account.id;
     let token = body.token;
-    if let Err(e) = accounts.blocking_secrets(move |s| s.set(id, &token)).await {
-        return secret_error(e);
-    }
+    let previous = match accounts
+        .blocking_secrets(move |s| {
+            let old = s.get(id)?;
+            s.set(id, &token)?;
+            Ok(old)
+        })
+        .await
+    {
+        Ok(old) => old,
+        Err(e) => return secret_error(e),
+    };
     accounts.bump(id);
-    upsert(&mut lock(&accounts.list), account);
-    accounts.persist();
-    accounts.record(id, &Ok(identity));
+    if !accounts.commit_list(|list| {
+        upsert(list, account);
+    }) {
+        return accounts.rollback_secret(id, previous).await;
+    }
+    accounts.cache_result(id, &Ok(identity));
     tracing::info!(provider = ?body.provider, "account connected");
     (
         StatusCode::CREATED,
@@ -538,11 +593,28 @@ pub async fn replace_token(
         return not_found();
     }
     let token = body.token;
-    if let Err(e) = accounts.blocking_secrets(move |s| s.set(id, &token)).await {
-        return secret_error(e);
-    }
+    let previous = match accounts
+        .blocking_secrets(move |s| {
+            let old = s.get(id)?;
+            s.set(id, &token)?;
+            Ok(old)
+        })
+        .await
+    {
+        Ok(old) => old,
+        Err(e) => return secret_error(e),
+    };
     accounts.bump(id);
-    accounts.record(id, &Ok(identity));
+    if !accounts.commit_list(|list| {
+        if let Some(a) = list.iter_mut().find(|a| a.id == id) {
+            a.login = Some(identity.login.clone());
+            a.display_name = Some(identity.display.clone());
+            a.verified_at = Some(Utc::now());
+        }
+    }) {
+        return accounts.rollback_secret(id, previous).await;
+    }
+    accounts.cache_result(id, &Ok(identity));
     match accounts.account_json(id) {
         Some(v) => Json(v).into_response(),
         None => not_found(),
@@ -558,14 +630,23 @@ pub async fn remove(State(st): State<AppState>, Path(id): Path<String>) -> Respo
     if !accounts.contains(id) {
         return not_found();
     }
-    match accounts.blocking_secrets(move |s| s.delete(id)).await {
-        Ok(()) | Err(SecretError::Unsupported) => {}
+    let previous = match accounts
+        .blocking_secrets(move |s| {
+            let old = s.get(id)?;
+            s.delete(id)?;
+            Ok(old)
+        })
+        .await
+    {
+        Ok(old) => old,
+        Err(SecretError::Unsupported) => None,
         Err(e) => return secret_error(e),
+    };
+    if !accounts.commit_list(|list| list.retain(|a| a.id != id)) {
+        return accounts.rollback_secret(id, previous).await;
     }
-    lock(&accounts.list).retain(|a| a.id != id);
     lock(&accounts.status).remove(&id);
     accounts.bump(id);
-    accounts.persist();
     drop(mutation);
     // 목록에서 뺀 뒤에 지운다: 돌고 있던 확인이 그 사이트 기록을 다시 쓰지 않는다.
     super::jira::forget_site(&st, id).await;
@@ -714,6 +795,27 @@ mod tests {
         assert_eq!(v, json!({ "github": null, "accounts": [] }));
         assert_eq!(f.calls.load(Ordering::SeqCst), 0);
         assert_eq!(f.gh.0.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn storage_failure_does_not_publish_or_forget_an_account() {
+        let f = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let st = app(&f, dir.path());
+        let path = f.accounts.store.path();
+        std::fs::create_dir(path).unwrap();
+        let (s, _) = call(&st, "POST", "/api/accounts", Some(jira("good-kim"))).await;
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(lock(&f.accounts.list).is_empty());
+        std::fs::remove_dir(path).unwrap();
+        let (_, value) = call(&st, "POST", "/api/accounts", Some(jira("good-kim"))).await;
+        let id = Uuid::parse_str(value["id"].as_str().unwrap()).unwrap();
+        std::fs::rename(path, path.with_extension("saved")).unwrap();
+        std::fs::create_dir(path).unwrap();
+        let (s, _) = call(&st, "DELETE", &format!("/api/accounts/{id}"), None).await;
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(f.accounts.contains(id));
+        assert_eq!(f.secrets.get(id).unwrap().unwrap().expose(), "good-kim");
     }
 
     #[tokio::test]
