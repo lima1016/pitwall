@@ -1,5 +1,5 @@
 // 앱 대시보드 (DESIGN.md 9장 M6.9 "대시보드 개편").
-// 머리 줄(창 맨 위 줄: 제목 · 돌아가기 칩 · [새로고침]) → 큰 숫자 타일 4개(지울 수 있음·디스크·메모리·터미널) → [디스크] 패널.
+// 머리 줄(창 맨 위 줄: 제목 · 돌아가기 칩 · [새로고침]) → 앱 자원과 정리 용량 타일 → [디스크] 패널.
 // 그랑프리 스타일만 타일 위에 세션 순위표와 서킷을 표시한다.
 // 토큰·비용은 앱에서 보여 주지 않고 사용량 API도 부르지 않는다 (서버 API는 그대로).
 
@@ -7,11 +7,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
+import '../state/dashboard_resources.dart';
+import '../settings/app_settings.dart' show PerformanceMode;
 import '../state/maintenance_loader.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'dashboard_maintenance.dart';
 import 'race_standings.dart';
+import 'terminal_pane.dart' show TerminalFontScope;
 import 'top_bar.dart' show WindowTopRow;
 
 /// 목업 `.dash`/`.panel`/`.tile` 간격: 좌우 28, 패널·타일 사이 16, 패널 본문 18, 제목 줄 12×16.
@@ -91,7 +94,11 @@ class _ResumeChipState extends State<ResumeChip> {
                   ),
                 );
                 final ringed = focused
-                    ? DecoratedBox(position: DecorationPosition.foreground, decoration: focusRing(context, R.pill), child: chip)
+                    ? DecoratedBox(
+                        position: DecorationPosition.foreground,
+                        decoration: focusRing(context, R.pill),
+                        child: chip,
+                      )
                     : chip;
                 return Align(
                   alignment: Alignment.centerLeft,
@@ -119,15 +126,44 @@ class Dashboard extends StatefulWidget {
   State<Dashboard> createState() => _DashboardState();
 }
 
-class _DashboardState extends State<Dashboard> {
+class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
+  late final _resources = DashboardResources(readMemory: _loader.sampleMemory);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _resources.interval = Duration(
+      seconds: switch (TerminalFontScope.maybeOf(context)?.performance) {
+        PerformanceMode.eco => 10,
+        PerformanceMode.smooth => 3,
+        _ => 5,
+      },
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+      _resources.hide();
+    }
+  }
+
+  void _refresh({bool force = false}) {
+    _loader.refresh(force: force);
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (state != AppLifecycleState.hidden && state != AppLifecycleState.paused && state != AppLifecycleState.detached) {
+      _resources.measure();
+    }
+  }
+
   late final MaintenanceLoader _loader = MaintenanceLoader(widget.controller.maintenanceBackend());
 
   @override
   void initState() {
     super.initState();
-    // 타이머 없음: 열 때 한 번, 그 뒤는 [새로고침]·기간 바꾸기·정리 뒤와 다시 연결됐을 때만 잰다 (M6.9).
+    WidgetsBinding.instance.addObserver(this);
     _epoch = widget.controller.connectionEpoch;
-    _loader.refresh();
+    _refresh();
   }
 
   /// 마지막으로 잰 연결 번호. 다시 연결되면 바뀐다.
@@ -141,12 +177,14 @@ class _DashboardState extends State<Dashboard> {
     if (c.status != ConnectionStatus.open || c.connectionEpoch == _epoch) return;
     _epoch = c.connectionEpoch;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _loader.refresh();
+      if (mounted) _refresh();
     });
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _resources.dispose();
     _loader.dispose();
     super.dispose();
   }
@@ -163,7 +201,7 @@ class _DashboardState extends State<Dashboard> {
         WindowTopRow(
           child: _DashHead(
             controller: widget.controller,
-            onRefresh: _loader.measuring ? null : () => _loader.refresh(force: true),
+            onRefresh: _loader.measuring ? null : () => _refresh(force: true),
           ),
         ),
         Expanded(
@@ -178,7 +216,12 @@ class _DashboardState extends State<Dashboard> {
                   RaceHeading(L.raceSystem),
                   const SizedBox(height: 12),
                 ],
-                MaintenanceTiles(loader: _loader),
+                RepaintBoundary(
+                  child: ListenableBuilder(
+                    listenable: _resources,
+                    builder: (context, _) => MaintenanceTiles(loader: _loader, resources: _resources),
+                  ),
+                ),
                 const SizedBox(height: _gap),
                 DiskPanel(loader: _loader),
               ],
@@ -295,17 +338,21 @@ class DashPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.pal;
     return Container(
-      decoration: p.hanji ? null : BoxDecoration(
-        color: p.surface,
-        borderRadius: BorderRadius.circular(p.look.scenery ? R.lg : radius),
-        border: Border.all(color: p.line),
-      ),
+      decoration: p.hanji
+          ? null
+          : BoxDecoration(
+              color: p.surface,
+              borderRadius: BorderRadius.circular(p.look.scenery ? R.lg : radius),
+              border: Border.all(color: p.line),
+            ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line))),
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: p.line)),
+            ),
             // 오른쪽 끝에 기간 고르기 같은 조작 (목업 `.ph` space-between). 좁아서 안 들어가면 다음 줄로.
             child: Wrap(
               alignment: WrapAlignment.spaceBetween,
@@ -364,18 +411,21 @@ class StatTile extends StatelessWidget {
       child: Text(
         value,
         maxLines: 1,
-        style: tabular(
-          F.text(size: valueSize, weight: 650, color: good ? p.ok : p.fg, height: 1.2),
-        ).copyWith(letterSpacing: -0.6, fontStyle: p.racing ? FontStyle.italic : null),
+        style: tabular(F.text(size: valueSize, weight: 650, color: good ? p.ok : p.fg, height: 1.2))
+            .copyWith(letterSpacing: -0.6, fontStyle: p.racing ? FontStyle.italic : null),
       ),
     );
     return Container(
       padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
-      decoration: p.hanji ? BoxDecoration(border: Border.symmetric(horizontal: BorderSide(color:p.line))) : BoxDecoration(
-        color: p.surface,
-        borderRadius: BorderRadius.circular(p.look.scenery ? R.lg : DashPanel.radius),
-        border: Border.all(color: highlight ? p.ok.withValues(alpha: 0.45) : p.line),
-      ),
+      decoration: p.hanji
+          ? BoxDecoration(
+              border: Border.symmetric(horizontal: BorderSide(color: p.line)),
+            )
+          : BoxDecoration(
+              color: p.surface,
+              borderRadius: BorderRadius.circular(p.look.scenery ? R.lg : DashPanel.radius),
+              border: Border.all(color: highlight ? p.ok.withValues(alpha: 0.45) : p.line),
+            ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -385,7 +435,14 @@ class StatTile extends StatelessWidget {
                 Icon(forestIcon, size: 17, color: good ? p.ok : p.run),
                 const SizedBox(width: 7),
               ],
-              Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 12, color: p.muted))),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: F.text(size: 12, color: p.muted),
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 6),

@@ -974,6 +974,24 @@ class EnStrings extends Strings {
   @override
   final diskPanel = 'Disk cleanup';
   @override
+  String diskFileCount(int count) => '$count files';
+  @override
+  final resourceLive = 'Live monitoring';
+  @override
+  final resourceApp = 'App process';
+  @override
+  final resourceGpu = 'Busiest app GPU engine';
+  @override
+  final resourceMissing = 'Unavailable';
+  @override
+  final resourceDetails = 'Cleanup details';
+  @override
+  final resourceKeep = 'Keep';
+  @override
+  final resourceRemove = 'Removable';
+  @override
+  final resourceSeconds = 's interval';
+  @override
   final diskLegend = 'Removable / Total';
   @override
   final diskOlderThan = 'Files not modified for';

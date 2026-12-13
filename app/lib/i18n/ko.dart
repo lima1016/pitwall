@@ -959,6 +959,24 @@ class KoStrings extends Strings {
   @override
   final diskPanel = '디스크 정리';
   @override
+  String diskFileCount(int count) => '파일 $count개';
+  @override
+  final resourceLive = '실시간 측정';
+  @override
+  final resourceApp = '앱 프로세스';
+  @override
+  final resourceGpu = '앱의 가장 바쁜 GPU 엔진';
+  @override
+  final resourceMissing = '측정할 수 없음';
+  @override
+  final resourceDetails = '정리 상세보기';
+  @override
+  final resourceKeep = '유지';
+  @override
+  final resourceRemove = '정리 대상';
+  @override
+  final resourceSeconds = '초 간격';
+  @override
   final diskLegend = '정리 가능 / 전체 용량';
   @override
   final diskOlderThan = '수정한 지 이보다 오래된 파일';

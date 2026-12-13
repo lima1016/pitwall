@@ -176,6 +176,40 @@ bool checked(WidgetTester tester, DiskItemId id) =>
     tester.widget<Checkbox>(find.byKey(ValueKey('disk-check-${id.wire}'))).value == true;
 
 void main() {
+  testWidgets('실시간 측정은 기본 꺼짐이고 디스크를 다시 재지 않으며 화면을 떠나면 해제된다', (tester) async {
+    final c = await pump(tester);
+    await openDashboard(tester);
+    final toggle = find.byKey(const ValueKey('resource-live'));
+    expect(tester.widget<Switch>(toggle).value, isFalse);
+    await tester.tap(toggle);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 6));
+    expect(tester.widget<Switch>(toggle).value, isTrue);
+    expect(c.fake.calls.where((v) => v.startsWith('disk:')), hasLength(1));
+    await tester.tap(find.byKey(const ValueKey('view-sessions')));
+    await tester.pumpAndSettle();
+    await openDashboard(tester);
+    expect(tester.widget<Switch>(toggle).value, isFalse);
+    await tester.tap(toggle);
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(tester.widget<Switch>(toggle).value, isFalse);
+  });
+
+  testWidgets('Codex 상세는 기간별 파일 수를 보이고 선택을 바꾸지 않는다', (tester) async {
+    await pump(tester);
+    await openDashboard(tester);
+    await tester.tap(find.byKey(const ValueKey('disk-detail-codex_cache')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('disk-breakdown-codex_cache')), findsOneWidget);
+    expect(checked(tester, DiskItemId.codexCache), isFalse);
+  });
+
   testWidgets('세로 창의 대시보드에서 세션과 정리 옵션이 넘치지 않는다', (t) async {
     await pump(t, size: const Size(480, 960), sessions: liveSessions);
     await openDashboard(t);
@@ -590,7 +624,7 @@ void main() {
     expect(find.text('~2.0 KB / ~4.0 KB'), findsOneWidget, reason: '임시 폴더 줄');
     expect(find.textContaining('2.0 KB / 4.0 KB'), findsNWidgets(DiskItemId.values.length - 1), reason: '나머지 줄은 그대로');
     String tile(String key) => tester.widget<StatTile>(find.byWidgetPredicate((w) => w is StatTile && w.valueKey == key)).value;
-    expect(tile('tile-disk'), startsWith('~'));
+    expect(textOf(tester, 'tile-disk'), startsWith('~'));
     expect(tile('tile-removable'), startsWith('~'), reason: '임시 폴더는 기본 체크');
     expect(find.textContaining(ko.tileRemovableSub(6, approx: true)), findsOneWidget);
   });
