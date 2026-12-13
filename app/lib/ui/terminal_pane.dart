@@ -1181,7 +1181,12 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
                 focusNode: _focus,
                 theme: p.terminal,
                 // 글자·선택 영역은 그대로 두고 기본 바탕만 비춘다.
-                backgroundOpacity: p.hanji ? (p.brightness == Brightness.dark ? .72 : .78) : p.look.scenery ? (p.brightness == Brightness.dark ? .82 : .86) : 1,
+                backgroundOpacity: switch (p.look) {
+                  Look.mugunghwa => p.brightness == Brightness.dark ? .72 : .78,
+                  Look.grandPrix => p.brightness == Brightness.dark ? .80 : .86,
+                  Look.forest => p.brightness == Brightness.dark ? .82 : .86,
+                  _ => 1,
+                },
                 textStyle: TerminalStyle(
                   fontSize: fontSize,
                   fontFamily: F.mono,

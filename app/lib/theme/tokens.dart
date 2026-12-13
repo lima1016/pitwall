@@ -76,14 +76,14 @@ class Palette extends ThemeExtension<Palette> {
   /// 모양·글꼴·풍경. 한 묶음의 라이트·다크는 같은 값을 쓴다.
   final Look look;
 
-  /// 펼친 사이드바 바탕. 바탕 층(무궁화 그림, 숲 풍경)이 있으면 그 층이 칠하므로 칠하지 않는다.
-  Color? get sidebarFill => art != null || look.scenery ? null : panel;
+  /// 펼친 사이드바 바탕. 바탕 층(무궁화 그림, 숲 풍경, 서킷)이 있으면 그 층이 칠하므로 칠하지 않는다.
+  Color? get sidebarFill => art != null || racing || look.scenery ? null : panel;
 
-  /// 접힌 띠·오른쪽 패널 바탕. 무궁화 그림은 여기에 그리지 않으므로 숲만 비운다.
-  Color? get panelFill => look.scenery ? null : panel;
+  /// 접힌 띠·오른쪽 패널 바탕. 서킷은 글자 뒤에 반투명 패널을 둔다.
+  Color? get panelFill => racing ? panel.withValues(alpha: .91) : look.scenery ? null : panel;
 
-  /// 가운데 화면(Jira 화면 등) 바탕. 한지와 숲 풍경이 보이게 비운다.
-  Color? get mainFill => hanji || look.scenery ? null : bg;
+  /// 가운데 화면(Jira 화면 등) 바탕. 한지·숲·서킷은 배경이 보이게 비운다.
+  Color? get mainFill => hanji || racing || look.scenery ? null : bg;
 
   /// Dracula (https://draculatheme.com/contribute 색표). 반투명 흰색 선·바탕은 알파 값으로 쓴다.
   static const dark = Palette(
@@ -315,35 +315,35 @@ class Palette extends ThemeExtension<Palette> {
   /// 그랑프리의 주황은 브랜드에, 노랑·보라·민트는 승인·입력·작업에 쓴다.
   static const grandPrixDark = Palette(
     brightness: Brightness.dark,
-    bg: Color(0xFF101216),
-    panel: Color(0xFF16191F),
-    surface: Color(0xFF1C2027),
-    surfaceHover: Color(0xFF252B34),
+    bg: Color(0xFF0B1120),
+    panel: Color(0xFF101929),
+    surface: Color(0xFF162237),
+    surfaceHover: Color(0xFF21314B),
     fg: Color(0xFFF2F4F7),
     fg2: Color(0xFFD6DBE4),
     muted: Color(0xFFA1AABA),
     faint: Color(0xFF9099AB),
-    brand: Color(0xFFFF7948),
+    brand: Color(0xFFFF853E),
     onBrand: Color(0xFF1A110E),
-    accent: Color(0xFFFF7948),
+    accent: Color(0xFFFF853E),
     accentHover: Color(0xFFFF956E),
     ring: Color(0x80FF7948),
-    line: Color(0xFF303640),
-    lineSoft: Color(0xFF262B34),
-    fill: Color(0xFF1C2027),
+    line: Color(0xFF2C3D56),
+    lineSoft: Color(0xFF233248),
+    fill: Color(0xFF162237),
     fillHover: Color(0x12FFFFFF),
     hot: Color(0xFFFFC35A),
     hotBg: Color(0x1FFFC35A),
     ok: Color(0xFFA1AABA),
     bad: Color(0xFFFF8780),
     badBg: Color(0x1FFF8780),
-    surface2: Color(0xFF16191F),
+    surface2: Color(0xFF101929),
     lineStrong: Color(0xFF586170),
     hotLine: Color(0x70FFC35A),
     okBg: Color(0x1FA1AABA),
     run: Color(0xFF52DFBD),
     runBg: Color(0x1F52DFBD),
-    termBg: Color(0xFF101318),
+    termBg: Color(0xFF0C1422),
     ready: Color(0xFF80B8FF),
     readyBg: Color(0x1F80B8FF),
     terminal: _grandPrixDarkTerminal,
@@ -352,8 +352,8 @@ class Palette extends ThemeExtension<Palette> {
 
   static const grandPrixLight = Palette(
     brightness: Brightness.light,
-    bg: Color(0xFFEEF1F5),
-    panel: Color(0xFFF9FAFC),
+    bg: Color(0xFFECF3FC),
+    panel: Color(0xFFF6FAFF),
     surface: Color(0xFFFFFFFF),
     surfaceHover: Color(0xFFF1F4F8),
     fg: Color(0xFF191D26),
@@ -427,8 +427,8 @@ const _grandPrixDarkTerminal = TerminalTheme(
   cursor: Color(0xFFF2F4F7),
   selection: Color(0x80FF7948),
   foreground: Color(0xFFF2F4F7),
-  background: Color(0xFF101318),
-  black: Color(0xFF16191F),
+  background: Color(0xFF0C1422),
+  black: Color(0xFF101929),
   red: Color(0xFFFF8780),
   green: Color(0xFF52DFBD),
   yellow: Color(0xFFFFC35A),

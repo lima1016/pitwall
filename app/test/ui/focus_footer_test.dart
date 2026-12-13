@@ -49,6 +49,20 @@ Finder get footer => find.byKey(const ValueKey('focus-footer'));
 String? item(WidgetTester tester, String id) => tester.widget<Text>(find.byKey(ValueKey('footer-$id'))).data;
 
 void main() {
+  testWidgets('세로 창에서 화면 다시 맞추기는 입력 없이 현재 세션의 화면만 다시 받는다', (tester) async {
+    final c = await pumpApp(tester, size: const Size(660, 1040), sessions: [s('t1', tag: 't1')]);
+    final sent = <Map<String, Object?>>[];
+    c.pty.connected((msg) { sent.add(msg); return true; });
+    c.openSession(c.board.sessions.single);
+    await tester.pumpAndSettle();
+    sent.clear();
+    await tester.tap(find.byKey(const ValueKey('refresh-terminal-screen')));
+    await tester.pump();
+    expect(sent.map((msg) => msg['type']), ['pty.resize', 'pty.attach']);
+    expect(c.focusKey, 't1');
+    expectClean(tester);
+  });
+
   // Flexible 옆 Spacer는 남는 자리를 flex 비율로만 나눠 가져, 오른쪽 끝 것이 줄 가운데쯤에 놓였다.
   testWidgets('PR 칩은 작업 위치·브랜치가 짧아도 줄 오른쪽 끝에 붙는다', (tester) async {
     Future<PrChip?> load(String id, {bool refresh = false}) async => const PrChip(

@@ -13,7 +13,6 @@ import '../../theme/tokens.dart';
 import '../common.dart';
 import '../dialog_kit.dart';
 import '../jira_view.dart' show jiraBlue;
-import '../theme_art.dart' show GrandPrixCar;
 import 'jira_common.dart';
 import 'jira_team.dart' show teamBoardName;
 
@@ -136,18 +135,7 @@ class JiraNavPane extends StatelessWidget {
           ),
       ],
     ];
-    if (!p.racing) {
-      return SizedBox.expand(child: ListView(padding: padding, children: items));
-    }
-    return CustomScrollView(
-      slivers: [
-        SliverPadding(
-          padding: padding,
-          sliver: SliverList.list(children: items),
-        ),
-        const GrandPrixCar(),
-      ],
-    );
+    return SizedBox.expand(child: ListView(padding: padding, children: items));
   }
 }
 

@@ -933,10 +933,17 @@ class _TabState extends State<_Tab> {
           menuStyle: pwMenuStyle(context),
           leadingIcon: const Icon(Icons.vertical_split_outlined, size: 15),
           menuChildren: [
-            dir(DropEdge.right, L.splitRight, Icons.arrow_forward, widget.canSplitH),
-            dir(DropEdge.left, L.splitLeft, Icons.arrow_back, widget.canSplitH),
-            dir(DropEdge.bottom, L.splitDown, Icons.arrow_downward, widget.canSplitV),
-            dir(DropEdge.top, L.splitUp, Icons.arrow_upward, widget.canSplitV),
+            if (MediaQuery.orientationOf(context) == Orientation.portrait) ...[
+              dir(DropEdge.bottom, L.splitDown, Icons.arrow_downward, widget.canSplitV),
+              dir(DropEdge.top, L.splitUp, Icons.arrow_upward, widget.canSplitV),
+              dir(DropEdge.right, L.splitRight, Icons.arrow_forward, widget.canSplitH),
+              dir(DropEdge.left, L.splitLeft, Icons.arrow_back, widget.canSplitH),
+            ] else ...[
+              dir(DropEdge.right, L.splitRight, Icons.arrow_forward, widget.canSplitH),
+              dir(DropEdge.left, L.splitLeft, Icons.arrow_back, widget.canSplitH),
+              dir(DropEdge.bottom, L.splitDown, Icons.arrow_downward, widget.canSplitV),
+              dir(DropEdge.top, L.splitUp, Icons.arrow_upward, widget.canSplitV),
+            ],
           ],
           child: Text(L.moveToSplit),
         ),

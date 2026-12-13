@@ -1111,6 +1111,8 @@ class KoStrings extends Strings {
   @override
   String contextTip(int percent) => '컨텍스트 $percent% 사용';
   @override
+  final refreshTerminalScreen = '터미널 화면 다시 맞추기';
+  @override
   final detailContext = '컨텍스트';
   @override
   String chipWorking(int n) => '작업 $n';

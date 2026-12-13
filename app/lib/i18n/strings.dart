@@ -653,6 +653,7 @@ abstract class Strings {
   String chipWorking(int n);
   String chipReady(int n);
   String contextTip(int percent);
+  String get refreshTerminalScreen;
   String get detailContext;
   String chipDone(int n);
   String inboxOpenTip(int n);

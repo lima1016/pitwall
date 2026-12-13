@@ -720,6 +720,7 @@ class Segmented<T> extends StatelessWidget {
     required this.onChanged,
     required this.keyPrefix,
     this.semanticPrefix,
+    this.wrap = false,
   });
   final T value;
   final List<SegmentOption<T>> options;
@@ -728,6 +729,7 @@ class Segmented<T> extends StatelessWidget {
 
   /// 접근성 라벨 앞에 붙는 이름(예: "테마").
   final String? semanticPrefix;
+  final bool wrap;
 
   @override
   Widget build(BuildContext context) {
@@ -795,7 +797,9 @@ class Segmented<T> extends StatelessWidget {
         borderRadius: BorderRadius.circular(R.md),
         border: Border.all(color: p.line),
       ),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [for (final o in options) option(o)]),
+      child: wrap
+          ? Wrap(children: [for (final o in options) option(o)])
+          : Row(mainAxisSize: MainAxisSize.min, children: [for (final o in options) option(o)]),
     );
   }
 }

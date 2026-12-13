@@ -32,6 +32,17 @@ String screen(WidgetTester tester) =>
     tester.widget<TerminalView>(find.byType(TerminalView)).terminal.buffer.getText();
 
 void main() {
+  testWidgets('그랑프리는 터미널 뒤로 서킷이 옅게 비치고 기본 테마는 불투명하다', (tester) async {
+    for (final p in [Palette.grandPrixDark, Palette.grandPrixLight, Palette.dark]) {
+      await tester.pumpWidget(MaterialApp(
+        theme: ThemeData(extensions: [p]),
+        home: Scaffold(body: TerminalPane(hub: PtyHub(), tag: 't1', readOnly: true)),
+      ));
+      await tester.pumpAndSettle();
+      final view = tester.widget<TerminalView>(find.byType(TerminalView));
+      expect(view.backgroundOpacity, p.racing ? inInclusiveRange(.8, .94) : equals(1));
+    }
+  });
 
   for (final (label, resume, drag) in [
     ('다른 창에서 돌아오면 첫 입력 전에 세로 창 크기를 한 번 다시 알린다', true, false),
@@ -76,9 +87,17 @@ void main() {
     });
   }
 
-  testWidgets('숲과 무궁화에서 터미널 바탕을 비추고 글자와 선택 색은 그대로 둔다', (tester) async {
+  testWidgets('숲·그랑프리·무궁화에서 터미널 바탕을 비추고 글자와 선택 색은 그대로 둔다', (tester) async {
     final hub = PtyHub();
-    for (final p in [Palette.dark, Palette.forestDark, Palette.forestLight, Palette.grandPrixDark, Palette.mugunghwaDark, Palette.mugunghwaLight]) {
+    for (final (p, opacity) in [
+      (Palette.dark, 1.0),
+      (Palette.forestDark, .82),
+      (Palette.forestLight, .86),
+      (Palette.grandPrixDark, .80),
+      (Palette.grandPrixLight, .86),
+      (Palette.mugunghwaDark, .72),
+      (Palette.mugunghwaLight, .78),
+    ]) {
       await tester.pumpWidget(MaterialApp(
         theme: ThemeData(extensions: [p]),
         themeAnimationDuration: Duration.zero,
@@ -86,7 +105,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
       final view = tester.widget<TerminalView>(find.byType(TerminalView));
-      expect(view.backgroundOpacity, p.look.scenery || p.hanji ? inExclusiveRange(.65, 1) : equals(1));
+      expect(view.backgroundOpacity, opacity);
       expect(view.theme.foreground, p.terminal.foreground);
       expect(view.theme.selection, p.terminal.selection);
     }

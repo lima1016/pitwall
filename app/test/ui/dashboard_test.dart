@@ -176,6 +176,12 @@ bool checked(WidgetTester tester, DiskItemId id) =>
     tester.widget<Checkbox>(find.byKey(ValueKey('disk-check-${id.wire}'))).value == true;
 
 void main() {
+  testWidgets('세로 창의 대시보드에서 세션과 정리 옵션이 넘치지 않는다', (t) async {
+    await pump(t, size: const Size(480, 960), sessions: liveSessions);
+    await openDashboard(t);
+    expect(find.byKey(const ValueKey('dashboard')), findsOneWidget);
+  });
+
   for (final mode in [ThemeChoice.dark, ThemeChoice.light]) {
     testWidgets('숲 ${mode.name}에서 상태별 목록과 두 열 디스크 패널을 보이고 좁으면 한 열로 돌아간다', (tester) async {
       final styles = ThemeController(SettingsStore(null));
@@ -247,7 +253,7 @@ void main() {
   testWidgets('그랑프리에서만 번호판·차량·순위표를 보이고 다른 스타일로 돌아가면 없앤다', (tester) async {
     final styles = ThemeController(SettingsStore(null));
     final c = await pump(tester, styles: styles, sessions: liveSessions);
-    final car = find.byKey(const ValueKey('grand-prix-car'));
+    final car = find.byKey(const ValueKey('circuit-scenery'));
     final race = find.byKey(const ValueKey('grand-prix-standings'));
     final number = find.byKey(const ValueKey('race-number-s1'));
     expect(car, findsNothing);

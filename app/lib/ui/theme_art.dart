@@ -19,42 +19,6 @@ int? themeDecodeWidth(double width, double dpr, int source) {
   return pixels >= source ? null : pixels;
 }
 
-/// 사이드바 목록이 짧을 때 남는 공간만 쓴다. 긴 목록과 겹치거나 스크롤 길이를 늘리지 않는다.
-class GrandPrixCar extends StatelessWidget {
-  const GrandPrixCar({super.key});
-
-  @override
-  Widget build(BuildContext context) => SliverLayoutBuilder(
-    builder: (context, constraints) {
-      final free = constraints.viewportMainAxisExtent - constraints.precedingScrollExtent;
-      return SliverToBoxAdapter(
-        child: free < 90
-            ? const SizedBox.shrink()
-            : SizedBox(
-                height: free,
-                child: Align(
-                  alignment: Alignment.bottomCenter,
-                  child: Image.asset(
-                    'assets/theme/grand_prix.png',
-                    cacheWidth: themeDecodeWidth(
-                      constraints.crossAxisExtent,
-                      MediaQuery.devicePixelRatioOf(context),
-                      744,
-                    ),
-                    key: const ValueKey('grand-prix-car'),
-                    width: constraints.crossAxisExtent,
-                    height: math.min(free, constraints.crossAxisExtent * 390 / 248),
-                    fit: BoxFit.contain,
-                    excludeFromSemantics: true,
-                    filterQuality: FilterQuality.medium,
-                  ),
-                ),
-              ),
-      );
-    },
-  );
-}
-
 /// 호수 원본은 2400×705다. 두 축 모두 화면보다 작아지지 않게 하고
 /// 창 크기를 조절할 때마다 캐시가 늘지 않도록 256픽셀 단위로 올린다.
 int? lakeDecodeWidth(double width, double height, double dpr) {
@@ -98,6 +62,7 @@ class _ThemeArtState extends State<ThemeArt> {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    if (p.racing) return _circuit(p);
     if (p.look.scenery) return _forest(p);
     final art = p.art;
     if (art == null) return const SizedBox.shrink();
@@ -169,6 +134,87 @@ class _ThemeArtState extends State<ThemeArt> {
     width: widget.sidebarWidth,
     child: ColoredBox(key: const ValueKey('theme-art-panel'), color: p.panel),
   );
+
+  Widget _circuit(Palette p) {
+    final dark = p.brightness == Brightness.dark;
+    return RepaintBoundary(
+      child: IgnorePointer(
+        key: const ValueKey('circuit-scenery'),
+        child: ListenableBuilder(
+          listenable: _clock,
+          builder: (context, _) {
+            final phase = _clock.phase;
+            final daytime = phase == DayPhase.dawn || phase == DayPhase.day;
+            final strongTint = dark == daytime;
+            final tint = switch (phase) {
+              DayPhase.dawn => const Color(0xFFCD829B),
+              DayPhase.day => const Color(0xFF459FEA),
+              DayPhase.dusk => const Color(0xFF536AD6),
+              DayPhase.night => const Color(0xFF174886),
+            };
+            final sky = Color.lerp(p.bg, tint, dark ? .17 : .10)!;
+            // 세로 창은 차를 중심으로 좌우를 자르고, 넓은 창은 하늘을 먼저 잘라낸다.
+            return AnimatedSwitcher(
+              duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : sceneryFade,
+              layoutBuilder: (current, previous) => Stack(fit: StackFit.expand, children: [...previous, ?current]),
+              child: LayoutBuilder(
+                key: ValueKey(phase),
+                builder: (context, box) {
+                  if (box.biggest.isEmpty) return const SizedBox.shrink();
+                  final height = math.min(box.maxWidth * .50, box.maxHeight * .54).floorToDouble();
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [p.bg, sky, sky],
+                            stops: [0, 1 - height / box.maxHeight, 1],
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        height: height,
+                        child: DecoratedBox(
+                          position: DecorationPosition.foreground,
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              stops: const [0, .24, .59, .84, 1],
+                              colors: [
+                                sky,
+                                sky.withValues(alpha: .80),
+                                p.bg.withValues(alpha: strongTint ? .52 : .28),
+                                p.bg.withValues(alpha: strongTint ? .36 : .14),
+                                p.bg.withValues(alpha: .46),
+                              ],
+                            ),
+                          ),
+                          child: Image.asset(
+                            'assets/theme/circuit/${phase.name}.webp',
+                            fit: BoxFit.cover,
+                            alignment: const Alignment(.65, .58),
+                            filterQuality: FilterQuality.medium,
+                            excludeFromSemantics: true,
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
 
   Widget _forest(Palette p) {
     final dark = p.brightness == Brightness.dark;

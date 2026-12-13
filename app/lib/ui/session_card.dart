@@ -111,7 +111,7 @@ class SessionCard extends StatelessWidget {
             ),
           ),
           const SizedBox(width: S.s2),
-          ContextChip(session: s, controller: live, barWidth: 48),
+          if (!p.racing) ContextChip(session: s, controller: live, barWidth: 48),
           if (waiting && s.updatedAt != null)
             Flexible(
               child: Text(
@@ -121,7 +121,7 @@ class SessionCard extends StatelessWidget {
                 style: F.text(size: 11.5, color: p.muted),
               ),
             ),
-          if (waiting || p.racing) ...[const SizedBox(width: S.s1 + 2), Flexible(child: StatusPill(s.status))],
+          if (waiting && !p.racing) ...[const SizedBox(width: S.s1 + 2), Flexible(child: StatusPill(s.status))],
           if (s.canDismiss) ...[
             const SizedBox(width: S.s1),
             PwIconButton(icon: Icons.close, tooltip: L.sessionDismiss, onPressed: dismissing ? null : onDismiss),
@@ -129,10 +129,21 @@ class SessionCard extends StatelessWidget {
         ],
       ),
       // 이름이 브랜치면 브랜치 줄은 겹치므로 뺀다.
-      if (p.racing || projectName == null || s.stale || (s.branch != null && s.branch != s.name))
+      if (p.racing)
+        Row(
+          children: [
+            StatusPill(s.status),
+            const SizedBox(width: 8),
+            Expanded(
+              child: SessionMeta(projectName: projectName, branch: s.branch == s.name ? null : s.branch, stale: s.stale),
+            ),
+            ContextChip(session: s, controller: live, barWidth: 28),
+          ],
+        )
+      else if (projectName == null || s.stale || (s.branch != null && s.branch != s.name))
         SessionMeta(
           projectName: projectName,
-          showProject: p.racing || projectName == null,
+          showProject: projectName == null,
           branch: s.branch == s.name ? null : s.branch,
           stale: s.stale,
         ),
@@ -301,8 +312,10 @@ class _CardSurfaceState extends State<_CardSurface> {
             margin: widget.hot ? const EdgeInsets.all(4) : EdgeInsets.zero,
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: p.hanji ? p.surface.withValues(alpha: .94) : p.surface,
-              borderRadius: BorderRadius.circular(10),
+              color: p.hanji
+                  ? p.surface.withValues(alpha: .94)
+                  : p.racing && _hover ? p.surfaceHover : p.surface,
+              borderRadius: BorderRadius.circular(p.racing ? R.sm : 10),
               border: Border.all(color: border),
               boxShadow: widget.hot
                   ? [BoxShadow(color: widget.question ? p.questionBg : p.hotBg, spreadRadius: 4)]
@@ -566,11 +579,11 @@ class _SessionRowState extends State<SessionRow> {
                     return Text(detail, maxLines: 1, overflow: TextOverflow.ellipsis, style: muted);
                   },
                 );
+                final compact = box.maxWidth < 230;
                 return Row(
                   children: [
                     if (p.racing && widget.live != null && box.maxWidth >= 330) _NumberPlate(s, widget.live!),
-                    SizedBox(width: 18, child: icon),
-                    const SizedBox(width: 12),
+                    if (!compact) ...[SizedBox(width: 18, child: icon), const SizedBox(width: 12)],
                     Expanded(
                       flex: 3,
                       child: wide
@@ -578,21 +591,34 @@ class _SessionRowState extends State<SessionRow> {
                           : Column(
                               mainAxisAlignment: MainAxisAlignment.center,
                               crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [name, detail],
+                              children: [
+                                name,
+                                if (compact)
+                                  Text(
+                                    L.status(s.status),
+                                    key: ValueKey('row-status-${s.key}'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: p.look.scenery ? F.text(size: 12, color: p.status(s.status)) : muted,
+                                  )
+                                else
+                                  detail,
+                              ],
                             ),
                     ),
                     if (wide) ...[const SizedBox(width: 12), Expanded(flex: 3, child: detail)],
-                    const SizedBox(width: 10),
-                    SizedBox(
-                      width: box.maxWidth < 300 ? 64 : 94,
-                      child: Text(
-                        L.status(s.status),
-                        key: ValueKey('row-status-${s.key}'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: p.look.scenery ? F.text(size: 12, color: p.status(s.status)) : muted,
+                    if (!compact) const SizedBox(width: 10),
+                    if (!compact)
+                      SizedBox(
+                        width: box.maxWidth < 300 ? 64 : 94,
+                        child: Text(
+                          L.status(s.status),
+                          key: ValueKey('row-status-${s.key}'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: p.look.scenery ? F.text(size: 12, color: p.status(s.status)) : muted,
+                        ),
                       ),
-                    ),
                     if (showTime)
                       SizedBox(
                         width: 78,
