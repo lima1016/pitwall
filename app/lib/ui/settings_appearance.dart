@@ -45,12 +45,21 @@ extension _Appearance on _SettingsDialogState {
             : const LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: [Color(0x00ffffff), Color(0x18ffffff), Color(0x66ffffff)],
-                stops: [0, .36, 1],
+                colors: [Color(0x00ffffff), Color(0x18ffffff), Color(0x6Bffffff), Color(0x00ffffff)],
+                stops: [0, .32, .73, 1],
               )).createShader(rect),
-        child: ColorFiltered(
-          colorFilter: const ColorFilter.mode(Color(0x88758292), BlendMode.saturation),
-          child: image,
+        child: ShaderMask(
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (rect) => LinearGradient(
+            begin: header ? Alignment.topCenter : Alignment.centerLeft,
+            end: header ? Alignment.bottomCenter : Alignment.centerRight,
+            colors: const [Color(0xffffffff), Color(0x00ffffff)],
+            stops: [header ? .42 : .62, 1],
+          ).createShader(rect),
+          child: ColorFiltered(
+            colorFilter: const ColorFilter.mode(Color(0x88758292), BlendMode.saturation),
+            child: image,
+          ),
         ),
       );
     }
@@ -142,6 +151,7 @@ extension _Appearance on _SettingsDialogState {
   Widget _card(PaletteChoice choice, double width, double height, bool light) {
     final p = context.pal;
     final selected = choice == widget.theme.palette;
+    final circuitLight = widget.theme.showArt && choice == PaletteChoice.grandPrix && light;
     final label = [L.paletteBasic, L.paletteMugunghwa, L.paletteForest, L.paletteGrandPrix][choice.index];
     final tone = (light
         ? [Palette.light, Palette.mugunghwaLight, Palette.forestLight, Palette.grandPrixLight]
@@ -176,13 +186,23 @@ extension _Appearance on _SettingsDialogState {
                     children: [
                       ColoredBox(color: tone.surface),
                       if (widget.theme.showArt) _art(choice),
-                      if (widget.theme.showArt && choice == PaletteChoice.grandPrix && light)
+                      if (circuitLight)
                         DecoratedBox(
+                          key: const ValueKey('circuit-card-fade'),
                           decoration: BoxDecoration(
                             gradient: LinearGradient(
                               begin: Alignment.topCenter,
                               end: Alignment.bottomCenter,
-                              colors: [tone.bg.withValues(alpha: .9), tone.bg.withValues(alpha: .25)],
+                              colors: [tone.bg.withValues(alpha: .9), tone.bg.withValues(alpha: .22), p.panel],
+                              stops: const [0, .72, 1],
+                            ),
+                          ),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                colors: [p.panel, p.panel.withValues(alpha: 0)],
+                                stops: const [.08, .55],
+                              ),
                             ),
                           ),
                         ),
@@ -191,7 +211,7 @@ extension _Appearance on _SettingsDialogState {
                         child: Container(
                           width: width * .25,
                           padding: const EdgeInsets.all(9),
-                          color: tone.panel.withValues(alpha: .78),
+                          color: circuitLight ? null : tone.panel.withValues(alpha: .78),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [

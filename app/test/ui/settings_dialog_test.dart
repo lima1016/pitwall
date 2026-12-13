@@ -167,9 +167,23 @@ void main() {
     await openSettings(tester);
     final art = find.byKey(const ValueKey('settings-circuit-light'));
     expect(art, findsNWidgets(2));
+    BoxDecoration panel(String key) =>
+        tester.widget<Container>(find.byKey(ValueKey(key))).decoration! as BoxDecoration;
+    expect(panel('settings-nav').border, isNull);
+    expect(panel('settings-header').border, isNull);
+    final footer = find.ancestor(
+      of: find.byKey(const ValueKey('settings-nav-version')),
+      matching: find.byType(ColoredBox),
+    ).first;
+    expect(tester.widget<ColoredBox>(footer).color.a, 0);
+    await section(tester, SettingsSection.appearance);
+    expect(find.byKey(const ValueKey('circuit-card-fade')), findsOneWidget);
     await theme.setChoice(ThemeChoice.dark);
     await settle(tester);
     expect(art, findsNothing);
+    expect(panel('settings-nav').border, isNotNull);
+    expect(panel('settings-header').border, isNotNull);
+    expect(find.byKey(const ValueKey('circuit-card-fade')), findsNothing);
     await theme.setChoice(ThemeChoice.light);
     await theme.setArt(false);
     await settle(tester);

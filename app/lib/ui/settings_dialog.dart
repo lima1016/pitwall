@@ -312,7 +312,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
     final screen = MediaQuery.sizeOf(context);
     final width = (screen.width - 32).clamp(280.0, 1000.0);
     final height = (screen.height - 32).clamp(240.0, 738.0);
-    final circuitLight = p.racing && p.brightness == Brightness.light;
+    final circuitLight = p.racing && p.brightness == Brightness.light && widget.theme.showArt;
     final navWidth = width < 560
         ? 136.0
         : width < 800
@@ -337,8 +337,11 @@ class _SettingsDialogState extends State<SettingsDialog> {
               width: navWidth,
               padding: const EdgeInsets.fromLTRB(10, 16, 10, 14),
               decoration: BoxDecoration(
-                color: circuitLight ? const Color(0xFFF2F5F8) : p.panel,
-                border: Border(right: BorderSide(color: p.line)),
+                color: circuitLight ? null : p.panel,
+                gradient: circuitLight
+                    ? LinearGradient(colors: [const Color(0xFFF2F5F8), p.surface], stops: const [.68, 1])
+                    : null,
+                border: circuitLight ? null : Border(right: BorderSide(color: p.line)),
               ),
               child: Stack(
                 clipBehavior: circuitLight ? Clip.none : Clip.hardEdge,
@@ -426,7 +429,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                         ),
                       ),
                       ColoredBox(
-                        color: p.panel.withValues(alpha: .83),
+                        color: circuitLight ? const Color(0x00000000) : p.panel.withValues(alpha: .83),
                         child: Padding(
                           padding: const EdgeInsets.fromLTRB(8, 5, 8, 3),
                           // 10번 이어 누르면 [개발자] 탭이 생긴다 (lib/ui/diag_controls.dart).
@@ -441,7 +444,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                               key: const ValueKey('settings-nav-version'),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: F.code(size: 11, color: p.faint),
+                              style: F.code(size: 11, color: circuitLight ? p.fg2 : p.faint),
                             ),
                           ),
                         ),
@@ -456,9 +459,9 @@ class _SettingsDialogState extends State<SettingsDialog> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Container(
+                    key: const ValueKey('settings-header'),
                     decoration: BoxDecoration(
-                      color: circuitLight ? p.panel : null,
-                      border: Border(bottom: BorderSide(color: p.line)),
+                      border: circuitLight ? null : Border(bottom: BorderSide(color: p.line)),
                     ),
                     child: Stack(
                       children: [
