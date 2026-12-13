@@ -13,7 +13,10 @@ namespace proc_sample {
 //  서버 CPU, 서버 아래 프로세스 CPU의 지난 호출 뒤 증가분, claude.exe 수, 서버 아래 프로세스 수].
 // CPU는 100ns 단위 누적. [server_pid]가 0이거나 없으면 서버 값은 0.
 // 첫 호출(또는 서버가 바뀐 뒤)의 증가분은 0이다: 그때부터 센다.
+// 뒤에 앱 GPU(가장 바쁜 엔진)·전용/공유 MB·가용 MB·서버 MB·핸들·스레드·읽기/쓰기 MB·Codex 수·자식 MB.
+// 이어서 [익명 번호, 종류(1 Codex, 2 Claude), CPU 증가분, private MB] 반복. 측정 불가 값은 -1.
 flutter::EncodableValue Sample(int64_t server_pid);
+flutter::EncodableValue Poll();
 
 // 멈춤 구간을 정확히 재려고, 100ms마다 가벼운 누적값(시스템·앱·서버 CPU, 앱 페이지 폴트)을 링에 쌓는
 // 스레드를 켠다/끈다. UI 스레드는 건드리지 않는다. 기록 중에만 켠다.
