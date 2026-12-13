@@ -14,6 +14,13 @@ import '../theme/tokens.dart';
 /// 그림 진하기. 글자 색(fg)을 이 알파로 깐다.
 const themeArtOpacity = 0.1;
 
+/// 폭이 조금 바뀔 때마다 별도 이미지가 쌓이지 않도록 물리 픽셀 64개 단위로 올림한다.
+int? themeDecodeWidth(double width, double dpr, int source) {
+  if (!width.isFinite || width <= 0) return null;
+  final pixels = (width * dpr / 64).ceil() * 64;
+  return pixels >= source ? null : pixels;
+}
+
 /// 사이드바 목록이 짧을 때 남는 공간만 쓴다. 긴 목록과 겹치거나 스크롤 길이를 늘리지 않는다.
 class GrandPrixCar extends StatelessWidget {
   const GrandPrixCar({super.key});
@@ -31,6 +38,7 @@ class GrandPrixCar extends StatelessWidget {
                   alignment: Alignment.bottomCenter,
                   child: Image.asset(
                     'assets/theme/grand_prix.png',
+                    cacheWidth: themeDecodeWidth(constraints.crossAxisExtent, MediaQuery.devicePixelRatioOf(context), 744),
                     key: const ValueKey('grand-prix-car'),
                     width: constraints.crossAxisExtent,
                     height: math.min(free, constraints.crossAxisExtent * 390 / 248),
@@ -100,6 +108,7 @@ class _ThemeArtState extends State<ThemeArt> {
               child: Image.asset(
                 art,
                 key: const ValueKey('mugunghwa-art'),
+                cacheWidth: themeDecodeWidth(260 * k, MediaQuery.devicePixelRatioOf(context), 471),
                 fit: BoxFit.contain,
                 alignment: Alignment.bottomLeft,
                 color: p.fg.withValues(alpha: themeArtOpacity),

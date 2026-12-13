@@ -224,8 +224,18 @@ const petSvgCacheBytes = 4 * 1024 * 1024;
 /// 구운 비트맵의 기준: 층인지, 그림(null = 내장), 크기, dpr.
 typedef _BakeKey = (bool, PetArt?, double, double);
 
+/// default.svg의 깜빡임과 귀 움직임 양끝에 느린 한 박자만큼 여유를 둔다.
+bool peteDetailMoving(double seconds) {
+  final blink = seconds % 7;
+  final ear = seconds % 5.4;
+  return (blink >= 2.08 && blink <= 2.61) ||
+      (blink >= 6 && blink <= 6.53) ||
+      (ear >= 2.83 && ear <= 3.65);
+}
+
 class PetFigure extends StatefulWidget {
-  const PetFigure({super.key, required this.mood, required this.art, required this.size});
+  const PetFigure({super.key, required this.mood, required this.art, required this.size, this.builtin = false});
+  final bool builtin;
   final PetMood mood;
 
   /// 가져온 그림. null이면 내장 펫.
@@ -521,7 +531,13 @@ class _PetFigureState extends State<PetFigure> {
   }
 
   void _beatTick(int beat) {
-    if (beat % petFrameBeats(widget.mood, animatedSvg: _layered, heavy: FrameCost.heavy) == 0) _requestFrame();
+    final heavy = FrameCost.heavy;
+    if (beat % petFrameBeats(widget.mood, animatedSvg: _layered, heavy: heavy) != 0) return;
+    if (!heavy && widget.builtin && widget.mood == PetMood.idle &&
+        beat.isOdd && !peteDetailMoving(_clock.value - _svgStart)) {
+      return;
+    }
+    _requestFrame();
   }
 
   @override

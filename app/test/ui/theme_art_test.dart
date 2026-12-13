@@ -27,7 +27,11 @@ void main() {
     final art = find.byKey(const ValueKey('mugunghwa-art'));
     expect(art, findsOneWidget);
     final img = tester.widget<Image>(art);
-    expect((img.image as AssetImage).assetName, 'assets/theme/mugunghwa.png');
+    final resized = img.image as ResizeImage;
+    expect((resized.imageProvider as AssetImage).assetName, 'assets/theme/mugunghwa.png');
+    expect(resized.width, 320);
+    expect(themeDecodeWidth(297, 2, 471), isNull);
+    expect(themeDecodeWidth(300, 1, 471), themeDecodeWidth(301, 1, 471));
     expect(img.color!.a, lessThanOrEqualTo(0.11));
     // 사이드바 띠는 panel 색, 폭은 사이드바와 같다.
     final strip = tester.widget<ColoredBox>(find.byKey(const ValueKey('theme-art-panel')));
