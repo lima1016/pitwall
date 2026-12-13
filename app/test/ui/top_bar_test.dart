@@ -173,7 +173,7 @@ void main() {
     expect(find.byKey(const ValueKey('topbar-working')), findsNothing);
   });
 
-  testWidgets('세션 수 칩: 대기(주황, 누르면 인박스 맨 위 세션) · 작업 · 준비 · 완료', (tester) async {
+  testWidgets('세션 수 칩: 대기(주황, 누르면 승인함) · 작업 · 준비 · 완료', (tester) async {
     final c = await pumpApp(
       tester,
       sessions: [
@@ -225,8 +225,43 @@ void main() {
     expect(en.chipDone(3), '3 done');
     await tester.tap(pill);
     await tester.pump();
-    expect(c.focused?.id, 'perm1111');
+    expect(c.focused, isNull);
+    expect(find.byKey(const ValueKey('approval-inbox')), findsOneWidget);
     expect(c.answers, isEmpty, reason: '여는 것만, 응답은 버튼을 눌렀을 때만');
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey('approval-inbox')),
+        matching: find.text(ko.permAllow),
+      ),
+    );
+    await tester.pump();
+    expect(c.answers, [('perm1111', Decision.allow, null)]);
+    expect(c.focused, isNull);
+  });
+
+  testWidgets('새 요청 팝업을 닫아도 허용하지 않고 만료된 요청은 지운다', (tester) async {
+    final c = await pumpApp(tester, sessions: [session('work1111')]);
+    c.board.replace(projects, [
+      waiting('perm1111', Status.needsPermission, Duration.zero),
+    ]);
+    c.debugSet(status: ConnectionStatus.open);
+    await tester.pump();
+    final popup = find.byKey(const ValueKey('approval-popup'));
+    expect(popup, findsOneWidget);
+    await tester.tap(
+      find.descendant(of: popup, matching: find.byTooltip(ko.panelClose)),
+    );
+    await tester.pump();
+    expect(popup, findsNothing);
+    expect(c.answers, isEmpty);
+    await tester.tap(find.byKey(const ValueKey('topbar-inbox')));
+    await tester.pumpAndSettle();
+    c.board.replace(projects, [session('work1111')]);
+    c.debugSet(status: ConnectionStatus.open);
+    await tester.pump();
+    expect(find.text(ko.permAllow), findsNothing);
+    expect(find.text(ko.approvalEmpty), findsOneWidget);
   });
 
   testWidgets('대기가 없으면 "대기 0"이 흐리게 보이고 눌러도 아무것도 열지 않는다', (tester) async {

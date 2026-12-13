@@ -17,6 +17,7 @@ import '../state/inbox.dart';
 import '../theme/tokens.dart';
 import '../update/update_controller.dart';
 import 'add_project_dialog.dart';
+import 'approval_inbox.dart';
 import 'common.dart' show PwIconButton, StatusGlyph;
 import 'diag_controls.dart';
 import 'new_session_dialog.dart';
@@ -341,7 +342,7 @@ class _SessionChips extends StatelessWidget {
         status: inbox.isEmpty ? Status.needsPermission : inbox.first.status,
         compact: compact,
         line: line,
-        onPressed: inbox.isEmpty ? null : () => controller.openSession(inbox.first),
+        onPressed: inbox.isEmpty ? null : () => showApprovalInbox(context, controller),
       ),
       if (vertical) gap,
       _CountChip(

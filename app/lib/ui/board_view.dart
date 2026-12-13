@@ -25,6 +25,7 @@ import 'focus_screen.dart';
 import 'hooks_connect.dart';
 import 'live_session.dart';
 import 'permission_actions.dart';
+import 'approval_inbox.dart';
 import 'project_home.dart';
 import 'session_card.dart';
 import 'team_channel.dart' show TeamChannelScreen;
@@ -175,7 +176,7 @@ class MainArea extends StatelessWidget {
         children: [
           if (leading != null) TopBar(leading: leading),
           if (error != null) ErrorBanner(message: error, onClose: controller.clearActionError),
-          Expanded(child: body),
+          Expanded(child: ApprovalPopupHost(controller: controller, child: body)),
         ],
       ),
     );
