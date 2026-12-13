@@ -135,10 +135,10 @@ void main() {
     addTearDown(() => Look.current = Look.basic);
     final basic = {for (final st in Status.values) st: StatusGlyph.iconOf(st)};
     expect(basic[Status.starting], Icons.play_arrow_rounded);
-    expect(basic[Status.idle], Icons.check_rounded);
+    expect(basic[Status.idle], Icons.check_circle_outline_rounded);
     Look.current = Look.forest;
-    expect(StatusGlyph.iconOf(Status.starting), Icons.grass_rounded);
-    expect(StatusGlyph.iconOf(Status.idle), Icons.eco_outlined);
+    expect(StatusGlyph.iconOf(Status.starting), Icons.spa_outlined);
+    expect(StatusGlyph.iconOf(Status.idle), Icons.task_alt_rounded);
     for (final st in Status.values.where((s) => s != Status.starting && s != Status.idle)) {
       expect(StatusGlyph.iconOf(st), basic[st], reason: '$st');
     }

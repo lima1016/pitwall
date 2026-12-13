@@ -785,25 +785,7 @@ class EnStrings extends Strings {
   @override
   final paletteGrandPrix = 'Grand Prix';
   @override
-  final raceTitle = 'Session standings';
-  @override
-  final racePriority = 'Response priority';
-  @override
-  final raceNumber = 'Session number';
-  @override
-  final raceUpdated = 'Last update';
-  @override
-  final raceOverview = 'Session overview';
-  @override
   final raceSystem = 'System overview';
-  @override
-  final raceRank = 'Rank';
-  @override
-  final raceSession = 'Session';
-  @override
-  final raceAgent = 'Agent';
-  @override
-  final raceStatus = 'Status';
 
   // 언어. 한국어 이름은 한국어 사전의 것을 그대로 쓴다.
   @override
@@ -1365,6 +1347,24 @@ class EnStrings extends Strings {
   final sidebarExpand = 'Show sidebar';
   @override
   final newSession = 'New session';
+  @override
+  final codexStartSetup = 'Open a standalone Codex session';
+  @override
+  final teamWaitingStart = 'Waiting for connection. Check sign-in and setup in the terminal. Messages will follow once connected.';
+  @override
+  final agentList = 'Agents';
+  @override
+  final codexLogin = 'Sign in to Codex in a terminal, then check again.';
+  @override
+  final codexTemp = 'Restart the server with the default Codex home outside the Windows temporary folder.';
+  @override
+  final codexCheckFailed = 'Could not check Codex. Try again.';
+  @override
+  final codexReady = 'Signed in and hooks approved';
+  @override
+  final codexSetupHint = 'Run codex once in the working folder to complete trust and sandbox setup.';
+  @override
+  final codexRecheck = 'Check again';
   @override
   final teamCodexHooks = 'Connect Codex in Settings and approve its hooks to receive team messages.';
   @override

@@ -56,7 +56,7 @@ void main() {
       expect(tester.binding.hasScheduledFrame, isFalse, reason: s.name);
     }
     await pumpPill(tester, Status.working);
-    expect(find.byIcon(Icons.bolt_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.monitor_heart_outlined), findsOneWidget);
   });
 
   testWidgets('테스트 기본값(애니메이션 줄이기)에서는 멈춰 있고 pumpAndSettle이 끝난다', (tester) async {

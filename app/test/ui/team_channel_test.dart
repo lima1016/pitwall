@@ -77,13 +77,13 @@ class ChatController extends FakeController {
   Future<void> setMemberFace(String teamId, Session s, int face) async => faces.add((teamId, s.key, face));
 }
 
-Session member(String id, {String? team = 't1'}) => Session(
+Session member(String id, {String? team = 't1', Status status = Status.idle}) => Session(
   id: id,
   projectId: 'p1',
   workspace: 'C:\\git\\app-$id',
   branch: 'b-$id',
   origin: OwnedOrigin(id),
-  status: Status.idle,
+  status: status,
   currentActivity: null,
   lastPrompt: null,
   pending: null,
@@ -120,6 +120,7 @@ Future<ChatController> pumpChat(
   WidgetTester tester, {
   Size size = const Size(1400, 900),
   bool paused = false,
+  List<Session>? initial,
   String? focus,
 }) async {
   tester.view.physicalSize = size;
@@ -127,7 +128,7 @@ Future<ChatController> pumpChat(
   addTearDown(tester.view.reset);
   final c = ChatController();
   addTearDown(c.dispose);
-  c.board.replace(projects, sessions);
+  c.board.replace(projects, initial ?? sessions);
   c.teams.apply(TeamUpserted(Team(id: 't1', projectId: 'p1', name: '결제 개편', paused: paused)));
   c.teams.apply(const TeamUpserted(Team(id: 't2', projectId: 'p1', name: '온보딩')));
   c.debugSet(status: ConnectionStatus.open);
@@ -906,9 +907,15 @@ void main() {
     expect(c.sends, isEmpty);
   });
 
+  testWidgets('첫 훅을 받기 전에는 전달 대기와 터미널 이동을 안내한다', (tester) async {
+    await pumpChat(tester, initial: [member('s1', status: Status.starting)]);
+    expect(find.byKey(const ValueKey('team-starting-s1')), findsOneWidget);
+  });
+
   testWidgets('list_does_not_resize_terminal_or_feed', (tester) async {
     await pumpChat(tester);
     final feed = find.byKey(const ValueKey('team-chat-list'));
+    expect(find.ancestor(of: feed, matching: find.byKey(const ValueKey('team-reading-surface'))), findsOneWidget);
     final before = tester.getSize(feed);
     await tester.enterText(input, '@');
     await tester.pump();

@@ -773,25 +773,7 @@ class KoStrings extends Strings {
   @override
   final paletteGrandPrix = '그랑프리';
   @override
-  final raceTitle = '세션 순위표';
-  @override
-  final racePriority = '응답 우선순위';
-  @override
-  final raceNumber = '세션 번호순';
-  @override
-  final raceUpdated = '갱신 후';
-  @override
-  final raceOverview = '세션 현황';
-  @override
   final raceSystem = '시스템 현황';
-  @override
-  final raceRank = '순위';
-  @override
-  final raceSession = '세션';
-  @override
-  final raceAgent = '에이전트';
-  @override
-  final raceStatus = '상태';
 
   // 언어
   @override
@@ -1338,6 +1320,24 @@ class KoStrings extends Strings {
   final sidebarExpand = '사이드바 펴기';
   @override
   final newSession = '새 세션';
+  @override
+  final codexStartSetup = 'Codex 단독 세션 열기';
+  @override
+  final teamWaitingStart = '연결 대기 중 · 터미널에서 로그인이나 초기 설정을 확인하세요. 연결 후 메시지가 전달됩니다.';
+  @override
+  final agentList = '에이전트';
+  @override
+  final codexLogin = '먼저 터미널에서 Codex에 로그인하고 다시 확인하세요.';
+  @override
+  final codexTemp = 'Codex 홈이 임시 폴더라 Windows 설정을 마칠 수 없습니다. 기본 홈으로 서버를 다시 시작하세요.';
+  @override
+  final codexCheckFailed = 'Codex 상태를 확인하지 못했습니다. 다시 확인하세요.';
+  @override
+  final codexReady = '로그인 및 훅 승인 완료';
+  @override
+  final codexSetupHint = '처음에는 작업 폴더에서 codex를 한 번 실행해 폴더 신뢰와 샌드박스 설정을 마치세요.';
+  @override
+  final codexRecheck = '다시 확인';
   @override
   final teamCodexHooks = '팀 메시지를 받으려면 설정에서 Codex를 연결하고 훅을 승인하세요.';
   @override

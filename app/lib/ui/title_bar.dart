@@ -140,11 +140,20 @@ class _MarkPainter extends CustomPainter {
         ..strokeJoin = StrokeJoin.round,
     );
     canvas.drawRRect(
-      RRect.fromRectAndRadius(Rect.fromLTWH(30 * k, 39 * k, 15 * k, 5.5 * k), Radius.circular(2 * k)),
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(30 * k, 39 * k, 15 * k, 5.5 * k),
+        Radius.circular(2 * k),
+      ),
       Paint()..color = p.hot,
     );
     final cell = Paint()..color = p.panel;
-    for (final (x, y) in const [(39.0, 11.0), (49.0, 11.0), (44.0, 16.0), (39.0, 21.0), (49.0, 21.0)]) {
+    for (final (x, y) in const [
+      (39.0, 11.0),
+      (49.0, 11.0),
+      (44.0, 16.0),
+      (39.0, 21.0),
+      (49.0, 21.0),
+    ]) {
       canvas.drawRect(Rect.fromLTWH(x * k, y * k, 5 * k, 5 * k), cell);
     }
   }
@@ -173,21 +182,32 @@ class _MarkPainter extends CustomPainter {
     canvas.restore();
   }
 
-  /// 숲: `accent` 원 안에 바탕색 전나무 (목업 로고).
+  /// 숲 테마의 호수 위로 겹치는 두 능선.
   void _tree(Canvas canvas, Size size) {
-    final k = size.width / 24;
-    canvas.drawCircle(Offset(12 * k, 12 * k), 12 * k, Paint()..color = p.accent);
-    final tree = Path()
-      ..moveTo(12 * k, 5 * k)
-      ..lineTo(16.2 * k, 11.6 * k)
-      ..lineTo(13.9 * k, 11.6 * k)
-      ..lineTo(17.2 * k, 16.6 * k)
-      ..lineTo(6.8 * k, 16.6 * k)
-      ..lineTo(10.1 * k, 11.6 * k)
-      ..lineTo(7.8 * k, 11.6 * k)
-      ..close()
-      ..addRect(Rect.fromLTWH(11.1 * k, 16.4 * k, 1.8 * k, 2.4 * k));
-    canvas.drawPath(tree, Paint()..color = p.panel);
+    canvas.save();
+    canvas.scale(size.width / 24);
+    final pen = Paint()
+      ..style = PaintingStyle.stroke
+      ..color = p.accent
+      ..strokeWidth = 2.1
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round;
+    canvas.drawPath(
+      Path()
+        ..moveTo(2, 14)
+        ..lineTo(8, 5)
+        ..lineTo(14, 14)
+        ..moveTo(12, 11)
+        ..lineTo(15, 7)
+        ..lineTo(22, 14)
+        ..moveTo(3, 17)
+        ..lineTo(21, 17)
+        ..moveTo(8, 21)
+        ..lineTo(16, 21),
+      pen,
+    );
+    canvas.drawCircle(const Offset(18.5, 4), 1.6, Paint()..color = p.brand);
+    canvas.restore();
   }
 
   @override
@@ -196,12 +216,17 @@ class _MarkPainter extends CustomPainter {
 
 /// 최소화, 최대화/복원, 닫기 (46×[height]). 닫기 hover는 Windows와 같은 빨강.
 class WindowButtons extends StatelessWidget {
-  const WindowButtons({super.key, required this.chrome, this.height = WindowStripMetrics.height});
+  const WindowButtons({
+    super.key,
+    required this.chrome,
+    this.height = WindowStripMetrics.height,
+  });
   final WindowChrome chrome;
   final double height;
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(listenable: chrome, builder: (context, _) => _build());
+  Widget build(BuildContext context) =>
+      ListenableBuilder(listenable: chrome, builder: (context, _) => _build());
 
   Widget _build() {
     final max = chrome.maximized;
@@ -271,7 +296,9 @@ class _WindowButtonState extends State<_WindowButton> {
         : widget.close
         ? _closeRed
         : Color.alphaBlend(p.fillHover, p.panel);
-    final fg = _hover ? (widget.close ? const Color(0xFFFFFFFF) : p.fg) : p.muted;
+    final fg = _hover
+        ? (widget.close ? const Color(0xFFFFFFFF) : p.fg)
+        : p.muted;
     return Tooltip(
       message: widget.tooltip,
       waitDuration: const Duration(milliseconds: 600),

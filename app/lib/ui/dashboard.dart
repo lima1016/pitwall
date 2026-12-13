@@ -1,6 +1,5 @@
 // 앱 대시보드 (DESIGN.md 9장 M6.9 "대시보드 개편").
 // 머리 줄(창 맨 위 줄: 제목 · 돌아가기 칩 · [새로고침]) → 앱 자원과 정리 용량 타일 → [디스크] 패널.
-// 그랑프리 스타일만 타일 위에 세션 순위표와 서킷을 표시한다.
 // 토큰·비용은 앱에서 보여 주지 않고 사용량 API도 부르지 않는다 (서버 API는 그대로).
 
 import 'package:material_ui/material_ui.dart';
@@ -211,8 +210,6 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (context.pal.racing) ...[
-                  RaceStandings(key: const ValueKey('grand-prix-standings'), controller: widget.controller),
-                  const SizedBox(height: 20),
                   RaceHeading(L.raceSystem),
                   const SizedBox(height: 12),
                 ],

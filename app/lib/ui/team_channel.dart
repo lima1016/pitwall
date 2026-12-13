@@ -257,6 +257,14 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
             _TerminalButton(onPressed: () => _terminal(s)),
           ],
         );
+      } else if (s.status == Status.starting && s.isOwned && s.id == s.key) {
+        body = Row(
+          key: ValueKey('team-starting-${s.key}'),
+          children: [
+            Expanded(child: Text(L.teamWaitingStart, style: F.text(size: 12, color: p.hot))),
+            _TerminalButton(onPressed: () => _terminal(s)),
+          ],
+        );
       } else if (working.contains(s.key)) {
         body = LiveSession(
           session: s,
@@ -332,198 +340,202 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
       builder: (context, bounds) {
         final wide = bounds.maxWidth >= 760;
         final panel = wide && !_hidePanel;
-        return Column(
-          key: const ValueKey('team-chat'),
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            WindowTopRow(
-              // 이름은 누를 수 없다: 끌기·두 번 누르기가 아래 창 끌기 층으로 간다. 팀원만 누른다.
-              child: LayoutBuilder(
-                builder: (context, box) => Row(
-                  key: const ValueKey('team-channel-head'),
-                  children: [
-                    const SizedBox(width: 14),
-                    const IgnorePointer(child: TeamMark(size: 16)),
-                    if (team != null) ...[
+        return ColoredBox(
+          key: const ValueKey('team-reading-surface'),
+          color: p.panel.withValues(alpha: .94),
+          child: Column(
+            key: const ValueKey('team-chat'),
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              WindowTopRow(
+                // 이름은 누를 수 없다: 끌기·두 번 누르기가 아래 창 끌기 층으로 간다. 팀원만 누른다.
+                child: LayoutBuilder(
+                  builder: (context, box) => Row(
+                    key: const ValueKey('team-channel-head'),
+                    children: [
+                      const SizedBox(width: 14),
+                      const IgnorePointer(child: TeamMark(size: 16)),
+                      if (team != null) ...[
+                        const SizedBox(width: S.s2),
+                        Tooltip(message: agentName(team.agent), child: AgentLogo(team.agent, size: 16)),
+                      ],
                       const SizedBox(width: S.s2),
-                      Tooltip(message: agentName(team.agent), child: AgentLogo(team.agent, size: 16)),
-                    ],
-                    const SizedBox(width: S.s2),
-                    Expanded(
-                      child: IgnorePointer(
-                        child: Text(
-                          name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: F.title(size: 14, weight: 650, color: p.fg),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: S.s2),
-                    if (!panel && box.maxWidth > 540)
-                      ConstrainedBox(
-                        constraints: BoxConstraints(maxWidth: box.maxWidth * 0.32),
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: [
-                              for (final s in members)
-                                _MemberPill(session: s, face: _faceOf(s.id), onTap: () => c.peekMember(s)),
-                            ],
+                      Expanded(
+                        child: IgnorePointer(
+                          child: Text(
+                            name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: F.title(size: 14, weight: 650, color: p.fg),
                           ),
                         ),
                       ),
-                    PwIconButton(
-                      key: const ValueKey('team-search'),
-                      icon: Icons.search,
-                      tooltip: L.teamFind,
-                      onPressed: () => setState(() {
-                        _search = !_search;
-                        _query = '';
-                      }),
-                    ),
-                    PwIconButton(
-                      key: const ValueKey('team-queue'),
-                      icon: Icons.schedule,
-                      tooltip: L.teamQueue,
-                      onPressed: _queue,
-                    ),
-                    if (team != null)
+                      const SizedBox(width: S.s2),
+                      if (!panel && box.maxWidth > 540)
+                        ConstrainedBox(
+                          constraints: BoxConstraints(maxWidth: box.maxWidth * 0.32),
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                for (final s in members)
+                                  _MemberPill(session: s, face: _faceOf(s.id), onTap: () => c.peekMember(s)),
+                              ],
+                            ),
+                          ),
+                        ),
                       PwIconButton(
-                        icon: Icons.bookmark_add_outlined,
-                        tooltip: L.teamSaveTemplate,
-                        onPressed: () => _save(team, members),
+                        key: const ValueKey('team-search'),
+                        icon: Icons.search,
+                        tooltip: L.teamFind,
+                        onPressed: () => setState(() {
+                          _search = !_search;
+                          _query = '';
+                        }),
                       ),
-                    PwIconButton(
-                      icon: Icons.people_outline,
-                      tooltip: L.teamRoster,
-                      onPressed: () {
-                        if (wide) {
-                          setState(() => _hidePanel = !_hidePanel);
-                        } else {
-                          _showRoster();
-                        }
-                      },
+                      PwIconButton(
+                        key: const ValueKey('team-queue'),
+                        icon: Icons.schedule,
+                        tooltip: L.teamQueue,
+                        onPressed: _queue,
+                      ),
+                      if (team != null)
+                        PwIconButton(
+                          icon: Icons.bookmark_add_outlined,
+                          tooltip: L.teamSaveTemplate,
+                          onPressed: () => _save(team, members),
+                        ),
+                      PwIconButton(
+                        icon: Icons.people_outline,
+                        tooltip: L.teamRoster,
+                        onPressed: () {
+                          if (wide) {
+                            setState(() => _hidePanel = !_hidePanel);
+                          } else {
+                            _showRoster();
+                          }
+                        },
+                      ),
+                      PwIconButton(
+                        key: const ValueKey('team-head-add'),
+                        icon: Icons.add_rounded,
+                        tooltip: L.teamAddMember,
+                        onPressed: _addMember,
+                      ),
+                      const SizedBox(width: S.s2),
+                    ],
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (_search)
+                            TextField(
+                              key: const ValueKey('team-query'),
+                              autofocus: true,
+                              onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
+                              decoration: InputDecoration(
+                                prefixIcon: const Icon(Icons.search),
+                                hintText: L.teamFind,
+                                isDense: true,
+                              ),
+                            ),
+                          if (_query.isNotEmpty && messages.isEmpty) Text(L.teamNoHits, textAlign: TextAlign.center),
+                          if (teams.loadFailed(widget.teamId))
+                            TextButton(onPressed: () => teams.loadMessages(widget.teamId), child: Text(L.teamRetry)),
+                          ListenableBuilder(
+                            listenable: c.activity,
+                            builder: (context, _) {
+                              final conflicts = _conflicts(_members);
+                              if (conflicts.isEmpty) return const SizedBox.shrink();
+                              return Text(
+                                '${L.teamConflict} · ${conflicts.join(' / ')}',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: F.text(size: 12, color: p.hot),
+                              );
+                            },
+                          ),
+                          Expanded(
+                            // 아래부터 쌓는다: 맨 아래에 있으면 새 메시지에 붙어 내려간다.
+                            child: ListView.builder(
+                              key: const ValueKey('team-chat-list'),
+                              reverse: true,
+                              padding: const EdgeInsets.fromLTRB(S.s3, 0, S.s3, S.s3),
+                              itemCount: messages.length + 1,
+                              // 새 메시지로 자리가 밀려도 펼쳐 둔 답이 접히지 않게.
+                              findChildIndexCallback: (key) {
+                                for (var i = messages.length - 1; i >= 0; i--) {
+                                  if (key == ValueKey('team-msg-${messages[i].id}')) return messages.length - i;
+                                }
+                                return null;
+                              },
+                              itemBuilder: (context, i) => i == 0
+                                  ? Column(
+                                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                                      children: [
+                                        if (members.isEmpty)
+                                          Center(
+                                            child: PwButton(
+                                              key: const ValueKey('team-chat-add'),
+                                              label: L.teamAddMember,
+                                              icon: Icons.add_rounded,
+                                              onPressed: _addMember,
+                                            ),
+                                          ),
+                                      ],
+                                    )
+                                  : _message(messages, messages.length - i, memberNames),
+                            ),
+                          ),
+                          if (asks > 1) Text('${L.teamNeeds} · $asks', style: F.text(size: 12, color: p.hot)),
+                          if (live.isNotEmpty)
+                            ConstrainedBox(
+                              constraints: BoxConstraints(maxHeight: bounds.maxHeight * 0.34),
+                              child: SingleChildScrollView(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                                child: Column(children: live),
+                              ),
+                            ),
+                          if (paused) _PausedRow(onResume: _resume, onQueue: _queue),
+                          Container(
+                            padding: const EdgeInsets.all(S.s2),
+                            decoration: BoxDecoration(
+                              border: Border(top: BorderSide(color: p.line)),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (_error case final e?) ...[InlineError(e, maxLines: 1), const SizedBox(height: 6)],
+                                TeamComposer(
+                                  key: ValueKey('team-composer-${widget.teamId}'),
+                                  members: members,
+                                  sending: _sending,
+                                  onSend: _send,
+                                  draft: teams.draft(widget.teamId),
+                                  target: teams.target(widget.teamId),
+                                  onTarget: (v) => teams.setTarget(widget.teamId, v),
+                                  onDraft: (text) => teams.setDraft(widget.teamId, text),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                    PwIconButton(
-                      key: const ValueKey('team-head-add'),
-                      icon: Icons.add_rounded,
-                      tooltip: L.teamAddMember,
-                      onPressed: _addMember,
-                    ),
-                    const SizedBox(width: S.s2),
+                    if (panel) SizedBox(width: 250, child: _roster()),
                   ],
                 ),
               ),
-            ),
-            Expanded(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (_search)
-                          TextField(
-                            key: const ValueKey('team-query'),
-                            autofocus: true,
-                            onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
-                            decoration: InputDecoration(
-                              prefixIcon: const Icon(Icons.search),
-                              hintText: L.teamFind,
-                              isDense: true,
-                            ),
-                          ),
-                        if (_query.isNotEmpty && messages.isEmpty) Text(L.teamNoHits, textAlign: TextAlign.center),
-                        if (teams.loadFailed(widget.teamId))
-                          TextButton(onPressed: () => teams.loadMessages(widget.teamId), child: Text(L.teamRetry)),
-                        ListenableBuilder(
-                          listenable: c.activity,
-                          builder: (context, _) {
-                            final conflicts = _conflicts(_members);
-                            if (conflicts.isEmpty) return const SizedBox.shrink();
-                            return Text(
-                              '${L.teamConflict} · ${conflicts.join(' / ')}',
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: F.text(size: 12, color: p.hot),
-                            );
-                          },
-                        ),
-                        Expanded(
-                          // 아래부터 쌓는다: 맨 아래에 있으면 새 메시지에 붙어 내려간다.
-                          child: ListView.builder(
-                            key: const ValueKey('team-chat-list'),
-                            reverse: true,
-                            padding: const EdgeInsets.fromLTRB(S.s3, 0, S.s3, S.s3),
-                            itemCount: messages.length + 1,
-                            // 새 메시지로 자리가 밀려도 펼쳐 둔 답이 접히지 않게.
-                            findChildIndexCallback: (key) {
-                              for (var i = messages.length - 1; i >= 0; i--) {
-                                if (key == ValueKey('team-msg-${messages[i].id}')) return messages.length - i;
-                              }
-                              return null;
-                            },
-                            itemBuilder: (context, i) => i == 0
-                                ? Column(
-                                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                                    children: [
-                                      if (members.isEmpty)
-                                        Center(
-                                          child: PwButton(
-                                            key: const ValueKey('team-chat-add'),
-                                            label: L.teamAddMember,
-                                            icon: Icons.add_rounded,
-                                            onPressed: _addMember,
-                                          ),
-                                        ),
-                                    ],
-                                  )
-                                : _message(messages, messages.length - i, memberNames),
-                          ),
-                        ),
-                        if (asks > 1) Text('${L.teamNeeds} · $asks', style: F.text(size: 12, color: p.hot)),
-                        if (live.isNotEmpty)
-                          ConstrainedBox(
-                            constraints: BoxConstraints(maxHeight: bounds.maxHeight * 0.34),
-                            child: SingleChildScrollView(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                              child: Column(children: live),
-                            ),
-                          ),
-                        if (paused) _PausedRow(onResume: _resume, onQueue: _queue),
-                        Container(
-                          padding: const EdgeInsets.all(S.s2),
-                          decoration: BoxDecoration(
-                            border: Border(top: BorderSide(color: p.line)),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (_error case final e?) ...[InlineError(e, maxLines: 1), const SizedBox(height: 6)],
-                              TeamComposer(
-                                key: ValueKey('team-composer-${widget.teamId}'),
-                                members: members,
-                                sending: _sending,
-                                onSend: _send,
-                                draft: teams.draft(widget.teamId),
-                                target: teams.target(widget.teamId),
-                                onTarget: (v) => teams.setTarget(widget.teamId, v),
-                                onDraft: (text) => teams.setDraft(widget.teamId, text),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (panel) SizedBox(width: 250, child: _roster()),
-                ],
-              ),
-            ),
-          ],
+            ],
+          ),
         );
       },
     );
@@ -630,7 +642,7 @@ class _MemberPill extends StatelessWidget {
             ),
             const SizedBox(width: 5),
             Text(switch (status) {
-              Status.idle || Status.starting => L.teamIdle,
+              Status.idle => L.teamIdle,
               _ => L.status(status),
             }, style: F.text(size: 11, color: p.muted)),
           ],

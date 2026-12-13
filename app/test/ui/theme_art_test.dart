@@ -42,7 +42,7 @@ void main() {
         expect(rect.width * dpr, closeTo(size.width.clamp(0, source.width * 1.25), .01));
         expect(rect.height * dpr, lessThanOrEqualTo(source.height * 1.25 + .01));
         if (size.width > source.width * 1.25) {
-          expect(find.ancestor(of: image, matching: find.byType(ShaderMask)), findsNWidgets(palette.racing ? 1 : 2));
+          expect(find.ancestor(of: image, matching: find.byType(ShaderMask)), findsNWidgets(2));
         }
         expect(tester.takeException(), isNull);
       }
@@ -83,6 +83,7 @@ void main() {
           await tester.pumpAndSettle();
           final scene = find.byKey(const ValueKey('circuit-scenery'));
           expect(tester.widget(scene), isA<IgnorePointer>());
+          expect(find.byKey(const ValueKey('circuit-sky-fade')), findsOneWidget);
           final image = find.descendant(of: scene, matching: find.byType(Image));
           final asset = tester.widget<Image>(image);
           final resized = asset.image as ResizeImage;

@@ -17,7 +17,6 @@ import 'package:pitwall_app/state/board_state.dart';
 import 'package:pitwall_app/state/maintenance_loader.dart';
 import 'package:pitwall_app/ui/common.dart' show PwButton, PwIconButton;
 import 'package:pitwall_app/ui/dashboard.dart' show StatTile;
-import 'package:pitwall_app/ui/race_standings.dart' show raceOrder;
 
 
 DiskItem disk(DiskItemId id, {int files = 2, int bytes = 2048, int protectedFiles = 0, bool approximate = false}) =>
@@ -251,42 +250,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  test('그랑프리 순위는 응답 대기와 오래된 갱신 순이며 세션을 지워도 다른 번호는 유지한다', () {
-    final board = BoardState();
-    Session waiting(String key, int day) => Session.fromJson({
-      'id': key,
-      'status': 'needs_input',
-      'updated_at': '2026-12-0${day}T00:00:00Z',
-    })!;
-    final a = session('a'), b = waiting('b', 2), c = waiting('c', 1);
-    board.replace(projects, [a, b, c]);
-    expect(raceOrder(board, byNumber: false), [c, b, a]);
-    expect(raceOrder(board, byNumber: true), [a, b, c]);
-    final number = board.raceNumber(c);
-    board.replaceSessions([c, session('d')]);
-    expect(board.raceNumber(c), number);
-  });
-
-  testWidgets('작은 창에서도 순위표를 정렬하고 상태에 따라 거른다', (tester) async {
+  testWidgets('그랑프리 번호판과 차량은 유지하고 대시보드에서 세션 표를 뺀다', (tester) async {
     final styles = ThemeController(SettingsStore(null));
-    await styles.setPalette(PaletteChoice.grandPrix);
-    await pump(tester, styles: styles, sessions: liveSessions, size: const Size(640, 820));
-    await openDashboard(tester);
-    await tester.tap(find.byKey(const ValueKey('race-sort-number')));
-    await tester.pumpAndSettle();
-    final filter = find.byKey(const ValueKey('race-filter-working'));
-    await tester.ensureVisible(filter);
-    await tester.pumpAndSettle();
-    await tester.tap(filter);
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('race-s1')), findsNothing);
-    expect(find.byKey(const ValueKey('race-s2')), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('그랑프리에서만 번호판·차량·순위표를 보이고 다른 스타일로 돌아가면 없앤다', (tester) async {
-    final styles = ThemeController(SettingsStore(null));
-    final c = await pump(tester, styles: styles, sessions: liveSessions);
+    await pump(tester, styles: styles, sessions: liveSessions);
     final car = find.byKey(const ValueKey('circuit-scenery'));
     final race = find.byKey(const ValueKey('grand-prix-standings'));
     final number = find.byKey(const ValueKey('race-number-s1'));
@@ -302,8 +268,8 @@ void main() {
     for (final choice in [ThemeChoice.dark, ThemeChoice.light]) {
       await styles.setChoice(choice);
       await tester.pumpAndSettle();
-      expect(race, findsOneWidget);
-      expect(find.byKey(const ValueKey('race-s1')), findsOneWidget);
+      expect(race, findsNothing);
+      expect(find.byKey(const ValueKey('race-s1')), findsNothing);
       expect(find.byType(StatTile), findsNWidgets(4));
       expect(tester.takeException(), isNull);
     }
@@ -315,9 +281,7 @@ void main() {
     }
     await styles.setPalette(PaletteChoice.grandPrix);
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('race-s1')));
-    await tester.pumpAndSettle();
-    expect(c.focusKey, 's1');
+
     expect(race, findsNothing);
   });
 

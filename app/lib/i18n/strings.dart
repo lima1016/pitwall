@@ -386,16 +386,7 @@ abstract class Strings {
   String get mugunghwaPetals;
   String get paletteForest;
   String get paletteGrandPrix;
-  String get raceTitle;
-  String get racePriority;
-  String get raceNumber;
-  String get raceUpdated;
-  String get raceOverview;
   String get raceSystem;
-  String get raceRank;
-  String get raceSession;
-  String get raceAgent;
-  String get raceStatus;
 
   // 언어. 언어 이름은 어느 사전에서나 그 언어 자신의 말로 쓴다(못 읽는 언어로 바뀌어도 되돌릴 수 있게).
   // 한글은 ko.dart에만 두므로 영어 사전은 `languageKo`를 한국어 사전에서 빌린다.
@@ -688,6 +679,15 @@ abstract class Strings {
   String get sidebarCollapse;
   String get sidebarExpand;
   String get newSession;
+  String get codexStartSetup;
+  String get teamWaitingStart;
+  String get agentList;
+  String get codexLogin;
+  String get codexTemp;
+  String get codexCheckFailed;
+  String get codexReady;
+  String get codexSetupHint;
+  String get codexRecheck;
   String get teamCodexHooks;
   String get teamAgentHint;
   String get teamExisting;

@@ -1033,7 +1033,7 @@ class _InboxItemState extends State<InboxItem> {
                 children: [
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
-                    child: Icon(permission ? Icons.shield_outlined : Icons.chat_bubble_outline, size: 14, color: permission ? p.hot : p.question),
+                    child: Icon(permission ? Icons.gpp_maybe_outlined : Icons.question_answer_outlined, size: 14, color: permission ? p.hot : p.question),
                   ),
                   const SizedBox(width: S.s2),
                   Expanded(
