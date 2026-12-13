@@ -1,5 +1,4 @@
-// 디자인 토큰. 다크는 Dracula 색이고(8.1 "다크 = Dracula", 웹과 다르다),
-// 라이트는 같은 이름의 두 번째 세트다(Linear 라이트 톤, 글자 대비 4.5:1 이상).
+// 기본 테마는 흑연색 바탕과 라벤더 강조색을 쓴다.
 // 무궁화 테마는 다크·라이트 한 쌍을 더 둔다(dancheong.nvim 색 + 무궁화 바탕 그림).
 // 숲 테마도 한 쌍이다(호숫가 색 + 둥근 모양 + 시간대별 풍경, [Look.forest]).
 // 위젯은 상수 대신 `context.pal`로 지금 테마의 값을 읽는다. 그림자는 쓰지 않는다.
@@ -85,75 +84,75 @@ class Palette extends ThemeExtension<Palette> {
   /// 가운데 화면(Jira 화면 등) 바탕. 한지·숲·서킷은 배경이 보이게 비운다.
   Color? get mainFill => hanji || racing || look.scenery ? null : bg;
 
-  /// Dracula (https://draculatheme.com/contribute 색표). 반투명 흰색 선·바탕은 알파 값으로 쓴다.
+  /// 흑연 다크. 터미널은 기존 드라큘라 색을 유지한다.
   static const dark = Palette(
     brightness: Brightness.dark,
-    bg: Color(0xFF282A36),
-    panel: Color(0xFF21222C),
-    surface: Color(0xFF343746),
-    surfaceHover: Color(0xFF3C3F52),
-    fg: Color(0xFFF8F8F2),
-    fg2: Color(0xFFD6D7E0),
-    muted: Color(0xFFA3ABD0),
-    faint: Color(0xFF6272A4),
-    brand: Color(0xFFBD93F9),
-    onBrand: Color(0xFF282A36), // 밝은 보라 위에는 흰 글자보다 어두운 글자가 읽힌다
-    accent: Color(0xFFBD93F9),
-    accentHover: Color(0xFFCDACFB),
-    ring: Color(0x80BD93F9),
-    line: Color(0x1AFFFFFF), // 0.10
+    bg: Color(0xFF1E1F24),
+    panel: Color(0xFF18191D),
+    surface: Color(0xFF27292F),
+    surfaceHover: Color(0xFF30323A),
+    fg: Color(0xFFF3F3F6),
+    fg2: Color(0xFFC6C6D0),
+    muted: Color(0xFFB3B5BF),
+    faint: Color(0xFFA1A3AF),
+    brand: Color(0xFFB39AF8),
+    onBrand: Color(0xFF18191D), // 밝은 보라 위에는 흰 글자보다 어두운 글자가 읽힌다
+    accent: Color(0xFFB39AF8),
+    accentHover: Color(0xFFC7B4FA),
+    ring: Color(0x80B39AF8),
+    line: Color(0x14FFFFFF),
     lineSoft: Color(0x0FFFFFFF), // 0.06
     fill: Color(0x08FFFFFF), // 0.03
     fillHover: Color(0x12FFFFFF), // 0.07
-    hot: Color(0xFFFFB86C),
-    hotBg: Color(0x1FFFB86C), // 0.12
-    ok: Color(0xFF50FA7B),
-    bad: Color(0xFFFF5555),
-    badBg: Color(0x1FFF5555),
+    hot: Color(0xFFFFB663),
+    hotBg: Color(0x1FFFB663), // 0.12
+    ok: Color(0xFF68C9A0),
+    bad: Color(0xFFFF777D),
+    badBg: Color(0x1FFF777D),
     terminal: _darkTerminal,
-    surface2: Color(0xFF2E303E),
+    surface2: Color(0xFF232429),
     lineStrong: Color(0x24FFFFFF), // 0.14
-    hotLine: Color(0x52FFB86C), // 0.32
-    okBg: Color(0x1F50FA7B),
-    run: Color(0xFFBD93F9),
-    runBg: Color(0x24BD93F9),
+    hotLine: Color(0x52FFB663), // 0.32
+    okBg: Color(0x1F68C9A0),
+    run: Color(0xFFB39AF8),
+    runBg: Color(0x24B39AF8),
     termBg: Color(0xFF21222C),
-    ready: Color(0xFF8BE9FD),
-    readyBg: Color(0x218BE9FD),
+    ready: Color(0xFF86C9F4),
+    readyBg: Color(0x2186C9F4),
   );
 
-  /// 라이트. 대비(흰 배경 기준): accent 5.0, hot 5.2, ok 5.4, bad 6.4, muted 6.3, fg 17:1.
+  /// 흑연 라이트. 흰 카드와 따뜻한 회색 바탕을 쓴다.
   static const light = Palette(
     brightness: Brightness.light,
-    bg: Color(0xFFFBFBFC),
-    panel: Color(0xFFF4F5F6),
+    bg: Color(0xFFF8F8F6),
+    panel: Color(0xFFEFEFEC),
     surface: Color(0xFFFFFFFF),
-    surfaceHover: Color(0xFFF0F1F3),
-    fg: Color(0xFF1A1B1E),
-    fg2: Color(0xFF3C4048),
-    muted: Color(0xFF5C6068),
-    faint: Color(0xFF8A8F98),
-    brand: Color(0xFF5E6AD2),
+    surfaceHover: Color(0xFFF2F1F5),
+    fg: Color(0xFF202127),
+    fg2: Color(0xFF464751),
+    muted: Color(0xFF585963),
+    faint: Color(0xFF686973),
+    brand: Color(0xFF694DBB),
     onBrand: Color(0xFFFFFFFF),
-    accent: Color(0xFF5E6AD2),
-    accentHover: Color(0xFF4C57C2),
-    ring: Color(0x805E6AD2),
-    line: Color(0x14000000), // rgba(0,0,0,0.08)
+    accent: Color(0xFF694DBB),
+    accentHover: Color(0xFF573CA6),
+    ring: Color(0x80694DBB),
+    line: Color(0x1924202A),
     lineSoft: Color(0x0D000000), // 0.05
     fill: Color(0xFFFFFFFF), // 카드는 배경보다 한 단계 밝은 흰 면
     fillHover: Color(0x0A000000), // 0.04
-    hot: Color(0xFFC2410C),
-    hotBg: Color(0x1AC2410C),
-    ok: Color(0xFF047857),
+    hot: Color(0xFFA85209),
+    hotBg: Color(0x1AA85209),
+    ok: Color(0xFF24785B),
     bad: Color(0xFFB91C1C),
     badBg: Color(0x14B91C1C),
     terminal: _lightTerminal,
-    surface2: Color(0xFFF7F7F8),
-    lineStrong: Color(0x1C000000), // 0.11
-    hotLine: Color(0x47C2410C), // 0.28
-    okBg: Color(0x14047857),
-    run: Color(0xFF5E6AD2),
-    runBg: Color(0x145E6AD2),
+    surface2: Color(0xFFF4F4F2),
+    lineStrong: Color(0x2424202A),
+    hotLine: Color(0x47A85209), // 0.28
+    okBg: Color(0x1424785B),
+    run: Color(0xFF694DBB),
+    runBg: Color(0x14694DBB),
     termBg: Color(0xFFFFFFFF),
     ready: Color(0xFF0E7490), // 흰 배경 대비 약 5.4:1
     readyBg: Color(0x140E7490),
@@ -403,6 +402,7 @@ class Palette extends ThemeExtension<Palette> {
 
   Color get navigation =>
       hanji ? (brightness == Brightness.dark ? const Color(0xFFDFAAA4) : const Color(0xFF934A40)) : accent;
+  Color get sidebarSelection => look == Look.basic ? accent.withValues(alpha: .12) : fillHover;
   Color get question => hanji
       ? navigation
       : racing || look.scenery

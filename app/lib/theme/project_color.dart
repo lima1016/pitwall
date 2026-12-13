@@ -5,8 +5,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'tokens.dart';
 
-/// 아이콘 바탕 알파 (목업 A의 옅은 색).
-const projectTintAlpha = 0.12;
+/// 기본 라이트에서는 선택한 줄에서도 첫 글자가 잘 보이도록 바탕을 더 옅게 한다.
+double projectTintAlpha(Palette p) => p.look == Look.basic && p.brightness == Brightness.light ? .06 : .12;
 
 /// 다크 6색: Dracula purple·cyan·pink·green·yellow + blue. purple·pink·blue는 옅은 바탕 위 대비 때문에 한 단계 밝게.
 const projectColorsDark = [
