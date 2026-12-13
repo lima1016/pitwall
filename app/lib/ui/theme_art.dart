@@ -12,6 +12,30 @@ import '../theme/day_phase.dart';
 import '../theme/tokens.dart';
 import 'petal_breeze.dart';
 
+// 물리 픽셀 기준 확대 한도. 창 밖으로 잘리는 축도 이 한도를 넘지 않는다.
+const _maxScale = 1.25;
+const _circuitSize = Size(2172, 724);
+const _lakeSize = Size(2400, 705);
+
+Size _sceneSize(Size bounds, Size source, double dpr) {
+  final limit = source * (_maxScale / dpr);
+  return Size(math.min(bounds.width, limit.width), math.min(bounds.height, limit.height));
+}
+
+/// 확대 한도에 걸려 양옆에 여백이 생길 때만 하늘로 부드럽게 이어 준다.
+Widget _blendSides(double windowWidth, double width, Widget child) {
+  if (width >= windowWidth || width <= 0) return child;
+  final edge = math.min(.18, (windowWidth - width) / width);
+  return ShaderMask(
+    blendMode: BlendMode.dstIn,
+    shaderCallback: (rect) => LinearGradient(
+      colors: const [Colors.transparent, Colors.white, Colors.white, Colors.transparent],
+      stops: [0, edge, 1 - edge, 1],
+    ).createShader(rect),
+    child: child,
+  );
+}
+
 /// 폭이 조금 바뀔 때마다 별도 이미지가 쌓이지 않도록 물리 픽셀 64개 단위로 올림한다.
 int? themeDecodeWidth(double width, double dpr, int source) {
   if (!width.isFinite || width <= 0) return null;
@@ -21,13 +45,13 @@ int? themeDecodeWidth(double width, double dpr, int source) {
 
 /// 호수 원본은 2400×705다. 두 축 모두 화면보다 작아지지 않게 하고
 /// 창 크기를 조절할 때마다 캐시가 늘지 않도록 256픽셀 단위로 올린다.
-int? lakeDecodeWidth(double width, double height, double dpr) => _coverWidth(width, height, dpr, 2400, 705);
+int? lakeDecodeWidth(double width, double height, double dpr) => _coverWidth(width, height, dpr, _lakeSize);
 
-int? _coverWidth(double width, double height, double dpr, int sourceWidth, int sourceHeight) {
-  final needed = math.max(width, height * sourceWidth / sourceHeight) * dpr;
+int? _coverWidth(double width, double height, double dpr, Size source) {
+  final needed = math.max(width, height * source.aspectRatio) * dpr;
   if (!needed.isFinite || needed <= 0) return null;
   final pixels = (needed / 256).ceil() * 256;
-  return pixels >= sourceWidth ? null : pixels;
+  return pixels >= source.width ? null : pixels;
 }
 
 /// 시간대가 바뀔 때 겹쳐 넘어가는 시간.
@@ -75,7 +99,10 @@ class _ThemeArtState extends State<ThemeArt> {
           RepaintBoundary(
             child: LayoutBuilder(
               builder: (_, box) {
-                final k = math.min(widget.sidebarWidth / 240, box.maxHeight / 780);
+                final k = math.min(
+                  math.min(widget.sidebarWidth / 240, box.maxHeight / 780),
+                  471 * _maxScale / (354 * MediaQuery.devicePixelRatioOf(context)),
+                );
                 return Stack(
                   fit: StackFit.expand,
                   children: [
@@ -164,7 +191,13 @@ class _ThemeArtState extends State<ThemeArt> {
                 key: ValueKey(phase),
                 builder: (context, box) {
                   if (box.biggest.isEmpty) return const SizedBox.shrink();
-                  final height = math.min(box.maxWidth * .50, box.maxHeight * .54).floorToDouble();
+                  final dpr = MediaQuery.devicePixelRatioOf(context);
+                  final size = _sceneSize(
+                    Size(box.maxWidth, math.min(box.maxWidth * .50, box.maxHeight * .54)),
+                    _circuitSize,
+                    dpr,
+                  );
+                  final height = size.height;
                   return Stack(
                     fit: StackFit.expand,
                     children: [
@@ -179,40 +212,38 @@ class _ThemeArtState extends State<ThemeArt> {
                         ),
                       ),
                       Positioned(
-                        left: 0,
-                        right: 0,
+                        left: (box.maxWidth - size.width) / 2,
+                        width: size.width,
                         bottom: 0,
                         height: height,
-                        child: DecoratedBox(
-                          position: DecorationPosition.foreground,
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              stops: const [0, .24, .59, .84, 1],
-                              colors: [
-                                sky,
-                                sky.withValues(alpha: .80),
-                                p.bg.withValues(alpha: strongTint ? .52 : .28),
-                                p.bg.withValues(alpha: strongTint ? .36 : .14),
-                                p.bg.withValues(alpha: .46),
-                              ],
+                        child: _blendSides(
+                          box.maxWidth,
+                          size.width,
+                          DecoratedBox(
+                            position: DecorationPosition.foreground,
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                stops: const [0, .24, .59, .84, 1],
+                                colors: [
+                                  sky,
+                                  sky.withValues(alpha: .80),
+                                  p.bg.withValues(alpha: strongTint ? .52 : .28),
+                                  p.bg.withValues(alpha: strongTint ? .36 : .14),
+                                  p.bg.withValues(alpha: .46),
+                                ],
+                              ),
                             ),
-                          ),
-                          child: Image.asset(
-                            'assets/theme/circuit/${phase.name}.webp',
-                            cacheWidth: _coverWidth(
-                              box.maxWidth,
-                              height,
-                              MediaQuery.devicePixelRatioOf(context),
-                              2172,
-                              724,
+                            child: Image.asset(
+                              'assets/theme/circuit/${phase.name}.webp',
+                              cacheWidth: _coverWidth(size.width, height, dpr, _circuitSize),
+                              gaplessPlayback: true,
+                              fit: BoxFit.cover,
+                              alignment: const Alignment(.65, .58),
+                              filterQuality: FilterQuality.medium,
+                              excludeFromSemantics: true,
                             ),
-                            gaplessPlayback: true,
-                            fit: BoxFit.cover,
-                            alignment: const Alignment(.65, .58),
-                            filterQuality: FilterQuality.medium,
-                            excludeFromSemantics: true,
                           ),
                         ),
                       ),
@@ -248,22 +279,43 @@ class _ThemeArtState extends State<ThemeArt> {
                     child: LayoutBuilder(
                       key: ValueKey(sky.id),
                       builder: (context, box) {
-                        final height = math.min(box.maxHeight * .46, box.maxWidth * .34);
+                        if (box.biggest.isEmpty) return const SizedBox.shrink();
+                        final dpr = MediaQuery.devicePixelRatioOf(context);
+                        final size = _sceneSize(
+                          Size(box.maxWidth, math.min(box.maxHeight * .46, box.maxWidth * .34)),
+                          _lakeSize,
+                          dpr,
+                        );
                         return CustomPaint(
                           isComplex: true,
                           painter: ForestScenePainter(sky),
                           child: Align(
                             alignment: Alignment.bottomCenter,
-                            child: Image.asset(
-                              sky.asset,
-                              key: ValueKey('lake-${sky.id}'),
-                              cacheWidth: lakeDecodeWidth(box.maxWidth, height, MediaQuery.devicePixelRatioOf(context)),
-                              gaplessPlayback: true,
-                              width: box.maxWidth,
-                              height: height,
-                              fit: BoxFit.fill,
-                              filterQuality: FilterQuality.medium,
-                              excludeFromSemantics: true,
+                            child: _blendSides(
+                              box.maxWidth,
+                              size.width,
+                              // 넓은 창에서는 원화 상단의 투명한 부분도 잘리므로 하늘과 다시 잇는다.
+                              ShaderMask(
+                                blendMode: BlendMode.dstIn,
+                                shaderCallback: (rect) => const LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [Colors.transparent, Colors.white],
+                                  stops: [0, .22],
+                                ).createShader(rect),
+                                child: Image.asset(
+                                  sky.asset,
+                                  key: ValueKey('lake-${sky.id}'),
+                                  cacheWidth: lakeDecodeWidth(size.width, size.height, dpr),
+                                  gaplessPlayback: true,
+                                  width: size.width,
+                                  height: size.height,
+                                  fit: BoxFit.cover,
+                                  alignment: const Alignment(.32, -.4),
+                                  filterQuality: FilterQuality.medium,
+                                  excludeFromSemantics: true,
+                                ),
+                              ),
                             ),
                           ),
                         );
