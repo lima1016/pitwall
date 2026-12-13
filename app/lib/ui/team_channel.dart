@@ -17,6 +17,7 @@ import '../state/notices.dart';
 import '../state/team_mentions.dart';
 import '../state/team_state.dart';
 import '../theme/tokens.dart';
+import 'agent_logo.dart';
 import 'common.dart';
 import 'dialog_kit.dart' show InlineError, PwDialog, PwPressable;
 import 'live_session.dart';
@@ -304,7 +305,8 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
     final memberNames = [for (final s in members) s.name];
     final messages = teams.messages(widget.teamId);
     final paused = teams.paused(widget.teamId);
-    final name = teams.team(widget.teamId)?.name ?? '';
+    final team = teams.team(widget.teamId);
+    final name = team?.name ?? '';
     return Column(
       key: const ValueKey('team-chat'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -317,6 +319,10 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
               children: [
                 const SizedBox(width: 14),
                 const IgnorePointer(child: TeamMark(size: 16)),
+                if (team != null) ...[
+                  const SizedBox(width: S.s2),
+                  Tooltip(message: agentName(team.agent), child: AgentLogo(team.agent, size: 16)),
+                ],
                 const SizedBox(width: S.s2),
                 Expanded(
                   child: IgnorePointer(

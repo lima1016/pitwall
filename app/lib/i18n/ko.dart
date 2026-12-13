@@ -187,7 +187,7 @@ class KoStrings extends Strings {
   @override
   String teamDeleteConfirm(String name, List<String> ended) => ended.isEmpty
       ? '"$name" 팀을 지웁니다.'
-      : '"$name" 팀을 지우고 팀원 ${ended.length}명(${ended.join(', ')})의 Claude Code를 끝냅니다.';
+      : '"$name" 팀을 지우고 팀원 ${ended.length}명(${ended.join(', ')})의 세션을 끝냅니다.';
   @override
   final teamLeave = '팀에서 빼기';
   @override
@@ -1069,6 +1069,16 @@ class KoStrings extends Strings {
   @override
   final newSession = '새 세션';
   @override
+  final teamCodexHooks = '팀 메시지를 받으려면 설정에서 Codex hook을 연결한 뒤 Codex의 /hooks에서 승인하세요.';
+  @override
+  final teamAgentHint = '모든 팀원이 이 에이전트를 사용합니다. 팀을 만든 뒤에는 변경할 수 없습니다.';
+  @override
+  final teamExisting = '기존 세션 추가';
+  @override
+  final approvalEmpty = '대기 중인 요청이 없습니다.';
+  @override
+  final approvalTitle = '승인함';
+  @override
   final inboxTitle = '나를 기다림';
   @override
   String inboxWaiting(int n) => '대기 $n';
@@ -1083,7 +1093,7 @@ class KoStrings extends Strings {
   @override
   String chipDone(int n) => '완료 $n';
   @override
-  String inboxOpenTip(int n) => '권한·입력을 기다리는 세션 $n개 — 눌러서 열기';
+  String inboxOpenTip(int n) => '승인함 열기 · 권한이나 입력을 기다리는 세션 $n개';
   @override
   final settingsTitle = '설정';
   @override

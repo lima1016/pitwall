@@ -630,6 +630,11 @@ abstract class Strings {
   String get sidebarCollapse;
   String get sidebarExpand;
   String get newSession;
+  String get teamCodexHooks;
+  String get teamAgentHint;
+  String get teamExisting;
+  String get approvalEmpty;
+  String get approvalTitle;
   String get inboxTitle;
   String inboxWaiting(int n);
   String chipWorking(int n);
