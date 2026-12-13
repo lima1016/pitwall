@@ -210,7 +210,9 @@ class SidebarSessionRow extends StatelessWidget {
     this.mainFolder = false,
     this.worktree = false,
     this.activity,
+    this.number,
   });
+  final int? number;
   final Session session;
 
   /// 이름 뒤 흐린 짧은 글자 (팀원 줄의 `current_activity`). 없으면 그리지 않는다.
@@ -264,7 +266,7 @@ class SidebarSessionRow extends StatelessWidget {
     );
     // 2026-12-02: 상태 글자는 대기 pill만. 2026-12-12: 안 본 완료도 "새 답변" pill(진한 이름만으로는 안 보였다).
     final Widget? status = waiting
-        ? pill(L.navStatus(s.status), p.hot, p.hotBg)
+        ? pill(L.navStatus(s.status), p.status(s.status), s.status == Status.needsInput ? p.questionBg : p.hotBg)
         : unseen
         ? Tooltip(
             message: L.unseenDone,
@@ -314,6 +316,10 @@ class SidebarSessionRow extends StatelessWidget {
             ),
           ],
           if (status != null) ...[const SizedBox(width: S.s1 + 2), status],
+          if (number case final n?) ...[
+            const SizedBox(width: 5),
+            Text(n.toString().padLeft(2, '0'), style: F.code(size: 10, color: p.muted)),
+          ],
           // 대기 pill이 있으면 자리가 모자라 아이콘은 뺀다(툴팁에는 남는다).
           if (worktree && status == null) ...[
             const SizedBox(width: S.s1 + 2),

@@ -14,6 +14,37 @@ import '../theme/tokens.dart';
 /// 그림 진하기. 글자 색(fg)을 이 알파로 깐다.
 const themeArtOpacity = 0.1;
 
+/// 사이드바 목록이 짧을 때 남는 공간만 쓴다. 긴 목록과 겹치거나 스크롤 길이를 늘리지 않는다.
+class GrandPrixCar extends StatelessWidget {
+  const GrandPrixCar({super.key});
+
+  @override
+  Widget build(BuildContext context) => SliverLayoutBuilder(
+    builder: (context, constraints) {
+      final free = constraints.viewportMainAxisExtent - constraints.precedingScrollExtent;
+      return SliverToBoxAdapter(
+        child: free < 90
+            ? const SizedBox.shrink()
+            : SizedBox(
+                height: free,
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: Image.asset(
+                    'assets/theme/grand_prix.png',
+                    key: const ValueKey('grand-prix-car'),
+                    width: constraints.crossAxisExtent,
+                    height: math.min(free, constraints.crossAxisExtent * 390 / 248),
+                    fit: BoxFit.contain,
+                    excludeFromSemantics: true,
+                    filterQuality: FilterQuality.medium,
+                  ),
+                ),
+              ),
+      );
+    },
+  );
+}
+
 /// 시간대가 바뀔 때 겹쳐 넘어가는 시간.
 const sceneryFade = Duration(milliseconds: 1400);
 

@@ -32,6 +32,7 @@ Future<(FakeWorkspaceApi, JiraNotices)> pumpJira(
   JiraNotices? notices,
   Size size = const Size(1280, 800),
   bool light = false,
+  Palette? palette,
   void Function(JiraIssueDetail)? onStart,
   bool? mine,
   JiraSessionSource? sessions,
@@ -45,7 +46,7 @@ Future<(FakeWorkspaceApi, JiraNotices)> pumpJira(
   final j = notices ?? (JiraNotices()..hasJira = true);
   await tester.pumpWidget(
     MaterialApp(
-      theme: themeFor(light ? Palette.light : Palette.dark),
+      theme: themeFor(palette ?? (light ? Palette.light : Palette.dark)),
       home: Scaffold(
         // 앱 셸처럼: 사이드바 자리(240)에 Jira 메뉴, 옆에 가운데 | 상세. 같은 화면 상태를 같이 본다.
         body: JiraScreenScope(

@@ -546,6 +546,28 @@ class KoStrings extends Strings {
   final paletteMugunghwa = '무궁화';
   @override
   final paletteForest = '숲';
+  @override
+  final paletteGrandPrix = '그랑프리';
+  @override
+  final raceTitle = '세션 순위표';
+  @override
+  final racePriority = '응답 우선순위';
+  @override
+  final raceNumber = '세션 번호순';
+  @override
+  final raceUpdated = '갱신 후';
+  @override
+  final raceOverview = '세션 현황';
+  @override
+  final raceSystem = '시스템 현황';
+  @override
+  final raceRank = '순위';
+  @override
+  final raceSession = '세션';
+  @override
+  final raceAgent = '에이전트';
+  @override
+  final raceStatus = '상태';
 
   // 언어
   @override

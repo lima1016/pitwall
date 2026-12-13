@@ -27,6 +27,7 @@ import 'live_session.dart';
 import 'permission_actions.dart';
 import 'approval_inbox.dart';
 import 'project_home.dart';
+import 'race_standings.dart' show RaceHeading;
 import 'session_card.dart';
 import 'team_channel.dart' show TeamChannelScreen;
 import 'terminal_keep.dart' show TerminalKeep;
@@ -331,8 +332,7 @@ class BoardGrid extends StatelessWidget {
         final width = box.maxWidth - _padX * 2;
         final cols = ((width + _gap) / (_minCard + _gap)).floor().clamp(1, 6);
         final cardWidth = ((width - _gap * (cols - 1)) / cols).floorToDouble();
-        // 프로젝트별로 묶는다. 상태 필터는 먼저 적용한다.
-        final projects = groupByProject(only == null ? list : groups[only]!, [for (final pr in board.projects) pr.id]);
+        // 그랑프리는 응답이 필요한 세션을 프로젝트와 관계없이 한 묶음으로 올린다.
         // 보이는 줄만 만든다(#199): 머리줄·프로젝트 머리줄·카드 한 줄·완료 목록을 각각 한 항목으로 두고 ListView가 필요한 것만 짓는다.
         // 제목 줄은 화면 맨 위 줄([BoardHead])에 있다. 본문은 상태 탭부터.
         final items = <Widget Function()>[
@@ -345,22 +345,12 @@ class BoardGrid extends StatelessWidget {
             ),
           ),
         ];
-        for (final pg in projects) {
-          // 카드 보기: 대기·작업 중·준비됨은 카드, 완료는 그 아래 줄 목록(지금까지의 완료 묶음과 같은 밀도).
-          final active = [for (final s in pg.sessions) if (statusGroupOf(s.status) != StatusGroup.done) s];
-          final done = [for (final s in pg.sessions) if (statusGroupOf(s.status) == StatusGroup.done) s];
-          items.add(
-            () => Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: _ProjectHeader(
-                key: ValueKey('board-project-${pg.projectId ?? '-'}'),
-                name: board.projectName(pg.projectId) ?? L.projectsUnclassified,
-                sessions: pg.sessions,
-              ),
-            ),
-          );
+        void section(Widget header, List<Session> sessions) {
+          final active = [for (final s in sessions) if (statusGroupOf(s.status) != StatusGroup.done) s];
+          final done = [for (final s in sessions) if (statusGroupOf(s.status) == StatusGroup.done) s];
+          items.add(() => Padding(padding: const EdgeInsets.only(bottom: 10), child: header));
           if (listMode) {
-            items.add(() => rows(pg.sessions));
+            items.add(() => rows(sessions));
           } else {
             // 카드는 줄마다 한 항목. 한 줄의 높이는 그 줄에서 가장 큰 카드(전의 Wrap과 같다).
             for (var i = 0; i < active.length; i += cols) {
@@ -384,6 +374,35 @@ class BoardGrid extends StatelessWidget {
             if (done.isNotEmpty) items.add(() => rows(done));
           }
           items.add(() => const SizedBox(height: 22));
+        }
+
+        if (p.racing) {
+          for (final group in StatusGroup.values) {
+            final sessions = groups[group]!;
+            if (sessions.isEmpty || (only != null && only != group)) continue;
+            final (title, color) = switch (group) {
+              StatusGroup.waiting => (L.inboxTitle, p.hot),
+              StatusGroup.working => (L.groupWorking, p.run),
+              StatusGroup.ready => (L.groupReady, p.ready),
+              StatusGroup.done => (L.groupDone, p.ok),
+            };
+            section(
+              RaceHeading('$title   ${sessions.length}', key: ValueKey('race-group-${group.name}'), color: color),
+              sessions,
+            );
+          }
+        } else {
+          final projects = groupByProject(only == null ? list : groups[only]!, [for (final pr in board.projects) pr.id]);
+          for (final pg in projects) {
+            section(
+              _ProjectHeader(
+                key: ValueKey('board-project-${pg.projectId ?? '-'}'),
+                name: board.projectName(pg.projectId) ?? L.projectsUnclassified,
+                sessions: pg.sessions,
+              ),
+              pg.sessions,
+            );
+          }
         }
         return ListView.builder(
           padding: const EdgeInsets.fromLTRB(_padX, 18, _padX, 28),
