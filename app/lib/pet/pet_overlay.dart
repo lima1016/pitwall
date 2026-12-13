@@ -217,7 +217,10 @@ class _PetLayerState extends State<PetLayer> implements PetPointerHandler {
     final Widget art = Opacity(
       key: const ValueKey('pet-fade-art'),
       opacity: 1 - s.fade,
-      child: PetFigure(key: const ValueKey('pet-figure'), mood: pet.mood, art: pet.artFor(pet.mood), size: size),
+      child: PetFigure(
+        key: const ValueKey('pet-figure'), mood: pet.mood, art: pet.artFor(pet.mood),
+        size: size, builtin: s.selectedEntry == null,
+      ),
     );
     final figure = Tooltip(
       message: L.petDragHint,

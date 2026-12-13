@@ -28,6 +28,12 @@ abstract final class Beat {
   static const _idleBeats = 30 * perSecond;
 
   static final _listeners = <void Function(int beat)>{};
+  static final _pending = <void Function()>[];
+
+  /// 이미 돌고 있는 고리·펫의 느린 박자에만 합류한다. 출력 때문에 박자를 새로 시작하지 않는다.
+  static void onSlowFrame(void Function() callback) {
+    if (_timer != null) _pending.add(callback);
+  }
   static Timer? _timer;
   static int _beat = 0;
   static int _quiet = 0;
@@ -80,6 +86,13 @@ abstract final class Beat {
       _beat++;
       _quiet++;
       diag.beat();
+      if (_pending.isNotEmpty && _beat % slow == 0) {
+        final callbacks = _pending.toList();
+        _pending.clear();
+        for (final callback in callbacks) {
+          callback();
+        }
+      }
       for (final l in [..._listeners]) {
         if (_listeners.contains(l)) l(_beat);
       }
@@ -88,6 +101,7 @@ abstract final class Beat {
   }
 
   static void _stop() {
+    _pending.clear();
     _timer?.cancel();
     _timer = null;
   }

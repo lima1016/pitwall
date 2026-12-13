@@ -297,7 +297,7 @@ class DashPanel extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: p.surface,
-        borderRadius: BorderRadius.circular(radius),
+        borderRadius: BorderRadius.circular(p.look.scenery ? R.lg : radius),
         border: Border.all(color: p.line),
       ),
       child: Column(
@@ -337,6 +337,7 @@ class StatTile extends StatelessWidget {
     required this.value,
     required this.label,
     required this.valueKey,
+    this.forestIcon,
     this.sub,
     this.good = false,
     this.highlight = false,
@@ -344,6 +345,7 @@ class StatTile extends StatelessWidget {
   final String value;
   final String label;
   final String valueKey;
+  final IconData? forestIcon;
   final Widget? sub;
 
   /// 좋은 소식(지울 수 있는 용량 등)이면 숫자를 ok 색으로.
@@ -371,13 +373,21 @@ class StatTile extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
       decoration: BoxDecoration(
         color: p.surface,
-        borderRadius: BorderRadius.circular(DashPanel.radius),
+        borderRadius: BorderRadius.circular(p.look.scenery ? R.lg : DashPanel.radius),
         border: Border.all(color: highlight ? p.ok.withValues(alpha: 0.45) : p.line),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 12, color: p.muted)),
+          Row(
+            children: [
+              if (p.look.scenery && forestIcon != null) ...[
+                Icon(forestIcon, size: 17, color: good ? p.ok : p.run),
+                const SizedBox(width: 7),
+              ],
+              Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 12, color: p.muted))),
+            ],
+          ),
           const SizedBox(height: 6),
           // 아주 좁은 칸에서도 넘치지 않게 칸에 맞게 줄인다.
           FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: number),

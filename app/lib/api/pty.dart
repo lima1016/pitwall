@@ -91,7 +91,9 @@ typedef PtySend = bool Function(Map<String, Object?> msg);
 /// 출력 조각마다 화면을 그리면 작업 중 터미널 하나가 창 전체를 초당 수십 번 다시 그린다(2026-12-05 측정 앱 30%).
 /// 막 타이핑한 터미널([urgent])의 출력과 다시 그리기(크기 표시가 붙은 보관 출력)는 지금처럼 바로 넘긴다.
 class _Feed {
-  _Feed(this.view, this.slice, this.defer, {required this.urgent, required this.onHold});
+  _Feed(this.view, this.slice, this.defer, {required this.urgent, required this.onHold, required this.account});
+  final void Function(int) account;
+  int _bytes = 0;
   final PtyView view;
   final int slice;
   final void Function(void Function()) defer;
@@ -166,16 +168,13 @@ class _Feed {
   /// 작은 조각은 앞 조각에 붙여 한 차례에 [slice]까지 넘긴다(작은 조각 수천 개를 한 차례씩 넘기지 않게).
   void _enqueue(Uint8List piece) {
     final tail = _queue.isEmpty ? null : _queue.last;
-    if (tail is Uint8List && tail.length + piece.length <= slice) {
-      final last = _queue.removeLast() as Uint8List;
-      _queue.add(
-        Uint8List(last.length + piece.length)
-          ..setRange(0, last.length, last)
-          ..setRange(last.length, last.length + piece.length, piece),
-      );
+    if (tail is BytesBuilder && tail.length + piece.length <= slice) {
+      tail.add(piece);
     } else {
-      _queue.add(piece);
+      _queue.add(BytesBuilder(copy: false)..add(piece));
     }
+    _bytes += piece.length;
+    account(piece.length);
   }
 
   /// 박자가 왔다: 모아 둔 출력을 넘긴다.
@@ -192,20 +191,29 @@ class _Feed {
       _scheduled = false;
       if (_closed || _queue.isEmpty) return;
       // 크기·끝 표시는 바로 다음 바이트와 같은 차례에 넘긴다(표시만 한 차례를 쓰지 않게).
-      while (_queue.isNotEmpty && _queue.first is! Uint8List) {
+      while (_queue.isNotEmpty && _queue.first is! BytesBuilder) {
         _deliver(_queue.removeFirst());
       }
-      if (_queue.isNotEmpty) _deliver(_queue.removeFirst());
+      if (_queue.isNotEmpty) {
+        final chunk = (_queue.removeFirst() as BytesBuilder).takeBytes();
+        _bytes -= chunk.length;
+        account(-chunk.length);
+        _deliver(chunk);
+      }
       _pump();
     });
   }
 
   /// 아직 넘기지 않은 출력을 버린다 (화면을 지울 때, 뗄 때).
-  void clear() => _queue.clear();
+  void clear() {
+    _queue.clear();
+    account(-_bytes);
+    _bytes = 0;
+  }
 
   void close() {
     _closed = true;
-    _queue.clear();
+    clear();
   }
 
   int get queuedChunks => _queue.length;
@@ -226,6 +234,8 @@ class _Entry {
 
 class PtyHub {
   PtyHub({
+    this.onPressure,
+    this.onFrame,
     this.outputInterval = Duration.zero,
     this.backgroundOutputInterval = const Duration(milliseconds: 250),
     this.typingWindow = const Duration(seconds: 1),
@@ -248,6 +258,20 @@ class PtyHub {
 
   /// 평소 출력을 모아 화면에 넘기는 간격. 0이면 모으지 않는다.
   final Duration outputInterval;
+
+  final void Function(bool)? onPressure;
+  final void Function(void Function())? onFrame;
+  int _queuedBytes = 0;
+  bool _pressured = false;
+
+  // 모든 칸의 전달 대기량을 합산한다. 크기 표시와 출력은 버리지 않는다.
+  void _account(int delta) {
+    _queuedBytes += delta;
+    final high = _pressured ? _queuedBytes > 512 * 1024 : _queuedBytes >= 2 * 1024 * 1024;
+    if (_pressured == high) return;
+    _pressured = high;
+    onPressure?.call(high);
+  }
 
   /// 창이 뒤에 있거나 숨었을 때의 간격(그래도 해석은 해 둔다: 돌아오면 바로 최신 화면).
   final Duration backgroundOutputInterval;
@@ -278,7 +302,16 @@ class PtyHub {
   void _hold(_Feed feed) {
     _heldFeeds.add(feed);
     _heldSince ??= _clock();
-    _flushTimer ??= Timer(outputInterval, _flushHeld);
+    if (_flushTimer != null) return;
+    final timer = _flushTimer = Timer(outputInterval, _flushHeld);
+    // 이미 움직이는 화면만 이용한다. 박자가 쉬어도 원래 타이머가 전달을 보장한다.
+    if (onFrame == null || !_windowActive()) return;
+    onFrame!(() {
+      if (_flushTimer != timer || !_windowActive() || _heldSince == null) return;
+      if (_clock().difference(_heldSince!) < outputInterval ~/ 2) return;
+      timer.cancel();
+      _flushHeld();
+    });
   }
 
   /// 모든 터미널의 모아 둔 출력을 한 박자에 넘긴다(분할 칸이 여럿이어도 프레임 하나로 모이게).
@@ -468,6 +501,7 @@ class PtyHub {
       _defer,
       urgent: () => outputInterval == Duration.zero || _typing(tag),
       onHold: _hold,
+      account: _account,
     );
     entry.views[view]?.close();
     entry.views[view] = feed;

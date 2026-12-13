@@ -40,6 +40,11 @@ class OrderedWsDecoder {
   final int threshold;
   final Future<DecodedWs?> Function(String) _offThread;
   final _queue = Queue<_Slot>();
+  final _jobs = Queue<(_Slot, String)>();
+  int _running = 0;
+  int _pendingChars = 0;
+  bool get congested => _pendingChars >= 4 * 1024 * 1024 || waiting >= 128;
+  void Function()? onDrained;
   bool _closed = false;
 
   /// 아직 넘기지 못한 메시지 수(테스트용).
@@ -52,19 +57,34 @@ class OrderedWsDecoder {
       if (decodeWsMessage(text) case final d?) onDecoded(d);
       return;
     }
-    final slot = _Slot();
+    final slot = _Slot(text.length);
+    _pendingChars += text.length;
     _queue.add(slot);
     if (!big) {
       slot.finish(decodeWsMessage(text));
       return;
     }
-    _offThread(text).then((d) => _finish(slot, d), onError: (Object _) => _finish(slot, null));
+    _jobs.add((slot, text));
+    _startJobs();
+  }
+
+  void _startJobs() {
+    while (!_closed && _running < 2 && _jobs.isNotEmpty) {
+      final (slot, text) = _jobs.removeFirst();
+      _running++;
+      Future.sync(() => _offThread(text)).then((d) => _finish(slot, d), onError: (Object _) => _finish(slot, null));
+    }
   }
 
   void _finish(_Slot slot, DecodedWs? d) {
+    _running--;
+    if (_closed) return;
+    final wasFull = congested;
     slot.finish(d);
     while (!_closed && _queue.isNotEmpty && _queue.first.done) {
-      final v = _queue.removeFirst().value;
+      final next = _queue.removeFirst();
+      _pendingChars -= next.size;
+      final v = next.value;
       if (v == null) continue;
       // 하나가 던져도 뒤의 메시지는 넘긴다. 오류는 지금 zone에 알린다.
       try {
@@ -73,15 +93,22 @@ class OrderedWsDecoder {
         Zone.current.handleUncaughtError(e, st);
       }
     }
+    _startJobs();
+    if (!_closed && wasFull && !congested) onDrained?.call();
   }
 
   void close() {
     _closed = true;
+    onDrained = null;
+    _pendingChars = 0;
+    _jobs.clear();
     _queue.clear();
   }
 }
 
 class _Slot {
+  _Slot(this.size);
+  final int size;
   bool done = false;
   DecodedWs? value;
 

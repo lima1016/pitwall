@@ -1654,13 +1654,19 @@ class KoStrings extends Strings {
   @override
   final diagTrace = '터미널 출력';
   @override
-  final diagTraceHint = '켜면 기록 중 보고 있는 터미널 출력을 파일로 남김';
+  final diagTraceHint = '보고 있는 터미널 화면과 출력을 파일에 저장합니다. 비밀번호 등 민감한 내용이 포함될 수 있습니다.';
   @override
   final diagTraceStart = '켜기';
   @override
   final diagTraceStop = '끄기';
   @override
   final diagOpenFolder = '폴더 열기';
+  @override
+  final diagDelete = '기록 삭제';
+  @override
+  final diagDeletePrompt = '이번에 저장한 터미널 출력 파일을 삭제할까요?';
+  @override
+  final diagDeleteFailed = '기록이 변경됐거나 삭제할 수 없습니다.';
   @override
   final settingsGroupNotify = '알림 받을 상황';
   @override

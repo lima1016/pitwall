@@ -280,7 +280,7 @@ class _CardSurfaceState extends State<_CardSurface> {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final border = widget.question && p.racing
+    final border = widget.question && (p.racing || p.look.scenery)
         ? p.question.withValues(alpha: .45)
         : widget.hot
         ? p.hotLine
@@ -526,7 +526,7 @@ class _SessionRowState extends State<SessionRow> {
           behavior: HitTestBehavior.opaque,
           onTap: widget.onOpen,
           child: Container(
-            constraints: const BoxConstraints(minHeight: 40),
+            constraints: BoxConstraints(minHeight: p.look.scenery ? 61 : 40),
             alignment: Alignment.center,
             padding: const EdgeInsets.symmetric(horizontal: 14),
             decoration: BoxDecoration(
@@ -537,7 +537,7 @@ class _SessionRowState extends State<SessionRow> {
             child: LayoutBuilder(
               builder: (context, box) {
                 final wide = box.maxWidth >= 520;
-                final showTime = box.maxWidth >= 390;
+                final showTime = box.maxWidth >= 390 || (p.look.scenery && box.maxWidth > 350);
                 final name = Row(
                   children: [
                     Flexible(
@@ -586,7 +586,7 @@ class _SessionRowState extends State<SessionRow> {
                                     key: ValueKey('row-status-${s.key}'),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: muted,
+                                    style: p.look.scenery ? F.text(size: 12, color: p.status(s.status)) : muted,
                                   )
                                 else
                                   detail,
@@ -603,7 +603,7 @@ class _SessionRowState extends State<SessionRow> {
                           key: ValueKey('row-status-${s.key}'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: muted,
+                          style: p.look.scenery ? F.text(size: 12, color: p.status(s.status)) : muted,
                         ),
                       ),
                     if (showTime)

@@ -41,6 +41,17 @@ void main() {
     expect(l[5], {'ms': 15, 'p': p, 'k': 'text', 'n': 3});
   });
 
+  test('한글 화면과 마지막 표시까지 UTF-8 바이트 상한을 지킨다', () {
+    final t = make(maxBytes: 300);
+    for (var i = 0; i < 4; i++) {
+      t.begin(cols: 60, rows: 1, cursorX: 0, cursorY: 0, screen: ['한' * 60]);
+    }
+    expect(t.full, isTrue);
+    expect(utf8.encode(t.toJsonl()).length, t.bytes);
+    expect(t.bytes, lessThanOrEqualTo(300));
+    expect(lines(t).last['k'], 'full');
+  });
+
   test('칸마다 다른 번호', () {
     final t = make();
     final a = t.begin(cols: 1, rows: 1, cursorX: 0, cursorY: 0, screen: const []);

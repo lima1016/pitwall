@@ -156,7 +156,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 파일 | 내용 |
 |---|---|
 | `config.toml` | `port`(기본 7311), `[[projects]]`(`name`, `path`, `[[projects.groups]]` `{ id, name }`, 없으면 키를 쓰지 않음), `[notifications]` `needs_permission`/`needs_input`/`done` |
-| `runtime.json` | `{ port, token, pid }`. Unix 0600, Windows 프로필 기본 ACL(프로필 밖이면 사용자·SYSTEM·Administrators만, 못 걸면 경고만) |
+| `runtime.json` | `{ port, token, pid }`. Unix 0600, Windows 프로필 기본 ACL(프로필 밖이면 사용자·SYSTEM·Administrators만, 권한 제한에 실패하면 토큰을 쓰지 않고 시작 중단) |
 | `server.lock` | 서버 한 개 잠금, 내용 없음 |
 | `sessions.json` | owned 세션 기록(아래) |
 | `session-hooks.json` | 세션 hook 설정(아래) |
@@ -313,13 +313,13 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 7. 앱의 외부 접속은 업데이트뿐: 확인 `GET https://api.github.com/repos/lima1016/pitwall/releases/latest`(시작 5초 뒤·6시간마다, `update_check` 끄면 [지금 확인] 전에는 접속 없음)와, [업데이트]를 눌렀을 때 `pitwall-windows-x64.zip`(macOS는 `pitwall-macos-arm64.zip`)·`.zip.sha256`·`.zip.sig` 내려받기. 세 `browser_download_url`은 `…/lima1016/pitwall/releases/download/<tag>/`만. 토큰·사용자 정보를 보내지 않는다. 앱이 sha256과 zip 전체의 ed25519 서명을 확인한다(M6.8).
 8. 연결된 계정의 외부 접속은 **서버**가 등록된 주소로만 한다(7.3). 앱은 `127.0.0.1`(과 7항)에만 접속한다.
 9. 권한 요청에 사용자 응답 없이 `allow`를 보내는 경로는 어디에도(앱·CLI·알림·펫) 만들지 않는다.
-10. 앱 진단 기록은 숫자만 메모리에 모은다. 예외: 개발자 칸 [터미널 출력]을 켜고 기록하면 포커스된 터미널의 출력·화면·크기·키 이름(글자 내용 없음)을 `<PITWALL_HOME>/diag/terminal.jsonl` 하나에 덮어쓴다(2MB에서 멈춤). 보내지 않는다.
+10. 앱 진단 기록은 숫자만 메모리에 모은다. 예외: 개발자 칸 [터미널 출력]을 켜고 기록하면 포커스된 터미널의 출력·화면·크기·키 이름(글자 내용 없음)을 `<PITWALL_HOME>/diag/terminal.jsonl` 하나에 덮어쓴다(마지막 표시와 줄바꿈을 포함한 UTF-8 기준 2MiB에서 멈춤). 보내지 않는다.
 11. Claude Code 팀원 두 명령(`team send`·`team members`) 미리 허용은 실행 인자(4.5)일 뿐 권한 요청에 `allow`를 보내지 않는다. 팀 메시지·답은 프롬프트로 취급해 본문을 로그·디스크에 남기지 않고(글자 수만), `needs_permission`·`needs_input` 세션에는 넣지 않는다(사용자 메시지도 같음).
 
 ### 7.1 Flutter 데스크톱 클라이언트 인증 (M5)
 - 토큰: `<PITWALL_HOME>/runtime.json`(값이 있을 때), 아니면 `%USERPROFILE%\.pitwall\runtime.json`. 없거나 깨졌거나 `port`/`token`이 없으면 "서버가 실행 중이 아닙니다".
 - 토큰은 메모리에만. 디스크·설정·클립보드에 쓰지 않고 로그·오류·화면·`toString`에 내지 않는다. 재연결마다 다시 읽는다.
-- 주소는 `http://127.0.0.1:<port>`, `ws://127.0.0.1:<port>/ws`. `localhost` 안 씀. `Host`를 덮어쓰지 않고 `Origin`을 붙이지 않는다.
+- 주소는 `http://127.0.0.1:<port>`, `ws://127.0.0.1:<port>/ws`. 소켓 연결 때도 해당 주소와 포트만 허용한다. `localhost` 안 씀. `Host`를 덮어쓰지 않고 `Origin`을 붙이지 않는다. 로컬 REST는 리디렉션을 거부하며 본문까지 같은 시간 제한을 적용한다. 응답 상한은 성공 32MiB, 오류 1MiB다.
 - REST·`/ws` 모두 `Authorization: Bearer`. `Sec-WebSocket-Protocol`에 토큰을 싣지 않는다. 가짜 `HttpServer` 테스트로 고정한다.
 - 401·403이면 `runtime.json`을 다시 읽어 재시도. 응답 본문은 보이지 않는다.
 

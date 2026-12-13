@@ -309,7 +309,7 @@ class BoardGrid extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: p.surface,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(p.look.scenery ? R.lg : 10),
         border: Border.all(color: p.line),
       ),
       child: Column(
@@ -338,7 +338,7 @@ class BoardGrid extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, box) {
         final width = box.maxWidth - _padX * 2;
-        final cols = ((width + _gap) / (_minCard + _gap)).floor().clamp(1, 6);
+        final cols = ((width + _gap) / (_minCard + _gap)).floor().clamp(1, p.look.scenery ? 2 : 6);
         final cardWidth = ((width - _gap * (cols - 1)) / cols).floorToDouble();
         // 그랑프리는 응답이 필요한 세션을 프로젝트와 관계없이 한 묶음으로 올린다.
         // 보이는 줄만 만든다(#199): 머리줄·프로젝트 머리줄·카드 한 줄·완료 목록을 각각 한 항목으로 두고 ListView가 필요한 것만 짓는다.
@@ -390,7 +390,56 @@ class BoardGrid extends StatelessWidget {
           items.add(() => const SizedBox(height: 22));
         }
 
-        if (p.racing) {
+        if (p.look.scenery) {
+          Widget heading(StatusGroup group) {
+            final (title, icon, color) = switch (group) {
+              StatusGroup.waiting => (L.inboxTitle, Icons.notifications_none, p.hot),
+              StatusGroup.working => (L.groupWorking, Icons.spa_outlined, p.run),
+              StatusGroup.ready => (L.groupReady, Icons.grass_rounded, p.ready),
+              StatusGroup.done => (L.groupDone, Icons.eco_outlined, p.ok),
+            };
+            return Align(
+              alignment: Alignment.centerLeft,
+              child: DecoratedBox(
+                decoration: BoxDecoration(color: p.bg.withValues(alpha: .91), borderRadius: BorderRadius.circular(R.md)),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 6),
+                  child: Row(
+                    key: ValueKey('forest-group-${group.name}'),
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(icon, size: 18, color: color),
+                      const SizedBox(width: 8),
+                      Text(title, style: F.title(size: 16, weight: 600, color: p.fg)),
+                      const SizedBox(width: 8),
+                      Text('${groups[group]!.length}', style: F.code(size: 13, color: color)),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }
+
+          bool visible(StatusGroup g) => (only == null || only == g) && groups[g]!.isNotEmpty;
+          if (visible(StatusGroup.waiting)) {
+            section(heading(StatusGroup.waiting), groups[StatusGroup.waiting]!);
+          }
+          final rest = [for (final g in StatusGroup.values) if (g != StatusGroup.waiting && visible(g)) g];
+          Widget column(StatusGroup g) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [heading(g), const SizedBox(height: 10), rows(groups[g]!)],
+          );
+          if (!listMode && rest.length == 2 && width >= 800) {
+            items.add(() => Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [Expanded(child: column(rest.first)), const SizedBox(width: 16), Expanded(child: column(rest.last))],
+            ));
+          } else {
+            for (final g in rest) {
+              items.add(() => Padding(padding: const EdgeInsets.only(bottom: 18), child: column(g)));
+            }
+          }
+        } else if (p.racing) {
           for (final group in StatusGroup.values) {
             final sessions = groups[group]!;
             if (sessions.isEmpty || (only != null && only != group)) continue;
@@ -822,7 +871,7 @@ class FocusView extends StatelessWidget {
       final terminal = Container(
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
-          color: p.terminal.background,
+          color: p.look.scenery ? null : p.terminal.background,
           borderRadius: compact ? BorderRadius.circular(R.sm) : null,
         ),
         child: TerminalPane(
