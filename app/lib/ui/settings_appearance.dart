@@ -32,6 +32,46 @@ extension _Appearance on _SettingsDialogState {
       colorBlendMode: flower ? BlendMode.srcIn : null,
     );
     if (!fade && !header) return image;
+    if (choice == PaletteChoice.grandPrix && light) {
+      // 밝은 패널 위에서는 제목과 조작부를 비우고 서킷 윤곽만 남긴다.
+      return ShaderMask(
+        key: const ValueKey('settings-circuit-light'),
+        blendMode: BlendMode.dstIn,
+        shaderCallback: (rect) => (header
+            ? const LinearGradient(
+                colors: [Color(0x00ffffff), Color(0x00ffffff), Color(0x33ffffff), Color(0x00ffffff)],
+                stops: [0, .36, .7, 1],
+              )
+            : const LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Color(0x00ffffff), Color(0x18ffffff), Color(0x6Bffffff), Color(0x00ffffff)],
+                stops: [.04, .32, .73, .96],
+              )).createShader(rect),
+        child: ShaderMask(
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (rect) => (header
+              ? const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color(0x00ffffff), Color(0xffffffff), Color(0xffffffff), Color(0x00ffffff)],
+                  stops: [.04, .24, .52, .96],
+                )
+              : const LinearGradient(
+                  colors: [Color(0xffffffff), Color(0x00ffffff)],
+                  stops: [.62, .98],
+                )).createShader(rect),
+          // 반 픽셀에 걸린 마스크 경계에 원본 사진이 한 줄 남지 않도록 투명한 여백을 둔다.
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(header ? 2 : 0, 2, 2, 2),
+            child: ColorFiltered(
+              colorFilter: const ColorFilter.mode(Color(0x88758292), BlendMode.saturation),
+              child: image,
+            ),
+          ),
+        ),
+      );
+    }
     const clear = Color(0x00000000);
     const ink = Color(0xffffffff);
     return ShaderMask(
@@ -81,15 +121,11 @@ extension _Appearance on _SettingsDialogState {
           _SettingRow(
             icon: Icons.air,
             title: L.mugunghwaPetals,
-            control: Segmented<bool>(
-              keyPrefix: 'petals',
-              semanticPrefix: L.mugunghwaPetals,
-              value: theme.petals,
-              onChanged: theme.setPetals,
-              options: [
-                SegmentOption(true, L.settingsOn, id: 'on'),
-                SegmentOption(false, L.settingsOff, id: 'off'),
-              ],
+            control: SettingsSwitch(
+              key: ValueKey('petals-switch'),
+              label: L.mugunghwaPetals,
+              on: theme.petals,
+              change: theme.setPetals,
             ),
           ),
         const SizedBox(height: 10),
@@ -110,15 +146,11 @@ extension _Appearance on _SettingsDialogState {
         const SizedBox(height: 18),
         _SettingRow(
           title: L.backgroundArt,
-          control: Segmented<bool>(
-            keyPrefix: 'art',
-            semanticPrefix: L.backgroundArt,
-            value: theme.showArt,
-            onChanged: theme.setArt,
-            options: [
-              SegmentOption(true, L.settingsOn, id: 'on'),
-              SegmentOption(false, L.settingsOff, id: 'off'),
-            ],
+          control: SettingsSwitch(
+            key: ValueKey('art-switch'),
+            label: L.backgroundArt,
+            on: theme.showArt,
+            change: theme.setArt,
           ),
         ),
       ],
@@ -128,6 +160,7 @@ extension _Appearance on _SettingsDialogState {
   Widget _card(PaletteChoice choice, double width, double height, bool light) {
     final p = context.pal;
     final selected = choice == widget.theme.palette;
+    final circuitLight = widget.theme.showArt && choice == PaletteChoice.grandPrix && light;
     final label = [L.paletteBasic, L.paletteMugunghwa, L.paletteForest, L.paletteGrandPrix][choice.index];
     final tone = (light
         ? [Palette.light, Palette.mugunghwaLight, Palette.forestLight, Palette.grandPrixLight]
@@ -162,12 +195,32 @@ extension _Appearance on _SettingsDialogState {
                     children: [
                       ColoredBox(color: tone.surface),
                       if (widget.theme.showArt) _art(choice),
+                      if (circuitLight)
+                        DecoratedBox(
+                          key: const ValueKey('circuit-card-fade'),
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [tone.bg.withValues(alpha: .9), tone.bg.withValues(alpha: .22), p.panel],
+                              stops: const [0, .72, 1],
+                            ),
+                          ),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                colors: [p.panel, p.panel.withValues(alpha: 0)],
+                                stops: const [.08, .55],
+                              ),
+                            ),
+                          ),
+                        ),
                       Align(
                         alignment: Alignment.centerLeft,
                         child: Container(
                           width: width * .25,
                           padding: const EdgeInsets.all(9),
-                          color: tone.panel.withValues(alpha: .78),
+                          color: circuitLight ? null : tone.panel.withValues(alpha: .78),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [

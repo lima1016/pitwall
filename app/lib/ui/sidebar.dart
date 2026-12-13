@@ -255,9 +255,10 @@ class _SidebarState extends State<Sidebar> {
     final filter = controller.filter;
     final error = controller.sidebarError;
     final tree = _tree;
-    // 크게 보기·빈 화면이 아닐 때만 범위 줄(전체·미분류·거른 프로젝트)을 강조한다.
-    final focusKey = controller.focusKey;
-    final scoped = focusKey == null && controller.teamChannel == null;
+    // 세션 보드에서 개별 세션이나 팀을 열지 않았을 때만 범위 줄(전체·미분류·거른 프로젝트)을 강조한다.
+    final onBoard = controller.view == AppView.board;
+    final focusKey = onBoard ? controller.focusKey : null;
+    final scoped = onBoard && focusKey == null && controller.teamChannel == null;
     final layout = controller.split;
     final openKeys = layout == null ? const <String>{} : {...layout.visibleKeys};
     final inbox = inboxSessions(board.sessions);
@@ -396,7 +397,7 @@ class _SidebarState extends State<Sidebar> {
     final p = context.pal;
     final board = controller.board;
     final filter = controller.filter;
-    final focusedProject = scoped ? null : controller.focused?.projectId;
+    final focusedProject = focusKey == null ? null : controller.focused?.projectId;
     final tint = projectColor(p, pr.id);
     final guide = tint.withValues(alpha: 0.45);
     final f = ProjectFilter(pr.id);
@@ -740,9 +741,8 @@ class _SidebarState extends State<Sidebar> {
     return Container(
       width: Sidebar.width,
       decoration: BoxDecoration(
-        // 바탕 층이 있는 테마는 창 맨 아래 층(ThemeArt)이 panel을 칠한다: 그림·풍경이 사이드바 위에 보인다.
-        color: p.racing && body != null ? p.panelFill : p.sidebarFill,
-        border: p.racing || p.hanji ? null : Border(right: BorderSide(color: p.line)),
+        color: p.sidebarFill,
+        border: p.hanji ? null : Border(right: BorderSide(color: p.line)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -768,8 +768,6 @@ class _SidebarState extends State<Sidebar> {
                     ),
                     sliver: menu,
                   )
-                else if (p.racing)
-                  DecoratedSliver(decoration: BoxDecoration(color: p.panelFill), sliver: menu)
                 else
                   menu,
               ],
@@ -780,7 +778,7 @@ class _SidebarState extends State<Sidebar> {
           Container(
             padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
             decoration: BoxDecoration(
-              color: p.look.scenery ? p.panel.withValues(alpha: .94) : (p.racing ? p.panelFill : null),
+              color: p.look.scenery ? p.panel.withValues(alpha: .94) : null,
               border: Border(top: BorderSide(color: p.line)),
             ),
             // 한 줄(23px): 연결돼 있으면 세션 수(대기·작업·준비·완료, 2026-12-05 머리에서 맨 아래로), 아니면 연결 상태.

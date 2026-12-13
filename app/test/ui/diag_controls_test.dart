@@ -12,7 +12,6 @@ import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/main.dart' show themeFor;
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/beat.dart';
-import 'package:pitwall_app/ui/common.dart' show PwButton;
 import 'package:pitwall_app/ui/diag_controls.dart';
 
 import '../widget_test.dart' show pumpApp;
@@ -158,11 +157,11 @@ void main() {
     addTearDown(() => Beat.off = false);
     await tester.pumpWidget(MaterialApp(theme: themeFor(Palette.dark), home: const Material(child: BeatSwitch())));
     const ko = KoStrings();
-    expect(find.text(ko.diagBeatStop), findsOneWidget);
+    expect(find.text(ko.settingsOn), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('diag-beat')));
     await tester.pump();
     expect(Beat.off, isTrue);
-    expect(find.text(ko.diagBeatStart), findsOneWidget);
+    expect(find.text(ko.settingsOff), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('diag-beat')));
     await tester.pump();
     expect(Beat.off, isFalse);
@@ -181,20 +180,20 @@ void main() {
       },
     ));
     await tester.pump();
-    expect(find.text(ko.diagBeatStart), findsOneWidget);
+    expect(find.text(ko.settingsOff), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('diag-launch-timing')));
     await tester.pump();
     expect(sent, [true]);
-    expect(find.text(ko.diagBeatStop), findsOneWidget);
+    expect(find.text(ko.settingsOn), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('diag-launch-timing')));
     await tester.pump();
     expect(sent, [true, false]);
-    expect(find.text(ko.diagBeatStart), findsOneWidget);
+    expect(find.text(ko.settingsOff), findsOneWidget);
 
     await pump(LaunchTimingSwitch(key: const ValueKey('fail'), load: () async => throw StateError('x'), set: (on) async => on));
     await tester.pump();
-    final button = tester.widget<PwButton>(find.byKey(const ValueKey('diag-launch-timing')));
-    expect(button.onPressed, isNull);
+    expect(find.text(ko.diagUnknown), findsOneWidget);
+    expect(find.text(ko.settingsOff), findsNothing);
   });
 
   testWidgets('[터미널 출력] 버튼이 다음 기록의 터미널 출력 기록을 켜고 끈다. 기록 중에는 못 바꾼다', (tester) async {
@@ -204,11 +203,11 @@ void main() {
     });
     await tester.pumpWidget(MaterialApp(theme: themeFor(Palette.dark), home: const Material(child: TraceSwitch())));
     const ko = KoStrings();
-    expect(find.text(ko.diagTraceStart), findsOneWidget);
+    expect(find.text(ko.settingsOff), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('diag-trace')));
     await tester.pump();
     expect(diag.traceTerminal, isTrue);
-    expect(find.text(ko.diagTraceStop), findsOneWidget);
+    expect(find.text(ko.settingsOn), findsOneWidget);
 
     diag.start(const DiagEnv(appVersion: 't', os: 't', locale: 't', dpr: 1));
     await tester.pump();

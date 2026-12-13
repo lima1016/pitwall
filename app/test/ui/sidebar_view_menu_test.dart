@@ -16,6 +16,7 @@ import 'package:pitwall_app/ui/jira/jira_common.dart' show JiraMark;
 import 'package:pitwall_app/ui/jira/jira_nav.dart';
 import 'package:pitwall_app/ui/jira_view.dart';
 import 'package:pitwall_app/ui/sidebar.dart';
+import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/top_bar.dart';
 
 import '../state/jira_fake.dart';
@@ -53,6 +54,44 @@ bool selected(WidgetTester tester, Finder row) =>
     tester.getSemantics(row).flagsCollection.isSelected == Tristate.isTrue;
 
 void main() {
+  for (final choice in [ThemeChoice.light, ThemeChoice.dark]) {
+    testWidgets('그랑프리 ${choice.name}에서 사이드바 전체 높이에 반투명 바탕과 구분선을 유지한다', (tester) async {
+      final theme = ThemeController(SettingsStore(null));
+      await theme.setPalette(PaletteChoice.grandPrix);
+      await theme.setChoice(choice);
+      await pumpWithJira(tester, theme: theme);
+      final sidebar = find.byType(Sidebar);
+      for (final row in [sessionsRow, dashboardRow, jiraRow]) {
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+        final p = tester.element(sidebar).pal;
+        final frame = find.descendant(
+          of: sidebar,
+          matching: find.byWidgetPredicate((w) => w is Container && w.constraints?.maxWidth == Sidebar.width),
+        ).first;
+        final box = tester.widget<Container>(frame).decoration! as BoxDecoration;
+        expect(box.color, p.panelFill);
+        expect(box.color!.a, lessThan(1));
+        expect(box.border, Border(right: BorderSide(color: p.line)));
+        expect(tester.getSize(frame).height, tester.getSize(sidebar).height);
+      }
+    });
+  }
+
+
+  testWidgets('대시보드에서는 전체 세션 강조가 사라지고 보드로 돌아오면 복원된다', (tester) async {
+    await pumpApp(tester);
+    final all = find.byKey(const ValueKey('project-all'));
+    expect(selected(tester, all), isTrue);
+    await tester.tap(dashboardRow);
+    await tester.pumpAndSettle();
+    expect(selected(tester, all), isFalse);
+    await tester.tap(all);
+    await tester.pumpAndSettle();
+    expect(selected(tester, all), isTrue);
+    expect(selected(tester, sessionsRow), isTrue);
+  });
+
   testWidgets('연결되면 사이드바 맨 위에 세션·대시보드 두 줄. Jira 계정이 없으면 Jira 줄이 없다', (tester) async {
     await pumpApp(tester);
     expect(find.descendant(of: find.byType(Sidebar), matching: sessionsRow), findsOneWidget);

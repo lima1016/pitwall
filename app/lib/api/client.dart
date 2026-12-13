@@ -496,26 +496,26 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
 
   /// 설치 상태. 깨진 설정이면 422, 경로를 모르면 503 [ApiException].
   Future<HookStatus> hooksStatus({Agent agent = Agent.claude}) async =>
-      HookStatus.parse(await _json('GET', '/api/hooks/status${_agentQuery(agent)}')) ??
+      HookStatus.parse(await _json('GET', '/api/hooks/status', null, _agentQuery(agent))) ??
       (throw const FormatException('hooks status'));
 
   /// 설치하면 바뀔 내용. 쓰지 않는다.
   Future<HookPreview> hooksPreview({Agent agent = Agent.claude}) async =>
-      HookPreview.parse(await _json('GET', '/api/hooks/preview${_agentQuery(agent)}')) ??
+      HookPreview.parse(await _json('GET', '/api/hooks/preview', null, _agentQuery(agent))) ??
       (throw const FormatException('hooks preview'));
 
   /// 백업 후 병합해서 쓴다. 사용자가 미리 보기의 [추가]를 눌렀을 때만 부른다.
   Future<HookApplied> hooksInstall({Agent agent = Agent.claude}) async =>
-      HookApplied.parse(await _json('POST', '/api/hooks/install${_agentQuery(agent)}')) ??
+      HookApplied.parse(await _json('POST', '/api/hooks/install', null, _agentQuery(agent))) ??
       (throw const FormatException('hooks install'));
 
   /// pitwall 항목만 지운다. 사용자가 확인한 [연결 해제]에서만 부른다.
   Future<HookApplied> hooksUninstall({Agent agent = Agent.claude}) async =>
-      HookApplied.parse(await _json('POST', '/api/hooks/uninstall${_agentQuery(agent)}')) ??
+      HookApplied.parse(await _json('POST', '/api/hooks/uninstall', null, _agentQuery(agent))) ??
       (throw const FormatException('hooks uninstall'));
 
   /// `/api/hooks/*`의 에이전트 쿼리. Claude Code면 붙이지 않는다(옛 서버와 같다).
-  static String _agentQuery(Agent agent) => agent == Agent.claude ? '' : '?agent=${agent.wire}';
+  static Map<String, String>? _agentQuery(Agent agent) => agent == Agent.claude ? null : {'agent': agent.wire};
 
   // ---- 연결된 계정 (DESIGN.md M6.5, 7.3) ----
   // 서버는 외부 확인을 10초에 끊지만 동시 4개 제한으로 줄을 설 수 있어 넉넉히 기다린다.

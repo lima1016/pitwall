@@ -13,7 +13,7 @@ void main() {
     testWidgets('그랑프리 ${palette.brightness.name}의 Jira 메뉴에는 서킷 위에 차량을 중복 표시하지 않는다', (tester) async {
       await pumpJira(tester, palette: palette);
       expect(find.byKey(const ValueKey('grand-prix-car')), findsNothing);
-      expect(palette.sidebarFill, isNull);
+      expect(palette.sidebarFill, palette.panelFill);
       expect(tester.takeException(), isNull);
     });
   }
