@@ -24,6 +24,18 @@ pub fn normalize(path: &Path) -> PathBuf {
     dunce::simplified(path).to_path_buf()
 }
 
+/// Git Bash가 쓰는 형태(`C:\a\b` → `/c/a/b`). 드라이브 문자로 시작하지 않으면 `None`.
+/// Claude Code의 Bash 허용 규칙은 명령 글자 그대로 맞추므로 이 형태도 따로 적어야 한다.
+pub fn git_bash_form(path: &Path) -> Option<String> {
+    let s = path.to_str()?;
+    let b = s.as_bytes();
+    if b.len() < 3 || !b[0].is_ascii_alphabetic() || b[1] != b':' || !matches!(b[2], b'\\' | b'/') {
+        return None;
+    }
+    let drive = (b[0] as char).to_ascii_lowercase();
+    Some(format!("/{drive}/{}", s[3..].replace('\\', "/")))
+}
+
 /// 비교용 문자열 키. 같은 위치면 같은 키가 나온다.
 pub fn compare_key(path: &Path) -> String {
     key_with(&normalize(path), cfg!(windows))
@@ -310,6 +322,24 @@ pub(crate) fn make_link(target: &Path, link: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git_bash_form_converts_drive_paths_only() {
+        assert_eq!(
+            git_bash_form(Path::new(
+                r"C:\Users\홍 길동\Program Files (x86)\pitwall.exe"
+            ))
+            .as_deref(),
+            Some("/c/Users/홍 길동/Program Files (x86)/pitwall.exe")
+        );
+        assert_eq!(
+            git_bash_form(Path::new("D:/x/p.exe")).as_deref(),
+            Some("/d/x/p.exe")
+        );
+        assert_eq!(git_bash_form(Path::new("/x/pitwall")), None);
+        assert_eq!(git_bash_form(Path::new(r"\\srv\share\p.exe")), None);
+        assert_eq!(git_bash_form(Path::new("C:")), None);
+    }
 
     /// 정해진 항목 수 안에 다 훑지 못하면 링크가 있다고 본다(막는 쪽).
     #[test]
