@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::book::check_member_name;
@@ -72,7 +72,7 @@ enum Busy {
     /// 붙여넣기를 썼고 Enter를 기다린다.
     Writing,
     /// 이 시각에 Enter를 썼다(또는 사용자가 Enter를 쳤다). 그 차례가 시작되거나 끝난 것을 볼 때까지 다음 것을 넣지 않는다.
-    Awaiting(DateTime<Utc>),
+    Awaiting(Timestamp),
 }
 
 #[derive(Default)]
@@ -180,7 +180,7 @@ impl State {
             reply_to: None,
             id,
             team_id: team.to_owned(),
-            at: Utc::now(),
+            at: Timestamp::now(),
             kind: MessageKind::Message,
             from: from.0,
             from_name: from.1,
@@ -219,7 +219,7 @@ impl State {
         let message = TeamMessage {
             id: self.log.next_id(),
             team_id: team.to_owned(),
-            at: Utc::now(),
+            at: Timestamp::now(),
             kind: note.0,
             reply_to: note.1,
             from: Some(sid),
@@ -304,7 +304,7 @@ impl TeamHub {
         let team = self
             .lock()
             .book
-            .create_for_agent(project_id, name, agent, Utc::now())?;
+            .create_for_agent(project_id, name, agent, Timestamp::now())?;
         self.publish_team(&team);
         Ok(team)
     }
@@ -993,7 +993,7 @@ impl TeamHub {
             }
             let wake = if submitted {
                 if slot.busy.is_none() {
-                    slot.busy = Some(Busy::Awaiting(Utc::now()));
+                    slot.busy = Some(Busy::Awaiting(Timestamp::now()));
                 }
                 false
             } else if prev && !slot.typing {
@@ -1218,7 +1218,7 @@ impl TeamHub {
             return;
         }
         slot.paste = None;
-        slot.busy = Some(Busy::Awaiting(Utc::now()));
+        slot.busy = Some(Busy::Awaiting(Timestamp::now()));
         slot.parent = Some(item.msg);
         slot.reply.entered();
         st.set_delivery(
@@ -1290,7 +1290,7 @@ mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use chrono::Utc;
+    use jiff::Timestamp;
     use uuid::Uuid;
 
     use super::*;
@@ -1356,7 +1356,7 @@ mod tests {
             };
             f(&mut p);
             self.board
-                .handle_hook_tagged(kind, &p, Some(tag), Utc::now());
+                .handle_hook_tagged(kind, &p, Some(tag), Timestamp::now());
             self.board.flush();
         }
 
@@ -1364,7 +1364,7 @@ mod tests {
         fn session(&self, sid: &str, name: Option<&str>) -> Uuid {
             let tag = Uuid::new_v4();
             self.board
-                .register_owned(tag, self.proj.clone(), None, Utc::now());
+                .register_owned(tag, self.proj.clone(), None, Timestamp::now());
             self.hook(HookKind::SessionStart, sid, tag, |_| {});
             self.hook(HookKind::Stop, sid, tag, |_| {});
             if let Some(n) = name {
@@ -1445,7 +1445,7 @@ mod tests {
             };
             f(&mut p);
             self.board
-                .handle_hook_tagged(kind, &p, Some(tag), Utc::now());
+                .handle_hook_tagged(kind, &p, Some(tag), Timestamp::now());
             self.board.flush();
             self.hub.on_hook(tag, kind, &p);
         }
@@ -2030,7 +2030,7 @@ mod tests {
             ..Default::default()
         };
         e.board
-            .handle_hook(HookKind::SessionStart, &observed, Utc::now());
+            .handle_hook(HookKind::SessionStart, &observed, Timestamp::now());
         assert_eq!(e.hub.add_member(&e.team, "obs"), Err(TeamError::NotOwned));
         let codex = Uuid::new_v4();
         e.board.register_owned_as(
@@ -2038,7 +2038,7 @@ mod tests {
             e.proj.clone(),
             None,
             crate::agent::Agent::Codex,
-            Utc::now(),
+            Timestamp::now(),
         );
         assert_eq!(
             e.hub.add_member(&e.team, &codex.to_string()),
@@ -2221,7 +2221,8 @@ mod tests {
         let e = Env::new();
         // 띄웠지만 첫 hook 전: id가 아직 tag이고 화면이 시작 대화상자일 수 있다.
         let b = Uuid::new_v4();
-        e.board.register_owned(b, e.proj.clone(), None, Utc::now());
+        e.board
+            .register_owned(b, e.proj.clone(), None, Timestamp::now());
         e.hub
             .join_spawned(&e.team, b, true, &MemberSpec::default(), &[])
             .unwrap();
@@ -2279,7 +2280,7 @@ mod tests {
         let other = e._dir.path().join("elsewhere");
         std::fs::create_dir_all(&other).unwrap();
         let tag = Uuid::new_v4();
-        e.board.register_owned(tag, other, None, Utc::now());
+        e.board.register_owned(tag, other, None, Timestamp::now());
         assert_eq!(
             e.hub.add_member(&e.team, &tag.to_string()),
             Err(TeamError::NotInTeam)

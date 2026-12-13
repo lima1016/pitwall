@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
-use chrono::Utc;
 use http_body_util::BodyExt;
+use jiff::Timestamp;
 use pitwall_core::launch::Launcher;
 use pitwall_core::paths;
 use pitwall_core::restore::{FILE_NAME, SessionStore};
@@ -92,8 +92,8 @@ fn fixture(seed: &[&str]) -> Fixture {
             "workspace": repo,
             "location": "main_folder",
             "branch": "main",
-            "started_at": Utc::now().to_rfc3339(),
-            "last_at": (Utc::now() + chrono::Duration::seconds(i as i64)).to_rfc3339(),
+            "started_at": Timestamp::now().to_string(),
+            "last_at": (Timestamp::now() + jiff::SignedDuration::from_secs(i as i64)).to_string(),
             // 서버·PC가 꺼지며 끊긴 세션. 사용자가 끝낸 `stopped`·`ended`는 목록에 없다.
             "last_status": "working",
             "prompted": true,
@@ -256,7 +256,7 @@ async fn resume_conflicts_with_running_session() {
     f.st.board.handle_hook(
         pitwall_core::hooks::HookKind::SessionStart,
         &payload,
-        Utc::now(),
+        Timestamp::now(),
     );
     let (s, _) = send(
         &f.st,
@@ -328,7 +328,7 @@ fn observed_hook(f: &Fixture, kind: pitwall_core::hooks::HookKind, sid: &str) {
             .as_bytes(),
     )
     .unwrap();
-    f.st.board.handle_hook(kind, &payload, Utc::now());
+    f.st.board.handle_hook(kind, &payload, Timestamp::now());
 }
 
 #[tokio::test]

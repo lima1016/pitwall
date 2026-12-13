@@ -1,6 +1,6 @@
 //! 세션 상태 머신. 상태 전환은 이 파일에서만 일어난다 (DESIGN.md 2.1).
 
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -31,10 +31,10 @@ impl Status {
 
 /// 세션 hook의 도구 이벤트(`PreToolUse`·`PostToolUse`)는 async라 순서가 바뀌어 올 수 있다. 권한 요청·Stop 뒤
 /// 이 시간 안에 온 도구 이벤트는 그 앞 도구의 늦은 이벤트로 본다 (DESIGN.md 4.4, 2026-12-09).
-pub const LATE_TOOL_EVENT: Duration = Duration::seconds(1);
+pub const LATE_TOOL_EVENT: SignedDuration = SignedDuration::from_secs(1);
 
 /// hook이 이 시간 동안 오지 않으면 stale.
-pub const STALE_AFTER: Duration = Duration::minutes(30);
+pub const STALE_AFTER: SignedDuration = SignedDuration::from_mins(30);
 
 /// 다음 상태. 순수 함수라 전환표를 그대로 테스트한다.
 pub fn transition(current: Status, event: &SessionEvent) -> Status {
@@ -74,7 +74,7 @@ pub fn background_activity(tasks: usize) -> String {
 }
 
 /// 이벤트를 세션에 반영한다. 상태, 대기 요청, 현재 활동을 함께 갱신한다.
-pub fn apply(session: &mut Session, event: &SessionEvent, now: DateTime<Utc>) {
+pub fn apply(session: &mut Session, event: &SessionEvent, now: Timestamp) {
     use SessionEvent as E;
     // 응답과 만료는 지금 대기 중인 그 요청에만 적용된다. 이미 정리된 요청이면 아무것도 안 한다.
     if let E::PermissionAnswered { request_id } | E::PermissionExpired { request_id } = event
@@ -197,18 +197,18 @@ pub fn pending_request_id(session: &Session) -> Option<Uuid> {
 }
 
 /// observed 세션에 hook이 이 시간 동안 오지 않으면 SessionEnd 없이 사라진 것으로 보고 보드에서 뺀다.
-pub const PRUNE_AFTER: Duration = Duration::hours(6);
+pub const PRUNE_AFTER: SignedDuration = SignedDuration::from_hours(6);
 
 /// 보드에서 뺄 만큼 오래 조용한 observed 세션인가. 상태 전환이 아니다(지우기와 같다):
 /// 살아 있던 세션이면 다음 hook이 새로 잡는다. owned는 PTY가 끝을 알려 주므로 보지 않는다.
-pub fn is_abandoned(session: &Session, now: DateTime<Utc>) -> bool {
+pub fn is_abandoned(session: &Session, now: Timestamp) -> bool {
     session.origin == Origin::Observed
         && !session.status.is_terminal()
         && now - session.updated_at > PRUNE_AFTER
 }
 
 /// stale 플래그를 다시 계산한다. 바뀌었으면 true.
-pub fn refresh_stale(session: &mut Session, now: DateTime<Utc>) -> bool {
+pub fn refresh_stale(session: &mut Session, now: Timestamp) -> bool {
     let stale = session.origin == Origin::Observed
         && !session.status.is_terminal()
         && now - session.updated_at > STALE_AFTER;
@@ -294,12 +294,12 @@ mod tests {
     }
 
     fn session() -> Session {
-        Session::new("s1".into(), PathBuf::from("/w"), Utc::now())
+        Session::new("s1".into(), PathBuf::from("/w"), Timestamp::now())
     }
 
     #[test]
     fn apply_tracks_prompt_activity_and_pending() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut s = session();
         apply(&mut s, &ev_prompt(), now);
         assert_eq!(s.status, Working);
@@ -338,7 +338,7 @@ mod tests {
     /// PostToolUse는 활동 로그를 쌓지 않고 현재 작업 표시만 지운다 (DESIGN.md 4.3, 13장).
     #[test]
     fn tool_finished_clears_current_activity() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut s = session();
         apply(&mut s, &ev_tool(), now);
         assert_eq!(s.current_activity.as_deref(), Some("Bash: ls"));
@@ -350,7 +350,7 @@ mod tests {
 
     #[test]
     fn permission_prompt_keeps_existing_permission_details() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut s = session();
         apply(&mut s, &ev_perm(), now);
         apply(&mut s, &ev_perm_prompt(), now);
@@ -362,7 +362,7 @@ mod tests {
 
     #[test]
     fn permission_prompt_without_request_uses_message() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut s = session();
         apply(&mut s, &ev_perm_prompt(), now);
         assert!(matches!(
@@ -373,7 +373,7 @@ mod tests {
 
     #[test]
     fn input_request_sets_pending_message_and_prompt_clears_it() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut s = session();
         apply(&mut s, &ev_input(), now);
         assert_eq!(s.status, NeedsInput);
@@ -389,10 +389,10 @@ mod tests {
 
     #[test]
     fn apply_updates_timestamp_and_clears_stale() {
-        let start = Utc::now();
+        let start = Timestamp::now();
         let mut s = session();
         s.stale = true;
-        let later = start + Duration::minutes(1);
+        let later = start + SignedDuration::from_mins(1);
         apply(&mut s, &ev_prompt(), later);
         assert_eq!(s.updated_at, later);
         assert!(!s.stale);
@@ -402,13 +402,13 @@ mod tests {
     fn stale_after_thirty_minutes_without_hooks() {
         let mut s = session();
         let t0 = s.updated_at;
-        assert!(!refresh_stale(&mut s, t0 + Duration::minutes(29)));
+        assert!(!refresh_stale(&mut s, t0 + SignedDuration::from_mins(29)));
         assert!(!s.stale);
-        assert!(refresh_stale(&mut s, t0 + Duration::minutes(31)));
+        assert!(refresh_stale(&mut s, t0 + SignedDuration::from_mins(31)));
         assert!(s.stale);
         assert_eq!(s.status, Starting, "stale은 상태를 바꾸지 않는다");
         assert!(
-            !refresh_stale(&mut s, t0 + Duration::minutes(40)),
+            !refresh_stale(&mut s, t0 + SignedDuration::from_mins(40)),
             "이미 stale"
         );
     }
@@ -436,7 +436,7 @@ mod tests {
 
     #[test]
     fn stop_clears_pending_and_activity() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut s = session();
         s.origin = Origin::Owned {
             tag: uuid::Uuid::new_v4(),
@@ -450,7 +450,7 @@ mod tests {
 
     #[test]
     fn stop_with_background_tasks_goes_idle_and_shows_count() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut s = session();
         apply(&mut s, &ev_input(), now);
         apply(&mut s, &SessionEvent::WaitingOnBackground { tasks: 2 }, now);
@@ -480,7 +480,7 @@ mod tests {
     /// 보드에서 답하면 working으로 돌아가고 대기 요청이 사라진다 (DESIGN.md 2.1, 4.4).
     #[test]
     fn permission_answer_resumes_working() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let id = uuid::Uuid::new_v4();
         for s in [Starting, Working, NeedsPermission, NeedsInput, Idle] {
             assert_eq!(
@@ -504,7 +504,7 @@ mod tests {
     /// 다른 요청에 대한 응답은 지금 대기 요청을 건드리지 않는다.
     #[test]
     fn answer_for_other_request_keeps_pending() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let id = uuid::Uuid::new_v4();
         let mut s = session();
         apply(&mut s, &ev_perm_id(id), now);
@@ -527,7 +527,7 @@ mod tests {
     /// 타임아웃: 터미널이 계속 묻고 있으므로 상태는 그대로, 보드에서는 답할 수 없게 된다.
     #[test]
     fn permission_expiry_keeps_status_but_drops_request_id() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let id = uuid::Uuid::new_v4();
         let expired = SessionEvent::PermissionExpired { request_id: id };
         for s in [
@@ -559,7 +559,7 @@ mod tests {
     /// 터미널에서 먼저 답한 경우: PostToolUse, UserPromptSubmit, Stop이 대기 요청을 지운다.
     #[test]
     fn terminal_answer_clears_answerable_request() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         for e in [
             SessionEvent::ToolFinished { agent_id: None },
             ev_prompt(),
@@ -596,7 +596,7 @@ mod tests {
     /// 메인(None)이 기다릴 때 하위 B, 하위 A가 기다릴 때 메인과 하위 B 모두 같다.
     #[test]
     fn other_agent_tool_events_keep_pending() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         for (asker, other) in [(None, Some("b")), (Some("a"), None), (Some("a"), Some("b"))] {
             let id = uuid::Uuid::new_v4();
             let mut s = session();
@@ -616,7 +616,7 @@ mod tests {
     /// 같은 에이전트(메인 None 포함)의 PreToolUse도 지금처럼 대기를 정리한다.
     #[test]
     fn same_agent_tool_start_clears_pending() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         for agent in [None, Some("a")] {
             let mut s = session();
             apply(&mut s, &ev_perm_by(uuid::Uuid::new_v4(), agent), now);
@@ -630,13 +630,13 @@ mod tests {
     /// 권한 요청 1초 안에 온 같은 에이전트의 도구 이벤트는 앞 도구의 늦은 이벤트로 보고 대기를 지우지 않는다.
     #[test]
     fn tool_events_right_after_permission_keep_pending() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         for agent in [None, Some("a")] {
             let id = uuid::Uuid::new_v4();
             let mut s = session();
             apply(&mut s, &ev_perm_by(id, agent), now);
             for e in [ev_tool_by(agent), ev_done_by(agent)] {
-                apply(&mut s, &e, now + Duration::milliseconds(300));
+                apply(&mut s, &e, now + SignedDuration::from_millis(300));
                 assert_eq!(s.status, NeedsPermission, "{agent:?} {e:?}");
                 assert_eq!(pending_id(&s), Some(id), "{agent:?} {e:?}");
             }
@@ -647,7 +647,7 @@ mod tests {
                     message: "needs permission".into(),
                     agent_id: agent.map(Into::into),
                 },
-                now + Duration::milliseconds(900),
+                now + SignedDuration::from_millis(900),
             );
             apply(&mut s, &ev_done_by(agent), now + LATE_TOOL_EVENT);
             assert_eq!(s.pending, None, "{agent:?}");
@@ -657,12 +657,12 @@ mod tests {
     /// Stop 1초 안에 늦게 온 도구 이벤트는 다시 작업 중으로 돌리지 않는다. 그 뒤의 도구 이벤트는 진짜 일이다.
     #[test]
     fn late_tool_events_after_stop_stay_idle() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut s = session();
         apply(&mut s, &ev_prompt(), now);
         apply(&mut s, &SessionEvent::Stopped, now);
         for e in [ev_tool_by(None), ev_done_by(None)] {
-            apply(&mut s, &e, now + Duration::milliseconds(200));
+            apply(&mut s, &e, now + SignedDuration::from_millis(200));
             assert_eq!(s.status, Idle, "{e:?}");
             assert_eq!(s.current_activity, None, "{e:?}");
         }
@@ -673,7 +673,7 @@ mod tests {
     /// 지시 입력과 Stop은 누가 권한을 걸었든 대기를 정리한다(터미널에서 거절하면 PostToolUse가 없다).
     #[test]
     fn prompt_and_stop_clear_pending_of_any_agent() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         for agent in [None, Some("a")] {
             for e in [ev_prompt(), SessionEvent::Stopped] {
                 let mut s = session();
@@ -691,7 +691,7 @@ mod tests {
             tag: uuid::Uuid::new_v4(),
         };
         let t0 = s.updated_at;
-        assert!(!refresh_stale(&mut s, t0 + Duration::hours(5)));
+        assert!(!refresh_stale(&mut s, t0 + SignedDuration::from_hours(5)));
     }
 
     #[test]
@@ -711,7 +711,7 @@ mod tests {
         let mut s = session();
         let t0 = s.updated_at;
         apply(&mut s, &SessionEvent::Ended, t0);
-        assert!(!refresh_stale(&mut s, t0 + Duration::hours(5)));
+        assert!(!refresh_stale(&mut s, t0 + SignedDuration::from_hours(5)));
         assert_eq!(s.origin, Origin::Observed);
     }
 }

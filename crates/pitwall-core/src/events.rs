@@ -115,7 +115,7 @@ mod tests {
             members: vec![Uuid::nil()],
             profiles: Default::default(),
             paused: false,
-            created_at: chrono::DateTime::UNIX_EPOCH,
+            created_at: jiff::Timestamp::UNIX_EPOCH,
         };
         let v = serde_json::to_value(BoardEvent::TeamUpserted {
             team: Box::new(team),
@@ -128,7 +128,7 @@ mod tests {
             reply_to: None,
             id: 1,
             team_id: "ab12cd34".into(),
-            at: chrono::DateTime::UNIX_EPOCH,
+            at: jiff::Timestamp::UNIX_EPOCH,
             kind: crate::team::MessageKind::Message,
             from: None,
             from_name: None,

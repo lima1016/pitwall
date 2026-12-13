@@ -467,7 +467,8 @@ impl ClientCount {
 impl Drop for ClientCount {
     fn drop(&mut self) {
         if self.count.fetch_sub(1, Ordering::SeqCst) == 1 {
-            self.board.expire_waiting_permissions(chrono::Utc::now());
+            self.board
+                .expire_waiting_permissions(jiff::Timestamp::now());
         }
     }
 }
@@ -1249,7 +1250,7 @@ mod tests {
                     cwd: Some(dir.path().to_owned()),
                     ..Default::default()
                 },
-                chrono::Utc::now(),
+                jiff::Timestamp::now(),
             );
         }
         assert_eq!(
@@ -1346,7 +1347,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
         let tag = Uuid::new_v4();
-        let session = b.register_owned(tag, dir.path().to_owned(), None, chrono::Utc::now());
+        let session = b.register_owned(tag, dir.path().to_owned(), None, jiff::Timestamp::now());
         let (attached, id) = forward_with(tag, &session.id);
 
         let mut bound = session.clone();

@@ -358,7 +358,7 @@ impl<'a> Log<'a> {
     }
 
     fn line(&mut self, text: &str) {
-        let at = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ");
+        let at = jiff::Timestamp::now().strftime("%Y-%m-%dT%H:%M:%S%.3fZ");
         let line = format!("{at} {text}");
         if let Some(f) = &mut self.file {
             let _ = writeln!(f, "{line}");

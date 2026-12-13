@@ -11,7 +11,7 @@ workspace = true
 
 [dependencies]
 base64 = "0.23.1"
-chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde", "std"] }
+jiff = { version = "1.1.1", features = ["serde"] }
 dunce = "1.0.5"
 notify = "8.2.2"
 portable-pty = "0.9.0"

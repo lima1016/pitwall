@@ -10,7 +10,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde_json::Value;
 
 use super::history::{Cache, Scanned, most_recent, one_line};
@@ -135,7 +135,7 @@ pub(crate) fn scan_file(path: &Path, modified: SystemTime) -> Option<Scanned> {
                     branch,
                     title: None,
                     first_prompt: text,
-                    last_at: DateTime::<Utc>::from(modified),
+                    last_at: Timestamp::try_from(modified).ok()?,
                     agent: Agent::Codex,
                 });
             }

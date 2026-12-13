@@ -5,7 +5,7 @@ pub mod state;
 
 use std::path::PathBuf;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -80,15 +80,15 @@ pub struct Session {
     pub team: Option<String>,
     /// 세션을 돌리는 에이전트 CLI (DESIGN.md 4.8).
     pub agent: Agent,
-    pub started_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub started_at: Timestamp,
+    pub updated_at: Timestamp,
     /// 늦게 온 도구 이벤트를 무시하기 시작한 시각(권한 요청·Stop). 서버 안에서만 쓴다 (state.rs `LATE_TOOL_EVENT`).
     #[serde(skip)]
-    pub late_guard_at: Option<DateTime<Utc>>,
+    pub late_guard_at: Option<Timestamp>,
 }
 
 impl Session {
-    pub fn new(id: SessionId, workspace: PathBuf, now: DateTime<Utc>) -> Self {
+    pub fn new(id: SessionId, workspace: PathBuf, now: Timestamp) -> Self {
         Session {
             id,
             project_id: None,

@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use chrono::{DateTime, FixedOffset};
+use jiff::Timestamp;
 use serde_json::Value;
 
 use super::format::{str_field, tag_of};
@@ -15,8 +15,8 @@ pub struct Tracked {
     pub removed_at: Option<Instant>,
 }
 
-fn updated_at(session: &Value) -> Option<DateTime<FixedOffset>> {
-    str_field(session, "updated_at").and_then(|t| DateTime::parse_from_rfc3339(t).ok())
+fn updated_at(session: &Value) -> Option<Timestamp> {
+    str_field(session, "updated_at").and_then(|t| t.parse::<Timestamp>().ok())
 }
 
 impl Tracked {

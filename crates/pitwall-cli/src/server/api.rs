@@ -859,7 +859,7 @@ pub async fn receive_hook(
                 let board = st.board.clone();
                 match blocking(move || {
                     let agent = agent_of(&payload);
-                    board.handle_hook_agent(kind, &payload, tag, agent, chrono::Utc::now())
+                    board.handle_hook_agent(kind, &payload, tag, agent, jiff::Timestamp::now())
                 })
                 .await
                 {
@@ -886,11 +886,11 @@ pub async fn receive_hook(
             Ok(p) => p,
             Err(e) => {
                 let Some(tag) = tag else { return Err(e) };
-                board.handle_tag_only(kind, tag, chrono::Utc::now());
+                board.handle_tag_only(kind, tag, jiff::Timestamp::now());
                 return Ok(());
             }
         };
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
         let id = board.handle_hook_agent(kind, &payload, tag, agent_of(&payload), now);
         if codex && id.is_none() {
             IGNORED.fetch_add(1, COUNT);
@@ -917,12 +917,12 @@ pub async fn receive_hook(
 fn log_claude_start(
     board: &pitwall_core::session::registry::Board,
     id: Option<&str>,
-    now: chrono::DateTime<chrono::Utc>,
+    now: jiff::Timestamp,
 ) {
     let Some(s) = id.and_then(|id| board.sessions(None).into_iter().find(|s| s.id == id)) else {
         return;
     };
-    let ms = (now - s.started_at).num_milliseconds().max(0);
+    let ms = (now - s.started_at).as_millis().max(0);
     tracing::info!(session = %s.id, first_hook_ms = ms, "claude start timing");
 }
 
@@ -977,7 +977,7 @@ async fn wait_for_permission(
                 &payload,
                 tag,
                 agent,
-                chrono::Utc::now(),
+                jiff::Timestamp::now(),
             )
         })
         .await
@@ -987,7 +987,7 @@ async fn wait_for_permission(
         };
     }
     let wait = match blocking(move || {
-        let wait = board.request_permission(&payload, tag, chrono::Utc::now());
+        let wait = board.request_permission(&payload, tag, jiff::Timestamp::now());
         board.set_observed_agent(&payload.session_id, agent);
         wait
     })
@@ -1046,7 +1046,7 @@ pub async fn answer_permission(
     let resolution = decision.resolution();
     match st
         .board
-        .respond(&id, body.request_id, decision, chrono::Utc::now())
+        .respond(&id, body.request_id, decision, jiff::Timestamp::now())
     {
         Ok(()) => {
             tracing::info!(session = %id, request = %body.request_id, ?resolution, "permission answered");

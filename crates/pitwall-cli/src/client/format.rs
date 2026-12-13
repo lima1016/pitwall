@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde_json::Value;
 
 /// `500ms`, `30s`, `5m`, `2h`, 단위 없는 숫자는 초. 0과 모르는 단위는 오류.
@@ -90,7 +90,7 @@ fn folder_name(path: &str) -> &str {
 }
 
 /// 사람용 세션 표 (DESIGN.md 4.7). `projects`는 `GET /api/projects` 결과.
-pub fn session_table(sessions: &[Value], projects: &[Value], now: DateTime<Utc>) -> String {
+pub fn session_table(sessions: &[Value], projects: &[Value], now: Timestamp) -> String {
     if sessions.is_empty() {
         return "no sessions\n".to_owned();
     }
@@ -118,8 +118,8 @@ pub fn session_table(sessions: &[Value], projects: &[Value], now: DateTime<Utc>)
             .or_else(|| str_field(s, "workspace").map(|w| folder_name(w).to_owned()))
             .unwrap_or_else(|| "-".to_owned());
         let age = str_field(s, "started_at")
-            .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-            .map(|t| format_age((now - t.with_timezone(&Utc)).num_seconds()))
+            .and_then(|t| t.parse::<Timestamp>().ok())
+            .map(|t| format_age((now - t).as_secs()))
             .unwrap_or_else(|| "-".to_owned());
         rows.push([
             str_field(s, "id").unwrap_or("-").to_owned(),
@@ -202,9 +202,7 @@ mod tests {
 
     #[test]
     fn table_has_header_aligned_columns_and_fallbacks() {
-        let now = DateTime::parse_from_rfc3339("2026-11-30T10:00:00Z")
-            .unwrap()
-            .with_timezone(&Utc);
+        let now = "2026-11-30T10:00:00Z".parse::<Timestamp>().unwrap();
         let sessions = [
             json!({"id": "abc", "project_id": "p1", "status": "working",
                    "origin": {"kind": "owned", "tag": "abc"}, "branch": "feat/x",

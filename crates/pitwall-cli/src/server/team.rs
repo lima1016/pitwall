@@ -399,7 +399,7 @@ mod tests {
             HookKind::SessionStart,
             &p,
             s.origin.tag(),
-            chrono::Utc::now(),
+            jiff::Timestamp::now(),
         );
         st.board
             .sessions(None)

@@ -15,7 +15,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use pitwall_core::accounts::github::{GhRun, GhRunner, GhStatus, github_status};
 use pitwall_core::accounts::probe::{CheckError, Identity};
 use pitwall_core::accounts::{
@@ -41,7 +41,7 @@ type Outcome = Result<Identity, CheckError>;
 struct Checked {
     result: Result<(), CheckError>,
     at: Instant,
-    at_utc: DateTime<Utc>,
+    at_utc: Timestamp,
 }
 
 pub struct Accounts {
@@ -292,7 +292,7 @@ impl Accounts {
 
     /// 결과를 캐시하고, 성공이면 표시 이름·확인 시각을 목록에 적는다.
     fn record(&self, id: Uuid, outcome: &Outcome) {
-        let now = Utc::now();
+        let now = Timestamp::now();
         if let Ok(identity) = outcome {
             let changed = {
                 let mut list = lock(&self.list);
@@ -316,7 +316,7 @@ impl Accounts {
     }
 
     fn cache_result(&self, id: Uuid, outcome: &Outcome) {
-        let now = Utc::now();
+        let now = Timestamp::now();
         lock(&self.status).insert(
             id,
             Checked {
@@ -375,7 +375,7 @@ fn with_status(account: &Account, checked: Option<&Checked>) -> Value {
                     Ok(()) => "ok",
                     Err(e) => e.code(),
                 }),
-                Value::from(c.at_utc.to_rfc3339()),
+                Value::from(c.at_utc.to_string()),
             ),
             None => (Value::Null, Value::Null),
         };
@@ -494,7 +494,7 @@ pub async fn add(State(st): State<AppState>, Json(body): Json<NewAccount>) -> Re
     };
     account.login = Some(identity.login.clone());
     account.display_name = Some(identity.display.clone());
-    account.verified_at = Some(Utc::now());
+    account.verified_at = Some(Timestamp::now());
     // 같은 계정이면 그 id에 토큰을 덮어쓴다. 토큰을 먼저 쓰고, 성공해야 목록에 넣는다.
     let _mutation = accounts.mutation.lock().await;
     let found = existing_id(&lock(&accounts.list), &account);
@@ -609,7 +609,7 @@ pub async fn replace_token(
         if let Some(a) = list.iter_mut().find(|a| a.id == id) {
             a.login = Some(identity.login.clone());
             a.display_name = Some(identity.display.clone());
-            a.verified_at = Some(Utc::now());
+            a.verified_at = Some(Timestamp::now());
         }
     }) {
         return accounts.rollback_secret(id, previous).await;
