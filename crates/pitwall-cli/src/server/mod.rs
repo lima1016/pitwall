@@ -3882,7 +3882,8 @@ trusted_hash = \"sha256:x\"
         let v: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(v["days"], 1);
         let items = v["items"].as_array().unwrap();
-        assert_eq!(items.len(), 6);
+        assert_eq!(items.len(), 7);
+        assert!(items.iter().any(|i| i["id"] == "codex_cache"));
         assert!(items.iter().any(|i| i["id"] == "codex_transcripts"));
         let t = items.iter().find(|i| i["id"] == "temp").unwrap();
         assert_eq!(t["removable_files"], 1);

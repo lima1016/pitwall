@@ -18,6 +18,10 @@ namespace proc_sample {
 flutter::EncodableValue Sample(int64_t server_pid);
 flutter::EncodableValue Poll();
 
+// 대시보드 전용 단발 측정. 진단 기록과 카운터를 공유하지 않는다.
+flutter::EncodableValue DashboardSample();
+flutter::EncodableValue DashboardPoll();
+
 // 멈춤 구간을 정확히 재려고, 100ms마다 가벼운 누적값(시스템·앱·서버 CPU, 앱 페이지 폴트)을 링에 쌓는
 // 스레드를 켠다/끈다. UI 스레드는 건드리지 않는다. 기록 중에만 켠다.
 void StartRing(int64_t server_pid);
