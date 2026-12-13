@@ -1958,6 +1958,30 @@ class EnStrings extends Strings {
   @override
   final updateCheckNow = 'Check now';
   @override
+  final setupTitle = 'Install pitwall';
+  @override
+  final setupPath = 'Install location';
+  @override
+  final setupDesktop = 'Create a desktop shortcut';
+  @override
+  final setupLaunch = 'Launch pitwall after installation';
+  @override
+  final setupInstall = 'Install';
+  @override
+  final setupHint = 'Only for your Windows account.';
+  @override
+  final setupTools = 'Connect your tools';
+  @override
+  final setupLater = 'Connect later';
+  @override
+  final setupBoard = 'Open board';
+  @override
+  final setupNote = 'Review changes before connecting. Existing settings files are backed up.';
+  @override
+  final updateVerified = 'Signature verified';
+  @override
+  final updateChanges = 'View release notes';
+  @override
   final updateInstall = 'Update';
   @override
   final updateNotInstallable = 'In-app updates work only when pitwall was installed with the install script';

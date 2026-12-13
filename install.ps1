@@ -4,8 +4,8 @@
 #
 # Downloads the latest GitHub Release zip, installs to %LOCALAPPDATA%\Programs\pitwall,
 # adds Start menu and desktop shortcuts, registers pitwall under Settings > Apps
-# (per-user, no admin rights) so it can be uninstalled from there, and runs
-# `pitwall init` (shows a diff and asks before touching ~/.claude/settings.json).
+# (per-user, no admin rights) so it can be uninstalled from there.
+# 도구 연결은 앱에서 확인한다. 이전 버전과 로컬 zip은 pitwall init을 사용한다.
 #
 # Optional environment variables:
 #   PITWALL_VERSION      tag to install (e.g. v0.1.0). Default: latest release.
@@ -24,6 +24,7 @@ $asset = 'pitwall-windows-x64.zip'
 $dest  = if ($env:PITWALL_INSTALL_DIR) { $env:PITWALL_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\pitwall' }
 $dest = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($dest).TrimEnd('\', '/')
 if (-not [IO.Path]::IsPathRooted($dest) -or $dest.Length -le 3) { throw 'Invalid installation folder' }
+$tagName = $null
 $update = $env:PITWALL_UPDATE -eq '1'
 $tmp   = Join-Path ([IO.Path]::GetTempPath()) ("pitwall-install-" + [Guid]::NewGuid().ToString('N'))
 # The new version is staged next to the install folder (same drive), then swapped in with two renames,
@@ -71,6 +72,11 @@ function Assert-PitwallStopped {
         Where-Object { Test-PitwallProcess $dest $_.Path }
     if ($running) { throw 'Quit pitwall with "Stop all sessions too", then run the installer again.' }
 }
+function Get-PitwallSetupChoice([int]$Code) {
+    if ($Code -lt 20 -or $Code -gt 23) { return $null }
+    return @{ Desktop = [bool]($Code -band 1); Launch = [bool]($Code -band 2) }
+}
+
 foreach ($d in $dest, $staged, $old) {
     if (-not (Test-PitwallFolder $d)) {
         throw "$d already exists and is not a pitwall install (or holds other files); refusing to replace it. Set PITWALL_INSTALL_DIR to an empty or new folder."
@@ -113,6 +119,13 @@ try {
     Expand-Archive -Path $zip -DestinationPath $unz -Force
     foreach ($required in 'pitwall_app.exe', 'pitwall.exe') {
         if (-not (Test-Path -LiteralPath (Join-Path $unz $required) -PathType Leaf)) { throw "zip does not contain $required" }
+    }
+    $choice = $null
+    if (-not $update -and $env:PITWALL_SKIP_INIT -ne '1' -and $tagName -and
+        [Environment]::UserInteractive -and (Test-Path -LiteralPath (Join-Path $unz 'data/pitwall-setup-v1') -PathType Leaf)) {
+        $setup = Start-Process -FilePath (Join-Path $unz 'pitwall_app.exe') -WorkingDirectory $unz -ArgumentList @('--setup', ('"' + $dest + '"'), $tagName) -Wait -PassThru
+        $choice = Get-PitwallSetupChoice $setup.ExitCode
+        if (-not $choice) { Write-Host 'pitwall: installation cancelled'; return }
     }
     Assert-PitwallStopped
     foreach ($d in $staged, $old) {
@@ -175,7 +188,7 @@ try {
     $desk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'pitwall.lnk'
     if ($update) {
         if (Test-Path $desk) { New-PitwallShortcut $desk }   # do not bring back a deleted shortcut
-    } elseif ($env:PITWALL_NO_DESKTOP -ne '1') { New-PitwallShortcut $desk }
+    } elseif ($env:PITWALL_NO_DESKTOP -ne '1' -and (-not $choice -or $choice.Desktop)) { New-PitwallShortcut $desk }
 
     # Windows keeps showing the old icon for the same exe path until its icon cache is refreshed.
     $ie4 = Join-Path $env:WINDIR 'System32\ie4uinit.exe'
@@ -258,9 +271,10 @@ if ((Test-Path -LiteralPath (Join-Path $dest 'pitwall.exe')) -and (Test-Path -Li
     $props = @{
         DisplayName = 'pitwall'; DisplayVersion = $ver; Publisher = 'pitwall';
         DisplayIcon = "$app,0"; InstallLocation = $dest;
-        UninstallString = $cmd; QuietUninstallString = $cmd;
+        UninstallString = $cmd;
         URLInfoAbout = "https://github.com/$repo"; HelpLink = "https://github.com/$repo/issues"
     }
+    Remove-ItemProperty -Path $key -Name QuietUninstallString -ErrorAction SilentlyContinue
     foreach ($k in $props.Keys) { Set-ItemProperty -Path $key -Name $k -Value $props[$k] }
     foreach ($k in 'NoModify', 'NoRepair') { New-ItemProperty -Path $key -Name $k -Value 1 -PropertyType DWord -Force | Out-Null }
     New-ItemProperty -Path $key -Name EstimatedSize -Value $size -PropertyType DWord -Force | Out-Null
@@ -273,7 +287,9 @@ if ((Test-Path -LiteralPath (Join-Path $dest 'pitwall.exe')) -and (Test-Path -Li
         return
     }
 
-    if ($env:PITWALL_SKIP_INIT -ne '1') {
+    if ($choice) {
+        if ($choice.Launch) { Start-Process -FilePath $app -WorkingDirectory $dest }
+    } elseif ($env:PITWALL_SKIP_INIT -ne '1') {
         Write-Host ""
         Write-Host "pitwall: review Claude Code and Codex hooks (when available). Each change requires confirmation."
         & $exe init

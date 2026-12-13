@@ -22,6 +22,20 @@ HookPreview _preview({bool update = false}) => HookPreview(
 );
 
 void main() {
+  testWidgets('첫 실행에서 두 도구를 살펴보고 연결을 미뤄도 설정을 쓰지 않는다', (tester) async {
+    final c = await pumpApp(tester);
+    c.firstRun = true;
+    c.hooksPromptEnabled = true;
+    c.debugSetHooks(const HookStatus(state: HookState.missing, settingsPath: _path));
+    await tester.pumpAndSettle();
+    expect(find.text(ko.setupTools), findsOneWidget);
+    expect(find.text('Codex'), findsWidgets);
+    await tester.tap(find.text(ko.setupLater));
+    await tester.pumpAndSettle();
+    expect(c.hookWrites, isEmpty);
+    expect(find.text(ko.setupTools), findsNothing);
+  });
+
   group('처음 켤 때 연결 창 자동 열기', () {
     testWidgets('missing이면 연결 창이 바로 한 번 열린다. 여는 것만으로는 쓰지 않는다', (tester) async {
       final c = await pumpApp(tester);

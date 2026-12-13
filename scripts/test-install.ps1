@@ -7,6 +7,13 @@ $end = $source.IndexOf('foreach ($d in $dest, $staged, $old)')
 $root = Join-Path ([IO.Path]::GetTempPath()) ('pitwall-check-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $root | Out-Null
 try {
+    foreach ($code in 0, 1, 19, 24, -1) {
+        if (Get-PitwallSetupChoice $code) { throw 'unexpected setup approval' }
+    }
+    foreach ($code in 20..23) {
+        $choice = Get-PitwallSetupChoice $code
+        if ($choice.Desktop -ne ($code -in 21,23) -or $choice.Launch -ne ($code -in 22,23)) { throw 'setup options' }
+    }
     $dir = Join-Path $root 'pitwall'
     New-Item -ItemType Directory -Path "$dir/data" | Out-Null
     [IO.File]::WriteAllText("$dir/pitwall.exe", 'fake')

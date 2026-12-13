@@ -1922,6 +1922,30 @@ class KoStrings extends Strings {
   @override
   final updateCheckNow = '지금 확인';
   @override
+  final setupTitle = 'pitwall 설치';
+  @override
+  final setupPath = '설치 위치';
+  @override
+  final setupDesktop = '바탕 화면에 바로가기 만들기';
+  @override
+  final setupLaunch = '설치 후 pitwall 실행';
+  @override
+  final setupInstall = '설치하기';
+  @override
+  final setupHint = '현재 Windows 계정에만 설치합니다.';
+  @override
+  final setupTools = '사용할 도구를 연결하세요';
+  @override
+  final setupLater = '나중에 연결';
+  @override
+  final setupBoard = '보드로 이동';
+  @override
+  final setupNote = '변경할 내용을 먼저 보여 드립니다. 기존 설정 파일은 백업합니다.';
+  @override
+  final updateVerified = '서명 확인 완료';
+  @override
+  final updateChanges = '변경 사항 보기';
+  @override
   final updateInstall = '업데이트';
   @override
   final updateNotInstallable = '설치 스크립트로 설치한 경우에만 앱에서 업데이트할 수 있습니다';

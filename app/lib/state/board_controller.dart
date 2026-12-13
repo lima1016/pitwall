@@ -1076,14 +1076,15 @@ class BoardController extends ChangeNotifier {
 
   /// 앱을 켜고 처음 hook이 없거나 낡았다고 알게 되면 연결 창을 한 번 바로 연다
   /// (2026-12-01). 쓰기는 여전히 창의 [추가]를 눌러야 한다. 테스트는 끈다.
+  bool firstRun = false;
   bool hooksPromptEnabled = true;
   bool _hooksPrompted = false;
 
   /// 지금 연결 창을 자동으로 열어야 하면 true를 한 번만 돌려준다(이번 실행 동안).
   bool takeHooksPrompt() {
-    // Claude Code만 자동으로 연다. Codex는 설정 창에서 연결한다.
+    // 첫 실행에는 두 도구를 함께 안내한다.
     if (!hooksPromptEnabled || _hooksPrompted) return false;
-    if (!(_hooks?.state.needsConnect ?? false)) return false;
+    if (firstRun ? (_hooks == null && _codexHooks == null) : !(_hooks?.state.needsConnect ?? false)) return false;
     _hooksPrompted = true;
     return true;
   }

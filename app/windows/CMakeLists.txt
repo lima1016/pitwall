@@ -106,3 +106,6 @@ install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
 install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   CONFIGURATIONS Profile;Release
   COMPONENT Runtime)
+
+# 설치 스크립트가 구버전 앱을 잘못 실행하지 않도록 지원 여부를 표시한다.
+install(FILES "pitwall-setup-v1" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" COMPONENT Runtime)
