@@ -44,6 +44,7 @@ import 'sidebar_tree.dart';
 import 'slop_draggable.dart';
 import 'stop_confirm.dart';
 import 'team_sidebar.dart';
+import 'theme_art.dart' show GrandPrixCar;
 import 'top_bar.dart' show SettingsButton, SidebarSessionCounts;
 
 class Sidebar extends StatefulWidget {
@@ -494,6 +495,7 @@ class _SidebarState extends State<Sidebar> {
       onStop: s.canStop && !controller.isStopping(s) ? () => confirmStopSession(context, controller, s) : null,
       child: team == null
           ? SidebarSessionRow(
+              number: p.racing ? board.raceNumber(s) : null,
               session: s,
               selected: s.key == focusKey,
               open: openKeys.contains(s.key),
@@ -510,6 +512,7 @@ class _SidebarState extends State<Sidebar> {
               controller: controller,
               builder: (context, cur) {
                 return SidebarSessionRow(
+                  number: p.racing ? board.raceNumber(cur) : null,
                   session: cur,
                   selected: cur.key == focusKey,
                   open: openKeys.contains(cur.key),
@@ -728,6 +731,7 @@ class _SidebarState extends State<Sidebar> {
                   padding: const EdgeInsets.fromLTRB(S.s2, 10, S.s2, 10),
                   sliver: SliverMainAxisGroup(slivers: slivers),
                 ),
+                if (p.racing) const GrandPrixCar(),
               ],
             ),
           ),
@@ -867,7 +871,9 @@ class _ViewRow extends StatelessWidget {
             onPressed: onTap,
             selected: selected,
             semanticLabel: label,
-            color: selected ? Color.alphaBlend(p.fillHover, p.panel) : const Color(0x00000000),
+            color: selected
+                ? Color.alphaBlend(p.racing ? p.brand.withValues(alpha: .12) : p.fillHover, p.panel)
+                : const Color(0x00000000),
             padding: const EdgeInsets.symmetric(horizontal: S.s2, vertical: S.s1 + 3),
             child: Row(
               children: [
@@ -958,7 +964,7 @@ class _InboxItemState extends State<InboxItem> {
                 children: [
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
-                    child: Icon(permission ? Icons.shield_outlined : Icons.chat_bubble_outline, size: 14, color: p.hot),
+                    child: Icon(permission ? Icons.shield_outlined : Icons.chat_bubble_outline, size: 14, color: permission ? p.hot : p.question),
                   ),
                   const SizedBox(width: S.s2),
                   Expanded(

@@ -69,12 +69,16 @@ class SidebarHeader extends StatelessWidget {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const BrandMark(size: 18),
+                          BrandMark(size: p.racing ? 29 : 18),
                           const SizedBox(width: 8),
                           Text(
                             L.appName,
                             maxLines: 1,
-                            style: F.title(size: 13.5, weight: 590, color: p.fg).copyWith(letterSpacing: -0.13),
+                            style: p.racing
+                                ? F.title(size: 21, weight: 750, color: p.fg).copyWith(
+                                    fontStyle: FontStyle.italic, letterSpacing: -0.8,
+                                  )
+                                : F.title(size: 13.5, weight: 590, color: p.fg).copyWith(letterSpacing: -0.13),
                           ),
                         ],
                       ),

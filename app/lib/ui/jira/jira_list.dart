@@ -608,12 +608,17 @@ class _Row extends StatelessWidget {
       onPressed: onTap,
       selected: selected,
       semanticLabel: '${row.key} ${row.summary}',
-      color: selected ? jiraBlue.withValues(alpha: 0.14) : const Color(0x00000000),
+      color: selected ? (p.racing ? p.accent : jiraBlue).withValues(alpha: 0.14) : const Color(0x00000000),
       borderColor: cursor && !selected ? p.lineStrong : null,
       radius: 0,
       padding: const EdgeInsets.symmetric(horizontal: 14),
       child: Container(
-        decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line))),
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(color: p.line),
+            left: p.racing && selected ? BorderSide(color: p.brand, width: 3) : BorderSide.none,
+          ),
+        ),
         child: Row(
           children: [
             SizedBox(
@@ -623,7 +628,12 @@ class _Row extends StatelessWidget {
                   JiraTypeSquare(type: row.issueType),
                   const SizedBox(width: 6),
                   Flexible(
-                    child: Text(row.key, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.code(size: 11.5, color: jiraBlue)),
+                    child: Text(
+                      row.key,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: F.code(size: 11.5, color: p.racing ? p.ready : jiraBlue),
+                    ),
                   ),
                 ],
               ),

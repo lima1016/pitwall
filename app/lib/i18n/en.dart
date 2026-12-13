@@ -558,6 +558,28 @@ class EnStrings extends Strings {
   final paletteMugunghwa = 'Mugunghwa';
   @override
   final paletteForest = 'Forest';
+  @override
+  final paletteGrandPrix = 'Grand Prix';
+  @override
+  final raceTitle = 'Session standings';
+  @override
+  final racePriority = 'Response priority';
+  @override
+  final raceNumber = 'Session number';
+  @override
+  final raceUpdated = 'Last update';
+  @override
+  final raceOverview = 'Session overview';
+  @override
+  final raceSystem = 'System overview';
+  @override
+  final raceRank = 'Rank';
+  @override
+  final raceSession = 'Session';
+  @override
+  final raceAgent = 'Agent';
+  @override
+  final raceStatus = 'Status';
 
   // 언어. 한국어 이름은 한국어 사전의 것을 그대로 쓴다.
   @override

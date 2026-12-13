@@ -315,6 +315,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                     SegmentOption(PaletteChoice.basic, L.paletteBasic, id: 'basic'),
                     SegmentOption(PaletteChoice.mugunghwa, L.paletteMugunghwa, id: 'mugunghwa'),
                     SegmentOption(PaletteChoice.forest, L.paletteForest, id: 'forest'),
+                    SegmentOption(PaletteChoice.grandPrix, L.paletteGrandPrix, id: 'grandPrix'),
                   ],
                 ),
               ),
@@ -867,7 +868,7 @@ class _SettingRow extends StatelessWidget {
         border: first ? null : Border(top: BorderSide(color: p.line)),
       ),
       child: LayoutBuilder(
-        builder: (context, box) => box.maxWidth < 420
+          builder: (context, box) => box.maxWidth < (control is Segmented<PaletteChoice> ? 600 : 420)
             ? Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [

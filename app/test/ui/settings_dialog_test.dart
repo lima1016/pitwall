@@ -177,6 +177,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(theme.palette, PaletteChoice.forest);
     expect(paletteOf(tester), same(Palette.forestDark));
+    await tester.tap(find.byKey(const ValueKey('palette-grandPrix')));
+    await tester.pumpAndSettle();
+    expect(paletteOf(tester), same(Palette.grandPrixDark));
+    await tester.tap(find.byKey(const ValueKey('palette-forest')));
+    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('mugunghwa-art')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('theme-light')));
     await tester.pumpAndSettle();

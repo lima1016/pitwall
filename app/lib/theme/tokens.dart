@@ -317,11 +317,91 @@ class Palette extends ThemeExtension<Palette> {
     readyBg: Color(0x14A23F83),
   );
 
-  /// 웹 `.badge-*`와 같은 상태 색. 모르는 상태는 muted.
+  /// 그랑프리의 주황은 브랜드에, 노랑·보라·민트는 승인·입력·작업에 쓴다.
+  static const grandPrixDark = Palette(
+    brightness: Brightness.dark,
+    bg: Color(0xFF101216),
+    panel: Color(0xFF16191F),
+    surface: Color(0xFF1C2027),
+    surfaceHover: Color(0xFF252B34),
+    fg: Color(0xFFF2F4F7),
+    fg2: Color(0xFFD6DBE4),
+    muted: Color(0xFFA1AABA),
+    faint: Color(0xFF9099AB),
+    brand: Color(0xFFFF7948),
+    onBrand: Color(0xFF1A110E),
+    accent: Color(0xFFFF7948),
+    accentHover: Color(0xFFFF956E),
+    ring: Color(0x80FF7948),
+    line: Color(0xFF303640),
+    lineSoft: Color(0xFF262B34),
+    fill: Color(0xFF1C2027),
+    fillHover: Color(0x12FFFFFF),
+    hot: Color(0xFFFFC35A),
+    hotBg: Color(0x1FFFC35A),
+    ok: Color(0xFFA1AABA),
+    bad: Color(0xFFFF8780),
+    badBg: Color(0x1FFF8780),
+    surface2: Color(0xFF16191F),
+    lineStrong: Color(0xFF586170),
+    hotLine: Color(0x70FFC35A),
+    okBg: Color(0x1FA1AABA),
+    run: Color(0xFF52DFBD),
+    runBg: Color(0x1F52DFBD),
+    termBg: Color(0xFF101318),
+    ready: Color(0xFF80B8FF),
+    readyBg: Color(0x1F80B8FF),
+    terminal: _grandPrixDarkTerminal,
+    look: Look.grandPrix,
+  );
+
+  static const grandPrixLight = Palette(
+    brightness: Brightness.light,
+    bg: Color(0xFFEEF1F5),
+    panel: Color(0xFFF9FAFC),
+    surface: Color(0xFFFFFFFF),
+    surfaceHover: Color(0xFFF1F4F8),
+    fg: Color(0xFF191D26),
+    fg2: Color(0xFF363F50),
+    muted: Color(0xFF596476),
+    faint: Color(0xFF667083),
+    brand: Color(0xFFB93608),
+    onBrand: Color(0xFFFFFFFF),
+    accent: Color(0xFFB93608),
+    accentHover: Color(0xFF9C3008),
+    ring: Color(0x80B93608),
+    line: Color(0xFFD2D9E2),
+    lineSoft: Color(0xFFE0E5EC),
+    fill: Color(0xFFFFFFFF),
+    fillHover: Color(0x0A000000),
+    hot: Color(0xFF884B00),
+    hotBg: Color(0x14884B00),
+    ok: Color(0xFF596476),
+    bad: Color(0xFFB33433),
+    badBg: Color(0x14B33433),
+    surface2: Color(0xFFF1F4F8),
+    lineStrong: Color(0xFFA6B0C1),
+    hotLine: Color(0x70884B00),
+    okBg: Color(0x14596476),
+    run: Color(0xFF006C59),
+    runBg: Color(0x14006C59),
+    termBg: Color(0xFFF1F4F8),
+    ready: Color(0xFF1859AC),
+    readyBg: Color(0x141859AC),
+    terminal: _grandPrixLightTerminal,
+    look: Look.grandPrix,
+  );
+
+  bool get racing => look == Look.grandPrix;
+  Color get question => racing ? terminal.magenta : hot;
+  Color get questionBg => racing ? question.withValues(alpha: 0.12) : hotBg;
+
+  /// 모르는 상태는 muted.
   Color status(Status s) => switch (s) {
     Status.working => run,
     Status.starting => ready,
-    Status.needsPermission || Status.needsInput => hot,
+    Status.needsPermission => hot,
+    Status.needsInput => question,
     Status.idle || Status.ended => ok,
     // 중지됨은 실패와 같은 빨강, 모양(■ / ✕)으로 구별한다 (2026-12-05).
     Status.failed || Status.stopped => bad,
@@ -335,6 +415,59 @@ class Palette extends ThemeExtension<Palette> {
   @override
   Palette lerp(covariant Palette? other, double t) => other == null || t < 0.5 ? this : other;
 }
+
+/// 그랑프리 터미널은 보드와 같은 바탕과 상태 색을 쓴다.
+const _grandPrixDarkTerminal = TerminalTheme(
+  cursor: Color(0xFFF2F4F7),
+  selection: Color(0x80FF7948),
+  foreground: Color(0xFFF2F4F7),
+  background: Color(0xFF101318),
+  black: Color(0xFF16191F),
+  red: Color(0xFFFF8780),
+  green: Color(0xFF52DFBD),
+  yellow: Color(0xFFFFC35A),
+  blue: Color(0xFF80B8FF),
+  magenta: Color(0xFFC0A4FF),
+  cyan: Color(0xFF73E1FF),
+  white: Color(0xFFD6DBE4),
+  brightBlack: Color(0xFF9099AB),
+  brightRed: Color(0xFFFF9E99),
+  brightGreen: Color(0xFF78EACE),
+  brightYellow: Color(0xFFFFD992),
+  brightBlue: Color(0xFFACCFFF),
+  brightMagenta: Color(0xFFD7C3FF),
+  brightCyan: Color(0xFFA5EBFF),
+  brightWhite: Color(0xFFFFFFFF),
+  searchHitBackground: Color(0xFFFFC35A),
+  searchHitBackgroundCurrent: Color(0xFFFF7948),
+  searchHitForeground: Color(0xFF101216),
+);
+
+const _grandPrixLightTerminal = TerminalTheme(
+  cursor: Color(0xFF191D26),
+  selection: Color(0x40FF7948),
+  foreground: Color(0xFF191D26),
+  background: Color(0xFFF1F4F8),
+  black: Color(0xFF191D26),
+  red: Color(0xFFB33433),
+  green: Color(0xFF006C59),
+  yellow: Color(0xFF884B00),
+  blue: Color(0xFF1859AC),
+  magenta: Color(0xFF7145BB),
+  cyan: Color(0xFF0E647D),
+  white: Color(0xFF596476),
+  brightBlack: Color(0xFF626D7D),
+  brightRed: Color(0xFFB12727),
+  brightGreen: Color(0xFF007258),
+  brightYellow: Color(0xFF895100),
+  brightBlue: Color(0xFF1A54BA),
+  brightMagenta: Color(0xFF8337A5),
+  brightCyan: Color(0xFF03697B),
+  brightWhite: Color(0xFF596476),
+  searchHitBackground: Color(0xFFFFE6B9),
+  searchHitBackgroundCurrent: Color(0xFFFFC3AC),
+  searchHitForeground: Color(0xFF191D26),
+);
 
 /// Dracula ANSI 16색.
 const _darkTerminal = TerminalTheme(
@@ -504,7 +637,7 @@ extension PaletteContext on BuildContext {
 }
 
 /// 로고 모양: 기본 터미널, 무궁화 태극, 숲 나무.
-enum BrandMarkStyle { terminal, taegeuk, tree }
+enum BrandMarkStyle { terminal, taegeuk, tree, racing }
 
 /// 테마 묶음마다 다른 모양과 글꼴. 색은 [Palette]에 있다.
 @immutable
@@ -537,6 +670,7 @@ class Look {
 
   static const basic = Look(xs: 4, sm: 6, md: 8, lg: 12, button: 6);
   static const mugunghwa = Look(xs: 4, sm: 6, md: 8, lg: 12, button: 6, mark: BrandMarkStyle.taegeuk);
+  static const grandPrix = Look(xs: 4, sm: 6, md: 10, lg: 12, button: 6, mark: BrandMarkStyle.racing);
   static const forest = Look(
     xs: 6,
     sm: 10,

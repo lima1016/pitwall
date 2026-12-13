@@ -76,8 +76,9 @@ class SessionCard extends StatelessWidget {
     final children = <Widget>[
       Row(
         children: [
+          if (p.racing && live != null) _NumberPlate(s, live!),
           // 2026-12-02: 대기가 아니면 상태 글자 대신 제목 앞 상태 표시.
-          if (!waiting) ...[CardMark(s.status, key: ValueKey('card-mark-${s.key}')), const SizedBox(width: S.s2)],
+          if (!waiting && !p.racing) ...[CardMark(s.status, key: ValueKey('card-mark-${s.key}')), const SizedBox(width: S.s2)],
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -106,7 +107,7 @@ class SessionCard extends StatelessWidget {
           ),
           const SizedBox(width: S.s2),
           ContextChip(session: s, controller: live, barWidth: 48),
-          if (waiting) ...[const SizedBox(width: S.s1 + 2), Flexible(child: StatusPill(s.status))],
+          if (waiting || p.racing) ...[const SizedBox(width: S.s1 + 2), Flexible(child: StatusPill(s.status))],
           if (s.canDismiss) ...[
             const SizedBox(width: S.s1),
             PwIconButton(icon: Icons.close, tooltip: L.sessionDismiss, onPressed: dismissing ? null : onDismiss),
@@ -131,6 +132,7 @@ class SessionCard extends StatelessWidget {
 
     return _CardSurface(
       hot: waiting,
+      question: s.status == Status.needsInput,
       onTap: onOpen,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -143,6 +145,31 @@ class SessionCard extends StatelessWidget {
             builder: (context, s) => _CardTail(session: s, now: now),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _NumberPlate extends StatelessWidget {
+  const _NumberPlate(this.session, this.controller);
+  final Session session;
+  final BoardController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final n = controller.board.raceNumber(session);
+    return Padding(
+      padding: const EdgeInsets.only(left: 3, right: 10),
+      child: Transform(
+        transform: Matrix4.skewX(-.19),
+        alignment: Alignment.center,
+        child: Container(
+          key: ValueKey('race-number-${session.key}'),
+          color: p.status(session.status),
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+          child: Text(n.toString().padLeft(2, '0'), style: F.text(size: 14, weight: 750, color: p.bg)),
+        ),
       ),
     );
   }
@@ -199,7 +226,8 @@ class CardMark extends StatelessWidget {
 
 /// 카드 바탕 (목업 `.card`, 대기면 `.card.hot`: hotLine 테두리 + 4px hotBg 고리). 그림자 대신 선으로 층을 나눈다.
 class _CardSurface extends StatefulWidget {
-  const _CardSurface({required this.hot, required this.onTap, required this.child});
+  const _CardSurface({required this.hot, required this.question, required this.onTap, required this.child});
+  final bool question;
   final bool hot;
   final VoidCallback onTap;
   final Widget child;
@@ -214,7 +242,11 @@ class _CardSurfaceState extends State<_CardSurface> {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final border = widget.hot ? p.hotLine : (_hover ? p.lineStrong : p.line);
+    final border = widget.question && p.racing
+        ? p.question.withValues(alpha: .45)
+        : widget.hot
+        ? p.hotLine
+        : (_hover ? p.lineStrong : p.line);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
@@ -232,7 +264,9 @@ class _CardSurfaceState extends State<_CardSurface> {
               color: p.surface,
               borderRadius: BorderRadius.circular(10),
               border: Border.all(color: border),
-              boxShadow: widget.hot ? [BoxShadow(color: p.hotBg, spreadRadius: 4)] : null,
+              boxShadow: widget.hot
+                  ? [BoxShadow(color: widget.question ? p.questionBg : p.hotBg, spreadRadius: 4)]
+                  : null,
             ),
             foregroundDecoration: focused ? focusRing(context, 10) : null,
             child: widget.child,
@@ -254,7 +288,7 @@ class StatusPill extends StatelessWidget {
     final p = context.pal;
     final group = statusGroupOf(status);
     final (fg, bg) = switch (group) {
-      StatusGroup.waiting => (p.hot, p.hotBg),
+      StatusGroup.waiting => status == Status.needsInput ? (p.question, p.questionBg) : (p.hot, p.hotBg),
       StatusGroup.working => (p.run, p.runBg),
       StatusGroup.ready => (p.ready, p.readyBg),
       StatusGroup.done => (p.status(status), p.fillHover),
@@ -453,6 +487,7 @@ class _SessionRowState extends State<SessionRow> {
                 final wide = box.maxWidth >= 520;
                 return Row(
                   children: [
+                    if (p.racing && widget.live != null && box.maxWidth >= 330) _NumberPlate(s, widget.live!),
                     SizedBox(width: 18, child: icon),
                     const SizedBox(width: 12),
                     Expanded(

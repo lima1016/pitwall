@@ -126,6 +126,7 @@ void openProjectPanels(BuildContext context, BoardController controller, String 
   PaletteChoice.basic => (Palette.light, Palette.dark),
   PaletteChoice.mugunghwa => (Palette.mugunghwaLight, Palette.mugunghwaDark),
   PaletteChoice.forest => (Palette.forestLight, Palette.forestDark),
+  PaletteChoice.grandPrix => (Palette.grandPrixLight, Palette.grandPrixDark),
 };
 
 /// 모양·글꼴 묶음을 바꾼다. 모서리([R])·제목 글꼴([F.title])은 빌드할 때 [Look.current]를 읽으므로,

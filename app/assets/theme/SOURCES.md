@@ -1,5 +1,7 @@
 # 테마 그림 출처
 
+- `grand_prix.png`: 그랑프리 테마용으로 직접 그린 레이싱카와 서킷. 투명 배경의 3배 크기 그림을 라이트·다크에서 함께 쓴다.
+
 - `mugunghwa.png`: William Curtis, *The Botanical Magazine* vol. 3, plate 83 "Hibiscus syriacus" (1790), 퍼블릭 도메인.
   원본: https://commons.wikimedia.org/wiki/File:Curtis%27s_Botanical_Magazine,_Plate_83_(Volume_3,_1790).png
   판 번호를 지우고 종이를 투명하게 한 한 가지 색 + 알파 그림. 앱이 글자 색으로 물들여 옅게 깐다.

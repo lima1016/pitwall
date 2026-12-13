@@ -1,6 +1,6 @@
 // 앱 대시보드 (DESIGN.md 9장 M6.9 "대시보드 개편").
 // 머리 줄(창 맨 위 줄: 제목 · 돌아가기 칩 · [새로고침]) → 큰 숫자 타일 4개(지울 수 있음·디스크·메모리·터미널) → [디스크] 패널.
-// 세션 수는 상단 바, worktree는 "전체 세션" 보드의 오른쪽 패널에서 본다.
+// 그랑프리 스타일만 타일 위에 세션 순위표와 서킷을 표시한다.
 // 토큰·비용은 앱에서 보여 주지 않고 사용량 API도 부르지 않는다 (서버 API는 그대로).
 
 import 'package:material_ui/material_ui.dart';
@@ -11,6 +11,7 @@ import '../state/maintenance_loader.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'dashboard_maintenance.dart';
+import 'race_standings.dart';
 import 'top_bar.dart' show WindowTopRow;
 
 /// 목업 `.dash`/`.panel`/`.tile` 간격: 좌우 28, 패널·타일 사이 16, 패널 본문 18, 제목 줄 12×16.
@@ -171,6 +172,12 @@ class _DashboardState extends State<Dashboard> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (context.pal.racing) ...[
+                  RaceStandings(key: const ValueKey('grand-prix-standings'), controller: widget.controller),
+                  const SizedBox(height: 20),
+                  RaceHeading(L.raceSystem),
+                  const SizedBox(height: 12),
+                ],
                 MaintenanceTiles(loader: _loader),
                 const SizedBox(height: _gap),
                 DiskPanel(loader: _loader),
@@ -357,7 +364,7 @@ class StatTile extends StatelessWidget {
         maxLines: 1,
         style: tabular(
           F.text(size: valueSize, weight: 650, color: good ? p.ok : p.fg, height: 1.2),
-        ).copyWith(letterSpacing: -0.6),
+        ).copyWith(letterSpacing: -0.6, fontStyle: p.racing ? FontStyle.italic : null),
       ),
     );
     return Container(

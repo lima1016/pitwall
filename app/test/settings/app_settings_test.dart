@@ -93,6 +93,8 @@ void main() {
       await t.setPalette(PaletteChoice.forest);
       expect(jsonDecode(file.readAsStringSync())['palette'], 'forest');
       expect(SettingsStore(file).loadPalette(), PaletteChoice.forest);
+      await t.setPalette(PaletteChoice.grandPrix);
+      expect(SettingsStore(file).loadPalette(), PaletteChoice.grandPrix);
     });
   });
 

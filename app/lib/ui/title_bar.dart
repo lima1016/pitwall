@@ -93,6 +93,31 @@ class _MarkPainter extends CustomPainter {
         _terminal(canvas, size);
       case BrandMarkStyle.taegeuk:
         _taegeuk(canvas, size);
+      case BrandMarkStyle.racing:
+        canvas.scale(size.width / 44);
+        canvas.translate(0, 6);
+        canvas.drawPath(
+          Path()
+            ..moveTo(0, 28)
+            ..lineTo(12, 4)
+            ..lineTo(17, 4)
+            ..lineTo(5, 28)
+            ..close()
+            ..moveTo(9, 28)
+            ..lineTo(21, 4)
+            ..lineTo(39, 4)
+            ..quadraticBezierTo(46, 4, 42, 12)
+            ..lineTo(39, 18)
+            ..quadraticBezierTo(37, 22, 32, 22)
+            ..lineTo(21, 22)
+            ..lineTo(24, 16)
+            ..lineTo(31, 16)
+            ..lineTo(34, 11)
+            ..lineTo(25, 11)
+            ..lineTo(16, 28)
+            ..close(),
+          Paint()..color = p.brand,
+        );
       case BrandMarkStyle.tree:
         _tree(canvas, size);
     }
