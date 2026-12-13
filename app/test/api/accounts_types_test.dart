@@ -67,7 +67,8 @@ void main() {
     expect(AccountCheck.parse('http_insecure'), AccountCheck.httpInsecure);
     expect(AccountCheck.parse('login_mismatch'), AccountCheck.loginMismatch);
     expect(AccountCheck.parse('unsupported_os'), AccountCheck.unsupportedOs);
-    expect(AccountCheck.parse('credential_store'), AccountCheck.other);
+    expect(AccountCheck.parse('credential_store'), AccountCheck.storage);
+    expect(AccountCheck.parse('unknown_error'), AccountCheck.other);
     expect(AccountCheck.parse(null), AccountCheck.other);
   });
 }

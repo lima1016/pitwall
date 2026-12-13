@@ -1379,6 +1379,7 @@ class KoStrings extends Strings {
     AccountCheck.invalidUrl => 'https://host 형식의 주소를 넣으세요',
     AccountCheck.invalidInput => '빈 칸을 채우세요',
     AccountCheck.unsupportedOs => '이 OS에서는 토큰을 안전하게 저장할 수 없습니다',
+    AccountCheck.storage => '계정 정보를 저장하지 못했습니다. 저장 위치와 자격 증명 관리자 접근 권한을 확인하세요.',
     AccountCheck.loginMismatch => '다른 사용자의 토큰입니다. 연결을 해제한 뒤 새로 추가하세요',
     AccountCheck.other => '연결하지 못했습니다',
   };
@@ -1985,6 +1986,10 @@ class KoStrings extends Strings {
   final updateFailFiles = '디스크 여유 공간과 설치 폴더 옆 .update 폴더에 다른 파일이 있는지 확인하세요';
   @override
   final updateFailLaunch = '교체 도우미를 실행하지 못했습니다';
+  @override
+  final updateFailStop = '서버 종료를 확인하지 못했습니다. 세션을 확인한 후 다시 시도하세요.';
+  @override
+  final settingsSaveFailed = '설정을 저장하지 못했습니다. 저장 공간과 폴더 권한을 확인하세요.';
   @override
   final updateFailSwap = '새 버전으로 바꾸지 못했습니다';
   @override
