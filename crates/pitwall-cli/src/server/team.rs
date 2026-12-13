@@ -356,6 +356,7 @@ mod tests {
                 resume: false,
                 team: None,
                 member: None,
+                codex_reviewer: None,
                 agent: Default::default(),
             })
         })

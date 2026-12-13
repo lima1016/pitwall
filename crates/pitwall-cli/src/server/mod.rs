@@ -1708,6 +1708,7 @@ mod tests {
                 resume: false,
                 team: None,
                 member: None,
+                codex_reviewer: None,
                 agent: Default::default(),
             })
         })
@@ -1797,6 +1798,7 @@ mod tests {
                 resume: false,
                 team: None,
                 member: None,
+                codex_reviewer: None,
                 agent: Default::default(),
             })
         })
@@ -2458,6 +2460,7 @@ mod tests {
                 launcher.launch(&pitwall_core::launch::LaunchRequest {
                     team: None,
                     member: None,
+                    codex_reviewer: None,
                     project_id,
                     location: pitwall_core::launch::Location::MainFolder,
                     branch: None,

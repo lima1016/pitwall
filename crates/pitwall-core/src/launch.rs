@@ -44,6 +44,14 @@ impl Location {
     }
 }
 
+/// Codex가 승인 요청을 검토할 주체. 생략하면 CLI 설정을 유지한다.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CodexReviewer {
+    User,
+    AutoReview,
+}
+
 /// `POST /api/sessions` 본문.
 #[derive(Debug, Clone, Deserialize)]
 pub struct LaunchRequest {
@@ -71,6 +79,8 @@ pub struct LaunchRequest {
     /// 띄울 에이전트 CLI. 없으면 Claude Code (DESIGN.md 4.8).
     #[serde(default)]
     pub agent: crate::agent::Agent,
+    #[serde(default)]
+    pub codex_reviewer: Option<CodexReviewer>,
 }
 
 /// 서버가 확인한 팀. 새 세션을 팀원으로 띄울 때 [`Launcher::launch_with_team`]에 넘긴다.
@@ -373,7 +383,7 @@ impl Launcher {
         }
         args.extend(match req.agent {
             Agent::Claude => claude_args(prompt, req.resume),
-            Agent::Codex => codex_args(first.as_deref().or(prompt), req.resume),
+            Agent::Codex => codex_args(first.as_deref().or(prompt), req.resume, req.codex_reviewer),
         });
         let session = self.spawn_owned(
             Some(&project.id),
@@ -703,14 +713,21 @@ const CODEX_CONTEXT_TITLE: [&str; 2] = ["-c", r#"tui.terminal_title=["context-us
 const CODEX_CHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// 새 세션의 codex 인자. 첫 지시는 `--` 뒤 한 인자, 이전 대화 열기는 `resume`(고르기 화면) (DESIGN.md 4.8).
-fn codex_args(prompt: Option<&str>, resume: bool) -> Vec<String> {
+fn codex_args(prompt: Option<&str>, resume: bool, reviewer: Option<CodexReviewer>) -> Vec<String> {
+    let mut args = Vec::new();
+    if let Some(reviewer) = reviewer {
+        let setting = match reviewer {
+            CodexReviewer::User => "approvals_reviewer=user",
+            CodexReviewer::AutoReview => "approvals_reviewer=auto_review",
+        };
+        args.extend(["--ask-for-approval", "on-request", "-c", setting].map(str::to_owned));
+    }
     if resume {
-        return vec!["resume".to_owned()];
+        args.push("resume".to_owned());
+    } else if let Some(p) = prompt {
+        args.extend(["--".to_owned(), p.to_owned()]);
     }
-    match prompt {
-        Some(p) => vec!["--".to_owned(), p.to_owned()],
-        None => Vec::new(),
-    }
+    args
 }
 
 /// 에이전트별 실행 명령. Codex는 세션 hook이 없어 `settings`를 쓰지 않는다(전역 hook + tag로 묶는다).
@@ -1016,6 +1033,7 @@ mod tests {
             resume: false,
             team: None,
             member: None,
+            codex_reviewer: None,
             agent: crate::agent::Agent::Claude,
         }
     }
@@ -1048,10 +1066,34 @@ mod tests {
     }
 
     #[test]
+    fn codex_reviewer_is_explicit_and_precedes_prompt_or_resume() {
+        for value in ["user", "auto_review"] {
+            let mut json = serde_json::json!({"project_id":"p","location":"main_folder","agent":"codex","codex_reviewer":value});
+            let r: LaunchRequest = serde_json::from_value(json.clone()).unwrap();
+            let mut expected = vec![
+                "--ask-for-approval".to_owned(),
+                "on-request".into(),
+                "-c".into(),
+                format!("approvals_reviewer={value}"),
+            ];
+            let mut resume = expected.clone();
+            resume.push("resume".into());
+            expected.extend(["--".to_owned(), "--test".to_owned()]);
+            assert_eq!(
+                codex_args(Some("--test"), false, r.codex_reviewer),
+                expected
+            );
+            assert_eq!(codex_args(None, true, r.codex_reviewer), resume);
+            json["codex_reviewer"] = "--unknown".into();
+            assert!(serde_json::from_value::<LaunchRequest>(json).is_err());
+        }
+    }
+
+    #[test]
     fn codex_args_cover_prompt_resume_and_empty() {
-        assert_eq!(codex_args(Some("-x"), false), vec!["--", "-x"]);
-        assert_eq!(codex_args(None, true), vec!["resume"]);
-        assert!(codex_args(None, false).is_empty());
+        assert_eq!(codex_args(Some("-x"), false, None), vec!["--", "-x"]);
+        assert_eq!(codex_args(None, true, None), vec!["resume"]);
+        assert!(codex_args(None, false, None).is_empty());
     }
 
     /// Codex에는 세션 hook이 없다: `--settings`도 `PITWALL_SESSION_HOOKS`도 넣지 않는다. 앞붙이(codex.js)는 맨 앞.
@@ -1064,7 +1106,7 @@ mod tests {
             vec!["codex.js".into()],
             "/w".into(),
             Some(settings),
-            codex_args(Some("go"), false),
+            codex_args(Some("go"), false, None),
             Vec::new(),
         );
         assert_eq!(spec.args, vec!["codex.js", "--", "go"]);
@@ -1421,6 +1463,7 @@ mod tests {
             resume: false,
             team: None,
             member: None,
+            codex_reviewer: None,
             agent: crate::agent::Agent::Claude,
         };
         let s = launcher.launch(&r).unwrap();
@@ -1455,6 +1498,7 @@ mod tests {
             resume: false,
             team: None,
             member: None,
+            codex_reviewer: None,
             agent: crate::agent::Agent::Claude,
         };
         let s = launcher.launch(&r).unwrap();
@@ -1749,7 +1793,7 @@ mod tests {
             Some("기획"),
             Some("첫 지시"),
         );
-        let args = codex_args(Some(&text), false);
+        let args = codex_args(Some(&text), false, None);
         assert_eq!(args.len(), 2);
         assert_eq!(args[0], "--");
         assert!(args[1].contains("팀 영상"));
