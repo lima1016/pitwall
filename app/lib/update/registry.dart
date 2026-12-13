@@ -19,7 +19,7 @@ abstract class DisplayVersionStore {
   /// `UninstallString`. 키가 없으면 null.
   String? readUninstall();
 
-  /// `UninstallString`과 `QuietUninstallString`을 같은 명령으로 쓴다.
+  /// 제거는 사용자 확인이 필요하므로 일반 제거 명령만 등록한다.
   void writeUninstall(String command);
 }
 
@@ -99,7 +99,6 @@ class Win32DisplayVersionStore implements DisplayVersionStore {
   @override
   void writeUninstall(String command) {
     _write('UninstallString', command);
-    _write('QuietUninstallString', command);
   }
 
   String? _read(String name) {

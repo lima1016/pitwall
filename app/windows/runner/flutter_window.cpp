@@ -4,8 +4,8 @@
 
 #include "flutter/generated_plugin_registrant.h"
 
-FlutterWindow::FlutterWindow(const flutter::DartProject& project)
-    : project_(project) {}
+FlutterWindow::FlutterWindow(const flutter::DartProject& project, bool setup)
+    : project_(project), setup_(setup) {}
 
 FlutterWindow::~FlutterWindow() {}
 
@@ -25,12 +25,14 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
-  desktop_ = std::make_unique<DesktopChannel>(
-      flutter_controller_->engine()->messenger(), GetHandle());
-  desktop_->ApplyFrame();
+  // 설치 화면은 일반 창의 제목 표시줄과 닫기 버튼을 쓴다.
+  if (!setup_) {
+    desktop_ = std::make_unique<DesktopChannel>(
+        flutter_controller_->engine()->messenger(), GetHandle());
+    desktop_->ApplyFrame();
+    desktop_->AcceptDropsOn(flutter_controller_->view()->GetNativeWindow());
+  }
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
-  // 파일 끌어다 놓기는 마우스 아래 Flutter 화면 창이 받아야 한다 (DESIGN.md M6.6).
-  desktop_->AcceptDropsOn(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();

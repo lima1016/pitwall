@@ -9,7 +9,6 @@
 
 import 'dart:async';
 
-import 'dart:ffi';
 import 'dart:io' show Platform, Process;
 
 import 'package:flutter/foundation.dart' show listEquals;
@@ -34,7 +33,7 @@ import 'history_tab.dart';
 import 'dialog_kit.dart' show showConfirm;
 import 'new_session_dialog.dart';
 import 'sidebar_tree.dart' show MainFolderBadge;
-import '../pet/pet_file_picker.dart' show Win32Heap;
+import 'system_open.dart' show exploreFolder;
 import 'stop_confirm.dart';
 
 /// worktree 폴더를 탐색기로 연다. 경로는 서버 git 목록의 worktree 경로뿐이다.
@@ -50,20 +49,8 @@ Future<void> _systemExplorer(String path) async {
     return;
   }
   if (!Platform.isWindows) return;
-  final heap = Win32Heap();
-  try {
-    final open = DynamicLibrary.open('shell32.dll').lookupFunction<_ShellExecuteC, _ShellExecuteDart>('ShellExecuteW');
-    final r = open(0, heap.wide('explore'), heap.wide(path), nullptr, nullptr, _swShowNormal);
-    // 32 이하는 실패 (Win32 문서). 목록 위 오류 한 줄로 보인다.
-    if (r <= 32) throw StateError('ShellExecute $r');
-  } finally {
-    heap.freeAll();
-  }
+  exploreFolder(path);
 }
-
-const _swShowNormal = 1;
-typedef _ShellExecuteC = IntPtr Function(IntPtr, Pointer<Uint16>, Pointer<Uint16>, Pointer<Uint16>, Pointer<Uint16>, Int32);
-typedef _ShellExecuteDart = int Function(int, Pointer<Uint16>, Pointer<Uint16>, Pointer<Uint16>, Pointer<Uint16>, int);
 
 /// 펼친 패널 폭과 접힌 줄 폭.
 const rightPanelWidth = 300.0;

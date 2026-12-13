@@ -24,17 +24,27 @@ pub enum Status {
     /// 다른 프로그램이 파일을 쓰는 중 · 기다리는 중.
     Waiting,
     /// vB로 업데이트했습니다.
-    Updated { to: String },
+    Updated {
+        to: String,
+    },
     /// 새 파일을 다른 프로그램이 쓰고 있었다 · vA로 되돌림.
-    RolledBack { from: String },
+    RolledBack {
+        from: String,
+    },
     /// 옛 버전으로 되돌리지 못했다 · 다시 시도.
     NotRestored,
     /// 설치 폴더를 다른 프로그램이 쓰고 있었다 · 바꾸지 않음.
     NotChanged,
     /// pitwall을 제거했습니다.
     Removed,
+    StillRunning,
+    DisconnectFailed,
+    RegistrationFailed,
+    ManifestFailed,
     /// 파일 N개 남음 · 창을 닫고 다시 시도.
-    FilesLeft { count: u32 },
+    FilesLeft {
+        count: u32,
+    },
 }
 
 impl Status {
@@ -46,6 +56,10 @@ impl Status {
             Status::RolledBack { .. }
             | Status::NotRestored
             | Status::NotChanged
+            | Status::StillRunning
+            | Status::DisconnectFailed
+            | Status::RegistrationFailed
+            | Status::ManifestFailed
             | Status::FilesLeft { .. } => Tone::Bad,
         }
     }
@@ -63,6 +77,7 @@ pub enum Tone {
 pub enum Action {
     CopyLog,
     OpenLogs,
+    Remove,
     Retry,
     Close,
 }
@@ -174,6 +189,23 @@ impl Board {
         }
     }
 
+    /// 실제 완료한 단계와 측정된 파일 수만큼 이동하고 성공 통지를 받은 뒤 결승선을 지난다.
+    pub fn distance(&self) -> f32 {
+        if self.status.as_ref().is_some_and(|s| s.tone() == Tone::Ok) {
+            return 1.0;
+        }
+        let done: f32 = self
+            .lanes
+            .iter()
+            .map(|l| match l.state {
+                LaneState::Done => 1.0,
+                LaneState::Run => l.fill.unwrap_or(0.0),
+                _ => 0.0,
+            })
+            .sum();
+        0.78 * done / self.lanes.len().max(1) as f32
+    }
+
     /// 아래 줄 왼쪽에 쓰는 단계 번호(1부터). 하는 중·기다리는 중·실패인 단계가 있으면 그 번호,
     /// 없으면 끝난 단계 수.
     pub fn step(&self) -> usize {
@@ -210,6 +242,26 @@ impl Board {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_success_crosses_the_line() {
+        let mut b = Board::new(4);
+        b.apply(
+            &Event::Count {
+                index: 3,
+                done: 8,
+                total: 8,
+            },
+            Duration::ZERO,
+        );
+        assert!(b.distance() < 1.0);
+        b.status = Some(Status::NotRestored);
+        assert!(b.distance() < 1.0);
+        b.status = Some(Status::Removed);
+        assert_eq!(b.distance(), 1.0);
+        b.apply(&Event::Reset, Duration::ZERO);
+        assert_eq!(b.distance(), 0.0);
+    }
 
     fn lane(index: usize, state: LaneState, meta: &str) -> Event {
         Event::Lane {

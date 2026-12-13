@@ -29,11 +29,13 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
 
+  const bool setup = !command_line_arguments.empty() &&
+                     command_line_arguments.front() == "--setup";
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
-  FlutterWindow window(project);
+  FlutterWindow window(project, setup);
   Win32Window::Point origin(10, 10);
-  Win32Window::Size size(1360, 860);
+  Win32Window::Size size(setup ? 830 : 1360, setup ? 530 : 860);
   if (!window.Create(L"pitwall", origin, size)) {
     return EXIT_FAILURE;
   }

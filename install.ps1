@@ -4,8 +4,8 @@
 #
 # Downloads the latest GitHub Release zip, installs to %LOCALAPPDATA%\Programs\pitwall,
 # adds Start menu and desktop shortcuts, registers pitwall under Settings > Apps
-# (per-user, no admin rights) so it can be uninstalled from there, and runs
-# `pitwall init` (shows a diff and asks before touching ~/.claude/settings.json).
+# (per-user, no admin rights) so it can be uninstalled from there.
+# 도구 연결은 앱에서 확인한다. 이전 버전과 로컬 zip은 pitwall init을 사용한다.
 #
 # Optional environment variables:
 #   PITWALL_VERSION      tag to install (e.g. v0.1.0). Default: latest release.
@@ -22,6 +22,9 @@ $ProgressPreference = 'SilentlyContinue'
 $repo  = 'lima1016/pitwall'
 $asset = 'pitwall-windows-x64.zip'
 $dest  = if ($env:PITWALL_INSTALL_DIR) { $env:PITWALL_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\pitwall' }
+$dest = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($dest).TrimEnd('\', '/')
+if (-not [IO.Path]::IsPathRooted($dest) -or $dest.Length -le 3) { throw 'Invalid installation folder' }
+$tagName = $null
 $update = $env:PITWALL_UPDATE -eq '1'
 $tmp   = Join-Path ([IO.Path]::GetTempPath()) ("pitwall-install-" + [Guid]::NewGuid().ToString('N'))
 # The new version is staged next to the install folder (same drive), then swapped in with two renames,
@@ -29,6 +32,7 @@ $tmp   = Join-Path ([IO.Path]::GetTempPath()) ("pitwall-install-" + [Guid]::NewG
 $staged = "$dest.new"
 $old    = "$dest.old"
 $tagName = $null
+$stagingStarted = $false
 # Top-level names a release puts in the install folder (plus uninstall.ps1 and pitwall-files.txt written below).
 # Same list as crates/pitwall-cli/src/release_files.rs and .github/workflows/release.yml (DESIGN.md M6.10).
 $releaseNames = @('pitwall.exe', 'pitwall_app.exe', 'pitwall-hook.exe', 'flutter_windows.dll', 'msvcp140.dll',
@@ -39,9 +43,19 @@ $releaseNames = @('pitwall.exe', 'pitwall_app.exe', 'pitwall-hook.exe', 'flutter
 function Test-PitwallFolder($path) {
     if (-not (Test-Path -LiteralPath $path)) { return $true }
     if (-not (Test-Path -LiteralPath $path -PathType Container)) { return $false }
+    if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
     $items = @(Get-ChildItem -LiteralPath $path -Force)
     if ($items.Count -eq 0) { return $true }
-    foreach ($i in $items) { if ($releaseNames -notcontains $i.Name) { return $false } }
+    $manifest = Join-Path $path 'pitwall-files.txt'
+    $owned = $releaseNames
+    if (Test-Path -LiteralPath $manifest) {
+        $owned = @([IO.File]::ReadAllLines($manifest)) + 'pitwall-files.txt'
+    }
+    foreach ($i in $items) {
+        if ($releaseNames -notcontains $i.Name -or $owned -notcontains $i.Name) { return $false }
+        if ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+        if ($i.PSIsContainer -ne ($i.Name -eq 'data')) { return $false }
+    }
     # An in-app update that was cut off takes pitwall_app.exe out first (and may have taken more):
     # reinstalling is how that gets fixed, so one exe or a cut-off update (<path>.update\moving) is enough.
     foreach ($marker in 'pitwall.exe', 'pitwall_app.exe') {
@@ -49,22 +63,37 @@ function Test-PitwallFolder($path) {
     }
     return (Test-Path -LiteralPath (Join-Path "$path.update" 'moving') -PathType Leaf)
 }
+function Test-PitwallProcess($dir, $exePath) {
+    if (-not $exePath) { return $false }
+    return [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($exePath)) -eq $dir
+}
+function Assert-PitwallStopped {
+    $running = Get-Process pitwall_app, pitwall, pitwall-hook -ErrorAction SilentlyContinue |
+        Where-Object { Test-PitwallProcess $dest $_.Path }
+    if ($running) { throw 'Quit pitwall with "Stop all sessions too", then run the installer again.' }
+}
+function Get-PitwallSetupChoice([int]$Code) {
+    if ($Code -lt 20 -or $Code -gt 23) { return $null }
+    return @{ Desktop = [bool]($Code -band 1); Launch = [bool]($Code -band 2) }
+}
+
 foreach ($d in $dest, $staged, $old) {
     if (-not (Test-PitwallFolder $d)) {
         throw "$d already exists and is not a pitwall install (or holds other files); refusing to replace it. Set PITWALL_INSTALL_DIR to an empty or new folder."
     }
 }
+Assert-PitwallStopped
 New-Item -ItemType Directory -Force $tmp | Out-Null
 
 try {
     $zip = Join-Path $tmp $asset
     if ($env:PITWALL_ZIP) {
         Write-Host "pitwall: using local zip $($env:PITWALL_ZIP)"
-        Copy-Item $env:PITWALL_ZIP $zip
+        Copy-Item -LiteralPath $env:PITWALL_ZIP -Destination $zip
     } else {
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         $api = if ($env:PITWALL_VERSION) { "https://api.github.com/repos/$repo/releases/tags/$($env:PITWALL_VERSION)" }
-               else { "https://api.github.com/repos/$repo/releases?per_page=1" }
+               else { "https://api.github.com/repos/$repo/releases/latest" }
         $rel = Invoke-RestMethod -Uri $api -Headers @{ 'User-Agent' = 'pitwall-installer' }
         if ($rel -is [array]) { $rel = $rel[0] }
         if (-not $rel) { throw "no release found for $repo" }
@@ -88,23 +117,31 @@ try {
 
     $unz = Join-Path $tmp 'unz'
     Expand-Archive -Path $zip -DestinationPath $unz -Force
-    if (-not (Test-Path (Join-Path $unz 'pitwall_app.exe'))) { throw "zip does not contain pitwall_app.exe" }
-    foreach ($d in $staged, $old) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
+    foreach ($required in 'pitwall_app.exe', 'pitwall.exe') {
+        if (-not (Test-Path -LiteralPath (Join-Path $unz $required) -PathType Leaf)) { throw "zip does not contain $required" }
+    }
+    $choice = $null
+    if (-not $update -and $env:PITWALL_SKIP_INIT -ne '1' -and $tagName -and
+        [Environment]::UserInteractive -and (Test-Path -LiteralPath (Join-Path $unz 'data/pitwall-setup-v1') -PathType Leaf)) {
+        $setup = Start-Process -FilePath (Join-Path $unz 'pitwall_app.exe') -WorkingDirectory $unz -ArgumentList @('--setup', ('"' + $dest + '"'), $tagName) -Wait -PassThru
+        $choice = Get-PitwallSetupChoice $setup.ExitCode
+        if (-not $choice) { Write-Host 'pitwall: installation cancelled'; return }
+    }
+    Assert-PitwallStopped
+    foreach ($d in $staged, $old) {
+        if (-not (Test-PitwallFolder $d)) { throw "Cannot replace $d" }
+        if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force }
+    }
     $parent = Split-Path -Parent $dest
     if ($parent) { New-Item -ItemType Directory -Force $parent | Out-Null }
-    Copy-Item -Recurse $unz $staged
+    $stagingStarted = $true
+    Copy-Item -LiteralPath $unz -Recurse -Destination $staged
 
-    # Close a running pitwall from this install folder so the folder can be moved.
-    $running = Get-Process pitwall_app, pitwall -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -and $_.Path.StartsWith($dest, [StringComparison]::OrdinalIgnoreCase) }
-    if ($running) {
-        Write-Host "pitwall: closing the running app/server in $dest"
-        $running | Stop-Process -Force
-        Start-Sleep -Milliseconds 800
-    }
+    Assert-PitwallStopped
+    if (-not (Test-PitwallFolder $dest)) { throw "Cannot replace $dest" }
 
     # Swap: <dest> -> <dest>.old (retry while a process still holds a file), <dest>.new -> <dest>.
-    $hadOld = Test-Path $dest
+    $hadOld = Test-Path -LiteralPath $dest
     if ($hadOld) {
         $moved = $false
         for ($i = 0; $i -lt 60 -and -not $moved; $i++) {
@@ -119,7 +156,7 @@ try {
         if ($hadOld) { Rename-Item -LiteralPath $old -NewName (Split-Path -Leaf $dest) -ErrorAction SilentlyContinue }
         throw "could not move the new version into place; the previous version was kept"
     }
-    if ($hadOld) { Remove-Item -Recurse -Force $old -ErrorAction SilentlyContinue }
+    if ($hadOld -and (Test-PitwallFolder $old)) { Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue }
 
     $app = Join-Path $dest 'pitwall_app.exe'
     $exe = Join-Path $dest 'pitwall.exe'
@@ -151,7 +188,7 @@ try {
     $desk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'pitwall.lnk'
     if ($update) {
         if (Test-Path $desk) { New-PitwallShortcut $desk }   # do not bring back a deleted shortcut
-    } elseif ($env:PITWALL_NO_DESKTOP -ne '1') { New-PitwallShortcut $desk }
+    } elseif ($env:PITWALL_NO_DESKTOP -ne '1' -and (-not $choice -or $choice.Desktop)) { New-PitwallShortcut $desk }
 
     # Windows keeps showing the old icon for the same exe path until its icon cache is refreshed.
     $ie4 = Join-Path $env:WINDIR 'System32\ie4uinit.exe'
@@ -165,36 +202,55 @@ try {
 $ErrorActionPreference = 'Continue'
 $dest = Split-Path -Parent $MyInvocation.MyCommand.Path
 Write-Host "pitwall: uninstalling from $dest"
-Get-Process pitwall_app, pitwall -ErrorAction SilentlyContinue |
-    Where-Object { $_.Path -and $_.Path.StartsWith($dest, [StringComparison]::OrdinalIgnoreCase) } |
-    Stop-Process -Force
-Start-Sleep -Milliseconds 800
 $exe = Join-Path $dest 'pitwall.exe'
-if (Test-Path $exe) {
+$running = Get-Process pitwall_app, pitwall, pitwall-hook -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -and [IO.Path]::GetDirectoryName($_.Path) -eq $dest }
+if ($running) { throw 'Quit pitwall and stop its sessions before uninstalling.' }
+if (Test-Path -LiteralPath $exe) {
+    & $exe uninstall-app --help *> $null
+    if ($LASTEXITCODE -eq 0) {
+        & $exe uninstall-app
+        return
+    }
+}
+$manifest = Join-Path $dest 'pitwall-files.txt'
+if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { throw 'Missing install list.' }
+$ErrorActionPreference = 'Stop'
+$owned = [IO.File]::ReadAllLines($manifest)
+if (Test-Path -LiteralPath $exe) {
     # Removes only pitwall's hooks from ~/.claude/settings.json (backup first).
     & $exe init --uninstall --yes
+    if ($LASTEXITCODE -ne 0) { throw "Could not disconnect hooks." }
 }
 foreach ($l in @(
     (Join-Path ([Environment]::GetFolderPath('Programs')) 'pitwall.lnk'),
     (Join-Path ([Environment]::GetFolderPath('Desktop')) 'pitwall.lnk'))) {
-    Remove-Item $l -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $l -PathType Leaf) { Remove-Item -LiteralPath $l -Force -ErrorAction Stop }
 }
-Remove-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\pitwall' -Recurse -Force -ErrorAction SilentlyContinue
-# This script lives inside $dest, so delete pitwall's files after it exits. Only in a pitwall install
-# folder, and only the names a release puts there: other files stay, the folder goes only if then empty.
+$key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\pitwall'
+if (Test-Path -LiteralPath $key) { Remove-Item -LiteralPath $key -Recurse -Force -ErrorAction Stop }
 if ((Test-Path -LiteralPath (Join-Path $dest 'pitwall.exe')) -and (Test-Path -LiteralPath (Join-Path $dest 'pitwall_app.exe'))) {
     $files = 'pitwall.exe', 'pitwall_app.exe', 'pitwall-hook.exe', 'flutter_windows.dll', 'msvcp140.dll',
         'vcruntime140.dll', 'vcruntime140_1.dll', 'LICENSE', 'uninstall.ps1', 'pitwall-files.txt'
-    # The folder goes through an environment variable so cmd does not expand a % in the path.
-    $env:PITWALL_DEST = $dest
-    # `del` on a folder empties it: skip a user's folder that has one of these names.
-    $del = ($files | ForEach-Object { "if not exist `"%PITWALL_DEST%\$_\`" del /f /q `"%PITWALL_DEST%\$_`" 2>nul" }) -join ' & '
-    Start-Process -WindowStyle Hidden cmd.exe -ArgumentList '/d', '/v:off', '/c', "ping -n 3 127.0.0.1 >nul & $del & rmdir /s /q `"%PITWALL_DEST%\data`" 2>nul & rmdir `"%PITWALL_DEST%`" 2>nul"
+    $data = Join-Path $dest 'data'
+    if ($owned -contains 'data' -and (Test-Path -LiteralPath $data -PathType Container)) {
+        if ((Get-Item -LiteralPath $data -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw 'Cannot remove a linked data folder.'
+        }
+        Remove-Item -LiteralPath $data -Recurse -Force
+    }
+    foreach ($name in $files) {
+        $file = Join-Path $dest $name
+        if ($owned -contains $name -and (Test-Path -LiteralPath $file -PathType Leaf)) {
+            Remove-Item -LiteralPath $file -Force
+        }
+    }
+    if (-not (Get-ChildItem -LiteralPath $dest -Force)) { [IO.Directory]::Delete($dest) }
     Write-Host "pitwall: removed. Your settings are kept in $env:USERPROFILE\.pitwall"
 } else {
     Write-Host "pitwall: $dest does not look like a pitwall install; leaving the folder in place"
 }
-'@ | Set-Content -Encoding UTF8 $uninstall
+'@ | Set-Content -Encoding UTF8 -LiteralPath $uninstall
 
     # Install list (DESIGN.md M6.10): the top-level names pitwall put here, so uninstall and updates leave
     # everything else alone. The folder was just swapped in, so every release name in it is ours.
@@ -206,7 +262,7 @@ if ((Test-Path -LiteralPath (Join-Path $dest 'pitwall.exe')) -and (Test-Path -Li
     $ver = if ($tagName) { $tagName -replace '^v', '' } else { ((& $exe --version) -replace '^pitwall\s+', '').Trim() }
     $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\pitwall'
     New-Item -Path $key -Force | Out-Null
-    $size = [int]((Get-ChildItem -Recurse -File $dest | Measure-Object Length -Sum).Sum / 1KB)
+    $size = [int]((Get-ChildItem -Recurse -File -LiteralPath $dest | Measure-Object Length -Sum).Sum / 1KB)
     # pitwall.exe removes itself with a progress window, without PowerShell (DESIGN.md M6.10).
     # Older releases (PITWALL_VERSION) don't have that command: keep the script for them.
     & $exe uninstall-app --help *> $null
@@ -215,9 +271,10 @@ if ((Test-Path -LiteralPath (Join-Path $dest 'pitwall.exe')) -and (Test-Path -Li
     $props = @{
         DisplayName = 'pitwall'; DisplayVersion = $ver; Publisher = 'pitwall';
         DisplayIcon = "$app,0"; InstallLocation = $dest;
-        UninstallString = $cmd; QuietUninstallString = $cmd;
+        UninstallString = $cmd;
         URLInfoAbout = "https://github.com/$repo"; HelpLink = "https://github.com/$repo/issues"
     }
+    Remove-ItemProperty -Path $key -Name QuietUninstallString -ErrorAction SilentlyContinue
     foreach ($k in $props.Keys) { Set-ItemProperty -Path $key -Name $k -Value $props[$k] }
     foreach ($k in 'NoModify', 'NoRepair') { New-ItemProperty -Path $key -Name $k -Value 1 -PropertyType DWord -Force | Out-Null }
     New-ItemProperty -Path $key -Name EstimatedSize -Value $size -PropertyType DWord -Force | Out-Null
@@ -230,10 +287,13 @@ if ((Test-Path -LiteralPath (Join-Path $dest 'pitwall.exe')) -and (Test-Path -Li
         return
     }
 
-    if ($env:PITWALL_SKIP_INIT -ne '1') {
+    if ($choice) {
+        if ($choice.Launch) { Start-Process -FilePath $app -WorkingDirectory $dest }
+    } elseif ($env:PITWALL_SKIP_INIT -ne '1') {
         Write-Host ""
-        Write-Host "pitwall: installing Claude Code hooks (you will see a diff and be asked to confirm)"
+        Write-Host "pitwall: review Claude Code and Codex hooks (when available). Each change requires confirmation."
         & $exe init
+        if ($LASTEXITCODE -ne 0) { Write-Warning "pitwall is installed. Hook setup did not finish. Connect from Settings in pitwall." }
     }
 
     Write-Host ""
@@ -250,5 +310,5 @@ catch {
 }
 finally {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
-    if (Test-Path $staged) { Remove-Item -Recurse -Force $staged -ErrorAction SilentlyContinue }
+    if ($stagingStarted -and (Test-Path -LiteralPath $staged) -and (Test-PitwallFolder $staged)) { Remove-Item -Recurse -Force -LiteralPath $staged -ErrorAction SilentlyContinue }
 }

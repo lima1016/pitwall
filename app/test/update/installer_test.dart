@@ -151,6 +151,7 @@ void main() {
     });
 
     test('지난번 작업 폴더가 남아 있으면 지우고 다시 만든다', () async {
+      createUpdateWork(install);
       Directory('$work${sep}new${sep}stale').createSync(recursive: true);
       await stageUpdate(installDir: install, zip: releaseZip());
       expect(Directory('$work${sep}new${sep}stale').existsSync(), isFalse);

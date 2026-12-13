@@ -11,6 +11,7 @@ import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
+import 'codex_trust.dart';
 import 'dialog_kit.dart';
 
 /// 서버와 같은 팀 이름 글자 수 상한.
@@ -144,8 +145,7 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
           Text(L.teamAgentHint, style: F.text(size: 12, color: context.pal.muted)),
           if (_agent == Agent.codex && widget.controller.hooksFor(Agent.codex)?.state.needsConnect == true)
             Text(L.teamCodexHooks, style: F.text(size: 12, color: context.pal.hot)),
-          if (_agent == Agent.codex && widget.controller.hooksFor(Agent.codex)?.needsTrust == true)
-            Text(L.codexTrustLine, style: F.text(size: 12, color: context.pal.hot)),
+          if (_agent == Agent.codex) CodexTrustStatus(controller: widget.controller),
         ],
         if (_error case final e?) ...[const SizedBox(height: S.s2), InlineError(e)],
       ],

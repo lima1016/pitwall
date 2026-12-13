@@ -649,13 +649,19 @@ class KoStrings extends Strings {
   @override
   final hooksStateUnavailable = '설치되지 않음';
   @override
-  final codexTrustLine = 'Codex에서 /hooks로 승인하세요';
+  final codexTrustLine = 'Codex 설정의 Hooks에서 pitwall 항목을 승인하세요. CLI에서는 아래 명령을 사용하세요.';
+  @override
+  final codexTrustPending = '승인 대기';
+  @override
+  final codexOpenSettings = 'Codex 설정 열기';
+  @override
+  final codexOpenFailed = '설정을 열 수 없습니다. Codex CLI에서 /hooks를 실행하세요.';
   @override
   final codexPreviewTitle = 'Codex에 hook 추가';
   @override
   final codexBackupNote = '기존 파일은 hooks.json.pitwall-backup-<시각>으로 백업합니다.';
   @override
-  final codexDone = '추가했습니다. Codex에서 /hooks로 승인하세요.';
+  final codexDone = 'Codex에 pitwall 훅을 추가했습니다.';
   @override
   String codexFailed(String m) => 'Codex 설정을 바꾸지 못했습니다: $m';
   @override
@@ -1245,7 +1251,7 @@ class KoStrings extends Strings {
   @override
   final newSession = '새 세션';
   @override
-  final teamCodexHooks = '팀 메시지를 받으려면 설정에서 Codex hook을 연결한 뒤 Codex의 /hooks에서 승인하세요.';
+  final teamCodexHooks = '팀 메시지를 받으려면 설정에서 Codex를 연결하고 훅을 승인하세요.';
   @override
   final teamAgentHint = '모든 팀원이 이 에이전트를 사용합니다. 팀을 만든 뒤에는 변경할 수 없습니다.';
   @override
@@ -1912,9 +1918,33 @@ class KoStrings extends Strings {
   @override
   String updateAvailable(String tag) => '$tag 버전을 설치할 수 있습니다';
   @override
-  final updateFailed = '확인하지 못했습니다';
+  final updateFailed = '연결을 확인하고 다시 시도하세요';
   @override
   final updateCheckNow = '지금 확인';
+  @override
+  final setupTitle = 'pitwall 설치';
+  @override
+  final setupPath = '설치 위치';
+  @override
+  final setupDesktop = '바탕 화면에 바로가기 만들기';
+  @override
+  final setupLaunch = '설치 후 pitwall 실행';
+  @override
+  final setupInstall = '설치하기';
+  @override
+  final setupHint = '현재 Windows 계정에만 설치합니다.';
+  @override
+  final setupTools = '사용할 도구를 연결하세요';
+  @override
+  final setupLater = '나중에 연결';
+  @override
+  final setupBoard = '보드로 이동';
+  @override
+  final setupNote = '변경할 내용을 먼저 보여 드립니다. 기존 설정 파일은 백업합니다.';
+  @override
+  final updateVerified = '서명 확인 완료';
+  @override
+  final updateChanges = '변경 사항 보기';
   @override
   final updateInstall = '업데이트';
   @override
@@ -1930,9 +1960,9 @@ class KoStrings extends Strings {
   @override
   String updateSessionsEnd(int n) => '실행 중인 세션 $n개가 끝납니다';
   @override
-  String updateReady(String tag) => '$tag 버전을 받아 두었습니다. 다시 시작하면 바뀝니다';
+  String updateReady(String tag) => '$tag 버전 준비 완료. ‘다시 시작해서 업데이트’를 누르면 적용됩니다';
   @override
-  final updateReadyZip = 'zip 파일을 준비했습니다. 다시 시작하면 바뀝니다';
+  final updateReadyZip = 'zip 준비 완료. 지금 적용하지 않으면 다음 실행 때 다시 선택하세요';
   @override
   final updateApply = '다시 시작해서 업데이트';
   @override
@@ -1944,15 +1974,15 @@ class KoStrings extends Strings {
   @override
   final updateFailDownload = '내려받지 못했습니다';
   @override
-  final updateFailChecksum = '파일 확인(sha256)이 맞지 않습니다';
+  final updateFailChecksum = '파일 확인값이 맞지 않습니다. zip을 다시 받으세요';
   @override
-  final updateFailSignature = '서명이 맞지 않습니다';
+  final updateFailSignature = '서명이 맞지 않습니다. 같은 릴리스의 zip과 서명 파일을 다시 받으세요';
   @override
   final updateFailArchive = 'zip 파일이 올바르지 않습니다';
   @override
   final updateFailVersion = 'zip 안 버전이 맞지 않습니다';
   @override
-  final updateFailFiles = '설치 파일을 준비하지 못했습니다';
+  final updateFailFiles = '디스크 여유 공간과 설치 폴더 옆 .update 폴더에 다른 파일이 있는지 확인하세요';
   @override
   final updateFailLaunch = '교체 도우미를 실행하지 못했습니다';
   @override

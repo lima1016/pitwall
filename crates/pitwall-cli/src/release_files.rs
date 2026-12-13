@@ -49,22 +49,26 @@ pub fn release_name(name: &str) -> Option<&'static str> {
 
 /// `dir`에서 pitwall 것으로 보는 릴리스 이름(`NAMES` 차례). 설치 목록이 없으면 전부(옛 설치본),
 /// 있으면 거기 적힌 이름과 릴리스 이름의 교집합과 목록 파일 자신. 깨졌거나 목록 밖 이름은 버린다.
-/// 목록을 읽지 못하면(잠김 등) 옛 설치본처럼 전부로 본다.
-pub fn owned(dir: &Path) -> Vec<&'static str> {
-    let bytes = match fs::read(dir.join(MANIFEST)) {
-        Ok(b) => b,
-        Err(_) => return NAMES.to_vec(),
+/// 목록 읽기가 실패하면 교체·삭제를 중단한다.
+pub fn owned(dir: &Path) -> io::Result<Vec<&'static str>> {
+    let path = dir.join(MANIFEST);
+    match fs::symlink_metadata(&path) {
+        Ok(m) if m.is_file() => {}
+        Ok(_) => return Err(io::Error::from(io::ErrorKind::InvalidData)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(NAMES.to_vec()),
+        Err(e) => return Err(e),
     };
+    let bytes = fs::read(path)?;
     let text = String::from_utf8_lossy(&bytes[..bytes.len().min(MANIFEST_MAX)]);
     let listed: Vec<&'static str> = text
         .lines()
         .filter_map(|l| release_name(l.trim_start_matches('\u{feff}').trim()))
         .collect();
-    NAMES
+    Ok(NAMES
         .iter()
         .copied()
         .filter(|n| *n == MANIFEST || listed.contains(n))
-        .collect()
+        .collect())
 }
 
 /// 설치 목록을 쓴다: `names`(목록 파일 자신 포함)를 한 줄씩. 다른 이름에 다 쓴 뒤 바꿔치기한다.
@@ -134,7 +138,7 @@ mod tests {
     #[test]
     fn without_manifest_every_release_name_is_owned() {
         let tmp = tempfile::tempdir().unwrap();
-        assert_eq!(owned(tmp.path()), NAMES.to_vec());
+        assert_eq!(owned(tmp.path()).unwrap(), NAMES.to_vec());
     }
 
     /// 목록에 적힌 릴리스 이름만(대소문자 무시, 공백 무시). 목록 밖 이름·깨진 줄은 버린다.
@@ -147,18 +151,22 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            owned(tmp.path()),
+            owned(tmp.path()).unwrap(),
             vec![APP_EXE, "pitwall.exe", DATA_DIR, MANIFEST]
         );
         fs::write(tmp.path().join(MANIFEST), b"").unwrap();
-        assert_eq!(owned(tmp.path()), vec![MANIFEST], "빈 목록이면 목록 파일만");
+        assert_eq!(
+            owned(tmp.path()).unwrap(),
+            vec![MANIFEST],
+            "빈 목록이면 목록 파일만"
+        );
     }
 
     #[test]
     fn manifest_round_trips_and_is_small() {
         let tmp = tempfile::tempdir().unwrap();
         write_manifest(tmp.path(), NAMES.iter().copied()).unwrap();
-        assert_eq!(owned(tmp.path()), NAMES.to_vec());
+        assert_eq!(owned(tmp.path()).unwrap(), NAMES.to_vec());
         let len = fs::metadata(tmp.path().join(MANIFEST)).unwrap().len();
         assert!(len < 256, "{len}");
         assert_eq!(
