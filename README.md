@@ -1,38 +1,23 @@
-<h1 align="center">pitwall</h1>
+<h1 align="center">Pitwall</h1>
 
-<p align="center"><b>Your pit wall for Claude Code sessions.</b><br>
-Every session, every project, one screen. See who is working, who is done, and who is waiting for you.</p>
+<p align="center"><b>Keep your terminals. See which session needs you next.</b><br>
+A desktop board for Claude Code and Codex CLI sessions across projects.</p>
 
-<p align="center">Windows · macOS preview · Alpha · English / 한국어 · MIT</p>
+<p align="center">Windows x64 alpha · macOS Apple Silicon preview · English / 한국어 · MIT</p>
 
-![pitwall: a session asks for permission, it is approved from the board, another one finishes](docs/images/demo.gif)
+<p align="center"><a href="#install">Install</a> · <a href="https://github.com/lima1016/pitwall/releases/latest">Downloads</a></p>
 
-## Why
+![Pitwall on Windows showing project sessions, a Claude Code permission request, team chat, and Jira](docs/images/demo.gif)
 
-Running several Claude Code sessions means tab-hopping to find the one that stopped to ask you something. pitwall watches them all and puts the ones that need you first.
-
-## Features
-
-- **One board for every session**: live status (*waiting* / *working* / *done*), grouped by project.
-- **Approve in place**: answer permission prompts with **Allow** / **Deny**, on the board or right over the session's terminal. pitwall never approves on its own.
-- **Never miss a prompt**: a "Waiting for you" list and desktop notifications.
-- **Start sessions here**: **+** on the tab bar starts one in the project folder. Pick **New worktree…** or **Open past conversation** from the menu next to it. Tabs (Ctrl+1–9), up to 4 terminals side by side, and a terminal font size you can change with Ctrl+wheel.
-- **Organize**: drag projects and sessions, sort sessions into folders, rename them.
-- **Clean up**: see what Claude Code leaves on disk and remove old files and merged worktrees.
-- **Project memory**: view and edit `CLAUDE.md` and `.claude/` rules.
-- **Jira** (optional): browse your issues and get mention notifications next to your sessions.
-- Themes, from plain dark and light to a forest landscape.
-- A small desk pet that reacts to your sessions (bring your own SVG).
-
-![pitwall dashboard: disk used by Claude Code and what can be freed](docs/images/dashboard.png)
+*Recorded in Pitwall on Windows with sample projects.*
 
 ## Install
 
-Requires [Claude Code](https://docs.anthropic.com/en/docs/claude-code).
+For Claude Code sessions, install [Claude Code](https://docs.anthropic.com/en/docs/claude-code) first.
 
-### Windows
+### Windows (x64)
 
-In PowerShell:
+In PowerShell ([view the install script](install.ps1)):
 
 ```powershell
 irm https://raw.githubusercontent.com/lima1016/pitwall/main/install.ps1 | iex
@@ -44,7 +29,7 @@ If security software blocks that command, run this in Command Prompt instead (sa
 curl.exe -fsSLo install.cmd https://raw.githubusercontent.com/lima1016/pitwall/main/install.cmd && install.cmd && del install.cmd
 ```
 
-Then start **pitwall** from the desktop or Start menu.
+Then start **Pitwall** from the desktop or Start menu. For a first run, open a sample project in Claude Code and review a permission request in Pitwall. Choose **Allow** or **Deny** after reading what the session wants to run.
 
 **Update:** when a new release is out, pitwall shows an **Update** button (top bar, or Settings → General). One click downloads it, checks its sha256, swaps it in and restarts the app — no PowerShell involved. If the swap cannot finish, the previous version stays. If your network blocks the download, get `pitwall-windows-x64.zip` from the [releases page](https://github.com/lima1016/pitwall/releases) and use Settings → General → **Install from zip**. Running the install command again also works.
 
@@ -65,6 +50,26 @@ It checks the download's sha256, puts **pitwall** in Applications, and asks befo
 **Update:** use the in-app **Update** button, or quit pitwall and run the install command again.
 
 **Uninstall:** run `/Applications/pitwall.app/Contents/MacOS/pitwall init --uninstall` to remove the hooks, then delete pitwall from Applications.
+
+## Why
+
+Running several Claude Code sessions means tab-hopping to find the one that stopped to ask you something. pitwall watches them all and puts the ones that need you first.
+
+## Features
+
+- **One board for Claude Code and Codex CLI**: live status (*waiting* / *working* / *done*), grouped by project.
+- **Approve in place**: answer permission prompts with **Allow** / **Deny**, on the board or right over the session's terminal. pitwall never approves on its own.
+- **Local team chat (Claude Code only)**: group sessions into a team and follow their messages in one channel.
+- **Never miss a prompt**: a "Waiting for you" list and desktop notifications.
+- **Start sessions here**: **+** on the tab bar starts one in the project folder. Pick **New worktree…** or **Open past conversation** from the menu next to it. Tabs (Ctrl+1–9), up to 4 terminals side by side, and a terminal font size you can change with Ctrl+wheel.
+- **Organize**: drag projects and sessions, sort sessions into folders, rename them.
+- **Clean up**: see what Claude Code leaves on disk and remove old files and merged worktrees.
+- **Project memory**: view and edit `CLAUDE.md` and `.claude/` rules.
+- **Jira** (optional): browse your issues and get mention notifications next to your sessions.
+- Themes, from plain dark and light to a forest landscape.
+- A small desk pet that reacts to your sessions (bring your own SVG).
+
+![pitwall dashboard: disk used by Claude Code and what can be freed](docs/images/dashboard.png)
 
 ## Privacy & safety
 
