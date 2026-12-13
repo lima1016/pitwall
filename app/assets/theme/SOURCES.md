@@ -1,5 +1,7 @@
 # 테마 그림 출처
 
+- `lake/*.webp`: 숲 테마 목업에서 직접 그린 산장과 호수를 2400×705로 렌더링한 그림. 새벽·낮·저녁·밤마다 라이트·다크 한 쌍이며 창 위쪽의 별과 빛은 앱에서 별도로 그린다.
+
 - `grand_prix.png`: 그랑프리 테마용으로 직접 그린 레이싱카와 서킷. 투명 배경의 3배 크기 그림을 라이트·다크에서 함께 쓴다.
 
 - `mugunghwa.png`: William Curtis, *The Botanical Magazine* vol. 3, plate 83 "Hibiscus syriacus" (1790), 퍼블릭 도메인.

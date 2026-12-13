@@ -208,21 +208,18 @@ void main() {
     });
   });
 
-  group('숲 테마 (색은 sainnhe/everforest medium)', () {
-    test('다크 바탕·글자·터미널은 원본 값, 라이트는 바탕과 터미널 글자가 원본 값', () {
+  group('숲 테마 (호숫가)', () {
+    test('다크·라이트 배경과 터미널 색이 어울리고 질문과 승인을 구분한다', () {
       const d = Palette.forestDark, l = Palette.forestLight;
       expect(d.brightness, Brightness.dark);
       expect(l.brightness, Brightness.light);
-      expect(d.bg, const Color(0xFF2D353B));
-      expect(d.panel, const Color(0xFF232A2E));
-      expect(d.fg, const Color(0xFFD3C6AA));
-      expect(d.ok, const Color(0xFFA7C080));
-      expect(d.terminal.background, const Color(0xFF2D353B));
-      expect(d.terminal.red, const Color(0xFFE67E80));
-      expect(d.terminal.cyan, const Color(0xFF83C092));
-      expect(l.bg, const Color(0xFFFDF6E3));
-      expect(l.panel, const Color(0xFFEFEBD4));
-      expect(l.terminal.foreground, const Color(0xFF5C6A72));
+      expect(d.bg, const Color(0xFF122725));
+      expect(l.bg, const Color(0xFFF3F4E8));
+      for (final p in [d,l]) {
+        expect(p.terminal.background, p.termBg);
+        expect(p.status(Status.needsInput), isNot(p.status(Status.needsPermission)));
+        expect(contrast(p.question, p.surface), greaterThanOrEqualTo(4.5));
+      }
     });
 
     test('글자와 상태 색은 배경·사이드바·카드 위에서 4.5:1 이상', () {

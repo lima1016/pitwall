@@ -242,7 +242,7 @@ class _CardSurfaceState extends State<_CardSurface> {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final border = widget.question && p.racing
+    final border = widget.question && (p.racing || p.look.scenery)
         ? p.question.withValues(alpha: .45)
         : widget.hot
         ? p.hotLine
@@ -475,7 +475,7 @@ class _SessionRowState extends State<SessionRow> {
           behavior: HitTestBehavior.opaque,
           onTap: widget.onOpen,
           child: Container(
-            height: 40,
+            height: p.look.scenery ? 61 : 40,
             padding: const EdgeInsets.symmetric(horizontal: 14),
             decoration: BoxDecoration(
               color: _hover ? p.fillHover : const Color(0x00000000),
@@ -497,7 +497,15 @@ class _SessionRowState extends State<SessionRow> {
                           Flexible(
                             child: _withPromptTip(
                               s,
-                              Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 13, color: p.fg2)),
+                              Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 13, color: p.fg2)),
+                                  if (p.look.scenery && !wide)
+                                    Text(meta, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.code(size: 11, color: p.muted)),
+                                ],
+                              ),
                             ),
                           ),
                           if (widget.unseen) ...[
@@ -521,10 +529,10 @@ class _SessionRowState extends State<SessionRow> {
                         L.status(s.status),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: muted,
+                        style: p.look.scenery ? F.text(size: 12, color: p.status(s.status)) : muted,
                       ),
                     ),
-                    if (wide)
+                    if (wide || (p.look.scenery && box.maxWidth > 350))
                       LiveSession(
                         session: s,
                         controller: widget.live,

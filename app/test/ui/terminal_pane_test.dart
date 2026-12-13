@@ -32,6 +32,22 @@ String screen(WidgetTester tester) =>
     tester.widget<TerminalView>(find.byType(TerminalView)).terminal.buffer.getText();
 
 void main() {
+  testWidgets('숲에서만 터미널 바탕을 비추고 글자와 선택 색은 그대로 둔다', (tester) async {
+    final hub = PtyHub();
+    for (final p in [Palette.dark, Palette.forestDark, Palette.forestLight, Palette.grandPrixDark, Palette.mugunghwaLight]) {
+      await tester.pumpWidget(MaterialApp(
+        theme: ThemeData(extensions: [p]),
+        themeAnimationDuration: Duration.zero,
+        home: Scaffold(body: TerminalPane(hub: hub, tag: 't1', readOnly: true)),
+      ));
+      await tester.pumpAndSettle();
+      final view = tester.widget<TerminalView>(find.byType(TerminalView));
+      expect(view.backgroundOpacity, p.look.scenery ? inExclusiveRange(.65, 1) : equals(1));
+      expect(view.theme.foreground, p.terminal.foreground);
+      expect(view.theme.selection, p.terminal.selection);
+    }
+  });
+
   testWidgets('받은 출력은 close 없이 바로 터미널 버퍼에 보인다', (tester) async {
     final hub = await pump(tester);
     hub.handleOutput('t1', base64Encode(utf8.encode('hello pitwall')));

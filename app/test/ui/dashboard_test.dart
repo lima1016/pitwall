@@ -176,6 +176,26 @@ bool checked(WidgetTester tester, DiskItemId id) =>
     tester.widget<Checkbox>(find.byKey(ValueKey('disk-check-${id.wire}'))).value == true;
 
 void main() {
+  for (final mode in [ThemeChoice.dark, ThemeChoice.light]) {
+    testWidgets('숲 ${mode.name}에서만 상태별 목록과 두 열 디스크 패널을 보이고 좁으면 한 열로 돌아간다', (tester) async {
+      final styles = ThemeController(SettingsStore(null));
+      await styles.setPalette(PaletteChoice.forest);
+      await pump(tester, styles: styles, sessions: liveSessions, theme: mode);
+      expect(find.byKey(const ValueKey('forest-group-waiting')), findsOneWidget);
+      expect(find.byKey(const ValueKey('race-number-s1')), findsNothing);
+      await openDashboard(tester);
+      expect(find.byKey(const ValueKey('grand-prix-standings')), findsNothing);
+      expect(find.byType(StatTile), findsNWidgets(4));
+      final temp = find.byKey(const ValueKey('disk-days-group'));
+      final history = find.byKey(const ValueKey('disk-history-days-group'));
+      expect(tester.getTopLeft(temp).dy, tester.getTopLeft(history).dy);
+      tester.view.physicalSize = const Size(680, 810);
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(temp).dy, lessThan(tester.getTopLeft(history).dy));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   test('그랑프리 순위는 응답 대기와 오래된 갱신 순이며 세션을 지워도 다른 번호는 유지한다', () {
     final board = BoardState();
     Session waiting(String key, int day) => Session.fromJson({

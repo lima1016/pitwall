@@ -1,6 +1,7 @@
 // 숲 테마의 창 바탕: 사이드바 바탕 띠 + 창 아래 전체 산·숲 + 시간대 하늘(낮 밝음, 밤 별).
 // 글자 위에는 그리지 않는다(맨 아래 층). 시간대가 바뀔 때만 다시 그린다.
 
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/main.dart' show themeFor;
@@ -38,7 +39,7 @@ void main() {
       .last;
 
   testWidgets('기본·무궁화 테마에는 풍경이 없다', (tester) async {
-    for (final p in [Palette.dark, Palette.light, Palette.mugunghwaDark]) {
+    for (final p in [Palette.dark, Palette.light, Palette.mugunghwaDark, Palette.grandPrixDark]) {
       await pump(tester, p);
       expect(find.byKey(const ValueKey('forest-scenery')), findsNothing, reason: '$p');
     }
@@ -55,6 +56,7 @@ void main() {
     expect(tester.widget(scene), isA<IgnorePointer>());
     expect(painter(tester).phase, DayPhase.day);
     expect(painter(tester).dark, isTrue);
+    expect(find.byKey(const ValueKey('lake-day-dark')), findsOneWidget);
   });
 
   testWidgets('시간대가 바뀌면 그 시간대로 다시 그린다', (tester) async {
@@ -64,6 +66,8 @@ void main() {
     clock.set(DayPhase.night);
     await tester.pumpAndSettle();
     expect(painter(tester).phase, DayPhase.night);
+    expect(find.byKey(const ValueKey('lake-night-light')), findsOneWidget);
+    expect(find.byKey(const ValueKey('lake-day-light')), findsNothing);
   });
 
   test('하늘: 낮은 위가 밝아지고, 밤은 별(라이트는 위가 어두워짐), 저녁은 옅은 별, 새벽은 별 없음', () {
@@ -79,6 +83,24 @@ void main() {
     final dusk = SkyLook.of(DayPhase.dusk, dark: true);
     expect(dusk.stars, inExclusiveRange(1, nightDark.stars));
     expect(SkyLook.of(DayPhase.dawn, dark: true).stars, 0);
+  });
+
+  test('새벽·낮·저녁·밤 풍경은 밝기별 별도 자산이며 밤하늘은 상단에도 별이 있다', () async {
+    final paths = <String>{};
+    for (final phase in DayPhase.values) {
+      for (final dark in [true, false]) {
+        final sky = SkyLook.of(phase, dark: dark);
+        paths.add(sky.asset);
+        expect((await rootBundle.load(sky.asset)).lengthInBytes, greaterThan(5000));
+        final stars = sky.starPositions(const Size(1280, 800));
+        expect(stars.length, sky.stars);
+        if (phase == DayPhase.dusk || phase == DayPhase.night) {
+          expect(stars.any((s) => s.dy < 80), isTrue);
+          expect(stars.any((s) => s.dx < 240 && s.dy < 350), isTrue);
+        }
+      }
+    }
+    expect(paths, hasLength(8));
   });
 
   testWidgets('접힌 띠: panel 띠는 띠 폭, 풍경은 그대로', (tester) async {
