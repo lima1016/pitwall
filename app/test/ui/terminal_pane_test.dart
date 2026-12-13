@@ -32,6 +32,49 @@ String screen(WidgetTester tester) =>
     tester.widget<TerminalView>(find.byType(TerminalView)).terminal.buffer.getText();
 
 void main() {
+  for (final (label, resume, drag) in [
+    ('다른 창에서 돌아오면 첫 입력 전에 세로 창 크기를 한 번 다시 알린다', true, false),
+    ('세로 창으로 바꾸고 바로 한글을 입력하면 크기를 먼저 보낸다', false, false),
+    ('창을 연속으로 좁힌 뒤 입력하면 최종 크기만 보낸다', false, true),
+  ]) {
+    testWidgets(label, (tester) async {
+      addTearDown(tester.view.reset);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 650);
+      final sent = <Map<String, Object?>>[];
+      final hub = PtyHub()..connected((msg) {
+        sent.add(msg);
+        return true;
+      });
+      await tester.pumpWidget(MaterialApp(
+        theme: ThemeData(extensions: const [Palette.dark]),
+        home: Scaffold(body: TerminalPane(hub: hub, tag: 't1', readOnly: false)),
+      ));
+      await tester.pump(const Duration(milliseconds: 150));
+      sent.clear();
+      if (drag) {
+        tester.view.physicalSize = const Size(850, 900);
+        await tester.pump();
+      }
+      tester.view.physicalSize = const Size(630, 1100);
+      await tester.pump();
+      if (resume) {
+        await tester.pump(const Duration(milliseconds: 150));
+        sent.clear();
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pump();
+      }
+      await typeKey(tester, LogicalKeyboardKey.keyA, '가');
+      await typeKey(tester, LogicalKeyboardKey.keyB, '나');
+      await tester.pump(const Duration(milliseconds: 200));
+      final terminal = tester.widget<TerminalView>(find.byType(TerminalView)).terminal;
+      expect(sent.map((m) => m['type']), ['pty.resize', 'pty.input', 'pty.input']);
+      expect((sent.first['cols'], sent.first['rows']), (terminal.viewWidth, terminal.viewHeight));
+      expect(sent.skip(1).map((m) => m['data']).join(), '가나');
+    });
+  }
+
   testWidgets('받은 출력은 close 없이 바로 터미널 버퍼에 보인다', (tester) async {
     final hub = await pump(tester);
     hub.handleOutput('t1', base64Encode(utf8.encode('hello pitwall')));

@@ -190,6 +190,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void initState() {
     super.initState();
     _open();
+    _lifecycle = AppLifecycleListener(onResume: () => _checkSizeOnInput = true);
     _focus.addListener(_syncInput);
     _focusSoon();
     terminalDropTargets.add(this);
@@ -376,6 +377,18 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     _focusSoon();
   }
 
+  late final AppLifecycleListener _lifecycle;
+  bool _checkSizeOnInput = false;
+
+  /// 창을 옮기거나 다른 앱 창에서 같은 세션을 본 뒤에는 입력보다 먼저 실제 칸 수를 보낸다.
+  /// 다른 창이 PTY를 바꿨을 수 있으므로 복귀 후 첫 입력만 같은 크기도 다시 알린다.
+  void _syncSizeBeforeInput() {
+    if (!_checkSizeOnInput && _pendingSize == null && !_terminal.resizePending) return;
+    if (widget.readOnly || _replaying || !widget.hub.isConnected) return;
+    if (_terminal.resizePending) _terminal.flushResize();
+    _sendNow(_terminal.viewWidth, _terminal.viewHeight, force: _checkSizeOnInput);
+  }
+
   /// 서버에 마지막으로 알린 크기. 같은 크기를 다시 보내지 않는다.
   (int, int)? _reported;
 
@@ -412,12 +425,13 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     if (size != null && mounted) _sendNow(size.$1, size.$2);
   }
 
-  void _sendNow(int cols, int rows) {
+  void _sendNow(int cols, int rows, {bool force = false}) {
     _sizeTimer?.cancel();
     _sizeTimer = null;
     _pendingSize = null;
-    if (_reported == (cols, rows)) return;
+    if (!force && _reported == (cols, rows)) return;
     if (widget.hub.resize(widget.tag, cols, rows)) {
+      _checkSizeOnInput = false;
       _reported = (cols, rows);
       _trace?.size(_tracePane, 'sent', cols, rows);
     }
@@ -446,6 +460,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _scroll.dispose();
     _drag.reset();
     HardwareKeyboard.instance.removeHandler(_onModifier);
@@ -607,7 +622,10 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   /// 글자는 텍스트 입력 한 통로로만 받는다: 텍스트 입력이 붙어 있으면 글자 키는 처리하지 않은 것으로
   /// 돌려 엔진이 텍스트 입력으로 넘기게 한다(TextField와 같은 경로). 둘 다 보내면 두 번 쳐진다.
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
-    if (event is! KeyUpEvent) _traceKey(event);
+    if (event is! KeyUpEvent) {
+      _syncSizeBeforeInput();
+      _traceKey(event);
+    }
     if (_composing != null) {
       if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.backspace) diag.backspace(toPty: false);
       return KeyEventResult.skipRemainingHandlers;
@@ -772,6 +790,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       _sendImageKey();
       return;
     }
+    _syncSizeBeforeInput();
     _terminal.paste(text);
     _controller.clearSelection();
   }
@@ -786,6 +805,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   @override
   void receiveDrop(String text) {
     if (!mounted || widget.readOnly) return;
+    _syncSizeBeforeInput();
     _terminal.paste(text);
     if (_silentIme && _sent.isNotEmpty) _closeInput(rebuild: false); // 아래에서 다시 붙는다([_restartInput]).
     _takeFocus();
@@ -804,6 +824,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void updateEditingValue(TextEditingValue value) => diag.measure(DiagWork.input, () => _updateEditingValue(value));
 
   void _updateEditingValue(TextEditingValue value) {
+    _syncSizeBeforeInput();
     _value = value;
     _resetTimer?.cancel();
     _resetTimer = null;
