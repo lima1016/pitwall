@@ -31,7 +31,6 @@ import 'agent_logo.dart';
 import 'session_card.dart' show promptSnippet;
 import 'session_rename_dialog.dart';
 import 'slop_draggable.dart';
-import 'settings_dialog.dart' show showTerminalSettings;
 import 'terminal_pane.dart' show tabShortcutDigit, TerminalFontScope;
 import 'title_bar.dart' show WindowDragArea;
 import 'top_bar.dart' show WindowStripScope, WindowStripTrailing;
@@ -678,12 +677,12 @@ class _PaneTabsState extends State<_PaneTabs> {
                     ),
                   ),
                   if (!widget.split)
-                    if (TerminalFontScope.maybeOf(context) case final theme?)
+                    if (context.dependOnInheritedWidgetOfExactType<TerminalFontScope>()?.openSettings case final open?)
                       PwIconButton(
                         key: ValueKey('terminal-settings-${widget.paneId}'),
                         icon: Icons.tune,
                         tooltip: L.terminalSettings,
-                        onPressed: () => showTerminalSettings(context, theme),
+                        onPressed: () => open(context),
                       ),
                   if (widget.afterAnswer case final chip?) ...[
                     const SizedBox(width: S.s2),

@@ -388,6 +388,14 @@ class Palette extends ThemeExtension<Palette> {
   );
 
   bool get racing => look == Look.grandPrix;
+
+  /// 배경 그림이 켜졌을 때 실제 터미널과 설정 미리보기에 같은 농도를 쓴다.
+  double get terminalOpacity => switch (look) {
+    Look.mugunghwa => brightness == Brightness.dark ? .72 : .78,
+    Look.grandPrix => brightness == Brightness.dark ? .80 : .86,
+    Look.forest => brightness == Brightness.dark ? .82 : .86,
+    _ => 1,
+  };
   bool get hanji => look == Look.mugunghwa;
 
   /// 꽃잎색은 탐색과 입력 대기에, 비취색은 실행과 주요 버튼에 쓴다.

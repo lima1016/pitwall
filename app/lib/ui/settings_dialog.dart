@@ -109,9 +109,11 @@ class _SettingsDialogState extends State<SettingsDialog> {
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
   final DayClock _clock = DayClock();
-  SettingsSection _previous = SettingsSection.general;
+  // 미리보기는 설정 창 안에서만 유지하며 세션의 입력 스트림과 연결하지 않는다.
+  final _previewInput = TextEditingController();
   @override
   void dispose() {
+    _previewInput.dispose();
     _search.dispose();
     _searchFocus.dispose();
     _clock.dispose();
@@ -184,7 +186,6 @@ class _SettingsDialogState extends State<SettingsDialog> {
   };
 
   void _select(SettingsSection s) {
-    if (s == SettingsSection.terminal) _previous = _section;
     _search.clear();
     _searchFocus.unfocus();
     setState(() => _section = s);
@@ -198,13 +199,6 @@ class _SettingsDialogState extends State<SettingsDialog> {
     return ListenableBuilder(
       listenable: Listenable.merge([widget.theme, ?widget.language, _clock]),
       builder: (context, _) {
-        if (_section == SettingsSection.terminal) {
-          return _TerminalSettings(
-            theme: widget.theme,
-            back: () => _select(_previous),
-            sample: widget.controller.focused == null,
-          );
-        }
         return Stack(
           fit: StackFit.expand,
           children: [
@@ -421,7 +415,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
       SettingsSection.claude => _claude(),
       SettingsSection.notify => _notify(),
       SettingsSection.appearance => _appearance(),
-      SettingsSection.terminal => const SizedBox.shrink(),
+      SettingsSection.terminal => _terminal(),
       SettingsSection.performance => _performance(),
       SettingsSection.update => _updateSection(widget.update!),
       SettingsSection.developer => _developer(),
