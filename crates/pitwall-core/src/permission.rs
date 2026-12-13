@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::Utc;
+use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
@@ -108,7 +108,8 @@ impl PermissionWait {
 
 impl Drop for PermissionWait {
     fn drop(&mut self) {
-        self.board.expire_permission(self.request_id, Utc::now());
+        self.board
+            .expire_permission(self.request_id, Timestamp::now());
     }
 }
 

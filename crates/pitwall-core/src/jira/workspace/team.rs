@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, NaiveDate, Utc};
+use jiff::{Timestamp, civil::Date};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -351,21 +351,22 @@ pub struct Team {
 }
 
 /// 오늘 기준 기한이 지난 날 수(완료 제외).
-fn overdue_days(row: &IssueRow, today: NaiveDate) -> Option<i64> {
+fn overdue_days(row: &IssueRow, today: Date) -> Option<i64> {
     if row.status.category == Category::Done {
         return None;
     }
-    let due = NaiveDate::parse_from_str(row.due.as_deref()?, "%Y-%m-%d").ok()?;
-    (due < today).then(|| (today - due).num_days())
+    let due = row.due.as_deref()?.parse::<Date>().ok()?;
+    (due < today).then(|| i64::from((today - due).get_days()))
 }
 
 /// 진행 범주이고 마지막 갱신이 14일보다 오래됐으면 지난 날 수.
-fn stale_days(row: &IssueRow, now: DateTime<Utc>) -> Option<i64> {
+fn stale_days(row: &IssueRow, now: Timestamp) -> Option<i64> {
     if row.status.category != Category::InProgress {
         return None;
     }
     let updated = parse_jira_time(&row.updated)?;
-    (updated < now - chrono::Duration::days(STALE_DAYS)).then(|| (now - updated).num_days())
+    (updated < now - jiff::SignedDuration::from_hours(24 * STALE_DAYS))
+        .then(|| (now - updated).as_hours() / 24)
 }
 
 /// 우선순위 순위: Jira가 준 순서(높은 것 먼저)에서의 자리. 모르면 뒤, 우선순위가 없으면 맨 뒤.
@@ -390,8 +391,8 @@ pub fn count_team(
     issues: &[TeamIssue],
     rule: &StalledRule,
     priorities: &[IdName],
-    today: NaiveDate,
-    now: DateTime<Utc>,
+    today: Date,
+    now: Timestamp,
 ) -> Team {
     let mut counts = TeamCounts::default();
     let mut people: Vec<Person> = Vec::new();
@@ -710,11 +711,11 @@ mod tests {
 
     // ---- 세기 ----
 
-    fn today() -> NaiveDate {
-        NaiveDate::from_ymd_opt(2026, 12, 10).unwrap()
+    fn today() -> Date {
+        Date::new(2026, 12, 10).unwrap()
     }
 
-    fn now() -> DateTime<Utc> {
+    fn now() -> Timestamp {
         "2026-12-10T12:00:00Z".parse().unwrap()
     }
 

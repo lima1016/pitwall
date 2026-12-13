@@ -54,8 +54,8 @@ pub const EVENT_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from
 /// 표를 못 읽으면 false. Windows 밖은 모르므로 true.
 #[cfg(windows)]
 fn listener_owned_by(port: u16, pid: u32) -> bool {
-    use netstat2::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo, TcpState};
-    let Ok(sockets) = netstat2::get_sockets_info(AddressFamilyFlags::IPV4, ProtocolFlags::TCP)
+    use netstat_esr::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo, TcpState};
+    let Ok(sockets) = netstat_esr::get_sockets_info(AddressFamilyFlags::IPV4, ProtocolFlags::TCP)
     else {
         return false;
     };
@@ -145,6 +145,16 @@ mod tests {
         // 아무도 듣지 않으면 아니다.
         assert!(!listener_owned_by(port, me));
         assert!(!rt.server_trusted());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn udp_socket_does_not_prove_tcp_ownership() {
+        let udp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        assert!(!listener_owned_by(
+            udp.local_addr().unwrap().port(),
+            std::process::id()
+        ));
     }
 
     /// 표 읽기는 hook마다 하므로 싸야 한다.

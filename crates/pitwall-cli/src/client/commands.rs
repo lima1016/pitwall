@@ -114,7 +114,7 @@ pub fn sessions(ctx: &Ctx, project: Option<&str>, json: bool, out: &mut dyn Writ
     if json {
         return write_json(out, &list);
     }
-    let table = session_table(&as_list(list)?, &projects, chrono::Utc::now());
+    let table = session_table(&as_list(list)?, &projects, jiff::Timestamp::now());
     write_out(out, table.as_bytes())
 }
 

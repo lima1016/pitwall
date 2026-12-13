@@ -116,7 +116,7 @@ impl Server {
         let tag = tag.map(|t| t.parse().unwrap());
         self.st
             .board
-            .handle_hook_tagged(kind, &payload, tag, chrono::Utc::now());
+            .handle_hook_tagged(kind, &payload, tag, jiff::Timestamp::now());
     }
 }
 
@@ -552,7 +552,7 @@ fn send_refuses_a_session_waiting_for_a_permission_answer_without_force() {
     let _pending = server
         .st
         .board
-        .request_permission(&payload, None, chrono::Utc::now())
+        .request_permission(&payload, None, jiff::Timestamp::now())
         .unwrap();
     assert_eq!(
         ok(ctx, &["wait", &tag, "--until", "waiting"]),

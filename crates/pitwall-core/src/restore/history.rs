@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -36,7 +36,7 @@ pub(crate) struct Scanned {
     pub branch: Option<String>,
     pub title: Option<String>,
     pub first_prompt: String,
-    pub last_at: DateTime<Utc>,
+    pub last_at: Timestamp,
     pub agent: Agent,
 }
 
@@ -50,7 +50,7 @@ pub struct HistoryEntry {
     /// Claude가 붙인 제목(`/rename` > 자동 제목). 없으면 화면이 첫 프롬프트를 쓴다.
     pub title: Option<String>,
     pub first_prompt: String,
-    pub last_at: DateTime<Utc>,
+    pub last_at: Timestamp,
     /// `cwd`가 프로젝트 루트나 worktree와 같아 pitwall 안에서 이어서 열 수 있다.
     pub resumable: bool,
     pub agent: Agent,
@@ -217,7 +217,7 @@ pub(crate) fn scan_file(path: &Path, modified: SystemTime) -> Option<Scanned> {
         branch: tail.branch,
         title: tail.custom.or(tail.title),
         first_prompt,
-        last_at: DateTime::<Utc>::from(modified),
+        last_at: Timestamp::try_from(modified).ok()?,
         agent: Agent::Claude,
     })
 }

@@ -237,7 +237,7 @@ pub struct GitSummary {
     /// 새 worktree 기본 기준 ([`default_base`]). 없으면 메인 폴더 HEAD.
     pub default_base: Option<String>,
     /// 마지막 fetch 시각 ([`last_fetch`]). 모르면 없음.
-    pub last_fetch: Option<chrono::DateTime<chrono::Utc>>,
+    pub last_fetch: Option<jiff::Timestamp>,
     pub worktrees: Vec<Worktree>,
     /// `git status --porcelain` 줄 수 (추적 안 된 파일 포함).
     pub changed_files: usize,
@@ -388,7 +388,7 @@ fn parse_status_v2(out: &str) -> (Option<String>, usize) {
 /// 마지막 fetch 시각: `dir/.git`(연결된 worktree면 그 `commondir`)의 `FETCH_HEAD` 수정 시각.
 /// git을 띄우지 않고 fetch도 하지 않는다 (DESIGN.md 6장 `/git`). 못 찾으면 None
 /// (한 번도 fetch하지 않은 clone도 None: 오래됐다고 잘못 알리지 않는다).
-pub fn last_fetch(dir: &Path) -> Option<chrono::DateTime<chrono::Utc>> {
+pub fn last_fetch(dir: &Path) -> Option<jiff::Timestamp> {
     let dot = dir.join(".git");
     let git_dir = if std::fs::symlink_metadata(&dot).ok()?.is_dir() {
         dot
@@ -402,7 +402,7 @@ pub fn last_fetch(dir: &Path) -> Option<chrono::DateTime<chrono::Utc>> {
         .ok()?
         .modified()
         .ok()?;
-    Some(modified.into())
+    modified.try_into().ok()
 }
 
 /// `dir`이 git 작업 폴더 안인지. git이 없거나 실패해도 false.
@@ -1713,8 +1713,8 @@ pub(crate) mod tests {
 
         std::fs::write(repo.join(".git").join("FETCH_HEAD"), "x").unwrap();
         let at = last_fetch(&repo).expect("FETCH_HEAD가 있다");
-        let age = chrono::Utc::now() - at;
-        assert!(age.num_seconds().abs() < 120, "{age:?}");
+        let age = jiff::Timestamp::now() - at;
+        assert!(age.as_secs().abs() < 120, "{age:?}");
         assert_eq!(summary(&repo).unwrap().last_fetch, Some(at));
 
         let wt = dir.path().join("app-wt");

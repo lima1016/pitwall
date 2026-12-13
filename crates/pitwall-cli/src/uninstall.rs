@@ -329,7 +329,7 @@ struct Log<'a> {
 
 impl Log<'_> {
     fn line(&mut self, text: &str) {
-        let at = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ");
+        let at = jiff::Timestamp::now().strftime("%Y-%m-%dT%H:%M:%S%.3fZ");
         let line = format!("{at} {text}");
         self.report.log(&line);
         self.lines.push(line);

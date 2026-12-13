@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, NaiveDate, Utc};
+use jiff::{Timestamp, civil::Date};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -428,8 +428,8 @@ pub struct TeamRequest<'a> {
     /// Jira 우선순위 순서(높은 것 먼저). 비어 있으면 이름순.
     pub priorities: &'a [IdName],
     /// 서버의 오늘(지역 날짜).
-    pub today: NaiveDate,
-    pub now: DateTime<Utc>,
+    pub today: Date,
+    pub now: Timestamp,
 }
 
 /// 팀 현황(spec 7장). 스크럼은 진행 중 스프린트, 그 밖은 보드 필터의 열린 이슈 + 최근 2주 완료.
@@ -1210,7 +1210,7 @@ mod tests {
                 statuses: statuses.iter().map(|s| (*s).to_owned()).collect(),
             },
             priorities: &[],
-            today: NaiveDate::from_ymd_opt(2026, 12, 10).unwrap(),
+            today: Date::new(2026, 12, 10).unwrap(),
             now: "2026-12-10T00:00:00Z".parse().unwrap(),
         }
     }

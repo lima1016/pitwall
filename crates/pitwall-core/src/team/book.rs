@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -82,7 +82,7 @@ pub struct Team {
     /// 멤버 tag마다 하나.
     pub profiles: BTreeMap<Uuid, Profile>,
     pub paused: bool,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -154,7 +154,7 @@ impl TeamBook {
         &mut self,
         project_id: &str,
         name: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Team, TeamError> {
         self.create_for_agent(project_id, name, Default::default(), now)
     }
@@ -164,7 +164,7 @@ impl TeamBook {
         project_id: &str,
         name: &str,
         agent: crate::agent::Agent,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Team, TeamError> {
         let name = team_name(name)?;
         let in_project = || self.teams.iter().filter(|t| t.project_id == project_id);
@@ -307,7 +307,7 @@ mod tests {
         let mut book = TeamBook::new();
         let teams = names
             .iter()
-            .map(|n| book.create("p1", n, Utc::now()).unwrap())
+            .map(|n| book.create("p1", n, Timestamp::now()).unwrap())
             .collect();
         (book, teams)
     }
@@ -315,7 +315,7 @@ mod tests {
     #[test]
     fn create_validates_name_and_limits() {
         let mut book = TeamBook::new();
-        let now = Utc::now();
+        let now = Timestamp::now();
         assert_eq!(book.create("p1", "", now), Err(TeamError::InvalidName));
         assert_eq!(
             book.create("p1", &"가".repeat(41), now),
@@ -453,7 +453,7 @@ mod tests {
     #[test]
     fn get_mut_and_list_filter() {
         let (mut book, t) = book_with(&["a"]);
-        book.create("p2", "z", Utc::now()).unwrap();
+        book.create("p2", "z", Timestamp::now()).unwrap();
         book.get_mut(&t[0].id).unwrap().paused = true;
         assert!(book.get(&t[0].id).unwrap().paused);
         assert_eq!(book.teams(Some("p1")).len(), 1);

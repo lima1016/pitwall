@@ -54,18 +54,15 @@ pub struct Notice {
     pub key: String,
     /// 그 일이 Jira에서 일어난 시각(할당 변경·댓글·이슈 생성). 못 읽으면 없다 (M6.5-J2).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub at: Option<chrono::DateTime<chrono::Utc>>,
+    pub at: Option<jiff::Timestamp>,
     /// 확인할 때의 이슈 상태 (M6.5-J2).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<workspace::StatusRef>,
 }
 
 /// Jira 시각(`2026-12-02T10:00:00.000+0900`) 또는 RFC 3339 → UTC.
-pub fn parse_jira_time(raw: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    chrono::DateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%.f%z")
-        .or_else(|_| chrono::DateTime::parse_from_rfc3339(raw))
-        .ok()
-        .map(|t| t.with_timezone(&chrono::Utc))
+pub fn parse_jira_time(raw: &str) -> Option<jiff::Timestamp> {
+    raw.parse().ok()
 }
 
 fn issue_status(issue: &Value) -> Option<workspace::StatusRef> {
@@ -327,7 +324,8 @@ fn check_until(
             false,
         ),
     )?;
-    let since = chrono::Utc::now() - chrono::Duration::minutes(i64::from(n) + CLOCK_SLACK_MINUTES);
+    let since = jiff::Timestamp::now()
+        - jiff::SignedDuration::from_mins(i64::from(n) + CLOCK_SLACK_MINUTES);
     for issue in res
         .get("issues")
         .and_then(Value::as_array)
@@ -406,6 +404,22 @@ pub(crate) mod tests {
     use super::*;
     use crate::accounts::Provider;
 
+    #[test]
+    fn legacy_offsets_preserve_the_same_instant_and_fraction() {
+        let utc = parse_jira_time("2026-12-01T15:15:00.123456789Z").unwrap();
+        for raw in [
+            "2026-12-02T00:15:00.123456789+0900",
+            "2026-12-01T10:15:00.123456789-05:00",
+        ] {
+            assert_eq!(parse_jira_time(raw), Some(utc));
+        }
+        assert_eq!(
+            serde_json::to_string(&utc).unwrap(),
+            r#""2026-12-01T15:15:00.123456789Z""#
+        );
+        assert_eq!(parse_jira_time("2026-12-02T00:15:00"), None);
+    }
+
     /// 경로 앞부분으로 응답을 고르는 가짜 Jira. 받은 경로를 기록한다.
     pub(crate) struct FakeJira {
         pub routes: Vec<(&'static str, Value)>,
@@ -473,8 +487,8 @@ pub(crate) mod tests {
     }
 
     fn now_iso() -> String {
-        chrono::Utc::now()
-            .format("%Y-%m-%dT%H:%M:%S%.3f+0000")
+        jiff::Timestamp::now()
+            .strftime("%Y-%m-%dT%H:%M:%S%.3f+0000")
             .to_string()
     }
 
@@ -518,7 +532,7 @@ pub(crate) mod tests {
     #[test]
     fn created_and_mention_times_are_kept() {
         let created = json!({ "key": "PW-50", "fields": { "summary": "s", "reporter": { "name": "park" }, "created": "2026-12-02T11:00:00.000+0900" }, "changelog": { "histories": [] } });
-        let comment_at = chrono::Utc::now() - chrono::Duration::minutes(1);
+        let comment_at = jiff::Timestamp::now() - jiff::SignedDuration::from_mins(1);
         let f = FakeJira {
             routes: vec![
                 ("assignee%20CHANGED", json!({ "issues": [created] })),
@@ -528,7 +542,7 @@ pub(crate) mod tests {
                 ),
                 (
                     "/comment?",
-                    json!({ "comments": [ { "id": "77", "created": comment_at.format("%Y-%m-%dT%H:%M:%S%.3f+0000").to_string(), "author": { "name": "lee" }, "body": "[~me]" } ] }),
+                    json!({ "comments": [ { "id": "77", "created": comment_at.strftime("%Y-%m-%dT%H:%M:%S%.3f+0000").to_string(), "author": { "name": "lee" }, "body": "[~me]" } ] }),
                 ),
             ],
             calls: Mutex::default(),
@@ -537,14 +551,14 @@ pub(crate) mod tests {
             .unwrap()
             .notices;
         assert_eq!(
-            n[0].at.map(|t| t.to_rfc3339()),
-            Some("2026-12-02T02:00:00+00:00".into()),
+            n[0].at.map(|t| t.to_string()),
+            Some("2026-12-02T02:00:00Z".into()),
             "만들 때 할당은 이슈 생성 시각"
         );
         assert_eq!(n[0].status, None, "상태가 없으면 비운다");
         assert_eq!(
-            n[1].at.map(|t| t.timestamp_millis()),
-            Some(comment_at.timestamp_millis()),
+            n[1].at.map(|t| t.as_millisecond()),
+            Some(comment_at.as_millisecond()),
             "멘션은 댓글 시각"
         );
     }
@@ -807,7 +821,7 @@ pub(crate) mod tests {
 
     #[test]
     fn invalid_issue_keys_are_skipped() {
-        let comment_at = chrono::Utc::now() - chrono::Duration::minutes(1);
+        let comment_at = jiff::Timestamp::now() - jiff::SignedDuration::from_mins(1);
         let f = FakeJira {
             routes: vec![
                 (
@@ -820,7 +834,7 @@ pub(crate) mod tests {
                 ),
                 (
                     "/comment?",
-                    json!({ "comments": [ { "id": "77", "created": comment_at.format("%Y-%m-%dT%H:%M:%S%.3f+0000").to_string(), "author": { "name": "lee" }, "body": "[~me]" } ] }),
+                    json!({ "comments": [ { "id": "77", "created": comment_at.strftime("%Y-%m-%dT%H:%M:%S%.3f+0000").to_string(), "author": { "name": "lee" }, "body": "[~me]" } ] }),
                 ),
             ],
             calls: Mutex::default(),

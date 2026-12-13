@@ -11,14 +11,21 @@ class Review(unittest.TestCase):
             inspect_report({"results": []})
 
     @patch("builtins.print")
-    def test_known_notices_only(self, _output):
+    def test_former_notices_fail(self, _output):
+        item = {"package": {"ecosystem": "crates.io"}}
         report = {"results": [
-            {"source":{"path":path}, "packages":[{"package":{"name":"chrono","version":"0.4.45","ecosystem":"crates.io"},
-             "vulnerabilities":[{"id":"RUSTSEC-2026-0543"}]}]} for path in ["Cargo.lock","app/pubspec.lock"]
+            {"source": {"path": "Cargo.lock"}, "packages": [item]},
+            {"source": {"path": "app/pubspec.lock"}, "packages": [{"package": {}}]},
         ]}
         self.assertFalse(inspect_report(report))
-        report["results"][0]["packages"][0]["vulnerabilities"].append({"id":"NEW"})
-        self.assertTrue(inspect_report(report))
+        for name, version, advisory in [
+            ("chrono", "0.4.45", "RUSTSEC-2026-0543"),
+            ("paste", "1.0.15", "RUSTSEC-2024-0436"),
+        ]:
+            with self.subTest(name=name):
+                item["package"].update(name=name, version=version)
+                item["vulnerabilities"] = [{"id": advisory}]
+                self.assertTrue(inspect_report(report))
 
     def test_local_workflow(self):
         self.assertEqual(pinned_actions("    uses: ./.github/workflows/dependencies.yml"), set())

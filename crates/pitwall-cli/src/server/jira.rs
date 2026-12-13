@@ -14,7 +14,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use pitwall_core::accounts::probe::CheckError;
 use pitwall_core::accounts::{Account, Secret};
 use pitwall_core::events::BoardEvent;
@@ -60,7 +60,7 @@ struct SiteState {
     failures: u32,
     skip: u32,
     error: Option<&'static str>,
-    next_check_at: Option<DateTime<Utc>>,
+    next_check_at: Option<Timestamp>,
 }
 
 /// 들고 있는 알림 하나와 그 일련번호.
@@ -150,7 +150,7 @@ impl Inner {
 
 /// 저장한 확인 시각이 이보다 오래됐으면 다른 것이 같아도 다시 쓴다. 서버를 다시 켜면 그만큼 더 넓게
 /// 묻지만(최대 하루) 중복은 키가 거른다.
-const SEEN_SAVE_EVERY: chrono::Duration = chrono::Duration::hours(1);
+const SEEN_SAVE_EVERY: jiff::SignedDuration = jiff::SignedDuration::from_hours(1);
 
 /// `jira_seen.json`을 다시 써야 하는지. 사이트·키가 바뀌었거나, 확인 시각이 저장한 것보다 1시간 넘게
 /// 지났을 때만. 5분마다 같은 내용을 쓰지 않게 한다.
@@ -266,8 +266,8 @@ impl JiraNotify {
         let Ok(permit) = st.accounts.gate().acquire_owned().await else {
             return 0;
         };
-        let now = Utc::now();
-        let next = now + chrono::Duration::minutes(i64::from(settings.interval_minutes));
+        let now = Timestamp::now();
+        let next = now + jiff::SignedDuration::from_mins(i64::from(settings.interval_minutes));
         let previous = lock(&self.inner).seen.clone();
         let mut seen = previous.clone().unwrap_or_else(|| self.seen_store.load());
         let saved = if previous.is_none() {
@@ -1010,8 +1010,8 @@ mod tests {
     #[test]
     fn seen_save_rules() {
         let id = Uuid::new_v4();
-        let now = Utc::now();
-        let file = |checked: chrono::DateTime<Utc>, keys: &[&str]| {
+        let now = Timestamp::now();
+        let file = |checked: Timestamp, keys: &[&str]| {
             let mut f = SeenFile::default();
             f.sites.insert(
                 id,
@@ -1026,11 +1026,11 @@ mod tests {
         assert!(seen_needs_save(None, &saved));
         assert!(!seen_needs_save(
             Some(&saved),
-            &file(now + chrono::Duration::minutes(5), &["a"])
+            &file(now + jiff::SignedDuration::from_mins(5), &["a"])
         ));
         assert!(seen_needs_save(
             Some(&saved),
-            &file(now + chrono::Duration::minutes(61), &["a"])
+            &file(now + jiff::SignedDuration::from_mins(61), &["a"])
         ));
         assert!(seen_needs_save(Some(&saved), &file(now, &["a", "b"])));
         assert!(seen_needs_save(Some(&saved), &SeenFile::default()));

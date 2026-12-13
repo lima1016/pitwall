@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use chrono::Utc;
+use jiff::Timestamp;
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -487,7 +487,7 @@ impl Launcher {
                 on_context,
             )
             .map_err(LaunchError::Spawn)?;
-        let now = Utc::now();
+        let now = Timestamp::now();
         let session = match project_id {
             Some(id) => self
                 .board
@@ -507,7 +507,7 @@ impl Launcher {
 /// 다음 실행의 [이어서 하기]에 끊긴 세션으로 나오게 한다(`failed`면 기록이 지워질 수 있다).
 fn report_exit(board: &Board, shutting_down: &AtomicBool, tag: Uuid, success: bool) {
     if !shutting_down.load(Ordering::SeqCst) {
-        board.process_exited(tag, success, Utc::now());
+        board.process_exited(tag, success, Timestamp::now());
     }
 }
 
@@ -549,7 +549,7 @@ impl ExitGate {
 impl Launcher {
     /// 중지: 상태를 `stopped`로 바꾸고 프로세스를 죽인다.
     pub fn stop(&self, id: &str) -> Result<(), StopError> {
-        let tag = self.board.stop(id, Utc::now())?;
+        let tag = self.board.stop(id, Timestamp::now())?;
         // PTY가 없거나 이미 끝났으면 죽일 것이 없다. 종료 결과는 종료 콜백이 반영한다.
         let _ = self.ptys.kill(tag);
         Ok(())

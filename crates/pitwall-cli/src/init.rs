@@ -607,7 +607,7 @@ fn write_with_backup(
     }
     let target = write_target(settings).map_err(io)?;
     let backup = if original.is_some() {
-        let stamp = chrono::Local::now().format("%Y%m%d%H%M%S");
+        let stamp = jiff::ZonedDateTime::now().strftime("%Y%m%d%H%M%S");
         // 같은 초에 두 번 쓰면(설치 직후 제거) 앞 백업을 덮지 않게 번호를 붙인다.
         // 번호는 1000개까지만 찾는다. 다 차 있으면 멈추거나 panic하지 않고 쓰지 않은 채 오류.
         let backup = (0..1000)

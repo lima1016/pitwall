@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::Serialize;
 
 use super::TeamId;
@@ -39,7 +39,7 @@ pub struct TeamMessage {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<u64>,
     pub team_id: TeamId,
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     pub kind: MessageKind,
     /// None = 사용자.
     pub from: Option<SessionId>,
@@ -111,7 +111,7 @@ mod tests {
             id,
             reply_to: None,
             team_id: team.to_string(),
-            at: Utc::now(),
+            at: Timestamp::now(),
             kind: MessageKind::Message,
             from: None,
             from_name: None,
