@@ -1,37 +1,93 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <radialGradient id="shell" cx="29%" cy="16%" r="85%">
+      <stop offset="0%" stop-color="#fffaff"/>
+      <stop offset="20%" stop-color="#e2ccff"/>
+      <stop offset="40%" stop-color="#b892ff"/>
+      <stop offset="60%" stop-color="#9160f1"/>
+      <stop offset="80%" stop-color="#5937ad"/>
+      <stop offset="100%" stop-color="#39266e"/>
+    </radialGradient>
+    <radialGradient id="skin" cx="44%" cy="58%" r="62%">
+      <stop offset="0%" stop-color="#fffef5"/>
+      <stop offset="25%" stop-color="#fff9e8"/>
+      <stop offset="50%" stop-color="#ffeacd"/>
+      <stop offset="75%" stop-color="#f4bc9c"/>
+      <stop offset="100%" stop-color="#b77587"/>
+    </radialGradient>
+    <radialGradient id="paw" cx="35%" cy="24%" r="79%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="33%" stop-color="#fff5df"/>
+      <stop offset="67%" stop-color="#ffc99e"/>
+      <stop offset="100%" stop-color="#c67887"/>
+    </radialGradient>
+    <radialGradient id="eye" cx="55%" cy="82%" r="82%">
+      <stop offset="0%" stop-color="#a66971"/>
+      <stop offset="33%" stop-color="#55304d"/>
+      <stop offset="67%" stop-color="#28172f"/>
+      <stop offset="100%" stop-color="#201831"/>
+    </radialGradient>
+    <radialGradient id="cheek" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ff718c"/>
+      <stop offset="50%" stop-color="#ff91a1"/>
+      <stop offset="100%" stop-color="#ff9c9b" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="gold" cx="30%" cy="20%" r="85%">
+      <stop offset="0%" stop-color="#fff9af"/>
+      <stop offset="50%" stop-color="#ffc445"/>
+      <stop offset="100%" stop-color="#ff842e"/>
+    </radialGradient>
+    <linearGradient id="red" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffeced"/>
+      <stop offset="33%" stop-color="#ff83b1"/>
+      <stop offset="67%" stop-color="#f34878"/>
+      <stop offset="100%" stop-color="#a52263"/>
+    </linearGradient>
+  </defs>
+  <style>
+    @keyframes tilt { 0%,85%,100% {transform:rotate(0deg)} 21%,53% {transform:rotate(-9deg)} 69% {transform:rotate(2deg)} }
+    @keyframes wave { 0%,62%,100% {transform:rotate(0deg) translateY(0px)} 14%,36% {transform:rotate(-31deg) translateY(-2px)} 25%,47% {transform:rotate(15deg) translateY(0px)} }
+    #head {transform-origin:32px 45px;animation:tilt 3.6s ease-in-out infinite}
+    #pawWave {transform-origin:45px 56px;animation:wave 3.6s ease-in-out infinite}
+  </style>
   <!-- 피트 · 기다림 -->
   <style>
     @keyframes bounce { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(-3px); } }
     #alert { animation: bounce 0.9s ease-in-out infinite; }
   </style>
   <ellipse cx="32" cy="59" rx="19" ry="3" fill="#231C39" fill-opacity=".23"/>
-  <g stroke="#352544" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round">
+  <g stroke="#352544" stroke-width="1.35" stroke-linejoin="round" stroke-linecap="round">
     <rect x="16" y="42" width="32" height="16" rx="8" fill="#8661D9"/>
-    <path d="M11 25Q8 15 12 6Q14 2 25 12M53 25Q56 15 52 6Q50 2 39 12" fill="#C4A4FF"/>
-    <path d="M14 18L14 9L21 15M50 18L50 9L43 15" fill="#FF91AB" stroke="none"/>
-    <path d="M7 34C7 18 17 8 32 8S57 18 57 34Q57 51 40 51H24Q7 51 7 34Z" fill="#BE9AFF"/>
-    <path d="M9 30Q10 48 27 47H37Q54 48 55 30Q58 50 40 50H24Q6 50 9 30" fill="#8864D5" stroke="none"/>
-    <path d="M28 9.5Q26 15 26 22H38Q38 15 36 9.5Q32 8.8 28 9.5" fill="#FFF9F2" stroke="none"/>
-    <path d="M32 10V21" stroke="#FF749C" stroke-width="5" stroke-linecap="butt"/>
-    <path d="M16 21L19 18" stroke="#F5DEFF" stroke-width="3.2"/>
-    <path d="M12 35Q12 22 25 22H39Q52 22 52 35Q52 46 39 46H25Q12 46 12 35Z" fill="#FFF6E4"/>
-    <path d="M16 30Q18 23.2 25 23.2H39Q46 23.2 48 30Q45 26 39 26H25Q19 26 16 30" fill="#FFD8C1" stroke="none"/>
-    <g stroke="none" fill="#FF99A8">
-      <ellipse cx="18.8" cy="38" rx="3.3" ry="2"/>
-      <ellipse cx="45.2" cy="38" rx="3.3" ry="2"/>
+    <g id="head">
+      <path d="M11 25Q8 15 12 6Q14 2 25 12M53 25Q56 15 52 6Q50 2 39 12" fill="url(#shell)"/>
+      <path d="M14 18L14 9L21 15M50 18L50 9L43 15" fill="url(#red)" stroke="none"/>
+      <path d="M7 34C7 18 17 8 32 8S57 18 57 34Q57 51 40 51H24Q7 51 7 34Z" fill="url(#shell)"/>
+      <path d="M28 9.5Q26 15 26 22H38Q38 15 36 9.5Q32 8.8 28 9.5" fill="#FFF9F2" stroke="none"/>
+      <path d="M30 9.5Q32 9.2 34 9.5L35 20H29Z" fill="url(#red)" stroke="none"/>
+      <path d="M9 27Q14 8 34 9Q50 10 54 23Q48 11 34 11Q16 11 9 27" fill="#fff" opacity=".63" stroke="none"/>
+      <path d="M15 21Q18 16 24 15" stroke="white" stroke-width="2.5" opacity=".87"/>
+      <circle cx="13" cy="24" r="1.1" stroke="none" fill="white"/>
+      <path d="M10 35Q10 20 25 20H39Q54 20 54 35Q54 48 39 48H25Q10 48 10 35" fill="#39265f" stroke="#e1b5ff" stroke-width=".7"/>
+      <path d="M12 35Q12 22 25 22H39Q52 22 52 35Q52 46 39 46H25Q12 46 12 35Z" fill="url(#skin)"/>
+      <g stroke="none" fill="url(#cheek)">
+        <ellipse cx="18.8" cy="38" rx="4.6" ry="3"/>
+        <ellipse cx="45.2" cy="38" rx="4.6" ry="3"/>
+      </g>
+      <ellipse cx="32" cy="39" rx="2" ry="2.5" fill="#352544" stroke="none"/>
+      <g id="eyes" stroke="none">
+        <ellipse cx="23" cy="33.5" rx="3.8" ry="4.7" fill="url(#eye)"/>
+        <circle cx="22" cy="32" r="1.25" fill="white"/>
+        <ellipse cx="41" cy="33.5" rx="3.8" ry="4.7" fill="url(#eye)"/>
+        <circle cx="40" cy="32" r="1.25" fill="white"/>
+      </g>
     </g>
-    <ellipse cx="32" cy="39" rx="2" ry="2.5" fill="#352544" stroke="none"/>
-    <g id="eyes" stroke="none" fill="#352544">
-      <ellipse cx="23" cy="33.5" rx="3.8" ry="4.7"/>
-      <circle cx="22" cy="32" r="1.25" fill="white"/>
-      <ellipse cx="41" cy="33.5" rx="3.8" ry="4.7"/>
-      <circle cx="40" cy="32" r="1.25" fill="white"/>
+    <ellipse cx="22" cy="55" rx="6" ry="4.8" fill="url(#paw)"/>
+    <g id="pawWave">
+      <path d="M40 54L46 45C51 38 60 44 56 51L51 57Q43 63 40 54Z" fill="url(#paw)"/>
+      <ellipse cx="50" cy="50" rx="3" ry="2.6" fill="url(#red)" stroke="none"/>
     </g>
-    <ellipse cx="22" cy="55" rx="6" ry="4.8" fill="#FFF6E4"/>
-    <path d="M40 54L46 45C51 38 60 44 56 51L51 57Q43 63 40 54Z" fill="#FFF6E4"/>
-    <ellipse cx="50" cy="50" rx="3" ry="2.6" fill="#FF91AB" stroke="none"/>
     <g id="alert">
-      <circle cx="53" cy="14" r="9" fill="#FFBE54"/>
+      <circle cx="53" cy="14" r="9" fill="url(#gold)"/>
       <path d="M53 9.5V14.5" stroke-width="3"/>
       <circle cx="53" cy="18.5" r="1.5" fill="#352544" stroke="none"/>
     </g>
