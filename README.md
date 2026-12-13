@@ -75,7 +75,7 @@ Running several Claude Code sessions means tab-hopping to find the one that stop
 
 - Runs only on your machine (`127.0.0.1`), protected by a random token. No telemetry.
 - The only outside connections are for updates and for accounts you connect:
-  - Updates: at startup and then every 6 hours, the app asks GitHub for the latest release (no token or personal data), and when you click **Update** it downloads that release's zip and `.sha256`. Turn the check off in Settings → General.
+  - Updates: at startup and then every 6 hours, the app asks GitHub for the latest release (no token or personal data), and when you click **Update** it downloads that release's zip, `.sha256` and `.sig`. Turn the check off in Settings → General.
   - Connected accounts (GitHub, Jira): only after you register one in Settings. The server then talks only to the addresses you registered, and tokens stay in Windows Credential Manager (the Keychain on macOS).
 - Permission requests are answered only when you click.
 
@@ -83,7 +83,7 @@ Running several Claude Code sessions means tab-hopping to find the one that stop
 
 Windows release binaries (`pitwall.exe`, `pitwall_app.exe`) are not code-signed, and there is no plan to sign them. On first run SmartScreen may say "Windows protected your PC": choose **More info** → **Run anyway**. If endpoint security blocks the install command, use `install.cmd` above.
 
-Releases are still verified: the installers and the in-app update check each zip's sha256, and the app and the macOS installer also check its ed25519 signature.
+온라인 설치와 앱 내 자동 업데이트는 ZIP의 SHA-256과 Ed25519 서명을 확인합니다. Windows에서는 Git for Windows의 OpenSSL 3 또는 Windows OpenSSH 클라이언트가 필요합니다. `.sshsig`가 없는 구버전은 Git for Windows로 검증합니다. 검증에 실패하면 압축을 풀지 않습니다.
 
 ## More
 
