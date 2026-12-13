@@ -5,6 +5,7 @@
 // 알림 켬/끔은 앱 설정(`app_settings.json`)에 저장한다. config.toml은 읽기만 한다. 연결된 계정은 accounts_section.dart (M6.5).
 
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -868,20 +869,28 @@ class _SettingRow extends StatelessWidget {
         border: first ? null : Border(top: BorderSide(color: p.line)),
       ),
       child: LayoutBuilder(
-          builder: (context, box) => box.maxWidth < (control is Segmented<PaletteChoice> ? 600 : 420)
+          builder: (context, box) => box.maxWidth < 420
             ? Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   label,
                   const SizedBox(height: S.s2),
-                  FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: control),
+                  // 한 줄에 놓인 다른 줄의 컨트롤처럼 오른쪽 끝에 맞춘다.
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerRight, child: control),
+                  ),
                 ],
               )
             : Row(
                 children: [
                   Expanded(child: label),
                   const SizedBox(width: 20),
-                  control,
+                  // 칸이 많은 컨트롤(스타일)이 넘치면 제목 자리를 남기고 살짝 줄인다.
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: math.max(0, box.maxWidth - 28 - 160)),
+                    child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerRight, child: control),
+                  ),
                 ],
               ),
       ),

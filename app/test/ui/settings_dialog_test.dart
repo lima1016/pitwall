@@ -205,6 +205,25 @@ void main() {
     expect(hangulTexts(tester), ['한국어'], reason: '언어 이름 말고는 한글이 남지 않는다');
   });
 
+  testWidgets('스타일 컨트롤도 테마처럼 오른쪽 끝에 맞춘다', (tester) async {
+    for (final size in const [Size(1400, 900), Size(640, 480)]) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pumpApp(tester);
+      await openSettings(tester);
+      final theme = tester.getRect(find.byKey(const ValueKey('theme-dark')));
+      final palette = tester.getRect(find.byKey(const ValueKey('palette-grandPrix')));
+      expect(palette.right, moreOrLessEquals(theme.right, epsilon: 1), reason: '$size');
+      if (size.width >= 1400) {
+        final label = tester.getCenter(find.text(ko.paletteLabel));
+        expect(palette.center.dy, moreOrLessEquals(label.dy, epsilon: 12), reason: '넓으면 제목과 한 줄');
+        expect(tester.takeException(), isNull);
+      }
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   testWidgets('언어 컨트롤러가 없으면(테스트 셸) 언어 줄이 없다', (tester) async {
     await pumpApp(tester);
     await openSettings(tester);
