@@ -127,6 +127,58 @@ fn codex_needs_trust(file: &std::path::Path, state: init::HookState) -> bool {
     init::codex_needs_trust(config.as_deref(), &root, file)
 }
 
+/// CLI가 관리하는 인증 정보는 열지 않는다. 표준 출력과 오류도 받지 않는다.
+pub(super) fn check_codex(st: &AppState) -> &'static str {
+    let Some(home) = &st.codex_home else {
+        return "missing";
+    };
+    #[cfg(windows)]
+    if let (Ok(root), Ok(tmp)) = (home.canonicalize(), std::env::temp_dir().canonicalize())
+        && root.starts_with(tmp)
+    {
+        return "temp_home";
+    }
+    let Some(cli) = st.launcher.codex_cli() else {
+        return "missing";
+    };
+    let mut cmd = pitwall_core::process::command(&cli.program);
+    cmd.args(cli.pre)
+        .args(["login", "status"])
+        .env("CODEX_HOME", home);
+    match pitwall_core::process::status_with_timeout_tree(&mut cmd, Duration::from_secs(4)) {
+        Some(s) if s.success() => (),
+        Some(s) if s.code() == Some(1) => return "login",
+        _ => return "unknown",
+    }
+    let Ok((file, exe)) = hooks_target_for(st, Agent::Codex) else {
+        return "hooks";
+    };
+    match init::status_for(&file, &exe, Agent::Codex) {
+        Ok(state @ init::HookState::Installed) if codex_needs_trust(&file, state) => "trust",
+        Ok(init::HookState::Installed) => "ready",
+        _ => "hooks",
+    }
+}
+
+async fn readiness(st: &AppState) -> &'static str {
+    let st = st.clone();
+    blocking(move || (st.codex_check)(&st))
+        .await
+        .unwrap_or("unknown")
+}
+
+pub async fn codex_readiness(State(st): State<AppState>) -> Response {
+    Json(json!({"state": readiness(&st).await})).into_response()
+}
+
+pub(super) async fn team_blocker(st: &AppState, agent: Agent) -> Option<Response> {
+    if agent != Agent::Codex {
+        return None;
+    }
+    let state = readiness(st).await;
+    (state != "ready").then(|| error(StatusCode::CONFLICT, format!("codex_{state}")))
+}
+
 fn status_body(agent: Agent, path: &std::path::Path, state: init::HookState) -> serde_json::Value {
     let mut v = json!({ "state": state, "settings_path": path });
     if agent == Agent::Codex {
@@ -635,6 +687,11 @@ pub async fn create_session(
         Ok(team) => team,
         Err(e) => return e.into_response(),
     };
+    if team.is_some()
+        && let Some(r) = team_blocker(&st, body.agent).await
+    {
+        return r;
+    }
     let launcher = st.launcher.clone();
     let t = team.clone();
     let result = blocking(move || launcher.launch_with_team(&body, t.as_ref())).await;

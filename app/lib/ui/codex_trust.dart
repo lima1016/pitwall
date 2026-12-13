@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/agent.dart';
+import '../api/types.dart' show ProjectSummary;
 import '../api/hooks_types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
@@ -136,4 +137,103 @@ class CodexTrustStatus extends StatelessWidget {
       );
     },
   );
+}
+
+class CodexReadiness extends StatefulWidget {
+  const CodexReadiness({super.key, required this.controller, this.onChange});
+  final BoardController controller;
+  final ValueChanged<bool>? onChange;
+
+  @override
+  State<CodexReadiness> createState() => _CodexReadinessState();
+}
+
+class _CodexReadinessState extends State<CodexReadiness> {
+  String? _status;
+
+  @override
+  void initState() {
+    super.initState();
+    scheduleMicrotask(() {
+      if (mounted) _check();
+    });
+  }
+
+  Future<void> _check() async {
+    if (_status != null) {
+      setState(() => _status = null);
+      widget.onChange?.call(false);
+    }
+    final state = await widget.controller.checkCodex();
+    if (!mounted) return;
+    setState(() => _status = state);
+    widget.onChange?.call(state == 'ready');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final state = _status;
+    final c = widget.controller;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                state == null
+                    ? L.accChecking
+                    : widget.controller.codexStatusText(state),
+                style: F.text(size: 12, color: state == 'ready' ? p.ok : p.hot),
+              ),
+            ),
+            TextButton(
+              onPressed: state == null
+                  ? null
+                  : () {
+                      unawaited(widget.controller.refreshHooks());
+                      _check();
+                    },
+              child: Text(L.codexRecheck),
+            ),
+          ],
+        ),
+        if (state == 'login') const CommandChip('codex login'),
+        if (state == 'ready' ||
+            state == 'login' ||
+            state == 'trust' ||
+            state == 'hooks') ...[
+          Text(L.codexSetupHint, style: F.text(size: 12, color: p.muted)),
+          if (c.board.projects.isNotEmpty)
+            PopupMenuButton<ProjectSummary>(
+              tooltip: L.codexStartSetup,
+              itemBuilder: (_) => [
+                for (final project in c.board.projects)
+                  PopupMenuItem(
+                    value: project,
+                    child: Text(
+                      project.path,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+              onSelected: (project) {
+                if (!mounted) return;
+                Navigator.of(context).pop();
+                unawaited(c.quickStart(project, agent: Agent.codex));
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  L.codexStartSetup,
+                  style: F.text(size: 13, color: p.accent),
+                ),
+              ),
+            ),
+        ],
+      ],
+    );
+  }
 }

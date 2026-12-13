@@ -110,6 +110,9 @@ pub async fn create(
     Path(project_id): Path<String>,
     Json(body): Json<CreateTeam>,
 ) -> Response {
+    if let Some(r) = super::api::team_blocker(&st, body.agent).await {
+        return r;
+    }
     match st
         .teams
         .create_for_agent(&project_id, &body.name, body.agent)
@@ -1021,9 +1024,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn codex_team_requires_login_before_creation() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = lasting_state(dir.path());
+        let (_, project) = repo_project(&st, dir.path());
+        st.codex_check = |_| "login";
+        let (status, _, body) = send(
+            &st,
+            json_req(
+                "POST",
+                &format!("/api/projects/{project}/teams"),
+                json!({"name":"test","agent":"codex"}),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(parse(&body)["error"], "codex_login");
+        assert!(st.teams.snapshot().is_empty());
+        let team = st
+            .teams
+            .create_for_agent(&project, "test", pitwall_core::agent::Agent::Codex)
+            .unwrap();
+        let (status, _, _) = send(&st, create(json!({"project_id":project,"location":"main_folder","agent":"codex","team":team.id}))).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(st.board.sessions(None).is_empty());
+    }
+
+    #[tokio::test]
     async fn codex_team_members_send_by_tag() {
         let dir = tempfile::tempdir().unwrap();
-        let st = lasting_state(dir.path());
+        let mut st = lasting_state(dir.path());
+        st.codex_check = |_| "ready";
         let (_, project) = repo_project(&st, dir.path());
         let team = st
             .teams
@@ -1059,7 +1090,8 @@ mod tests {
     #[tokio::test]
     async fn unknown_team_rejected_before_worktree() {
         let dir = tempfile::tempdir().unwrap();
-        let st = lasting_state(dir.path());
+        let mut st = lasting_state(dir.path());
+        st.codex_check = |_| "ready";
         let (repo, project) = repo_project(&st, dir.path());
         let other = dir.path().join("other");
         std::fs::create_dir_all(&other).unwrap();

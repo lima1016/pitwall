@@ -25,6 +25,10 @@ class TeamController extends BoardController {
   final created = <(String, String)>[];
   final requests = <CreateSessionRequest>[];
   Object? createTeamError;
+  String readiness = 'ready';
+
+  @override
+  Future<String> checkCodex() async => readiness;
 
   @override
   Future<Team> createTeam(String projectId, String name, {Agent agent = Agent.claude}) async {
@@ -325,8 +329,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(ko.teamNameInvalid), findsOneWidget);
     expect(c.created, isEmpty);
+    c.readiness = 'login';
     await tester.tap(find.byKey(const ValueKey('new-agent-codex')));
+    await tester.pumpAndSettle();
+    expect(find.text(ko.codexLogin), findsOneWidget);
+    expect(find.text(ko.codexStartSetup), findsOneWidget);
     await tester.enterText(field, ' 온보딩 ');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(c.created, isEmpty);
+    c.readiness = 'ready';
+    await tester.tap(find.text(ko.codexRecheck));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('team-name-save')));
     await tester.pumpAndSettle();
     expect(c.created, [('p1', '온보딩')]);

@@ -61,6 +61,8 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
   late final _text = TextEditingController(text: widget.team?.name ?? '');
   String? _error;
   bool _busy = false;
+  bool _ready = false;
+  bool get _blocked => widget.team == null && _agent == Agent.codex && !_ready;
   final _store = SettingsStore.forEnvironment();
   late final _saved = TeamTemplate.load(_store);
   TeamTemplate? _template;
@@ -77,7 +79,7 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
   }
 
   Future<void> _submit() async {
-    if (_busy) return;
+    if (_busy || _blocked) return;
     if (widget.team == null && _agent == Agent.codex && _missing) {
       setState(() => _error = L.newCodexMissing);
       return;
@@ -139,7 +141,7 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
       PwButton(
         key: const ValueKey('team-name-save'),
         label: widget.team == null ? L.teamCreate : L.tabRenameSave,
-        onPressed: _busy ? null : _submit,
+        onPressed: _busy || _blocked ? null : _submit,
       ),
     ],
     child: Column(
@@ -159,6 +161,7 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
                 : (t) => setState(() {
                     _template = t;
                     _text.text = t!.name;
+                    if (_agent != t.agent) _ready = false;
                     _agent = t.agent;
                     _error = null;
                   }),
@@ -209,7 +212,10 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
               if (_busy) return;
               setState(() {
                 _error = value == Agent.codex && _missing ? L.newCodexMissing : null;
-                if (_error == null) _agent = value;
+                if (_error == null && _agent != value) {
+                  _ready = false;
+                  _agent = value;
+                }
               });
             },
           ),
@@ -217,9 +223,15 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
           Text(L.teamAgentHint, style: F.text(size: 12, color: context.pal.muted)),
         ],
         if (widget.team == null) ...[
-          if (_agent == Agent.codex && widget.controller.hooksFor(Agent.codex)?.state.needsConnect == true)
-            Text(L.teamCodexHooks, style: F.text(size: 12, color: context.pal.hot)),
-          if (_agent == Agent.codex) CodexTrustStatus(controller: widget.controller),
+          if (_agent == Agent.codex) ...[
+            CodexReadiness(
+              controller: widget.controller,
+              onChange: (ready) {
+                if (mounted && ready != _ready) setState(() => _ready = ready);
+              },
+            ),
+            CodexTrustStatus(controller: widget.controller),
+          ],
         ],
         if (_error case final e?) ...[const SizedBox(height: S.s2), InlineError(e)],
       ],

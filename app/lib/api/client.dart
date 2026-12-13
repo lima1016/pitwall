@@ -492,6 +492,11 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
 
   static bool _on(Object? json) => json is Map && json['on'] == true;
 
+  Future<String> codexReadiness() async {
+    final data = await _json('GET', '/api/codex/readiness', null, null);
+    return data is Map && data['state'] is String ? data['state'] as String : 'unknown';
+  }
+
   // ---- Claude Code hook 설치 (#40) ----
 
   /// 설치 상태. 깨진 설정이면 422, 경로를 모르면 503 [ApiException].

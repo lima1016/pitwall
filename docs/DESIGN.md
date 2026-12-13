@@ -219,7 +219,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | | 경로 | 요청 → 응답 |
 |---|---|---|
 | GET | `/api/projects/:id/teams` | 200 `[Team]`. 404 |
-| POST | `/api/projects/:id/teams` | `{ name, agent? }` → 201 Team. 400 `invalid_name`, 409 `duplicate_name`·`too_many` |
+| POST | `/api/projects/:id/teams` | `{ name, agent? }` → 201 Team. Codex 팀 생성 및 새 팀원 실행은 준비 미완료 시 409 `codex_<state>`. 400 `invalid_name`, 409 `duplicate_name`·`too_many` |
 | PATCH | `/api/teams/:id` | `{ name }` → 200 Team. `invalid_name`·`duplicate_name` |
 | DELETE | `/api/teams/:id` | 204. 팀에서 띄운 팀원(`profiles.spawned`)은 중지하고 보드에서 지운다(worktree·대화 기록은 그대로). 끌어다 넣은 세션은 팀에서만 빠진다 |
 | PUT | `/api/teams/:id/members/:session` | 기존 owned 세션(id 또는 tag) 넣기 → 200 `Session`. 409 `in_other_team`, 400 `not_owned`(observed)·`ended`·`not_in_team`(다른 프로젝트) |
@@ -259,6 +259,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | GET·PUT | `/api/diag/launch-timing` | `{ on }`. 세션 시작 시간 로그 켜기(기본 꺼짐, 메모리만) |
 | POST | `/hooks/:event` | `pitwall hook` 전용(4.4) |
 | POST | `/statusline` | `{ session_id, used_percentage }` → 204 |
+| GET | `/api/codex/readiness` | 팀 시작 전 점검. `{state}`는 ready, missing, temp_home, login, unknown, hooks, trust 중 하나. 서버가 세션과 같은 CLI로 `login status`의 종료 코드만 보고 출력을 버린다. 샌드박스 설정과 폴더 신뢰는 Codex에서 직접 완료한다. |
 | GET | `/api/hooks/status` | `{ state: "installed"\|"missing"\|"outdated", settings_path }`. `?agent=codex`(네 API 모두): Codex 홈이 없으면 `{ state: "unavailable" }`(나머지 409), 상태에 `needs_trust` |
 | GET | `/api/hooks/preview` | `{ settings_path, changes: [{ event, command, action: "add"\|"update" }], diff, backup }` |
 | POST | `/api/hooks/install` | `{ state, settings_path, changed, backup_path }`(백업 없으면 null) |

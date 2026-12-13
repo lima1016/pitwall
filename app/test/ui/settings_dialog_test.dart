@@ -61,8 +61,8 @@ void main() {
     final c = await pumpApp(tester, size: const Size(640, 920));
     await openSettings(tester);
     await section(tester, SettingsSection.claude);
-    expect(find.byKey(const ValueKey('settings-group-codex')), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('agent-tab-codex')));
+    expect(find.byKey(const ValueKey('settings-group-claude')), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings-group-codex')), findsOneWidget);
     await settle(tester);
     Future<void> tap(String key) async {
       final f = find.byKey(ValueKey(key));

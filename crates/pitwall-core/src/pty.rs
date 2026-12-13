@@ -76,6 +76,7 @@ fn command(tag: Uuid, spec: &SpawnSpec) -> CommandBuilder {
     cmd.env(SESSION_TAG_ENV, tag.to_string());
     // 클라이언트(앱) 터미널은 xterm2다.
     cmd.env("TERM", "xterm-256color");
+    cmd.env("COLORTERM", "truecolor");
     // macOS: Finder로 띄운 서버의 짧은 PATH 대신 로그인 셸 PATH (claude 안의 Bash 도구도 이것을 쓴다).
     #[cfg(target_os = "macos")]
     if let Some(path) = crate::process::search_path() {
@@ -1107,6 +1108,7 @@ mod tests {
             Some(OsStr::new(&tag.to_string()))
         );
         // 물려받은 값이 있어도 넘기지 않는다(세션 hook 없이 띄운 claude의 전역 hook이 꺼지면 안 된다).
+        assert_eq!(cmd.get_env("COLORTERM"), Some(OsStr::new("truecolor")));
         assert_eq!(cmd.get_env(SESSION_HOOKS_ENV), None);
 
         s.env = vec![(SESSION_HOOKS_ENV.to_owned(), "1".to_owned())];

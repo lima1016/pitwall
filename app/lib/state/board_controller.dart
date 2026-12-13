@@ -1375,7 +1375,28 @@ class BoardController extends ChangeNotifier {
   bool isStopping(Session s) => _stopping.contains(s.key);
   bool isDismissing(Session s) => _dismissing.contains(s.key);
 
+  Future<String> checkCodex() async {
+    final client = api;
+    if (client == null) return 'unknown';
+    try {
+      final result = await client.codexReadiness();
+      return identical(client, api) ? result : 'unknown';
+    } on Object {
+      return 'unknown';
+    }
+  }
+
+  String codexStatusText(String state) => switch (state) {
+    'ready' => L.codexReady,
+    'missing' => L.newCodexMissing,
+    'temp_home' => L.codexTemp,
+    'login' => L.codexLogin,
+    'hooks' || 'trust' => L.teamCodexHooks,
+    _ => L.codexCheckFailed,
+  };
+
   String _failure(Object e) => switch (e) {
+    ApiException(serverMessage: final String code) when code.startsWith('codex_') => codexStatusText(code.substring(6)),
     _ when isWorktreeLocked(e) => L.worktreeLocked,
     ApiException() => e.toString(),
     _ => L.notConnected,

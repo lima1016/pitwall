@@ -86,6 +86,7 @@ pub struct AppState {
     /// Codex 사용자 폴더(`CODEX_HOME`, `~/.codex`). 폴더가 없으면 Codex hook API는 "없음" (DESIGN.md 4.8).
     /// 테스트 빌드의 기본값은 None이라 실제 `~/.codex`를 건드릴 수 없다.
     pub codex_home: Option<PathBuf>,
+    pub codex_check: fn(&AppState) -> &'static str,
     /// hook 명령에 넣는 pitwall 실행 파일. 기본은 지금 서버 실행 파일. 테스트 빌드 기본값은 None.
     pub hook_exe: Option<PathBuf>,
     /// 디스크 정리 대상 `~/.claude` (M6.9). 테스트 빌드 기본값은 None이라 실제 폴더를 건드릴 수 없다.
@@ -134,6 +135,7 @@ impl AppState {
             } else {
                 pitwall_core::paths::claude_user_settings()
             },
+            codex_check: api::check_codex,
             codex_home: if cfg!(test) {
                 None
             } else {
@@ -372,6 +374,7 @@ pub fn router(state: AppState) -> Router {
             "/api/jira/notify-settings",
             get(jira::get_settings).put(jira::put_settings),
         )
+        .route("/api/codex/readiness", get(api::codex_readiness))
         .route("/api/hooks/status", get(api::hooks_status))
         .route("/api/hooks/preview", get(api::hooks_preview))
         .route("/api/hooks/install", post(api::hooks_install))

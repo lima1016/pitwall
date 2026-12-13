@@ -8,7 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/agent.dart';
 import '../api/jira_types.dart';
-import '../api/hooks_types.dart';
+import 'codex_trust.dart';
 import '../i18n/strings.dart';
 import '../notify/notify_prefs.dart';
 import '../notify/notify_rules.dart' show NotifyPrefs;
@@ -27,7 +27,6 @@ import 'accounts_section.dart';
 import 'common.dart';
 import 'codex_review_settings.dart';
 import 'diag_controls.dart';
-import 'dialog_kit.dart' show PwPressable;
 import 'hooks_connect.dart';
 import 'update_dialog.dart';
 import 'whats_new.dart';
@@ -268,19 +267,13 @@ class _SettingsDialogState extends State<SettingsDialog> {
     SettingsSection.developer => L.settingsDeveloperDesc,
   };
 
-  // null은 외부 계정 목록이다. 탭 이동은 기본 에이전트를 바꾸지 않는다.
-  late Agent? _agentTab = widget.controller.lastAgent;
+  bool _accountsOnly = false;
 
   void _select(SettingsSection s) {
     if (s == SettingsSection.claude) {
       final query = _search.text.trim().toLowerCase();
-      bool matches(String words) => query.isNotEmpty && query.split(_space).any(words.toLowerCase().contains);
-      if (matches('Jira GitHub GitLab ${L.settingsAccounts}')) {
-        _agentTab = null;
-      } else if (matches('Claude')) {
-        _agentTab = Agent.claude;
-      } else if (matches('Codex ${L.codexReviewTitle}')) {
-        _agentTab = Agent.codex;
+      if (query.isNotEmpty) {
+        _accountsOnly = query.split(_space).any('jira github gitlab ${L.settingsAccounts}'.toLowerCase().contains);
       }
     }
     _search.clear();
@@ -676,71 +669,35 @@ class _SettingsDialogState extends State<SettingsDialog> {
     ],
   );
 
-  Widget _agentTabButton(Agent? agent, String label) {
-    final p = context.pal;
-    final selected = agent == _agentTab;
-    final id = agent?.wire ?? 'accounts';
-    return PwPressable(
-      key: ValueKey('agent-tab-$id'),
-      selected: selected,
-      semanticLabel: label,
-      onPressed: () => setState(() => _agentTab = agent),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-        decoration: BoxDecoration(
-          border: Border(bottom: BorderSide(width: 2, color: selected ? p.accent : const Color(0x00000000))),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (agent != null) ...[
-              ListenableBuilder(
-                listenable: widget.controller,
-                builder: (context, _) {
-                  final status = widget.controller.hooksFor(agent);
-                  final (color, hint) = switch (status?.state) {
-                    HookState.installed when status!.needsTrust => (p.hot, L.codexTrustPending),
-                    HookState.installed => (p.ok, L.hooksStateInstalled),
-                    HookState.outdated => (p.hot, L.hooksStateOutdated),
-                    HookState.missing => (p.faint, L.hooksStateMissing),
-                    HookState.unavailable => (p.faint, L.hooksStateUnavailable),
-                    null => (p.faint, L.hooksStateUnknown),
-                  };
-                  return Tooltip(message: hint, child: Icon(Icons.circle, color: color, size: 8));
-                },
-              ),
-              const SizedBox(width: 6),
-            ],
-            Flexible(child: Text(label, style: F.text(size: 13, weight: selected ? 590 : 500, color: selected ? p.accent : p.muted))),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _claude() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      _agent(),
-      const SizedBox(height: 8),
-      Wrap(
-        children: [
-          _agentTabButton(Agent.claude, 'Claude Code'),
-          _agentTabButton(Agent.codex, 'Codex'),
-          _agentTabButton(null, L.settingsAccounts),
+      Wrap(spacing: 8, children: [
+        for (final accounts in [false, true])
+          ChoiceChip(
+            key: ValueKey(accounts ? 'agent-tab-accounts' : 'agent-tab-agents'),
+            label: Text(accounts ? L.settingsAccounts : L.agentList),
+            selected: _accountsOnly == accounts,
+            onSelected: (_) => setState(() => _accountsOnly = accounts),
+          ),
+      ]),
+      const SizedBox(height: 12),
+      if (!_accountsOnly) ...[
+        _agent(),
+        for (final agent in [Agent.claude, Agent.codex]) ...[
+          const SizedBox(height: 12),
+          _SettingGroup(
+            key: ValueKey('settings-group-${agent.wire}'),
+            title: agent == Agent.codex ? 'Codex' : 'Claude Code',
+            children: [
+              if (agent == Agent.codex)
+                Padding(padding: const EdgeInsets.symmetric(horizontal: 14), child: CodexReadiness(controller: widget.controller)),
+              HooksSettingsSection(controller: widget.controller, agent: agent),
+              if (agent == Agent.codex) CodexReviewSettings(controller: widget.controller),
+            ],
+          ),
         ],
-      ),
-      const SizedBox(height: 14),
-      if (_agentTab case final agent?)
-        _SettingGroup(
-          key: ValueKey('settings-group-${agent.wire}'),
-          title: agent == Agent.codex ? 'Codex' : 'Claude Code',
-          children: [
-            HooksSettingsSection(controller: widget.controller, agent: agent),
-            if (agent == Agent.codex) CodexReviewSettings(controller: widget.controller),
-          ],
-        )
-      else ...[
+      ] else ...[
         _Muted(L.settingsAccountsDesc),
         const SizedBox(height: 8),
         _accounts(),
