@@ -246,7 +246,6 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     terminal.onOutput = (data) {
       if (widget.readOnly) return;
       if (data == '\x7f') diag.backspace(toPty: true);
-      diag.inputSent();
       widget.hub.input(widget.tag, data);
     };
     terminal.onResize = (cols, rows, _, _) {
@@ -307,15 +306,29 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   /// 지금 터미널에 아직 출력이 오지 않았다. 세션을 열 때 오는 [reset]은 이 터미널을 그대로 쓴다.
   bool _blank = true;
+  bool _awaitingFrame = false;
 
   @override
   void write(Uint8List data) {
     _blank = false;
     _trace?.output(_tracePane, data);
     _decoder.add(data);
-    // 분할 화면의 다른 칸 출력은 세지 않는다(입력한 칸의 echo·화면 지우기만).
+    // 첫 출력은 PtyHub에서 이미 쟀다. 포커스된 칸만 화면 지우기와 다음 프레임을 잰다.
     if (!diag.active || !_focus.hasFocus) return;
-    diag.output(data, composing: _composing != null);
+    diag.output(data, composing: _composing != null, pane: widget.tag, matchInput: false);
+    final current = diag.current;
+    if (current != null && !_awaitingFrame) {
+      _awaitingFrame = true;
+      final start = diag.elapsed.inMilliseconds;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _awaitingFrame = false;
+        if (!mounted || !identical(current, diag.current)) return;
+        final ms = diag.elapsed.inMilliseconds - start;
+        current.timeline.stage('outputToFrame', ms * 1000);
+        if (ms > current.timeline.frameAfterOutputMax) current.timeline.frameAfterOutputMax = ms;
+        if (ms >= 100) diag.note(Incident.output, ms);
+      });
+    }
     if (_composing != null) _diagComposingSoon();
   }
 
@@ -622,6 +635,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   /// 글자는 텍스트 입력 한 통로로만 받는다: 텍스트 입력이 붙어 있으면 글자 키는 처리하지 않은 것으로
   /// 돌려 엔진이 텍스트 입력으로 넘기게 한다(TextField와 같은 경로). 둘 다 보내면 두 번 쳐진다.
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
+    if (diag.active && event is KeyDownEvent && !widget.readOnly) diag.inputStage(widget.tag, InputStage.key);
     if (event is! KeyUpEvent) {
       _syncSizeBeforeInput();
       _traceKey(event);
@@ -791,6 +805,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       return;
     }
     _syncSizeBeforeInput();
+    if (diag.active) diag.inputStage(widget.tag, InputStage.paste);
     _terminal.paste(text);
     _controller.clearSelection();
   }
@@ -806,6 +821,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void receiveDrop(String text) {
     if (!mounted || widget.readOnly) return;
     _syncSizeBeforeInput();
+    if (diag.active) diag.inputStage(widget.tag, InputStage.paste);
     _terminal.paste(text);
     if (_silentIme && _sent.isNotEmpty) _closeInput(rebuild: false); // 아래에서 다시 붙는다([_restartInput]).
     _takeFocus();
@@ -824,6 +840,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void updateEditingValue(TextEditingValue value) => diag.measure(DiagWork.input, () => _updateEditingValue(value));
 
   void _updateEditingValue(TextEditingValue value) {
+    if (diag.active && !widget.readOnly) diag.inputStage(widget.tag, InputStage.ime);
     _syncSizeBeforeInput();
     _value = value;
     _resetTimer?.cancel();

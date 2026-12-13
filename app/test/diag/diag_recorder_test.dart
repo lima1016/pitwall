@@ -1,4 +1,9 @@
 import 'dart:convert';
+import 'dart:io';
+
+import 'package:archive/archive.dart';
+import 'package:pitwall_app/diag/report.dart';
+
 import 'dart:typed_data';
 import 'dart:ui' show FrameTiming;
 
@@ -33,6 +38,125 @@ void main() {
 
   void later(int ms) => now = now.add(Duration(milliseconds: ms));
 
+  test('다른 칸 출력과 미응답을 구분하고 사용자가 찍은 사건을 보존한다', () {
+    r.start(_env);
+    r.inputSent(pane: 'secret-tag');
+    later(3000);
+    r.output(Uint8List(1), composing: false, pane: 'other');
+    r.mark();
+    final s = r.stop()!;
+    expect(s.echoMs, isEmpty);
+    expect(s.timeline.counts['missing'], 1);
+    expect(s.timeline.marks.single.at, 3000);
+    expect(s.timeline.events.toString(), isNot(contains('secret-tag')));
+  });
+
+  test('표본 한도 이후에도 최신 응답 시간이 반영된다', () {
+    r.start(_env);
+    for (var i = 0; i < 5010; i++) {
+      r.inputSent();
+      later(i < 5000 ? 1 : 3100);
+      r.output(Uint8List(0), composing: false);
+    }
+    final s = r.stop()!;
+    expect(s.echoMs, contains(3100));
+    expect(s.timeline.counts['input'], 10);
+  });
+
+  test('진단 묶음에 입력·화면·경로·실제 태그가 들어가지 않는다', () {
+    r.traceTerminal = true;
+    r.start(_env);
+    r.trace!.output(1, utf8.encode('secret-output'));
+    r.inputSent(pane: 'secret-tag');
+    r.imeCommit('secret-input');
+    r.mark(Incident.ime);
+    final s = r.stop()!..traceNote = 'secret-path';
+    s.timeline.request(1, '/api/projects/secret-project', 20, false);
+    final files = ZipDecoder().decodeBytes(encodeReport(s));
+    expect(files.length, greaterThanOrEqualTo(7));
+    for (final file in files) {
+      expect(utf8.decode(file.content), isNot(contains('secret-')));
+    }
+  });
+
+  test('표시 전 30초부터 이후 15초만 남기고 한도를 지킨다', () {
+    final t = Timeline();
+    void sample(int ms) => t.sample([ms, ...List.filled(26, 0)]);
+    sample(0);
+    sample(10000);
+    sample(40000);
+    t.mark(40000, Incident.manual);
+    sample(55000);
+    sample(56000);
+    expect(t.marks.single.before.map((r) => r.first), [10000, 40000, 55000]);
+    for (var i = 0; i < 11000; i++) {
+      sample(60000 + i * 5000);
+    }
+    expect(t.samples.length, 10000);
+    expect(t.samples.last.first, 60000 + 10999 * 5000);
+  });
+
+  test('출력 도착을 먼저 세고 포커스가 바뀌어도 이중 집계하지 않는다', () {
+    r.start(_env);
+    r.inputSent(pane: 1);
+    later(25);
+    r.arrived(1);
+    later(40);
+    r.output(Uint8List(3), composing: false, pane: 1);
+    expect(r.stop()!.echoMs, [25]);
+  });
+
+  test('12시간이 지나도 초반 CPU 최고치와 마지막 표본, 익명 프로세스가 남는다', () async {
+    int n = 0;
+    r.procSample = () async {
+      final i = n++;
+      return [0, i * 100, 0, i == 0 ? 0 : 100, i * 1024 * 1024, 0, 0, 0, 0, 0, 1, ...List.filled(11, -1), 1, 1, 5, 9];
+    };
+    r.start(_env);
+    await Future<void>.value();
+    for (int i = 0; i < 10002; i++) {
+      later(5000);
+      r.debugSample();
+      await Future<void>.value();
+    }
+    final s = r.stop()!;
+    expect(s.toText(), contains('app avg 0% · max 100%'));
+    expect(s.timeline.samples.last[5], 10002);
+    expect(s.timeline.sessions[1]![4], 9);
+    expect(s.timeline.samples.last.length, Timeline.header.split(',').length);
+  });
+
+  test('다른 칸에서 전송한 입력에 이전 키의 대기 시간을 붙이지 않는다', () {
+    r.start(_env);
+    r.inputStage(1, InputStage.key);
+    later(10);
+    r.inputSent(pane: 2);
+    later(10);
+    r.inputStage(1, InputStage.ime);
+    later(10);
+    r.inputSent(pane: 1);
+    final t = r.stop()!.timeline;
+    expect(t.stageTimes['keyToSend'], [1, 30000, 30000]);
+    expect(t.stageTimes['imeToSend'], [1, 10000, 10000]);
+  });
+
+  test('내보내기 전에는 쓰지 않고 두 번째 저장은 앞선 ZIP을 유지한다', () async {
+    final dir = await Directory.systemTemp.createTemp('pitwall-diag-test');
+    addTearDown(() => dir.delete(recursive: true));
+    r.start(_env);
+    r.frame(const Duration(milliseconds: 25));
+    later(1000);
+    final s = r.stop()!;
+    expect(await previousReport(dir, s), isEmpty);
+    expect(dir.listSync(), isEmpty);
+    final a = await saveReport(dir, s);
+    expect(await previousReport(dir, s), contains('0.5.0'));
+    final b = await saveReport(dir, s);
+    expect(a.path, isNot(b.path));
+    expect(a.existsSync(), isTrue);
+    expect(ZipDecoder().decodeBytes(await b.readAsBytes()).length, 9);
+  });
+
   group('터미널 출력 기록', () {
     test('끈 채로 시작하면 만들지 않는다', () {
       r.start(_env);
@@ -54,7 +178,7 @@ void main() {
       r.traceTerminal = true;
       r.start(_env);
       final s = r.stop()!..traceNote = 'terminal trace: C:/x/terminal.jsonl (1KB)';
-      expect(s.toText().split('\n').last,'terminal trace: C:/x/terminal.jsonl (1KB)');
+      expect(s.toText().split('\n').last, 'terminal trace: C:/x/terminal.jsonl (1KB)');
     });
   });
 
@@ -142,7 +266,10 @@ void main() {
     r.composingFrame(cursorVisible: true, cursorRow: 0);
     final s = r.stop()!;
     expect(s.rowJump, 3);
-    expect(s.toText().split('\n')[6], 'composing row-jump 3 (after output 1, rows max 3) · cursor-hidden 0 · at-edge 0');
+    expect(
+      s.toText().split('\n')[6],
+      'composing row-jump 3 (after output 1, rows max 3) · cursor-hidden 0 · at-edge 0',
+    );
   });
 
   test('세션 시작마다 요청부터 응답·첫 출력·첫 hook까지 ms와 동시에 뜨던 수를 남긴다', () {
@@ -260,7 +387,7 @@ void main() {
     expect(r.stop()!.toText().split('\n')[6], 'composing row-jump 0 · cursor-hidden 0 · at-edge 1');
   });
 
-  test('echo: 보낸 뒤 첫 출력까지 시간의 중간값·상위 5%, 2초가 넘으면 버린다', () {
+  test('echo: 보낸 뒤 첫 출력까지 시간의 중간값·상위 5%, 2초 이상도 포함한다', () {
     r.start(_env);
     for (var i = 1; i <= 20; i++) {
       r.inputSent();
@@ -273,7 +400,7 @@ void main() {
     later(2500);
     r.output(Uint8List(0), composing: false);
     r.output(Uint8List(0), composing: false); // 보낸 것이 없으면 재지 않는다
-    expect(r.stop()!.toText().split('\n')[7], 'echo p50 110ms · p95 190ms (n 20)');
+    expect(r.stop()!.toText().split('\n')[7], 'echo p50 110ms · p95 200ms (n 21)');
   });
 
   test('출력: 화면 지우기와 동기화 시작을 세고, 조합 중이었던 것을 따로 센다', () {
@@ -353,7 +480,10 @@ void main() {
     r.start(_env);
     for (final (sec, ms) in [(1, 120), (2, 90), (3, 768), (4, 101), (5, 300), (6, 200), (7, 150)]) {
       now = DateTime(2026, 12, 5, 16, 0, sec);
-      r.frame(Duration(milliseconds: ms), raster: Duration(milliseconds: ms));
+      r.frame(
+        Duration(milliseconds: ms),
+        raster: Duration(milliseconds: ms),
+      );
     }
     final lines = r.stop()!.toText().split('\n');
     expect(lines[12], endsWith('· heavy 0% · spikes 768@00:03 300@00:05 200@00:06 150@00:07 120@00:01'));
@@ -373,7 +503,10 @@ void main() {
     r.cause(DiagCause.ime);
     r.debugFrameDone(1000);
     final lines = r.stop()!.toText().split('\n');
-    expect(lines[14], 'draw pet 1 · spinner 0 · clock 0 · term 1 · board 1 · input 1 · ime 1 · none 1 · window 1920x1080');
+    expect(
+      lines[14],
+      'draw pet 1 · spinner 0 · clock 0 · term 1 · board 1 · input 1 · ime 1 · none 1 · window 1920x1080',
+    );
   });
 
   test('기록 동안 받은 서버 메시지·터미널 출력·REST 응답의 양 전부', () {
@@ -583,8 +716,14 @@ void main() {
       final s = r.stop()!;
       expect(s.stalls, 1);
       final lines = s.toText().split('\n');
-      expect(lines[13], 'stall work frame 300ms · ws 15ms · term 50ms · http 0ms · io 0ms · input 0ms · native 0ms · other 35ms · iso max 0ms (>100ms 0)');
-      expect(lines[14], 'stall 400ms @00:01 · frame 300ms · ws 15ms (2, 3KB) · term 50ms (1, 2.0MB) · drag 1 · focus 1 · other 35ms · mem +40MB');
+      expect(
+        lines[13],
+        'stall work frame 300ms · ws 15ms · term 50ms · http 0ms · io 0ms · input 0ms · native 0ms · other 35ms · iso max 0ms (>100ms 0)',
+      );
+      expect(
+        lines[14],
+        'stall 400ms @00:01 · frame 300ms · ws 15ms (2, 3KB) · term 50ms (1, 2.0MB) · drag 1 · focus 1 · other 35ms · mem +40MB',
+      );
       expect(lines.length, 17);
     });
 

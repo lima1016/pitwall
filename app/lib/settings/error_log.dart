@@ -8,6 +8,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../diag/diag_recorder.dart';
 import 'app_dir.dart';
 
 /// 기본 위치 `<앱 폴더>/logs/app.log` ([appDataDir]). 폴더를 모르면 null(기록하지 않는다).
@@ -176,12 +177,14 @@ class ErrorLog {
   void install() {
     final previousFlutter = FlutterError.onError;
     FlutterError.onError = (details) {
+      diag.note(Incident.framework);
       record('flutter', details.exception, details.stack);
       previousFlutter?.call(details);
     };
     final dispatcher = PlatformDispatcher.instance;
     final previousPlatform = dispatcher.onError;
     dispatcher.onError = (error, stack) {
+      diag.note(Incident.asyncError);
       record('uncaught', error, stack);
       return previousPlatform?.call(error, stack) ?? false;
     };

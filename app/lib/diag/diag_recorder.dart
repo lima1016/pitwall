@@ -17,6 +17,8 @@ import '../ui/frame_cost.dart';
 import 'isolate_beat.dart';
 import 'keyboard_layout.dart';
 import 'terminal_trace.dart';
+import 'timeline.dart';
+export 'timeline.dart';
 
 /// 요약 첫 줄의 환경.
 class DiagEnv {
@@ -112,7 +114,13 @@ const _winMessages = {
 
 /// 런너가 잰, 100ms 넘게 걸린 Windows 메시지 하나.
 class DiagWinMessage {
-  const DiagWinMessage({required this.atMs, required this.ms, required this.msg, required this.window, required this.sent});
+  const DiagWinMessage({
+    required this.atMs,
+    required this.ms,
+    required this.msg,
+    required this.window,
+    required this.sent,
+  });
   final int atMs;
   final int ms;
   final int msg;
@@ -336,6 +344,11 @@ class _WindowWatch with WidgetsBindingObserver {
 
 /// [끝내기] 때 보여 줄 숫자 묶음.
 class DiagSummary {
+  final timeline = Timeline();
+  CaptureMode mode = CaptureMode.daily;
+  double refreshHz = 0;
+  int cpuTicks = 0, totalTicks = 0;
+  double get avgApp => totalTicks == 0 ? 0 : 100 * cpuTicks / totalTicks;
   DiagSummary._(this.env);
   final DiagEnv env;
   Duration elapsed = Duration.zero;
@@ -436,9 +449,30 @@ class DiagSummary {
   int? isoMaxMs;
   int isoOver = 0;
 
-  /// CPU·메모리 표본 구간들(오래 켜 두어도 [keepProc]개까지)과 런너가 준 누적값 처음·끝.
-  final proc = <DiagProc>[];
-  static const keepProc = 5000;
+  // 상세 구간이 순환해도 전체 평균과 최고치는 보존한다.
+  int _intervals = 0, _busyCount = 0, _ms = 0, _faults = 0;
+  DiagProc? _latest, _topFaults;
+  final _sums = <String, int>{}, _peaks = <String, (int, int)>{};
+  void _addInterval(DiagProc p) {
+    _latest = p;
+    _intervals++;
+    totalTicks += p.total;
+    cpuTicks += p.appCpu;
+    _ms += p.ms;
+    _faults += p.faults;
+    if (p.sys > 80) _busyCount++;
+    if (_topFaults == null || p.faultsPerSec > _topFaults!.faultsPerSec) _topFaults = p;
+    void add(String key, int ticks, int pct) {
+      _sums[key] = (_sums[key] ?? 0) + ticks;
+      if (pct > (_peaks[key]?.$1 ?? -1)) _peaks[key] = (pct, p.atMs);
+    }
+
+    add('sys', p.busy, p.sys);
+    add('app', p.appCpu, p.app);
+    add('server', p.serverCpu, p.server);
+    add('sessions', p.treeCpu, p.sessions);
+  }
+
   _ProcRaw? _procFirst;
   int claudeMax = 0;
   int cores = 0;
@@ -491,9 +525,7 @@ class DiagSummary {
       return '${two(d.inMinutes)}:${two(d.inSeconds % 60)}';
     }
 
-    final rise = [
-      for (final (ms, mb, terms) in memRise) '$mb@${at(ms)}${terms == null ? '' : ' (terms $terms)'}',
-    ];
+    final rise = [for (final (ms, mb, terms) in memRise) '$mb@${at(ms)}${terms == null ? '' : ' (terms $terms)'}'];
     final mem = memStartMb == null
         ? '-'
         : '$memStartMb→$memMaxMb@${at(memMaxAtMs)}→${memEndMb}MB${rise.isEmpty ? '' : ' · rise ${rise.join(' · ')}'}';
@@ -512,7 +544,7 @@ class DiagSummary {
       'echo ${_echo()} (n ${echoMs.length})',
       'output clear $clears (composing $clearsComposing) · sync $syncs (composing $syncsComposing) · terminal-reset $terminalResets (reconnect $reconnects)',
       'size-mismatch $sizeMismatch',
-      'frames $frames · slow(>16ms) $slowFrames · max $max · stall max $stall (>100ms $stalls)',
+      'frames $frames · slow(${refreshHz > 0 ? '${refreshHz.round()}Hz' : '>16ms'}) $slowFrames · max $max · stall max $stall (>100ms $stalls)',
       'memory $mem',
       'raster ${_raster()} · build ${_build()} · fps ${_fps()} · beats $beats · heavy ${_heavy()}'
           '${spikes.isEmpty ? '' : ' · spikes ${spikes.join(' ')}'}',
@@ -533,25 +565,18 @@ class DiagSummary {
   /// CPU 한 줄, 메모리 한 줄. 표본 구간이 없으면 없다.
   List<String> _procLines(String Function(int ms) at) {
     final first = _procFirst;
-    if (proc.isEmpty || first == null) return const [];
-    final total = proc.fold<int>(0, (n, p) => n + p.total);
-    String part(String name, int Function(DiagProc p) cpu, int Function(DiagProc p) pct) {
-      final sum = proc.fold<int>(0, (n, p) => n + cpu(p));
-      final top = proc.reduce((a, b) => pct(b) > pct(a) ? b : a);
-      return '$name avg ${DiagProc._pct(sum, total)}% · max ${pct(top)}%@${at(top.atMs)}';
+    final last = _latest;
+    if (last == null || first == null) return const [];
+    String part(String key) {
+      final (pct, time) = _peaks[key]!;
+      return '$key avg ${DiagProc._pct(_sums[key]!, totalTicks)}% · max $pct%@${at(time)}';
     }
 
-    final sys = part('sys', (p) => p.busy, (p) => p.sys);
-    final busy = proc.where((p) => p.sys > 80).length;
-    final last = proc.last;
     int mb(int b) => (b / (1024 * 1024)).round();
-    final ms = proc.fold<int>(0, (n, p) => n + p.ms);
-    final faults = proc.fold<int>(0, (n, p) => n + p.faults);
-    final topFaults = proc.reduce((a, b) => b.faultsPerSec > a.faultsPerSec ? b : a);
+    final ms = _ms, faults = _faults, topFaults = _topFaults!;
     return [
-      'cpu cores $cores · $sys · busy(>80%) $busy/${proc.length} · ${part('app', (p) => p.appCpu, (p) => p.app)}'
-          ' · ${part('server', (p) => p.serverCpu, (p) => p.server)}'
-          ' · ${part('sessions', (p) => p.treeCpu, (p) => p.sessions)} (claude max $claudeMax)',
+      'cpu cores $cores · ${part('sys')} · busy(>80%) $_busyCount/$_intervals · ${part('app')}'
+          ' · ${part('server')} · ${part('sessions')} (claude max $claudeMax)',
       'mem private ${mb(first.privateBytes)}→$privateMaxMb@${at(privateMaxAtMs)}→${last.privateMb}MB'
           ' · ws ${mb(first.wsBytes)}→$wsMinMb@${at(wsMinAtMs)}→${last.wsMb}MB'
           ' · faults avg ${_perSec(ms <= 0 ? 0 : faults * 1000 / ms)} · max ${_perSec(topFaults.faultsPerSec)}@${at(topFaults.atMs)}',
@@ -567,10 +592,8 @@ class DiagSummary {
     ].join(' · ');
   }
 
-  String _causes() => [
-    for (final c in DiagCause.values) '${c.name} ${causeFrames[c.index]}',
-    'none $noCauseFrames',
-  ].join(' · ');
+  String _causes() =>
+      [for (final c in DiagCause.values) '${c.name} ${causeFrames[c.index]}', 'none $noCauseFrames'].join(' · ');
 
   String _heavy() => frames == 0 ? '-' : '${heavyFrames * 100 ~/ frames}%';
   String _raster() => _avgMax(rasterUs, maxRasterUs);
@@ -677,7 +700,28 @@ class DiagRecorder extends ChangeNotifier {
   Timer? _stallTimer;
   DateTime? _lastTick;
   double? _dpr;
-  DateTime? _sentAt;
+  final _pending = <Object, DateTime>{};
+  final _warned = <Object>{};
+  final _stages = <Object, Map<InputStage, int>>{};
+  void inputStage(Object pane, InputStage stage) {
+    if (_s == null) return;
+    if (_stages.length >= 128 && !_stages.containsKey(pane)) _stages.remove(_stages.keys.first);
+    _stages.putIfAbsent(pane, () => {})[stage] = elapsed.inMicroseconds;
+  }
+
+  DiagSummary? get current => _s;
+  bool detailed = false;
+  int _build = 0, _raster = 0;
+  double Function()? refreshRate;
+  void mark([Incident type = Incident.manual]) => _s?.timeline.mark(elapsed.inMilliseconds, type);
+  void note(Incident type, [int value = 0]) => _s?.timeline.add(elapsed.inMilliseconds, type, value);
+  void _expireInputs(DateTime now) {
+    for (final entry in _pending.entries) {
+      final d = now.difference(entry.value).inMilliseconds;
+      if (d >= 2000 && _warned.add(entry.key)) note(Incident.missing, d);
+    }
+  }
+
   DateTime? _startedAt;
   DiagSummary? _s;
   String? _lastKey;
@@ -697,7 +741,7 @@ class DiagRecorder extends ChangeNotifier {
   static const _slowFrame = Duration(milliseconds: 16);
   static const _stallEvery = Duration(milliseconds: 250);
   static const _stallOver = 100;
-  static const _echoMax = Duration(seconds: 2);
+
   static const _echoKeep = 5000;
 
   bool get active => _s != null;
@@ -738,7 +782,16 @@ class DiagRecorder extends ChangeNotifier {
     _launchEarlyOut.clear();
     _composingJumped = false;
     _composingOut = false;
-    _sentAt = null;
+    _pending.clear();
+    _stages.clear();
+    _warned.clear();
+    _build = 0;
+    _raster = 0;
+    _s!.mode = _traceTerminal
+        ? CaptureMode.replay
+        : detailed
+        ? CaptureMode.detail
+        : CaptureMode.daily;
     _dpr = null;
     _procPrev = null;
     _procAsking = false;
@@ -746,7 +799,7 @@ class DiagRecorder extends ChangeNotifier {
     _s!.cores = _cores();
     _addTimings(_onTimings);
     _sample();
-    _memTimer = Timer.periodic(memoryEvery, (_) => _sample());
+    _memTimer = Timer.periodic(detailed || _traceTerminal ? const Duration(seconds: 1) : memoryEvery, (_) => _sample());
     _lastTick = _clock();
     _win.clear(_rssMb());
     _stallTimer = Timer.periodic(_stallEvery, (_) => _tick());
@@ -842,6 +895,7 @@ class DiagRecorder extends ChangeNotifier {
     _win.us[i] += us;
     _win.count[i]++;
     _win.bytes[i] += bytes;
+    if (kind == DiagWork.term || kind == DiagWork.ws || kind == DiagWork.input) _s!.timeline.stage(kind.name, us);
     _s!.totalCount[i]++;
     _s!.totalBytes[i] += bytes;
   }
@@ -878,13 +932,7 @@ class DiagRecorder extends ChangeNotifier {
     s.winMessages = [
       for (final m in raw[1] as List)
         if (m is List && m.length == 5 && m.every((v) => v is int))
-          DiagWinMessage(
-            atMs: m[0] as int,
-            ms: m[1] as int,
-            msg: m[2] as int,
-            window: m[3] == 1,
-            sent: m[4] == 1,
-          ),
+          DiagWinMessage(atMs: m[0] as int, ms: m[1] as int, msg: m[2] as int, window: m[3] == 1, sent: m[4] == 1),
     ];
   }
 
@@ -912,6 +960,8 @@ class DiagRecorder extends ChangeNotifier {
 
   void event(DiagEvent e) {
     if (_s == null) return;
+    if (e == DiagEvent.resize) note(Incident.resize);
+    if (e == DiagEvent.lifecycle) note(Incident.focus);
     _win.events[e.index]++;
   }
 
@@ -932,6 +982,8 @@ class DiagRecorder extends ChangeNotifier {
   void _sample({bool proc = true}) {
     final s = _s;
     if (s == null) return;
+    final hz = refreshRate?.call() ?? 0;
+    if (hz.isFinite && hz > 0 && hz <= 1000) s.refreshHz = hz;
     memory(_rss());
     if (proc) _askProc();
     final kb = _keyboard();
@@ -947,6 +999,12 @@ class DiagRecorder extends ChangeNotifier {
     _dpr = dpr;
   }
 
+  /// 서버가 바뀔 때 서로 다른 프로세스의 누적값을 빼지 않는다.
+  void serverChanged() {
+    _procPrev = null;
+    note(Incident.restart);
+  }
+
   /// 런너에 CPU·메모리 누적값을 묻는다. 묻는 중이면 또 묻지 않는다.
   void _askProc() {
     final ask = procSample;
@@ -955,17 +1013,18 @@ class DiagRecorder extends ChangeNotifier {
     final s = _s;
     ask().then(
       (v) {
+        if (!identical(s, _s) || s == null) return;
         _procAsking = false;
-        if (!identical(s, _s) || s == null || v == null || v.length < _ProcRaw.length) return;
-        _onProc(s, _ProcRaw(v, elapsed.inMilliseconds));
+        if (v == null || v.length < _ProcRaw.length) return;
+        _onProc(s, _ProcRaw(v, elapsed.inMilliseconds), v);
       },
       onError: (Object _) {
-        _procAsking = false;
+        if (identical(s, _s)) _procAsking = false;
       },
     );
   }
 
-  void _onProc(DiagSummary s, _ProcRaw r) {
+  void _onProc(DiagSummary s, _ProcRaw r, List<int> raw) {
     s._addRaw(r);
     final prev = _procPrev;
     _procPrev = r;
@@ -986,7 +1045,46 @@ class DiagRecorder extends ChangeNotifier {
       wsMb: (r.wsBytes / (1024 * 1024)).round(),
       faults: (r.faults - prev.faults).clamp(0, 1 << 40),
     );
-    if (s.proc.length < DiagSummary.keepProc) s.proc.add(p);
+    s._addInterval(p);
+    int extra(int i) => raw.length > i ? raw[i] : -1;
+    if (p.ms > (s.mode == CaptureMode.daily ? 12000 : 3000)) note(Incident.gap, p.ms);
+    s.timeline.sample([
+      p.atMs,
+      p.sys,
+      p.app,
+      p.server,
+      p.sessions,
+      p.privateMb,
+      p.wsMb,
+      p.faults,
+      for (int i = 11; i <= 20; i++) extra(i),
+      s.frames,
+      s.slowFrames,
+      s.commits,
+      s.totalBytes[DiagWork.term.index],
+      liveTerminals?.call() ?? -1,
+      _build,
+      _raster,
+      extra(21),
+      s.refreshHz.round(),
+    ]);
+    _build = 0;
+    _raster = 0;
+    for (int i = 22; i + 3 < raw.length; i += 4) {
+      final id = raw[i];
+      final groups = s.timeline.sessions;
+      if (groups.length >= 512 && !groups.containsKey(id)) continue;
+      final g = groups.putIfAbsent(id, () => [0, 0, 0, 0, 0, 0, 0, 0]);
+      g[0] = raw[i + 1];
+      g[1] += raw[i + 2];
+      g[2] += total;
+      g[3] = raw[i + 3];
+      if (g[3] > g[4]) g[4] = g[3];
+      final cpu = DiagProc._pct(raw[i + 2], total);
+      if (cpu > g[5]) g[5] = cpu;
+      g[6] = p.atMs;
+      g[7]++;
+    }
   }
 
   /// 멈춘 구간 [from, to]의 CPU·폴트를 런너에 물어 [stall]에 붙인다.
@@ -1012,10 +1110,12 @@ class DiagRecorder extends ChangeNotifier {
     final now = _clock();
     _lastTick = now;
     if (s == null || last == null) return;
+    _expireInputs(now);
     final lag = now.difference(last).inMilliseconds - _stallEvery.inMilliseconds;
     final rss = _rssMb();
     if (lag > _stallOver) {
       s.stalls++;
+      note(Incident.stall, lag);
       final before = _win.rssMb;
       final stall = DiagStall._(
         last.difference(_startedAt!).inMilliseconds,
@@ -1048,6 +1148,10 @@ class DiagRecorder extends ChangeNotifier {
   DiagSummary? stop() {
     final s = _s;
     if (s == null) return null;
+    _expireInputs(_clock());
+    _pending.clear();
+    _stages.clear();
+    _warned.clear();
     _removeTimings(_onTimings);
     _memTimer?.cancel();
     _memTimer = null;
@@ -1077,6 +1181,8 @@ class DiagRecorder extends ChangeNotifier {
     s.elapsed = elapsed;
     s.trace = _trace;
     _trace = null;
+    _lastKey = null;
+    _lastKeyAt = null;
     _s = null;
     _startedAt = null;
     notifyListeners();
@@ -1090,7 +1196,10 @@ class DiagRecorder extends ChangeNotifier {
     s.commits++;
     s.chars += fresh.runes.length;
     final at = _lastKeyAt;
-    if (at != null && fresh == _lastKey && _clock().difference(at) <= _doubleSendWindow) s.doubleSend++;
+    if (at != null && fresh == _lastKey && _clock().difference(at) <= _doubleSendWindow) {
+      s.doubleSend++;
+      note(Incident.duplicate);
+    }
   }
 
   /// 키 이벤트 경로로 PTY에 간 글자 하나.
@@ -1105,6 +1214,7 @@ class DiagRecorder extends ChangeNotifier {
     final s = _s;
     if (s == null) return;
     s.diverged++;
+    note(Incident.diverged, chars);
   }
 
   void backspace({required bool toPty}) {
@@ -1125,6 +1235,7 @@ class DiagRecorder extends ChangeNotifier {
     } else if (first != cursorRow && !_composingJumped) {
       _composingJumped = true;
       s.rowJump++;
+      note(Incident.jump);
       if (_composingOut) s.rowJumpAfterOut++;
       final rows = (cursorRow - first).abs();
       if (rows > s.rowJumpRowsMax) s.rowJumpRowsMax = rows;
@@ -1135,7 +1246,8 @@ class DiagRecorder extends ChangeNotifier {
   /// 세션 시작 요청을 보낸다. 기록 중이 아니면 -1. 끝나면 [launchEnd]에 돌려준다.
   int launchBegin() {
     final s = _s;
-    if (s == null || s.launches.length >= DiagSummary.keepLaunches) return -1;
+    if (s == null) return -1;
+    if (s.launches.length >= DiagSummary.keepLaunches) s.launches.removeAt(0);
     final l = DiagLaunch._(elapsed.inMilliseconds, _launchOpen.length + 1);
     s.launches.add(l);
     _launchOpen[_launchNext] = l;
@@ -1187,7 +1299,10 @@ class DiagRecorder extends ChangeNotifier {
   }
 
   /// 화면 크기와 서버에 알린 크기가 한동안 어긋났다.
-  void sizeMismatch() => _s?.sizeMismatch++;
+  void sizeMismatch() {
+    _s?.sizeMismatch++;
+    note(Incident.mismatch);
+  }
 
   /// 엔진 입력 버퍼가 이미 보낸 글자를 [chars]자 지웠다(앞부분부터 같은 데까지).
   void imeShrink(int chars) {
@@ -1201,7 +1316,10 @@ class DiagRecorder extends ChangeNotifier {
   void imeDetach() => _s?.detach++;
 
   /// 엔진이 입력 연결을 끊었다.
-  void imeDropped() => _s?.dropped++;
+  void imeDropped() {
+    _s?.dropped++;
+    note(Incident.dropped);
+  }
 
   /// 엔진이 보낸 입력 버퍼 값 하나의 모양.
   void imeValue({required bool composingMid, required bool composingMulti, required bool caretNotEnd}) {
@@ -1214,21 +1332,53 @@ class DiagRecorder extends ChangeNotifier {
   }
 
   /// PTY로 무언가 보냈다. 답이 오기 전 다음 보냄은 처음 시각을 지우지 않는다.
-  void inputSent() {
+  void inputSent({Object pane = 0}) {
     if (_s == null) return;
-    _sentAt ??= _clock();
+    if (_pending.length >= 128 && !_pending.containsKey(pane)) {
+      _warned.remove(_pending.keys.first);
+      _pending.remove(_pending.keys.first);
+    }
+    final stages = _stages.remove(pane);
+    if (stages != null) {
+      final now = elapsed.inMicroseconds;
+      for (final e in stages.entries) {
+        final us = now - e.value;
+        if (us >= 0 && us <= 2000000) _s!.timeline.stage('${e.key.name}ToSend', us);
+      }
+    }
+    _pending.putIfAbsent(pane, _clock);
   }
 
   /// PTY 출력 조각. 보낸 뒤 첫 출력까지 시간(echo)과 화면 지우기·동기화 시작을 센다. 내용은 남기지 않는다.
-  void output(Uint8List data, {required bool composing}) {
+  void output(Uint8List data, {required bool composing, Object pane = 0, bool matchInput = true}) {
     final s = _s;
     if (s == null) return;
-    final at = _sentAt;
+    if (matchInput) arrived(pane);
+    _scanOutput(s, data, composing);
+  }
+
+  void arrived(Object pane) {
+    final s = _s;
+    if (s == null) return;
+    final at = _pending.remove(pane);
     if (at != null) {
-      _sentAt = null;
-      final d = _clock().difference(at);
-      if (d <= _echoMax && s.echoMs.length < _echoKeep) s.echoMs.add(d.inMilliseconds);
+      _warned.remove(pane);
+      final d = _clock().difference(at).inMilliseconds.clamp(0, 1 << 40);
+      final t = s.timeline;
+      t.stage('sendToFirstOutput', d * 1000);
+      if (d > t.inputMax) t.inputMax = d;
+      if (d >= 150) note(Incident.input, d);
+      if (d >= 2000) t.longInputs++;
+      if (s.echoMs.length < _echoKeep) {
+        s.echoMs.add(d);
+      } else {
+        s.echoMs[t.responses % _echoKeep] = d;
+      }
+      t.responses++;
     }
+  }
+
+  void _scanOutput(DiagSummary s, Uint8List data, bool composing) {
     if (composing && _composingRow != null) _composingOut = true;
     final clears = _count(data, _clear);
     final syncs = _count(data, _syncOn);
@@ -1267,6 +1417,7 @@ class DiagRecorder extends ChangeNotifier {
     final s = _s;
     if (s == null) return;
     s.terminalResets++;
+    note(Incident.reset);
     event(DiagEvent.reset);
   }
 
@@ -1275,6 +1426,7 @@ class DiagRecorder extends ChangeNotifier {
     final s = _s;
     if (s == null) return;
     s.reconnects++;
+    note(Incident.reconnect);
     event(DiagEvent.reconnect);
   }
 
@@ -1302,7 +1454,10 @@ class DiagRecorder extends ChangeNotifier {
     }
     s.buildUs += build.inMicroseconds;
     if (build.inMicroseconds > s.maxBuildUs) s.maxBuildUs = build.inMicroseconds;
-    if (total > _slowFrame) s.slowFrames++;
+    if (s.refreshHz > 0 ? total.inMicroseconds > 1000000 / s.refreshHz : total > _slowFrame) s.slowFrames++;
+    if (build.inMicroseconds > _build) _build = build.inMicroseconds;
+    if (raster.inMicroseconds > _raster) _raster = raster.inMicroseconds;
+    if (total.inMilliseconds >= 50) note(Incident.render, total.inMilliseconds);
     final ms = total.inMilliseconds;
     if (ms > s.maxFrameMs) s.maxFrameMs = ms;
   }

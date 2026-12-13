@@ -98,6 +98,12 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('diag-start')));
     await settle();
     expect(diag.active, isTrue);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.f12);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    expect(diag.current!.timeline.marks.length,1);
     expect(find.byKey(const ValueKey('settings-diag-stop')), findsOneWidget);
     expect(find.byKey(const ValueKey('diag-start')), findsNothing);
 
@@ -106,7 +112,7 @@ void main() {
     await settle();
     expect(find.byKey(const ValueKey('diag-stop')), findsOneWidget);
     // 경과 시간은 분까지만 보인다(1초마다 창 전체를 다시 그리지 않게). 실제 시계라 모양만 본다.
-    expect(find.textContaining(RegExp(r'^\d+m$')), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^\d+m · #1$')), findsOneWidget);
     await openSettings();
     await tester.tap(find.byKey(devNav));
     await settle();

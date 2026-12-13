@@ -350,6 +350,17 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
 
   // ---- 메모리/Git 패널 (M5.5, DESIGN.md 6.1) ----
 
+  /// 서버 진단 카운터 중 약속한 숫자만 반환한다.
+  Future<Map<String, int>> diagCounters() async {
+    final data = await _json('GET', '/api/diag/counters', null, null, const Duration(seconds: 2));
+    if (data is! Map) return {};
+    const keys = [
+      'codex', 'tagged', 'ignored', 'inputs', 'enqueue_us', 'dropped',
+      'failed', 'writes', 'queue_us', 'write_us', 'write_errors',
+    ];
+    return {for (final key in keys) if (data[key] is int) key: data[key] as int};
+  }
+
   /// JSON 본문을 주고받는 요청. 2xx가 아니면 서버 `{ error }` 문구를 담은 [ApiException].
   Future<Object?> _json(
     String method,
@@ -358,23 +369,35 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
     Map<String, String>? query,
     Duration timeout = const Duration(seconds: 15),
   ]) async {
-    final req = await _http.openUrl(method, _uri(path, query));
-    req.followRedirects = false;
-    req.headers.set(HttpHeaders.authorizationHeader, _bearer);
-    req.headers.set(HttpHeaders.acceptHeader, 'application/json');
-    if (body != null) {
-      req.headers.contentType = ContentType.json;
-      req.add(utf8.encode(jsonEncode(body)));
-    }
-    final (status, text) = await _receive(req, timeout);
-    Object? json;
+    final current = diag.current;
+    final watch = current == null ? null : (Stopwatch()..start());
+    var failed = true;
     try {
-      json = text.isEmpty ? null : _decode(text);
-    } on FormatException {
-      json = null;
+      final req = await _http.openUrl(method, _uri(path, query));
+      req.followRedirects = false;
+      req.headers.set(HttpHeaders.authorizationHeader, _bearer);
+      req.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      if (body != null) {
+        req.headers.contentType = ContentType.json;
+        req.add(utf8.encode(jsonEncode(body)));
+      }
+      final (status, text) = await _receive(req, timeout);
+      Object? json;
+      try {
+        json = text.isEmpty ? null : _decode(text);
+      } on FormatException {
+        json = null;
+      }
+      if (status >= 200 && status < 300) {
+        failed = false;
+        return json;
+      }
+      throw ApiException(status, json is Map && json['error'] is String ? json['error'] as String : null, json);
+    } finally {
+      if (current != null && identical(current, diag.current) && path != '/api/diag/counters') {
+        current.timeline.request(diag.elapsed.inMilliseconds, path, watch!.elapsedMilliseconds, failed);
+      }
     }
-    if (status >= 200 && status < 300) return json;
-    throw ApiException(status, json is Map && json['error'] is String ? json['error'] as String : null, json);
   }
 
   /// 메모리 파일 목록과 내용.
