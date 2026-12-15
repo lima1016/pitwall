@@ -23,7 +23,7 @@ void main() {
     if (sizeOf<IntPtr>() == 8) expect(debugOpenFileNameSize, 152);
   });
 
-  group('내장 펫 "피트" (가져온 펫이 없을 때 상태별 그림)', () {
+  group('클래식 피트의 상태별 SVG', () {
     String file(PetSlot s) => File(builtinPetAssets[s]!).readAsStringSync();
 
     test('기본·작업 중·기다림 3장을 불러 상태마다 고른다. 쉼·끝남은 기본 그림', () async {
@@ -34,6 +34,9 @@ void main() {
         board.dispose();
       });
       await pet.ready;
+      expect(pet.settings.builtin, BuiltinPet.pit);
+      expect(pet.artFor(PetMood.idle), isNull);
+      await pet.select('@classic');
       expect(pet.svgFor(PetMood.idle), file(PetSlot.base));
       expect(pet.svgFor(PetMood.working), file(PetSlot.working));
       expect(pet.svgFor(PetMood.waiting), file(PetSlot.waiting));
@@ -55,6 +58,7 @@ void main() {
         board.dispose();
       });
       await pet.ready;
+      await pet.select('@classic');
       for (final m in PetMood.values) {
         expect(pet.artFor(m), isNull, reason: '$m');
       }
@@ -69,6 +73,8 @@ void main() {
         board.dispose();
       });
       await pet.ready;
+      await pet.select('@classic');
+      expect(pet.artFor(PetMood.working), isNotNull);
       pet.setEnabled(false);
       await pet.loaded;
       expect(pet.artFor(PetMood.working), isNull);

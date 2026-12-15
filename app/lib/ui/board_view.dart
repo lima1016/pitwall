@@ -877,17 +877,20 @@ class FocusView extends StatelessWidget {
         if (finished)
           if (controller.resumeError(s.id) case final err?) notice(Icons.error_outline, err, p.bad),
         if (!connected) notice(Icons.wifi_off, L.focusDisconnected, p.hot),
+        if (connected && !finished && controller.pty.inputLost(owned.tag))
+          notice(Icons.keyboard_outlined, L.focusInputLost, p.bad),
       ];
       final terminal = Container(
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
-          color: p.hanji || p.look.scenery || p.racing ? null : p.terminal.background,
+          color: p.mainFill == null ? null : p.terminal.background,
           borderRadius: compact ? BorderRadius.circular(R.sm) : null,
         ),
         child: TerminalPane(
           key: ValueKey('terminal-${owned.tag}'),
           hub: controller.pty,
           tag: owned.tag,
+          agent: s.agent,
           readOnly: finished || !connected,
           autofocus: autofocus,
           workspace: s.workspace,

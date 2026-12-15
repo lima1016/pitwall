@@ -14,7 +14,6 @@ class TeamFace extends StatelessWidget {
     final theme = switch (context.pal.look) {
       Look.forest => 'forest',
       Look.grandPrix => 'grand_prix',
-      Look.mugunghwa => 'mugunghwa',
       _ => 'basic',
     };
     // 목록과 대화에서 비슷한 크기는 같은 디코딩 캐시를 쓴다.

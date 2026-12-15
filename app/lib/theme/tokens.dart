@@ -1,5 +1,5 @@
 // 기본 테마는 흑연색 바탕과 라벤더 강조색을 쓴다.
-// 무궁화 테마는 다크·라이트 한 쌍을 더 둔다(dancheong.nvim 색 + 무궁화 바탕 그림).
+// 펫 테마는 캐릭터마다 한 가지 색과 풍경을 쓴다.
 // 숲 테마도 한 쌍이다(호숫가 색 + 둥근 모양 + 시간대별 풍경, [Look.forest]).
 // 위젯은 상수 대신 `context.pal`로 지금 테마의 값을 읽는다. 그림자는 쓰지 않는다.
 // 모서리([R])와 제목 글꼴([F.title])은 테마 묶음마다 다르다: [Look.current]가 지금 값이다.
@@ -8,6 +8,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:xterm2/xterm.dart' show TerminalTheme;
 
 import '../api/types.dart';
+
+// 원본 그림의 위에서 아래 순서다.
+enum Panorama { aurora, sunset, midnight }
 
 @immutable
 class Palette extends ThemeExtension<Palette> {
@@ -45,6 +48,7 @@ class Palette extends ThemeExtension<Palette> {
     required this.termBg,
     required this.ready,
     required this.readyBg,
+    this.panorama,
     this.art,
     this.look = Look.basic,
   });
@@ -69,20 +73,28 @@ class Palette extends ThemeExtension<Palette> {
   // 준비됨(`starting`, 첫 지시를 기다림). 작업 중(`run`)과 구별되는 색과 pill 바탕.
   final Color ready, readyBg;
 
-  /// 창 왼쪽 아래에 옅게 까는 바탕 그림(한 가지 색 + 알파 PNG, `fg`로 물들인다). 없으면 그리지 않는다.
+  final Panorama? panorama;
+
+  /// 창 아래에 깔리는 펫 테마 원화. 없으면 그리지 않는다.
   final String? art;
 
   /// 모양·글꼴·풍경. 한 묶음의 라이트·다크는 같은 값을 쓴다.
   final Look look;
 
-  /// 무궁화와 숲은 바탕 그림을 그대로 보이고 서킷은 접힌 띠와 같은 반투명 패널을 쓴다.
-  Color? get sidebarFill => art != null ? null : panelFill;
+  /// 숲은 바탕 그림을 그대로 보이고 서킷은 접힌 띠와 같은 반투명 패널을 쓴다.
+  Color? get sidebarFill => panelFill;
 
   /// 접힌 띠·오른쪽 패널 바탕. 서킷은 글자 뒤에 반투명 패널을 둔다.
-  Color? get panelFill => racing ? panel.withValues(alpha: .91) : look.scenery ? null : panel;
+  Color? get panelFill => panorama != null
+      ? panel.withValues(alpha: .8)
+      : racing
+      ? panel.withValues(alpha: .91)
+      : look.scenery
+      ? null
+      : panel;
 
-  /// 가운데 화면(Jira 화면 등) 바탕. 한지·숲·서킷은 배경이 보이게 비운다.
-  Color? get mainFill => hanji || racing || look.scenery ? null : bg;
+  /// 가운데 화면(Jira 화면 등) 바탕. 펫·숲·서킷·파노라마는 배경이 보이게 비운다.
+  Color? get mainFill => panorama != null || petTheme || racing || look.scenery ? null : bg;
 
   /// 흑연 다크. 터미널은 기존 드라큘라 색을 유지한다.
   static const dark = Palette(
@@ -158,82 +170,118 @@ class Palette extends ThemeExtension<Palette> {
     readyBg: Color(0x140E7490),
   );
 
-  /// 무궁화 다크. 먹빛 바탕과 단청 터미널.
-  static const mugunghwaDark = Palette(
-    brightness: Brightness.dark,
-    bg: Color(0xFF222222),
-    panel: Color(0xFF262524),
-    surface: Color(0xFF2B2928),
-    surfaceHover: Color(0xFF393634),
-    fg: Color(0xFFE8E4DD),
-    fg2: Color(0xFFD6D1CA),
-    muted: Color(0xFFBCB7B1),
-    faint: Color(0xFFA09991),
-    brand: Color(0xFFB6CEC0),
-    onBrand: Color(0xFF10201F),
-    accent: Color(0xFFB6CEC0),
-    accentHover: Color(0xFFCBE0D5),
-    ring: Color(0x80B6CEC0),
-    line: Color(0x1AFFFFFF),
-    lineSoft: Color(0x0FFFFFFF),
-    fill: Color(0x08FFFFFF),
-    fillHover: Color(0x12FFFFFF),
-    hot: Color(0xFFE5B567),
-    hotBg: Color(0x1FE5B567),
-    ok: Color(0xFF5FB573),
-    bad: Color(0xFFEB7F75),
-    badBg: Color(0x1FEB7F75),
-    terminal: _mugunghwaDarkTerminal,
-    surface2: Color(0xFF242322),
-    lineStrong: Color(0x24FFFFFF),
-    hotLine: Color(0x52E5B567),
-    okBg: Color(0x1F5FB573),
-    run: Color(0xFFB6CEC0),
-    runBg: Color(0x24B6CEC0),
-    termBg: Color(0xFF1C1F28),
-    ready: Color(0xFF5C9CD6),
-    readyBg: Color(0x215C9CD6),
-    art: 'assets/theme/mugunghwa.png',
-    look: Look.mugunghwa,
+  static const pit = Palette(
+    brightness: Brightness.light,
+    bg: Color(0xFFF5F1FF),
+    panel: Color(0xFFEDE6FC),
+    surface: Color(0xFFFDFAFF),
+    surfaceHover: Color(0xFFE4D9FB),
+    fg: Color(0xFF2E2346),
+    fg2: Color(0xFF51406C),
+    muted: Color(0xFF65557B),
+    faint: Color(0xFF725F86),
+    brand: Color(0xFF673DB4),
+    onBrand: Color(0xFFFFFFFF),
+    accent: Color(0xFF673DB4),
+    accentHover: Color(0xFF502A9C),
+    ring: Color(0x80673DB4),
+    line: Color(0x262E2346),
+    lineSoft: Color(0x142E2346),
+    fill: Color(0x0B673DB4),
+    fillHover: Color(0x1C673DB4),
+    hot: Color(0xFF904600),
+    hotBg: Color(0x17B35800),
+    ok: Color(0xFF216733),
+    bad: Color(0xFFAB2744),
+    badBg: Color(0x14AB2744),
+    surface2: Color(0xFFEDE5FF),
+    lineStrong: Color(0x482E2346),
+    hotLine: Color(0x66B35800),
+    okBg: Color(0x16216733),
+    run: Color(0xFF673DB4),
+    runBg: Color(0x18673DB4),
+    termBg: Color(0xFFFDFAFF),
+    ready: Color(0xFF245A9E),
+    readyBg: Color(0x16245A9E),
+    terminal: _pitTerminal,
+    art: 'assets/theme/pets/pit.png',
+    look: Look.pet,
   );
 
-  /// 무궁화 라이트. 따뜻한 한지 바탕과 단청 터미널.
-  static const mugunghwaLight = Palette(
+  static const pi = Palette(
     brightness: Brightness.light,
-    bg: Color(0xFFF6F1E6),
-    panel: Color(0xFFF2ECE0),
-    surface: Color(0xFFFFFDF9),
-    surfaceHover: Color(0xFFE6E1D0),
-    fg: Color(0xFF393632),
-    fg2: Color(0xFF534D45),
-    muted: Color(0xFF695F56),
-    faint: Color(0xFF766D61),
-    brand: Color(0xFF486459),
+    bg: Color(0xFFEDFAF6),
+    panel: Color(0xFFDEF4EA),
+    surface: Color(0xFFFBFFFD),
+    surfaceHover: Color(0xFFD3EEE4),
+    fg: Color(0xFF133A35),
+    fg2: Color(0xFF2F514A),
+    muted: Color(0xFF46695F),
+    faint: Color(0xFF557369),
+    brand: Color(0xFF00685F),
     onBrand: Color(0xFFFFFFFF),
-    accent: Color(0xFF486459),
-    accentHover: Color(0xFF344D40),
-    ring: Color(0x80486459),
-    line: Color(0x1A393632),
-    lineSoft: Color(0x0F393632),
-    fill: Color(0xFFFFFDF9),
-    fillHover: Color(0x0A393632),
-    hot: Color(0xFF86591A),
-    hotBg: Color(0x1A86591A),
-    ok: Color(0xFF336E42),
-    bad: Color(0xFFB42A1E),
-    badBg: Color(0x14B42A1E),
-    terminal: _mugunghwaLightTerminal,
-    surface2: Color(0xFFF1EDE2),
-    lineStrong: Color(0x24393632),
-    hotLine: Color(0x4786591A),
-    okBg: Color(0x14336E42),
-    run: Color(0xFF486459),
-    runBg: Color(0x14486459),
-    termBg: Color(0xFFFFFDF9),
-    ready: Color(0xFF27669F),
-    readyBg: Color(0x1427669F),
-    art: 'assets/theme/mugunghwa.png',
-    look: Look.mugunghwa,
+    accent: Color(0xFF00685F),
+    accentHover: Color(0xFF005149),
+    ring: Color(0x8000685F),
+    line: Color(0x26133A35),
+    lineSoft: Color(0x14133A35),
+    fill: Color(0x0B00685F),
+    fillHover: Color(0x1C00685F),
+    hot: Color(0xFF904600),
+    hotBg: Color(0x17B35800),
+    ok: Color(0xFF216733),
+    bad: Color(0xFFAB2744),
+    badBg: Color(0x14AB2744),
+    surface2: Color(0xFFDCF5E9),
+    lineStrong: Color(0x48133A35),
+    hotLine: Color(0x66B35800),
+    okBg: Color(0x16216733),
+    run: Color(0xFF00685F),
+    runBg: Color(0x1800685F),
+    termBg: Color(0xFFFBFFFD),
+    ready: Color(0xFF245A9E),
+    readyBg: Color(0x16245A9E),
+    terminal: _piTerminal,
+    art: 'assets/theme/pets/pi.png',
+    look: Look.pet,
+  );
+
+  static const coni = Palette(
+    brightness: Brightness.light,
+    bg: Color(0xFFFFF5EB),
+    panel: Color(0xFFFFEBDA),
+    surface: Color(0xFFFFFCF6),
+    surfaceHover: Color(0xFFFFE0C7),
+    fg: Color(0xFF482C27),
+    fg2: Color(0xFF694336),
+    muted: Color(0xFF795746),
+    faint: Color(0xFF876557),
+    brand: Color(0xFFA54010),
+    onBrand: Color(0xFFFFFFFF),
+    accent: Color(0xFFA54010),
+    accentHover: Color(0xFF853309),
+    ring: Color(0x80A54010),
+    line: Color(0x26482C27),
+    lineSoft: Color(0x14482C27),
+    fill: Color(0x0BA54010),
+    fillHover: Color(0x1CA54010),
+    hot: Color(0xFF904600),
+    hotBg: Color(0x17B35800),
+    ok: Color(0xFF216733),
+    bad: Color(0xFFAB2744),
+    badBg: Color(0x14AB2744),
+    surface2: Color(0xFFFFEBD5),
+    lineStrong: Color(0x48482C27),
+    hotLine: Color(0x66B35800),
+    okBg: Color(0x16216733),
+    run: Color(0xFFA54010),
+    runBg: Color(0x18A54010),
+    termBg: Color(0xFFFFFCF6),
+    ready: Color(0xFF245A9E),
+    readyBg: Color(0x16245A9E),
+    terminal: _coniTerminal,
+    art: 'assets/theme/pets/coni.png',
+    look: Look.pet,
   );
 
   /// 숲의 카드와 코드 블록은 풍경 위에서도 글자를 읽을 수 있도록 불투명하게 둔다.
@@ -310,6 +358,112 @@ class Palette extends ThemeExtension<Palette> {
     terminal: _forestLightTerminal,
     look: Look.forest,
   );
+
+  static final midnight = _panorama(
+    Panorama.midnight,
+    ink: const Color(0xFFD2C8DE),
+    bg: const Color(0xFF120F25),
+    panel: const Color(0xFF1B1630),
+    surface: const Color(0xFF241D3C),
+    fg: const Color(0xFFFAF3FF),
+    muted: const Color(0xFFBCB2D4),
+    accent: const Color(0xFFFF80B4),
+  );
+
+  static final aurora = _panorama(
+    Panorama.aurora,
+    ink: const Color(0xFFC6CFDC),
+    bg: const Color(0xFF081523),
+    panel: const Color(0xFF0C1D2D),
+    surface: const Color(0xFF11263A),
+    fg: const Color(0xFFEEF7FF),
+    muted: const Color(0xFFA2B9CD),
+    accent: const Color(0xFF59E5D3),
+  );
+
+  static final sunset = _panorama(
+    Panorama.sunset,
+    ink: const Color(0xFFDACBC4),
+    bg: const Color(0xFF241921),
+    panel: const Color(0xFF301F28),
+    surface: const Color(0xFF3B2933),
+    fg: const Color(0xFFFFF6EB),
+    muted: const Color(0xFFD2B5B5),
+    accent: const Color(0xFFFFB179),
+  );
+
+  static Palette _panorama(
+    Panorama scene, {
+    required Color ink,
+    required Color bg,
+    required Color panel,
+    required Color surface,
+    required Color fg,
+    required Color muted,
+    required Color accent,
+  }) {
+    Color tint(double amount) => Color.lerp(surface, fg, amount)!;
+    return Palette(
+      panorama: scene,
+      brightness: Brightness.dark,
+      bg: bg,
+      panel: panel,
+      surface: surface,
+      surfaceHover: tint(.08),
+      fg: fg,
+      fg2: Color.lerp(fg, muted, .4)!,
+      muted: muted,
+      faint: tint(.58),
+      brand: accent,
+      onBrand: bg,
+      accent: accent,
+      accentHover: Color.lerp(accent, fg, .25)!,
+      ring: accent.withValues(alpha: .5),
+      line: tint(.14),
+      lineSoft: tint(.08),
+      fill: surface,
+      fillHover: const Color(0x12FFFFFF),
+      hot: grandPrixDark.hot,
+      hotBg: grandPrixDark.hotBg,
+      ok: muted,
+      bad: grandPrixDark.bad,
+      badBg: grandPrixDark.badBg,
+      surface2: panel,
+      lineStrong: tint(.34),
+      hotLine: grandPrixDark.hotLine,
+      okBg: muted.withValues(alpha: .12),
+      run: grandPrixDark.run,
+      runBg: grandPrixDark.runBg,
+      termBg: bg,
+      ready: grandPrixDark.ready,
+      readyBg: grandPrixDark.readyBg,
+      terminal: TerminalTheme(
+        cursor: accent,
+        selection: accent.withValues(alpha: .26),
+        foreground: ink,
+        background: bg,
+        black: panel,
+        red: _grandPrixDarkTerminal.red,
+        green: _grandPrixDarkTerminal.green,
+        yellow: _grandPrixDarkTerminal.yellow,
+        blue: _grandPrixDarkTerminal.blue,
+        magenta: _grandPrixDarkTerminal.magenta,
+        cyan: _grandPrixDarkTerminal.cyan,
+        white: _grandPrixDarkTerminal.white,
+        brightBlack: _grandPrixDarkTerminal.brightBlack,
+        brightRed: _grandPrixDarkTerminal.brightRed,
+        brightGreen: _grandPrixDarkTerminal.brightGreen,
+        brightYellow: _grandPrixDarkTerminal.brightYellow,
+        brightBlue: _grandPrixDarkTerminal.brightBlue,
+        brightMagenta: _grandPrixDarkTerminal.brightMagenta,
+        brightCyan: _grandPrixDarkTerminal.brightCyan,
+        brightWhite: _grandPrixDarkTerminal.brightWhite,
+        searchHitBackground: _grandPrixDarkTerminal.searchHitBackground,
+        searchHitBackgroundCurrent: accent,
+        searchHitForeground: _grandPrixDarkTerminal.searchHitForeground,
+      ),
+    );
+  }
 
   /// 그랑프리의 주황은 브랜드에, 노랑·보라·민트는 승인·입력·작업에 쓴다.
   static const grandPrixDark = Palette(
@@ -390,25 +544,18 @@ class Palette extends ThemeExtension<Palette> {
 
   /// 배경 그림이 켜졌을 때 실제 터미널과 설정 미리보기에 같은 농도를 쓴다.
   double get terminalOpacity => switch (look) {
-    Look.mugunghwa => brightness == Brightness.dark ? .72 : .78,
-    Look.grandPrix => brightness == Brightness.dark ? .80 : .86,
-    Look.forest => brightness == Brightness.dark ? .82 : .86,
+    Look.basic when panorama != null => .93,
+    Look.pet => .90,
+    Look.grandPrix => brightness == Brightness.dark ? .90 : .92,
+    Look.forest => brightness == Brightness.dark ? .91 : .92,
     _ => 1,
   };
-  bool get hanji => look == Look.mugunghwa;
+  bool get petTheme => look == Look.pet;
 
-  /// 꽃잎색은 탐색과 입력 대기에, 비취색은 실행과 주요 버튼에 쓴다.
-  Color get petalInk => brightness == Brightness.dark ? const Color(0xFFF48DA7) : const Color(0xFFCF5077);
-
-  Color get navigation =>
-      hanji ? (brightness == Brightness.dark ? const Color(0xFFDFAAA4) : const Color(0xFF934A40)) : accent;
+  Color get navigation => accent;
   Color get sidebarSelection => look == Look.basic ? accent.withValues(alpha: .12) : fillHover;
-  Color get question => hanji
-      ? navigation
-      : racing || look.scenery
-      ? terminal.magenta
-      : hot;
-  Color get questionBg => racing || look.scenery || hanji ? question.withValues(alpha: 0.12) : hotBg;
+  Color get question => petTheme || racing || look.scenery ? terminal.magenta : hot;
+  Color get questionBg => racing || look.scenery || petTheme ? question.withValues(alpha: 0.12) : hotBg;
 
   /// 모르는 상태는 muted.
   Color status(Status s) => switch (s) {
@@ -430,28 +577,28 @@ class Palette extends ThemeExtension<Palette> {
   Palette lerp(covariant Palette? other, double t) => other == null || t < 0.5 ? this : other;
 }
 
-/// 그랑프리 터미널은 보드와 같은 바탕과 상태 색을 쓴다.
+/// 그랑프리는 남색 바탕에 청록과 주황을 부드럽게 맞춘다.
 const _grandPrixDarkTerminal = TerminalTheme(
   cursor: Color(0xFFF2F4F7),
-  selection: Color(0x80FF7948),
-  foreground: Color(0xFFF2F4F7),
+  selection: Color(0x60FF7948),
+  foreground: Color(0xFFC6CFDC),
   background: Color(0xFF0C1422),
   black: Color(0xFF101929),
-  red: Color(0xFFFF8780),
-  green: Color(0xFF52DFBD),
-  yellow: Color(0xFFFFC35A),
-  blue: Color(0xFF80B8FF),
+  red: Color(0xFFED9286),
+  green: Color(0xFF7ACDB9),
+  yellow: Color(0xFFE5B678),
+  blue: Color(0xFF8CB6E5),
   magenta: Color(0xFFC0A4FF),
-  cyan: Color(0xFF73E1FF),
-  white: Color(0xFFD6DBE4),
-  brightBlack: Color(0xFF9099AB),
-  brightRed: Color(0xFFFF9E99),
-  brightGreen: Color(0xFF78EACE),
-  brightYellow: Color(0xFFFFD992),
-  brightBlue: Color(0xFFACCFFF),
-  brightMagenta: Color(0xFFD7C3FF),
-  brightCyan: Color(0xFFA5EBFF),
-  brightWhite: Color(0xFFFFFFFF),
+  cyan: Color(0xFF83C6DE),
+  white: Color(0xFFBDC8DA),
+  brightBlack: Color(0xFF959FB2),
+  brightRed: Color(0xFFF2A498),
+  brightGreen: Color(0xFF91D9C6),
+  brightYellow: Color(0xFFECC88D),
+  brightBlue: Color(0xFFA2C6EF),
+  brightMagenta: Color(0xFFCDB9F3),
+  brightCyan: Color(0xFF99D3E7),
+  brightWhite: Color(0xFFD8E1EC),
   searchHitBackground: Color(0xFFFFC35A),
   searchHitBackgroundCurrent: Color(0xFFFF7948),
   searchHitForeground: Color(0xFF101216),
@@ -460,51 +607,51 @@ const _grandPrixDarkTerminal = TerminalTheme(
 const _grandPrixLightTerminal = TerminalTheme(
   cursor: Color(0xFF191D26),
   selection: Color(0x40FF7948),
-  foreground: Color(0xFF191D26),
+  foreground: Color(0xFF364253),
   background: Color(0xFFF1F4F8),
-  black: Color(0xFF191D26),
-  red: Color(0xFFB33433),
-  green: Color(0xFF006C59),
-  yellow: Color(0xFF884B00),
-  blue: Color(0xFF1859AC),
+  black: Color(0xFF364253),
+  red: Color(0xFFA2413A),
+  green: Color(0xFF21604F),
+  yellow: Color(0xFF804913),
+  blue: Color(0xFF2F568A),
   magenta: Color(0xFF7145BB),
-  cyan: Color(0xFF0E647D),
-  white: Color(0xFF596476),
-  brightBlack: Color(0xFF626D7D),
-  brightRed: Color(0xFFB12727),
-  brightGreen: Color(0xFF007258),
-  brightYellow: Color(0xFF895100),
-  brightBlue: Color(0xFF1A54BA),
-  brightMagenta: Color(0xFF8337A5),
-  brightCyan: Color(0xFF03697B),
-  brightWhite: Color(0xFF596476),
+  cyan: Color(0xFF255B71),
+  white: Color(0xFF4B586B),
+  brightBlack: Color(0xFF556176),
+  brightRed: Color(0xFFA5423B),
+  brightGreen: Color(0xFF1A6655),
+  brightYellow: Color(0xFF855018),
+  brightBlue: Color(0xFF305A99),
+  brightMagenta: Color(0xFF784A94),
+  brightCyan: Color(0xFF206279),
+  brightWhite: Color(0xFF505D70),
   searchHitBackground: Color(0xFFFFE6B9),
   searchHitBackgroundCurrent: Color(0xFFFFC3AC),
   searchHitForeground: Color(0xFF191D26),
 );
 
-/// Dracula ANSI 16색.
+/// Dracula 기반. 흰 본문과 형광 강조색의 밝기를 낮춘다.
 const _darkTerminal = TerminalTheme(
   cursor: Color(0xFFF8F8F2),
   selection: Color(0x8044475A),
-  foreground: Color(0xFFF8F8F2),
+  foreground: Color(0xFFD1CFDB),
   background: Color(0xFF282A36),
   black: Color(0xFF21222C),
-  red: Color(0xFFFF5555),
-  green: Color(0xFF50FA7B),
-  yellow: Color(0xFFF1FA8C),
-  blue: Color(0xFFBD93F9),
-  magenta: Color(0xFFFF79C6),
-  cyan: Color(0xFF8BE9FD),
-  white: Color(0xFFF8F8F2),
-  brightBlack: Color(0xFF6272A4),
-  brightRed: Color(0xFFFF6E6E),
-  brightGreen: Color(0xFF69FF94),
-  brightYellow: Color(0xFFFFFFA5),
-  brightBlue: Color(0xFFD6ACFF),
-  brightMagenta: Color(0xFFFF92DF),
-  brightCyan: Color(0xFFA4FFFF),
-  brightWhite: Color(0xFFFFFFFF),
+  red: Color(0xFFE88C90),
+  green: Color(0xFF8FCC9C),
+  yellow: Color(0xFFDBC887),
+  blue: Color(0xFFB6A6DE),
+  magenta: Color(0xFFDA97BE),
+  cyan: Color(0xFF89C8D6),
+  white: Color(0xFFC3C2D0),
+  brightBlack: Color(0xFF9397AB),
+  brightRed: Color(0xFFF09D9F),
+  brightGreen: Color(0xFFA1D8AE),
+  brightYellow: Color(0xFFE5D59B),
+  brightBlue: Color(0xFFC6B7EA),
+  brightMagenta: Color(0xFFE9ABCC),
+  brightCyan: Color(0xFF9CD6E2),
+  brightWhite: Color(0xFFE2E0E9),
   searchHitBackground: Color(0xFFFFB86C),
   searchHitBackgroundCurrent: Color(0xFFBD93F9),
   searchHitForeground: Color(0xFF282A36),
@@ -514,105 +661,84 @@ const _darkTerminal = TerminalTheme(
 const _lightTerminal = TerminalTheme(
   cursor: Color(0xFF1A1B1E),
   selection: Color(0x405E6AD2),
-  foreground: Color(0xFF1A1B1E),
+  foreground: Color(0xFF393B49),
   background: Color(0xFFFFFFFF),
-  black: Color(0xFF1A1B1E),
-  red: Color(0xFFB91C1C),
-  green: Color(0xFF047857),
-  yellow: Color(0xFF8A6100),
-  blue: Color(0xFF1D4ED8),
-  magenta: Color(0xFFA21CAF),
-  cyan: Color(0xFF0E7490),
-  white: Color(0xFF5C6068),
-  brightBlack: Color(0xFF6B7078),
-  brightRed: Color(0xFFDC2626),
-  brightGreen: Color(0xFF059669),
-  brightYellow: Color(0xFFA16207),
-  brightBlue: Color(0xFF2563EB),
-  brightMagenta: Color(0xFFC026D3),
-  brightCyan: Color(0xFF0891B2),
-  brightWhite: Color(0xFF8A8F98),
+  black: Color(0xFF393B49),
+  red: Color(0xFF9F4248),
+  green: Color(0xFF306D55),
+  yellow: Color(0xFF815C20),
+  blue: Color(0xFF405C9B),
+  magenta: Color(0xFF894B88),
+  cyan: Color(0xFF286776),
+  white: Color(0xFF505461),
+  brightBlack: Color(0xFF676B78),
+  brightRed: Color(0xFFAC4048),
+  brightGreen: Color(0xFF29735B),
+  brightYellow: Color(0xFF875E1B),
+  brightBlue: Color(0xFF395FA7),
+  brightMagenta: Color(0xFF954990),
+  brightCyan: Color(0xFF236E81),
+  brightWhite: Color(0xFF595E6A),
   searchHitBackground: Color(0xFFFDE68A),
   searchHitBackgroundCurrent: Color(0xFFA5B4FC),
   searchHitForeground: Color(0xFF1A1B1E),
 );
 
-/// dancheong.nvim night ANSI 16색 (MIT, art220).
-const _mugunghwaDarkTerminal = TerminalTheme(
-  cursor: Color(0xFFD8DAE5),
-  selection: Color(0xFF2E3951),
-  foreground: Color(0xFFD8DAE5),
-  background: Color(0xFF16181F),
-  black: Color(0xFF232733),
-  red: Color(0xFFE05A4E),
-  green: Color(0xFF5FB573),
-  yellow: Color(0xFFE5B567),
-  blue: Color(0xFF5C9CD6),
-  magenta: Color(0xFFA582D0),
-  cyan: Color(0xFF4FB5AD),
-  white: Color(0xFFD8DAE5),
-  brightBlack: Color(0xFF5E657B),
-  brightRed: Color(0xFFEB7F75),
-  brightGreen: Color(0xFF7FCC92),
-  brightYellow: Color(0xFFF0CC8F),
-  brightBlue: Color(0xFF82B5E5),
-  brightMagenta: Color(0xFFBDA0DD),
-  brightCyan: Color(0xFF74CCC5),
-  brightWhite: Color(0xFFF0F1F7),
-  searchHitBackground: Color(0xFFE5B567),
-  searchHitBackgroundCurrent: Color(0xFF4FB5AD),
-  searchHitForeground: Color(0xFF16181F),
-);
+const _pitTerminal = _PetTerminal(Color(0xFFFDFAFF), Color(0xFF443B56), Color(0xFF673DB4), Color(0xFFE0D1FF));
+const _piTerminal = _PetTerminal(Color(0xFFFBFFFD), Color(0xFF324A45), Color(0xFF00685F), Color(0xFFB8EBDB));
+const _coniTerminal = _PetTerminal(Color(0xFFFFFCF6), Color(0xFF51403B), Color(0xFFA54010), Color(0xFFFFD9BD));
 
-/// dancheong.nvim dawn ANSI 16색 (MIT, art220).
-const _mugunghwaLightTerminal = TerminalTheme(
-  cursor: Color(0xFF393D56),
-  selection: Color(0xFFC8D3E6),
-  foreground: Color(0xFF393D56),
-  background: Color(0xFFFDFCF8),
-  black: Color(0xFF393D56),
-  red: Color(0xFFCE3224),
-  green: Color(0xFF397B49),
-  yellow: Color(0xFF936419),
-  blue: Color(0xFF2C71B0),
-  magenta: Color(0xFF8656C0),
-  cyan: Color(0xFF337873),
-  white: Color(0xFFDBD5C1),
-  brightBlack: Color(0xFF5A6075),
-  brightRed: Color(0xFFDE4D41),
-  brightGreen: Color(0xFF428E54),
-  brightYellow: Color(0xFFAA741D),
-  brightBlue: Color(0xFF3383CB),
-  brightMagenta: Color(0xFF956CC8),
-  brightCyan: Color(0xFF3B8B85),
-  brightWhite: Color(0xFFEEEADD),
-  searchHitBackground: Color(0xFFF0CC8F),
-  searchHitBackgroundCurrent: Color(0xFFC8D3E6),
-  searchHitForeground: Color(0xFF393D56),
-);
+class _PetTerminal extends TerminalTheme {
+  const _PetTerminal(Color paper, Color ink, Color accent, Color highlight)
+    : super(
+        cursor: accent,
+        selection: highlight,
+        foreground: ink,
+        background: paper,
+        black: ink,
+        red: const Color(0xFF9D4053),
+        green: const Color(0xFF356641),
+        yellow: const Color(0xFF80511D),
+        blue: const Color(0xFF365B91),
+        magenta: const Color(0xFF913576),
+        cyan: const Color(0xFF25616A),
+        white: const Color(0xFF525167),
+        brightBlack: const Color(0xFF605E74),
+        brightRed: const Color(0xFFA44156),
+        brightGreen: const Color(0xFF346C46),
+        brightYellow: const Color(0xFF86501C),
+        brightBlue: const Color(0xFF365C9C),
+        brightMagenta: const Color(0xFF91467D),
+        brightCyan: const Color(0xFF24636F),
+        brightWhite: ink,
+        searchHitBackground: const Color(0xFFFFDE8F),
+        searchHitBackgroundCurrent: const Color(0xFFFFB985),
+        searchHitForeground: ink,
+      );
+}
 
 /// Everforest 기반. 풍경이 비치는 터미널에서도 명암을 유지하도록 조정한다.
 const _forestDarkTerminal = TerminalTheme(
   cursor: Color(0xFFF4F1DD),
   selection: Color(0xFF543A48),
-  foreground: Color(0xFFF4F1DD),
+  foreground: Color(0xFFD3D6C4),
   background: Color(0xFF112724),
   black: Color(0xFF475258),
-  red: Color(0xFFFF9994),
-  green: Color(0xFFBDDD99),
-  yellow: Color(0xFFDBBC7F),
-  blue: Color(0xFF9BD5D0),
+  red: Color(0xFFE49C92),
+  green: Color(0xFFB4CD92),
+  yellow: Color(0xFFD7BA83),
+  blue: Color(0xFF95C8C6),
   magenta: Color(0xFFD4B8EC),
-  cyan: Color(0xFF83C092),
-  white: Color(0xFFF4F1DD),
-  brightBlack: Color(0xFFB5C5BD),
-  brightRed: Color(0xFFFF9994),
-  brightGreen: Color(0xFFBDDD99),
-  brightYellow: Color(0xFFDBBC7F),
-  brightBlue: Color(0xFF9BD5D0),
-  brightMagenta: Color(0xFFD4B8EC),
-  brightCyan: Color(0xFF83C092),
-  brightWhite: Color(0xFFF4F1DD),
+  cyan: Color(0xFF8EC29E),
+  white: Color(0xFFC4CFB9),
+  brightBlack: Color(0xFFA0B2A9),
+  brightRed: Color(0xFFEFAEA5),
+  brightGreen: Color(0xFFC0D9A6),
+  brightYellow: Color(0xFFE1CA94),
+  brightBlue: Color(0xFFA9D6D0),
+  brightMagenta: Color(0xFFD8C4E7),
+  brightCyan: Color(0xFFA1D4B1),
+  brightWhite: Color(0xFFE1E5D3),
   searchHitBackground: Color(0xFFDBBC7F),
   searchHitBackgroundCurrent: Color(0xFF9BD5D0),
   searchHitForeground: Color(0xFF112724),
@@ -622,24 +748,24 @@ const _forestDarkTerminal = TerminalTheme(
 const _forestLightTerminal = TerminalTheme(
   cursor: Color(0xFF213F34),
   selection: Color(0xFFE0DCC7),
-  foreground: Color(0xFF213F34),
+  foreground: Color(0xFF35483B),
   background: Color(0xFFFFFEF5),
-  black: Color(0xFF213F34),
-  red: Color(0xFF982927),
-  green: Color(0xFF375729),
-  yellow: Color(0xFF775003),
-  blue: Color(0xFF1B5777),
+  black: Color(0xFF35483B),
+  red: Color(0xFF934038),
+  green: Color(0xFF3A5B31),
+  yellow: Color(0xFF75501A),
+  blue: Color(0xFF285875),
   magenta: Color(0xFF72508D),
-  cyan: Color(0xFF0D604B),
-  white: Color(0xFF5F6C64),
+  cyan: Color(0xFF24604C),
+  white: Color(0xFF4C5F54),
   brightBlack: Color(0xFF53675C),
-  brightRed: Color(0xFFD1332F),
-  brightGreen: Color(0xFF6A7A00),
-  brightYellow: Color(0xFFA07400),
-  brightBlue: Color(0xFF2F7FA8),
-  brightMagenta: Color(0xFFB0478F),
-  brightCyan: Color(0xFF258A64),
-  brightWhite: Color(0xFF829181),
+  brightRed: Color(0xFFA44740),
+  brightGreen: Color(0xFF486831),
+  brightYellow: Color(0xFF835B1E),
+  brightBlue: Color(0xFF326480),
+  brightMagenta: Color(0xFF874C79),
+  brightCyan: Color(0xFF246A54),
+  brightWhite: Color(0xFF59675B),
   searchHitBackground: Color(0xFFEFD08A),
   searchHitBackgroundCurrent: Color(0xFFBDC3AF),
   searchHitForeground: Color(0xFF485359),
@@ -650,8 +776,8 @@ extension PaletteContext on BuildContext {
   Palette get pal => Theme.of(this).extension<Palette>() ?? Palette.dark;
 }
 
-/// 로고 모양: 기본 터미널, 무궁화 꽃, 숲 나무.
-enum BrandMarkStyle { terminal, flower, tree, racing }
+/// 로고 모양: 기본 터미널, 펫 발바닥, 숲 나무.
+enum BrandMarkStyle { terminal, paw, tree, racing }
 
 /// 테마 묶음마다 다른 모양과 글꼴. 색은 [Palette]에 있다.
 @immutable
@@ -683,7 +809,7 @@ class Look {
   final BrandMarkStyle mark;
 
   static const basic = Look(xs: 4, sm: 6, md: 8, lg: 12, button: 6);
-  static const mugunghwa = Look(xs: 4, sm: 6, md: 8, lg: 12, button: 6, mark: BrandMarkStyle.flower);
+  static const pet = Look(xs: 6, sm: 9, md: 12, lg: 16, button: 12, mark: BrandMarkStyle.paw);
   static const grandPrix = Look(xs: 4, sm: 6, md: 10, lg: 12, button: 6, mark: BrandMarkStyle.racing);
   static const forest = Look(
     xs: 6,
@@ -749,12 +875,6 @@ abstract final class F {
   /// 제목. 글꼴이 있는 묶음은 한 단계 크게(굵기 하나뿐인 글꼴이라 크기로 구분).
   static TextStyle title({double size = 15, double weight = 590, Color? color, double? height}) {
     final family = Look.current.family;
-    if (Look.current == Look.mugunghwa) {
-      return text(size: size, weight: weight, color: color, height: height).copyWith(
-        fontFamily: 'Batang',
-        fontFamilyFallback: const ['AppleMyungjo', 'Noto Serif CJK KR', sans, ...sansFallback],
-      );
-    }
     if (family == null) return text(size: size, weight: weight, color: color, height: height);
     return TextStyle(
       fontFamily: family,
@@ -765,10 +885,6 @@ abstract final class F {
     );
   }
 
-  static TextStyle code({double size = 12, double weight = 400, Color? color}) => w(weight).copyWith(
-    fontFamily: mono,
-    fontFamilyFallback: monoFallback,
-    fontSize: size,
-    color: color,
-  );
+  static TextStyle code({double size = 12, double weight = 400, Color? color}) =>
+      w(weight).copyWith(fontFamily: mono, fontFamilyFallback: monoFallback, fontSize: size, color: color);
 }

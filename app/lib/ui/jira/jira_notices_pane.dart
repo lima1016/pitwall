@@ -12,7 +12,6 @@ import '../../state/jira_workspace.dart';
 import '../../theme/tokens.dart';
 import '../common.dart';
 import '../dialog_kit.dart' show PwPressable;
-import '../jira_view.dart' show jiraBlue;
 import 'jira_common.dart';
 
 enum JiraNoticeFilter { all, assigned, mentioned }
@@ -269,7 +268,7 @@ class _JiraNoticeRowState extends State<JiraNoticeRow> {
     final mention = n.kind == JiraNoticeKind.mentioned;
     final what = mention ? L.jiraMentionedBy(n.actor) : L.jiraAssignedBy(n.actor);
     final fresh = widget.fresh ?? widget.unread;
-    final iconColor = mention ? p.hot : jiraBlue;
+    final iconColor = mention ? p.hot : p.jiraAccent;
     return Padding(
       padding: const EdgeInsets.only(bottom: 5),
       child: MouseRegion(
@@ -284,14 +283,14 @@ class _JiraNoticeRowState extends State<JiraNoticeRow> {
           selected: widget.selected,
           semanticLabel: '${n.issueKey} ${n.summary}',
           color: p.surface2,
-          borderColor: widget.selected ? jiraBlue : null,
+          borderColor: widget.selected ? p.jiraAccent : null,
           radius: 8,
           child: Container(
             key: fresh ? ValueKey('jira-notice-new-${n.key}') : null,
             padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(8),
-              border: Border(left: BorderSide(color: fresh ? jiraBlue : const Color(0x00000000), width: 3)),
+              border: Border(left: BorderSide(color: fresh ? p.jiraAccent : const Color(0x00000000), width: 3)),
             ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -314,7 +313,7 @@ class _JiraNoticeRowState extends State<JiraNoticeRow> {
                             JiraUnreadDot(key: ValueKey('jira-notice-dot-${n.key}')),
                             const SizedBox(width: 6),
                           ],
-                          Text(n.issueKey, style: F.code(size: 11.5, color: jiraBlue)),
+                          Text(n.issueKey, style: F.code(size: 11.5, color: p.jiraAccent)),
                           const SizedBox(width: 8),
                           Flexible(
                             flex: 2,

@@ -17,6 +17,7 @@ import '../settings/app_settings.dart';
 import '../state/board_controller.dart';
 import '../state/notices.dart';
 import '../theme/day_phase.dart';
+import '../theme/palettes.dart';
 import '../theme/tokens.dart';
 import '../update/installer.dart';
 import '../update/release.dart' show macInstallCommand;
@@ -28,6 +29,7 @@ import 'common.dart';
 import 'codex_review_settings.dart';
 import 'diag_controls.dart';
 import 'hooks_connect.dart';
+import 'theme_art.dart' show PanoramaArt;
 import 'update_dialog.dart';
 import 'whats_new.dart';
 
@@ -113,31 +115,31 @@ class _SettingsDialogState extends State<SettingsDialog> {
   late final Map<SettingsSection, bool Function()> _changed;
   late final Map<SettingsSection, bool Function()> _canReset;
   late Map<String, bool> _overrides;
-  late final (int, LineSpacing) _initialTerminal;
+  late final (int, LineSpacing, int?) _initialTerminal;
 
   @override
   void initState() {
     super.initState();
     // 기본값과 달리 창을 열기 전의 사용자 선택과 알림 상속 여부까지 기억한다.
     final t = widget.theme;
-    _initialTerminal = (t.terminalFontSize, t.spacing);
+    _initialTerminal = (t.terminalFontSize, t.spacing, t.terminalTransparency);
     final general = (t.confirmExit, t.restoreTabs, widget.language?.choice);
-    final appearance = (t.choice, t.palette, t.showArt, t.petals);
+    final appearance = (t.choice, t.styles, t.showArt);
     final performance = t.performance;
     final notifications = _store.loadNotifyOverrides();
     final prefs = _notifyPrefs;
     _overrides = {...notifications};
     _changed = {
       SettingsSection.general: () => general != (t.confirmExit, t.restoreTabs, widget.language?.choice),
-      SettingsSection.appearance: () => appearance != (t.choice, t.palette, t.showArt, t.petals),
+      SettingsSection.appearance: () => appearance != (t.choice, t.styles, t.showArt),
       SettingsSection.performance: () => performance != t.performance,
       SettingsSection.notify: () => !mapEquals(notifications, _overrides),
     };
     _canReset = {
       SettingsSection.general: () => !t.confirmExit || !t.restoreTabs ||
           (widget.language?.choice ?? LanguageChoice.system) != LanguageChoice.system,
-      SettingsSection.appearance: () => t.choice != ThemeChoice.system || t.palette != PaletteChoice.basic ||
-          !t.showArt || !t.petals,
+      SettingsSection.appearance: () => t.choice != ThemeChoice.system || t.styles != defaultStyles ||
+          !t.showArt,
       SettingsSection.performance: () => t.performance != PerformanceMode.balanced,
       SettingsSection.notify: () => _overrides.isNotEmpty,
     };
@@ -149,9 +151,8 @@ class _SettingsDialogState extends State<SettingsDialog> {
       },
       SettingsSection.appearance: () {
         t.setChoice(appearance.$1);
-        t.setPalette(appearance.$2);
+        t.setStyles(appearance.$2);
         t.setArt(appearance.$3);
-        t.setPetals(appearance.$4);
       },
       SettingsSection.performance: () => t.setPerformance(performance),
       SettingsSection.notify: () {
@@ -206,15 +207,23 @@ class _SettingsDialogState extends State<SettingsDialog> {
         L.paletteLabel,
         L.paletteBasic,
         L.paletteForest,
-        L.paletteMugunghwa,
-        L.mugunghwaPetals,
+        L.palettePet,
+        L.palettePanorama,
+        L.paletteMidnight,
+        L.paletteAurora,
+        L.paletteSunset,
+        L.panoramaHint,
+        L.petStyleHint,
+        L.palettePit,
+        L.petNori,
+        L.petBunny,
         L.paletteGrandPrix,
         L.backgroundArt,
         L.themeDark,
         L.themeLight,
         L.themeSystem,
       ].join(' '),
-      SettingsSection.terminal => '${L.terminalFontLabel} ${L.lineSpacing}',
+      SettingsSection.terminal => '${L.terminalFontLabel} ${L.lineSpacing} ${L.terminalTransparency}',
       SettingsSection.claude =>
         'Claude Code Codex GitHub GitLab Jira ${L.settingsAccounts} ${L.agentDefault} ${L.codexReviewTitle}',
       SettingsSection.notify =>
@@ -514,9 +523,8 @@ class _SettingsDialogState extends State<SettingsDialog> {
         theme.setPerformance(PerformanceMode.balanced);
       case SettingsSection.appearance:
         theme.setChoice(ThemeChoice.system);
-        theme.setPalette(PaletteChoice.basic);
+        theme.setStyles(defaultStyles);
         theme.setArt(true);
-        theme.setPetals(true);
       default:
         break;
     }

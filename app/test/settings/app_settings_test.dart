@@ -47,6 +47,33 @@ void main() {
     expect(settingsFile({}, macos: true), isNull);
   });
 
+  test('배경 투명도는 드래그가 끝나면 저장하고 초기화하면 테마별 기본값을 따른다', () async {
+    final store = SettingsStore(file);
+    final theme = ThemeController(store);
+    expect(theme.terminalTransparency, isNull);
+    expect(theme.terminalOpacity(.91), .91);
+    theme.previewTransparency(35);
+    expect(theme.terminalOpacity(.91), .65);
+    expect(file.existsSync(), isFalse);
+    await theme.setTerminalTransparency(35);
+    expect(ThemeController(SettingsStore(file)).terminalTransparency, 35);
+    await theme.setArt(false);
+    expect(theme.terminalOpacity(.91), 1);
+    await theme.setArt(true);
+    expect(theme.terminalOpacity(.91), .65);
+    expect(theme.terminalOpacity(1), 1);
+    await theme.setTerminalTransparency(0);
+    expect(theme.terminalOpacity(.91), 1);
+    await theme.setTerminalTransparency(100);
+    expect(theme.terminalOpacity(.91), 0);
+    await theme.setTerminalTransparency(null);
+    expect(jsonDecode(file.readAsStringSync()), isNot(contains('terminal_transparency')));
+    for (final v in [-1, 101, '30', 0.5]) {
+      file.writeAsStringSync(jsonEncode({'terminal_transparency': v}));
+      expect(ThemeController(SettingsStore(file)).terminalTransparency, isNull);
+    }
+  });
+
   test('파일이 없으면 시스템', () {
     expect(SettingsStore(file).loadTheme(), ThemeChoice.system);
     expect(SettingsStore(null).loadTheme(), ThemeChoice.system);
@@ -75,7 +102,7 @@ void main() {
     expect(json['theme'], 'system');
   });
 
-  group('palette (기본·무궁화)', () {
+  group('palette (기본·펫)', () {
     test('없거나 모르는 값이면 기본', () {
       expect(SettingsStore(null).loadPalette(), PaletteChoice.basic);
       file.parent.createSync(recursive: true);
@@ -85,23 +112,42 @@ void main() {
       }
     });
 
-    test('꽃잎은 기본으로 켜고 변경값과 다른 설정을 함께 보존한다', () async {
-      final t = ThemeController(SettingsStore(file));
-      expect(t.petals, isTrue);
-      await t.setPalette(PaletteChoice.mugunghwa);
-      await t.setPetals(false);
-      final restored = ThemeController(SettingsStore(file));
-      expect(restored.petals, isFalse);
-      expect(restored.palette, PaletteChoice.mugunghwa);
+    test('펫과 파노라마를 오가고 재시작해도 마지막 선택과 일반 밝기를 보존한다', () async {
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync('{"palette":"coni","theme":"light","last_panorama_palette":"pi"}');
+      final store = SettingsStore(file);
+      final theme = ThemeController(store);
+      expect(theme.petStyle, PaletteChoice.coni);
+      expect(theme.panoramaStyle, PaletteChoice.midnight);
+      await theme.setPalette(PaletteChoice.aurora);
+      await theme.setPalette(PaletteChoice.basic);
+      final next = ThemeController(store);
+      expect(next.choice, ThemeChoice.light);
+      expect(next.palette, PaletteChoice.basic);
+      expect(next.petStyle, PaletteChoice.coni);
+      expect(next.panoramaStyle, PaletteChoice.aurora);
+    });
+
+    test('무궁화는 피트로 읽고 펫 테마를 바꿔도 기존 밝기와 펫 선택을 보존한다', () async {
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync('{"palette":"mugunghwa","theme":"dark","pet":{"selected":"@bunny"}}');
+      final store = SettingsStore(file);
+      expect(store.loadPalette(), PaletteChoice.pit);
+      for (final choice in [PaletteChoice.pi, PaletteChoice.coni, PaletteChoice.pit]) {
+        await store.savePalette(choice);
+        expect(store.loadPalette(), choice);
+        expect(store.loadTheme(), ThemeChoice.dark);
+        expect(jsonDecode(file.readAsStringSync())['pet']['selected'], '@bunny');
+      }
     });
 
     test('palette만 바꾸고 다른 필드는 그대로 둔다', () async {
       file.parent.createSync(recursive: true);
       file.writeAsStringSync('{"theme": "dark", "server_exe": "x.exe"}');
-      await SettingsStore(file).savePalette(PaletteChoice.mugunghwa);
-      expect(SettingsStore(file).loadPalette(), PaletteChoice.mugunghwa);
+      await SettingsStore(file).savePalette(PaletteChoice.pit);
+      expect(SettingsStore(file).loadPalette(), PaletteChoice.pit);
       final json = jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
-      expect(json, {'theme': 'dark', 'server_exe': 'x.exe', 'palette': 'mugunghwa'});
+      expect(json, {'theme': 'dark', 'server_exe': 'x.exe', 'palette': 'pit'});
     });
 
     test('ThemeController가 palette를 기억하고 바꾸면 알린다', () async {
@@ -109,10 +155,10 @@ void main() {
       expect(t.palette, PaletteChoice.basic);
       var told = 0;
       t.addListener(() => told++);
-      await t.setPalette(PaletteChoice.mugunghwa);
-      expect(t.palette, PaletteChoice.mugunghwa);
+      await t.setPalette(PaletteChoice.pit);
+      expect(t.palette, PaletteChoice.pit);
       expect(told, 1);
-      expect(ThemeController(SettingsStore(file)).palette, PaletteChoice.mugunghwa);
+      expect(ThemeController(SettingsStore(file)).palette, PaletteChoice.pit);
       await t.setPalette(PaletteChoice.forest);
       expect(jsonDecode(file.readAsStringSync())['palette'], 'forest');
       expect(SettingsStore(file).loadPalette(), PaletteChoice.forest);

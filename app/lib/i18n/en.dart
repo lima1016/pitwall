@@ -270,6 +270,8 @@ class EnStrings extends Strings {
   @override
   final focusFinished = 'The session has ended. This is its last screen.';
   @override
+  final focusInputLost = "Input isn't reaching this session. End it and start fresh.";
+  @override
   final focusRestart = 'Start fresh';
   @override
   final answerInIde = 'Answer in your IDE terminal.';
@@ -795,9 +797,21 @@ class EnStrings extends Strings {
   @override
   final paletteBasic = 'Default';
   @override
-  final paletteMugunghwa = 'Mugunghwa';
+  final palettePet = 'Pets';
   @override
-  final mugunghwaPetals = 'Drifting petals';
+  final palettePanorama = 'Panorama';
+  @override
+  final paletteMidnight = 'Midnight';
+  @override
+  final paletteAurora = 'Aurora';
+  @override
+  final paletteSunset = 'Sunset';
+  @override
+  final panoramaHint = 'Choose a landscape for your workspace.';
+  @override
+  final petStyleHint = 'Choose a character for your workspace.';
+  @override
+  final palettePit = 'Pit';
   @override
   final paletteForest = 'Forest';
   @override
@@ -1286,6 +1300,12 @@ class EnStrings extends Strings {
   final petList = 'Pets';
   @override
   final petBuiltinName = 'Pit (default)';
+  @override
+  final petNori = 'Pi';
+  @override
+  final petBunny = 'Coni';
+  @override
+  final petClassic = 'Classic Pit';
   @override
   final petInUse = 'In use';
   @override
@@ -1918,6 +1938,10 @@ class EnStrings extends Strings {
   final terminalSettings = 'Terminal';
   @override
   final lineSpacing = 'Line spacing';
+  @override
+  final terminalTransparency = 'Background transparency';
+  @override
+  final terminalArtOff = 'Enable background art in a style with artwork to adjust transparency.';
   @override
   final spacingTight = 'Tight';
   @override

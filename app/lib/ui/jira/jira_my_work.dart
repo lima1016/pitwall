@@ -10,7 +10,6 @@ import '../../state/jira_workspace.dart';
 import '../../theme/tokens.dart';
 import '../common.dart';
 import '../dialog_kit.dart';
-import '../jira_view.dart' show jiraBlue;
 import 'jira_common.dart';
 import 'jira_session_chip.dart';
 
@@ -189,7 +188,7 @@ class _Tab extends StatelessWidget {
       onPressed: onTap,
       selected: on,
       semanticLabel: '$label $count',
-      color: on ? jiraBlue.withValues(alpha: 0.14) : const Color(0x00000000),
+      color: on ? p.jiraAccent.withValues(alpha: 0.14) : const Color(0x00000000),
       radius: R.sm,
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
       child: Row(
@@ -343,7 +342,7 @@ class _ColumnState extends State<_Column> {
                     : TextButton(
                         key: ValueKey('jira-mywork-more-${widget.id}'),
                         onPressed: widget.onLoadMore,
-                        child: Text(L.jiraLoadMore, style: F.text(size: 12, color: jiraBlue)),
+                        child: Text(L.jiraLoadMore, style: F.text(size: 12, color: p.jiraAccent)),
                       ),
               ),
             );
@@ -360,9 +359,18 @@ class _ColumnState extends State<_Column> {
     }
     return Container(
       decoration: BoxDecoration(
-        color: p.panel,
+        color: p.petTheme ? null : p.panel,
+        // 세 칸의 구분선이 캐릭터를 가로지르지 않도록 아래쪽은 풍경으로 이어진다.
+        gradient: p.petTheme
+            ? LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [p.panel, p.panel.withValues(alpha: .52), p.panel.withValues(alpha: 0)],
+                stops: const [0, .38, .66],
+              )
+            : null,
         borderRadius: BorderRadius.circular(11),
-        border: Border.all(color: p.line),
+        border: p.petTheme ? null : Border.all(color: p.line),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -443,7 +451,7 @@ class _Card extends StatelessWidget {
         selected: selected,
         semanticLabel: '${data.key} ${data.summary}',
         color: p.surface,
-        borderColor: selected ? jiraBlue : p.line,
+        borderColor: selected ? p.jiraAccent : p.line,
         radius: 9,
         padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
         child: Column(
@@ -454,7 +462,7 @@ class _Card extends StatelessWidget {
                 JiraTypeSquare(type: data.issueType),
                 const SizedBox(width: 6),
                 Flexible(
-                  child: Text(data.key, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.code(size: 11, color: jiraBlue)),
+                  child: Text(data.key, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.code(size: 11, color: p.jiraAccent)),
                 ),
                 const SizedBox(width: 8),
                 Expanded(

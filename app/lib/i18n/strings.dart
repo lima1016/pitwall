@@ -86,6 +86,7 @@ abstract class Strings {
   String get focusObserved;
   String get focusDisconnected;
   String get focusFinished;
+  String get focusInputLost;
   String get focusRestart;
   String get answerInIde;
   String get answerInTerminal;
@@ -382,8 +383,14 @@ abstract class Strings {
   String get terminalFontSmaller;
   String get terminalFontLarger;
   String get paletteBasic;
-  String get paletteMugunghwa;
-  String get mugunghwaPetals;
+  String get palettePet;
+  String get palettePanorama;
+  String get paletteMidnight;
+  String get paletteAurora;
+  String get paletteSunset;
+  String get panoramaHint;
+  String get petStyleHint;
+  String get palettePit;
   String get paletteForest;
   String get paletteGrandPrix;
   String get raceSystem;
@@ -628,6 +635,9 @@ abstract class Strings {
   String get petBubbleHint;
   String get petList;
   String get petBuiltinName;
+  String get petNori;
+  String get petBunny;
+  String get petClassic;
   String get petInUse;
   String get petUse;
   String get petImport;
@@ -949,6 +959,8 @@ abstract class Strings {
   String get settingsSearch;
   String get terminalSettings;
   String get lineSpacing;
+  String get terminalTransparency;
+  String get terminalArtOff;
   String get spacingTight;
   String get spacingNormal;
   String get spacingWide;

@@ -14,7 +14,6 @@ import '../../state/jira_workspace.dart';
 import '../../theme/tokens.dart';
 import '../common.dart';
 import '../dialog_kit.dart';
-import '../jira_view.dart' show jiraBlue;
 import 'jira_common.dart';
 import 'jira_filters.dart';
 import 'jira_nav.dart' show saveViewDialog;
@@ -161,7 +160,7 @@ class _Head extends StatelessWidget {
                           key: const ValueKey('jira-list-sub'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: F.text(size: 12, color: newChanges ? jiraBlue : p.muted),
+                          style: F.text(size: 12, color: newChanges ? p.jiraAccent : p.muted),
                         ),
                       ),
                     ],
@@ -217,11 +216,11 @@ class _JqlToggle extends StatelessWidget {
             }
             ws.setJqlMode(!on);
           },
-          color: on ? jiraBlue.withValues(alpha: 0.14) : const Color(0x00000000),
+          color: on ? p.jiraAccent.withValues(alpha: 0.14) : const Color(0x00000000),
           noBorder: true,
           radius: R.sm,
           padding: const EdgeInsets.all(4),
-          child: Icon(Icons.data_object, size: 15, color: on ? jiraBlue : p.muted),
+          child: Icon(Icons.data_object, size: 15, color: on ? p.jiraAccent : p.muted),
         ),
       ),
     );
@@ -633,7 +632,7 @@ class _Row extends StatelessWidget {
       onPressed: onTap,
       selected: selected,
       semanticLabel: '${row.key} ${row.summary}',
-      color: selected ? (p.racing ? p.accent : jiraBlue).withValues(alpha: 0.14) : const Color(0x00000000),
+      color: selected ? (p.racing ? p.accent : p.jiraAccent).withValues(alpha: 0.14) : const Color(0x00000000),
       borderColor: cursor && !selected ? p.lineStrong : null,
       radius: 0,
       padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -657,7 +656,7 @@ class _Row extends StatelessWidget {
                       row.key,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: F.code(size: 11.5, color: p.racing ? p.ready : jiraBlue),
+                      style: F.code(size: 11.5, color: p.racing ? p.ready : p.jiraAccent),
                     ),
                   ),
                 ],

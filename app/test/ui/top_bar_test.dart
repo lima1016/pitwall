@@ -140,8 +140,9 @@ void main() {
       ('topbar-inbox', Status.needsPermission),
     ]) {
       final chip = find.descendant(of: rail, matching: find.byKey(ValueKey(key)));
-      final icons = tester.widgetList<Icon>(find.descendant(of: chip, matching: find.byType(Icon)));
-      expect(icons.map((i) => i.icon), [StatusGlyph.iconOf(status)], reason: key);
+      final glyph = tester.widget<StatusGlyph>(find.descendant(of: chip, matching: find.byType(StatusGlyph)));
+      expect(glyph.status, status, reason: key);
+      expect(glyph.size, 13);
     }
     expectClean(tester);
   });

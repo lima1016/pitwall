@@ -12,9 +12,11 @@
 // DESIGN.md 13장 2026-12-01). 구운 비트맵은 (층인지, 그림, 크기, dpr)마다 최근 몇 벌을 두고, 새로 굽는 동안은
 // 바로 전 비트맵을 그린다(상태별 그림이 바뀔 때마다 SvgPicture로 떨어지지 않게). 구운 것이 하나도 없을 때만 SvgPicture.
 
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
@@ -23,9 +25,28 @@ import '../diag/diag_recorder.dart';
 import '../theme/tokens.dart';
 import '../ui/beat.dart';
 import '../ui/frame_cost.dart';
+import 'crew_painter.dart';
 import 'pet_affine.dart';
 import 'pet_anim.dart';
 import 'pet_mood.dart';
+import 'pet_settings.dart';
+
+Widget crewPicture(BuiltinPet pet, PetMood mood, double size, {ValueListenable<double>? clock, double start = 0}) => Image.asset(
+  'assets/pets/${pet.name}-${mood.name}.png',
+  width: size,
+  height: size,
+  gaplessPlayback: true,
+  excludeFromSemantics: true,
+  frameBuilder: (context, child, frame, sync) {
+    if (frame == null || child is! RawImage || child.image == null) return child;
+    if (clock == null && mood != PetMood.working) return child;
+    return CustomPaint(
+      size: Size.square(size),
+      painter: CrewPainter(image: child.image!, pet: pet, mood: mood, clock: clock, start: start),
+    );
+  },
+  errorBuilder: (_, _, _) => builtinPetPicture(size),
+);
 
 const builtinPetAsset = 'assets/pets/default.svg';
 
@@ -232,7 +253,8 @@ bool peteDetailMoving(double seconds) {
 }
 
 class PetFigure extends StatefulWidget {
-  const PetFigure({super.key, required this.mood, required this.art, required this.size, this.builtin = false});
+  const PetFigure({super.key, required this.mood, required this.art, required this.size, this.builtin = false, this.crew});
+  final BuiltinPet? crew;
   final bool builtin;
   final PetMood mood;
 
@@ -259,6 +281,7 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
   double _svgStart = 0;
 
   /// 도는 중이면 박자를 듣고([_onBeat]), 깨운 뒤 그 프레임 시각을 받을 콜백 id.
+  Timer? _halfBeat;
   bool _running = false;
   bool _onBeat = false;
   int? _frameCallback;
@@ -390,7 +413,7 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
     super.didUpdateWidget(old);
     final artChanged = old.art != widget.art;
     if (artChanged) _svgStart = _clockNow; // 새 그림의 애니메이션은 0초부터
-    final moodChanged = old.mood != widget.mood;
+    final moodChanged = old.mood != widget.mood || old.crew != widget.crew;
     _sync(restart: moodChanged);
     // 간격이 바뀌었을 수 있다(idle 250ms → working 67ms 등): 예약해 둔 다음 장을 새 간격으로 다시 맞춘다.
     if ((moodChanged || artChanged) && _running && _origin != null && _frameCallback == null) _scheduleNext();
@@ -451,6 +474,7 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
 
   void _stop() {
     if (!_running) return;
+    _halfBeat?.cancel();
     _running = false;
     debugPetClocksRunning--;
     if (_onBeat) Beat.remove(_beatTick);
@@ -493,6 +517,20 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
       return;
     }
     final heavy = FrameCost.heavy;
+    // 내장 펫은 휴식 중 초당 24장, 활성 창의 동작 중에는 박자 사이에 한 장 더 그린다.
+    if (widget.crew != null && !heavy) {
+      _requestFrame();
+      _halfBeat?.cancel();
+      if (widget.mood != PetMood.idle && _life0 == AppLifecycleState.resumed) {
+        _halfBeat = Timer(Beat.interval ~/ 2, () {
+          if (!Beat.off && !Beat.idle && !FrameCost.heavy && _life0 == AppLifecycleState.resumed &&
+              widget.crew != null && widget.mood != PetMood.idle) {
+            _requestFrame();
+          }
+        });
+      }
+      return;
+    }
     if (beat % petFrameBeats(widget.mood, animatedSvg: _layered, heavy: heavy) != 0) return;
     if (!heavy && widget.builtin && widget.mood == PetMood.idle &&
         beat.isOdd && !peteDetailMoving(_clock.value - _svgStart)) {
@@ -527,9 +565,10 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final p = context.pal;
     final size = widget.size;
-    _ensureBaked((_layered, widget.art, size, MediaQuery.devicePixelRatioOf(context)));
+    final crew = widget.crew;
+    if (crew == null) _ensureBaked((_layered, widget.art, size, MediaQuery.devicePixelRatioOf(context)));
     // 굽는 동안은 바로 전에 구운 그림을 그대로 그린다(그 그림의 층 구성으로). 구운 것이 없으면 지금 그림을 SvgPicture로.
-    final shown = _shown;
+    final shown = crew == null ? _shown : null;
     final baked = shown == null ? null : _cache[shown];
     final art = baked != null ? shown!.$2 : widget.art;
     final layered = baked != null ? shown!.$1 : _layered;
@@ -554,7 +593,7 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
           ),
     ];
     // 구운 정지 그림은 프레임마다 불투명도를 넣어 RawImage로 그린다(아래 builder).
-    final Widget? still = layered || imaged ? null : petPicture(art?.svg, size);
+    final Widget? still = crew != null || layered || imaged ? null : petPicture(art?.svg, size);
     final waiting = widget.mood == PetMood.waiting;
     return SizedBox.square(
       dimension: size,
@@ -572,40 +611,43 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
                 ),
               ),
             ),
-          Positioned.fill(
-            child: AnimatedBuilder(
-              animation: _clock,
-              builder: (context, _) {
-                final pose = petPose(widget.mood, _poseT, size: size, damped: layered, heavy: FrameCost.heavy);
-                final alpha = imaged ? pose.opacity : 1.0;
-                final Widget body;
-                if (!layered && imaged) {
-                  body = KeyedSubtree(
-                    key: ValueKey(art == null ? 'pet-builtin' : 'pet-custom'),
-                    child: _image(baked.first, size, alpha),
+          if (crew != null)
+            Positioned.fill(child: crewPicture(crew, widget.mood, size, clock: _reduce ? null : _clock, start: _moodStart))
+          else
+            Positioned.fill(
+              child: AnimatedBuilder(
+                animation: _clock,
+                builder: (context, _) {
+                  final pose = petPose(widget.mood, _poseT, size: size, damped: layered, heavy: FrameCost.heavy);
+                  final alpha = imaged ? pose.opacity : 1.0;
+                  final Widget body;
+                  if (!layered && imaged) {
+                    body = KeyedSubtree(
+                      key: ValueKey(art == null ? 'pet-builtin' : 'pet-custom'),
+                      child: _image(baked.first, size, alpha),
+                    );
+                  } else if (still != null) {
+                    body = still;
+                  } else {
+                    // 그림이 장 사이에 바뀌면 다음 장까지 시계가 _svgStart보다 작다: 그동안은 0초 자세.
+                    final t = math.max(0.0, _clock.value - _svgStart);
+                    body = Stack(
+                      children: [
+                        for (var i = 0; i < layers.length; i++)
+                          _layer(i, layers[i], t, viewToBox, imaged ? baked[i] : null, imaged ? null : pictures[i], alpha),
+                      ],
+                    );
+                  }
+                  Widget w = Transform(
+                    key: const ValueKey('pet-pose'),
+                    transform: _poseMatrix(pose.lift, pose.scale),
+                    child: body,
                   );
-                } else if (still != null) {
-                  body = still;
-                } else {
-                  // 그림이 장 사이에 바뀌면 다음 장까지 시계가 _svgStart보다 작다: 그동안은 0초 자세.
-                  final t = math.max(0.0, _clock.value - _svgStart);
-                  body = Stack(
-                    children: [
-                      for (var i = 0; i < layers.length; i++)
-                        _layer(i, layers[i], t, viewToBox, imaged ? baked[i] : null, imaged ? null : pictures[i], alpha),
-                    ],
-                  );
-                }
-                Widget w = Transform(
-                  key: const ValueKey('pet-pose'),
-                  transform: _poseMatrix(pose.lift, pose.scale),
-                  child: body,
-                );
-                if (!imaged && pose.opacity < 1) w = Opacity(opacity: pose.opacity, child: w);
-                return w;
-              },
+                  if (!imaged && pose.opacity < 1) w = Opacity(opacity: pose.opacity, child: w);
+                  return w;
+                },
+              ),
             ),
-          ),
         ],
       ),
     );

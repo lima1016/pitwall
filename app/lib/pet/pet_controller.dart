@@ -199,9 +199,9 @@ class PetController extends ChangeNotifier {
 
   void setBubble(bool v) => _update(_settings.copyWith(bubble: v));
 
-  /// null이면 내장 펫.
+  /// null이면 기본 랙돌.
   Future<void> select(String? id) async {
-    if (id != null && !_settings.pets.any((p) => p.id == id)) return;
+    if (BuiltinPet.find(id) == null && !_settings.pets.any((p) => p.id == id)) return;
     _update(_settings.copyWith(selected: () => id));
     await (_loaded = _loadSvgs());
   }
@@ -228,7 +228,7 @@ class PetController extends ChangeNotifier {
         // 층 나누기·미리 파싱은 여기서 한 번만(별도 isolate). 그릴 때는 다시 파싱하지 않는다.
         if (text != null) next[slot] = await preparePetArt(text);
       }
-    } else if (_settings.enabled && entry == null && builtin != null) {
+    } else if (_settings.enabled && _settings.builtin == BuiltinPet.classic && builtin != null) {
       // 내장 펫 "피트"의 상태별 그림. 하나라도 못 읽으면 모두 버리고 한 장짜리 내장 펫으로 둔다.
       try {
         for (final slot in builtinPetAssets.keys) {

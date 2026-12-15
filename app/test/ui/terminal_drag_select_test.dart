@@ -2,11 +2,12 @@
 
 import 'dart:convert';
 
-import 'package:flutter/gestures.dart' show PointerDeviceKind, kPrimaryButton;
+import 'package:flutter/gestures.dart' show PointerScrollEvent, PointerDeviceKind, kPrimaryButton;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/pty.dart';
 import 'package:pitwall_app/theme/tokens.dart';
+import 'package:pitwall_app/ui/terminal_copy.dart';
 import 'package:pitwall_app/ui/terminal_pane.dart';
 import 'package:xterm2/xterm.dart';
 
@@ -108,6 +109,50 @@ void main() {
       await g.up();
       await tester.pump(const Duration(milliseconds: 200));
       expect(selection(tester), isNotNull, reason: '놓은 뒤에도 남는다');
+    });
+  }
+
+  testWidgets('위로 길게 끌 때 아래쪽 시작 글자가 계속 남는다', (tester) async {
+    await pump(tester, readOnly: false, before: '\x1b[?1003h\x1b[?1006h');
+    final rt = view(tester).renderTerminal;
+    scroll(tester).jumpTo(120 * rt.lineHeight);
+    await tester.pump();
+    final g = await tester.startGesture(at(tester, 6, 7), kind: PointerDeviceKind.mouse);
+    await g.moveTo(at(tester, 3, 4));
+    await tester.pump();
+    expect(selection(tester)?.end.y, 127);
+    await g.moveTo(rt.localToGlobal(const Offset(12, -32)));
+    for (var i = 0; i < 45; i++) {
+      await tester.pump(const Duration(milliseconds: 10));
+      expect(selection(tester)?.end.y, 127, reason: '스크롤 중 ${i + 1}번째 화면');
+    }
+    await g.up();
+    await tester.pumpAndSettle();
+    final range = selection(tester)!;
+    expect(range.begin.y, lessThan(120));
+    final buffer = tester.widget<TerminalView>(find.byType(TerminalView)).terminal.buffer;
+    final copied = terminalSelectionText(buffer, range)!;
+    expect(copied, contains('line 120\nline 121'));
+    expect(copied, endsWith('line 126\nline 12'));
+    expect(selection(tester)?.end.y, 127);
+  });
+
+  for (final tracking in [false, true]) {
+    testWidgets('위로 드래그하며 휠을 올리면 처음 누른 글자까지 선택한다 (마우스 추적 $tracking)', (tester) async {
+      await pump(tester, readOnly: false, before: tracking ? '\x1b[?1003h\x1b[?1006h' : '');
+      final rt = view(tester).renderTerminal;
+      scroll(tester).jumpTo(120 * rt.lineHeight);
+      await tester.pump();
+      final g = await tester.startGesture(at(tester, 6, 7), kind: PointerDeviceKind.mouse);
+      final p = at(tester, 3, 4);
+      await g.moveTo(p);
+      await tester.pump();
+      await tester.sendEventToBinding(PointerScrollEvent(position: p, scrollDelta: Offset(0, -10 * rt.lineHeight)));
+      await tester.pumpAndSettle();
+      await g.up();
+      final range = selection(tester)!;
+      expect(range.end, const CellOffset(7, 127));
+      expect(range.begin, const CellOffset(3, 114));
     });
   }
 }
