@@ -44,6 +44,18 @@ void main() {
     return rt.localToGlobal(rt.getOffset(CellOffset(col, top + row)) + Offset(size.width / 2, size.height / 2));
   }
 
+  testWidgets('한글 오른쪽 반 칸부터 드래그해도 양쪽 글자 전체를 선택한다', (tester) async {
+    await pump(tester, readOnly: false, before: '\x1b[?1003h\x1b[?1006h가나다라\r\n');
+    scroll(tester).jumpTo(0);
+    await tester.pump();
+    final g = await tester.startGesture(at(tester, 3, 0), kind: PointerDeviceKind.mouse);
+    await g.moveTo(at(tester, 4, 0));
+    await g.up();
+    await tester.pumpAndSettle();
+    final buffer = tester.widget<TerminalView>(find.byType(TerminalView)).terminal.buffer;
+    expect(terminalSelectionText(buffer, selection(tester)!), '나다');
+  });
+
   testWidgets('드래그 중 휠로 스크롤해도 시작 줄은 그대로, 끝 줄만 늘어난다', (tester) async {
     await pump(tester);
     final lh = view(tester).renderTerminal.lineHeight;
