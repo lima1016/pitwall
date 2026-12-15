@@ -370,6 +370,16 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    testWidgets('macOS Cmd+V로 여러 줄과 이미지를 한 번씩 붙인다', (tester) async {
+      await pumpLive(tester);
+      clipboard = '첫 줄\n둘째 줄';
+      await press(tester, LogicalKeyboardKey.metaLeft);
+      clipboard = null;
+      await press(tester, LogicalKeyboardKey.metaLeft);
+      expect(sent, ['\x1b[200~첫 줄\n둘째 줄\x1b[201~', '\x16']);
+      expect(terminalShortcuts[const SingleActivator(LogicalKeyboardKey.keyC, meta: true)], CopySelectionTextIntent.copy);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
     testWidgets('Alt+V는 클립보드를 읽지 않고 ESC v를 보낸다', (tester) async {
       await pumpLive(tester);
       clipboard = 'should not be pasted';
@@ -563,6 +573,21 @@ void main() {
       return pos;
     }
 
+    testWidgets('macOS 트랙패드로 지난 출력을 스크롤해도 터미널 입력은 보내지 않는다', (tester) async {
+      final hub = await pumpLive(tester);
+      final pos = await scrolledUp(tester, hub);
+      final center = tester.getCenter(find.byType(TerminalView));
+      final pad = await tester.createGesture(kind: PointerDeviceKind.trackpad);
+      await pad.panZoomStart(center);
+      await pad.panZoomUpdate(center, pan: const Offset(0, -40));
+      await pad.panZoomUpdate(center, pan: const Offset(0, -120));
+      await pad.panZoomEnd();
+      await tester.pumpAndSettle();
+      expect(pos.pixels, greaterThan(0));
+      expect(pos.pixels, lessThan(pos.maxScrollExtent));
+      expect(sent, isEmpty);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
     testWidgets('위로 올린 채 글자를 치면 맨 아래(입력칸)로 내려간다. 조합을 시작해도', (tester) async {
       final hub = await pumpLive(tester);
       var pos = await scrolledUp(tester, hub);
@@ -654,6 +679,13 @@ void main() {
         await tester.sendKeyEvent(key, platform: 'macos');
         await tester.pump();
       }
+
+      testWidgets('입력기가 이모지를 교체하면 온전한 문자로 바꾼다', (tester) async {
+        await pumpLive(tester);
+        await engine(tester, '한😀');
+        await engine(tester, '한😁');
+        expect(sent.join(), '한😀\x7f😁');
+      }, variant: mac);
 
       testWidgets('입력기가 자모만 지우면 바뀐 글자를 보낸다', (tester) async {
         await pumpLive(tester);
