@@ -46,11 +46,11 @@ void main() {
   });
 
   for (final palette in [Palette.forestDark, Palette.grandPrixLight]) {
-    testWidgets('풍경은 창 비율과 배율이 달라도 원본 비율로 하단에 맞추고 과도하게 확대하지 않는다 ${palette.racing ? '서킷' : '숲'}', (tester) async {
+    testWidgets('창 비율과 배율이 달라도 하단에서 ${palette.racing ? '서킷은 확대를 제한한다' : '숲은 창 너비를 채운다'}', (tester) async {
       final clock = DayClock.fixed(DayPhase.dusk);
       addTearDown(clock.dispose);
       addTearDown(tester.view.reset);
-      final source = palette.racing ? const Size(2172, 724) : const Size(1536, 334);
+      const circuit = Size(2172, 724);
       await tester.pumpWidget(
         MaterialApp(
           theme: themeFor(palette),
@@ -74,10 +74,15 @@ void main() {
         final rect = tester.getRect(image);
         expect(rect.center.dx, closeTo(size.width / dpr / 2, .01));
         expect(rect.bottom, closeTo(size.height / dpr, .01));
-        expect(rect.width * dpr, closeTo(size.width.clamp(0, source.width * 1.25), .01));
-        expect(rect.height * dpr, lessThanOrEqualTo(source.height * 1.25 + .01));
-        if (size.width > source.width * 1.25) {
-          expect(find.ancestor(of: image, matching: find.byType(ShaderMask)), findsNWidgets(2));
+        if (palette.racing) {
+          expect(rect.width * dpr, closeTo(size.width.clamp(0, circuit.width * 1.25), .01));
+          expect(rect.height * dpr, lessThanOrEqualTo(circuit.height * 1.25 + .01));
+          if (size.width > circuit.width * 1.25) {
+            expect(find.ancestor(of: image, matching: find.byType(ShaderMask)), findsNWidgets(2));
+          }
+        } else {
+          expect(rect.width * dpr, closeTo(size.width, .01));
+          expect(rect.height * dpr, closeTo((size.width * .26).clamp(0, size.height * .48), .01));
         }
         expect(tester.takeException(), isNull);
       }

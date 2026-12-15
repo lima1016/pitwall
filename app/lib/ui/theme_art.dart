@@ -11,7 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import '../theme/day_phase.dart';
 import '../theme/tokens.dart';
 
-// 물리 픽셀 기준 확대 한도. 창 밖으로 잘리는 축도 이 한도를 넘지 않는다.
+// 펫과 서킷의 물리 픽셀 기준 확대 한도. 창 밖으로 잘리는 축도 이 한도를 넘지 않는다.
 const _maxScale = 1.25;
 const _circuitSize = Size(2172, 724);
 const _petSize = Size(1254, 416);
@@ -379,11 +379,7 @@ class _ThemeArtState extends State<ThemeArt> {
                       builder: (context, box) {
                         if (box.biggest.isEmpty) return const SizedBox.shrink();
                         final dpr = MediaQuery.devicePixelRatioOf(context);
-                        final size = _sceneSize(
-                          Size(box.maxWidth, math.min(box.maxHeight * .48, box.maxWidth * .26)),
-                          _lakeSize,
-                          dpr,
-                        );
+                        final size = Size(box.maxWidth, math.min(box.maxHeight * .48, box.maxWidth * .26));
                         // 산등성이 위에서 하늘과 호수 그림을 겹쳐 경계를 감춘다.
                         final skyHeight = box.maxHeight - size.height * .65;
                         return CustomPaint(
@@ -400,10 +396,7 @@ class _ThemeArtState extends State<ThemeArt> {
                                   height: skyHeight,
                                   child: _sky(sky, box.maxWidth, skyHeight, dpr),
                                 ),
-                              Align(
-                                alignment: Alignment.bottomCenter,
-                                child: _blendSides(box.maxWidth, size.width, _lake(sky, size, dpr)),
-                              ),
+                              Align(alignment: Alignment.bottomCenter, child: _lake(sky, size, dpr)),
                               Positioned(
                                 left: 0,
                                 bottom: 0,
