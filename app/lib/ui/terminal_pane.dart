@@ -161,7 +161,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   late FaintTerminal _terminal;
   late ByteConversionSink _decoder;
   late GlobalKey<TerminalViewState> _viewKey;
-  final _controller = TerminalController();
+  // 종료·연결 끊김 뒤에도 마우스 보고 모드가 남는다. 이때 휠은 로컬 기록을 움직여야 한다.
+  late final _controller = TerminalController(suspendPointerInput: widget.readOnly);
 
   /// 터미널 스크롤(스크롤백). 입력하면 맨 아래로 내린다([_toBottom]).
   final _scroll = ScrollController();
@@ -468,6 +469,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       _focusSoon();
     }
     if (old.readOnly != widget.readOnly) {
+      _controller.setSuspendPointerInput(widget.readOnly);
       _syncInput();
       _focusSoon();
     }

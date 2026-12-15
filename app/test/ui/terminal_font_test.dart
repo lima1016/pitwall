@@ -12,16 +12,22 @@ import 'package:xterm2/xterm.dart';
 
 void main() {
   late List<Map<String, Object?>> sent;
+  late ValueNotifier<bool> readOnly;
 
   Future<ThemeController?> pump(WidgetTester tester, {bool scoped = true}) async {
     sent = [];
+    readOnly = ValueNotifier(true);
+    addTearDown(readOnly.dispose);
     final hub = PtyHub()
       ..connected((msg) {
         sent.add(msg);
         return true;
       });
     final theme = scoped ? ThemeController(SettingsStore(null)) : null;
-    Widget pane = TerminalPane(hub: hub, tag: 't1', readOnly: true);
+    Widget pane = ValueListenableBuilder<bool>(
+      valueListenable: readOnly,
+      builder: (_, locked, _) => TerminalPane(hub: hub, tag: 't1', readOnly: locked),
+    );
     if (theme != null) pane = TerminalFontScope(theme: theme, child: pane);
     await tester.pumpWidget(
       MaterialApp(
@@ -47,6 +53,32 @@ void main() {
     await tester.sendEventToBinding(pointer.scroll(Offset(0, dy)));
     await tester.pumpAndSettle(); // 휠 스크롤은 애니메이션으로 움직인다.
   }
+
+  testWidgets('마우스 보고가 켜져도 읽기 전용이면 기록을 올리고 연결되면 휠을 프로그램에 보낸다', (tester) async {
+    await pump(tester);
+    final terminal = view(tester).terminal;
+    final lines = 'line\r\n' * 200;
+    terminal.write('\x1b[?1003h\x1b[?1006h$lines');
+    await tester.pumpAndSettle();
+
+    for (final locked in [true, false, true]) {
+      readOnly.value = locked;
+      await tester.pumpAndSettle();
+      final pos = view(tester).scrollController!.position;
+      expect(pos.maxScrollExtent, greaterThan(0));
+      pos.jumpTo(pos.maxScrollExtent);
+      sent.clear();
+      await wheel(tester, -120);
+      final inputs = sent.where((m) => m['type'] == 'pty.input');
+      if (locked) {
+        expect(pos.pixels, lessThan(pos.maxScrollExtent));
+        expect(inputs, isEmpty);
+      } else {
+        expect(pos.pixels, pos.maxScrollExtent);
+        expect(inputs, isNotEmpty);
+      }
+    }
+  });
 
   testWidgets('설정 값으로 그리고, 바꾸면 열린 터미널에 바로 반영되고 새 칸 수를 보낸다', (tester) async {
     final theme = (await pump(tester))!;
