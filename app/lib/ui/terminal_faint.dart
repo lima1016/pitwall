@@ -15,6 +15,29 @@ import 'package:xterm2/xterm.dart';
 class FaintTerminal extends Terminal {
   FaintTerminal({super.maxLines, super.windowsPtyMode, super.reflowEnabled});
 
+  // 대화 도중 마우스 보고가 켜져도 휠로 이전 줄을 계속 읽는다.
+  // false면 xterm이 기본 화면의 기록을 움직인다. 대체 화면은 프로그램이 맡는다.
+  @override
+  bool mouseInput(
+    TerminalMouseButton button,
+    TerminalMouseButtonState buttonState,
+    CellOffset position, {
+    bool motion = false,
+    TerminalMouseModifiers modifiers = TerminalMouseModifiers.none,
+    CellOffset? pixelPosition,
+  }) {
+    final wheel = button == TerminalMouseButton.wheelUp || button == TerminalMouseButton.wheelDown;
+    if (wheel && !isUsingAltBuffer && buffer.scrollBack > 0) return false;
+    return super.mouseInput(
+      button,
+      buttonState,
+      position,
+      motion: motion,
+      modifiers: modifiers,
+      pixelPosition: pixelPosition,
+    );
+  }
+
   /// 이 시간 안에 이어 오는 크기 변경은 끌기(분할선·창 크기)로 보고 마지막 것만 적용한다.
   /// 칸 수가 바뀔 때마다 스크롤백(최대 1만 줄)을 모두 고쳐 한 번에 수 ms~10 ms가 걸린다 (렉 개선 2026-12-08).
   static const resizeSettle = Duration(milliseconds: 80);

@@ -54,7 +54,7 @@ void main() {
     await tester.pumpAndSettle(); // 휠 스크롤은 애니메이션으로 움직인다.
   }
 
-  testWidgets('마우스 보고가 켜져도 읽기 전용이면 기록을 올리고 연결되면 휠을 프로그램에 보낸다', (tester) async {
+  testWidgets('일반 화면에 기록이 있으면 연결 여부와 관계없이 휠로 올리고 내린다', (tester) async {
     await pump(tester);
     final terminal = view(tester).terminal;
     final lines = 'line\r\n' * 200;
@@ -65,18 +65,53 @@ void main() {
       readOnly.value = locked;
       await tester.pumpAndSettle();
       final pos = view(tester).scrollController!.position;
-      expect(pos.maxScrollExtent, greaterThan(0));
       pos.jumpTo(pos.maxScrollExtent);
       sent.clear();
       await wheel(tester, -120);
-      final inputs = sent.where((m) => m['type'] == 'pty.input');
-      if (locked) {
-        expect(pos.pixels, lessThan(pos.maxScrollExtent));
-        expect(inputs, isEmpty);
-      } else {
-        expect(pos.pixels, pos.maxScrollExtent);
-        expect(inputs, isNotEmpty);
+      final top = pos.pixels;
+      expect(top, lessThan(pos.maxScrollExtent));
+      await wheel(tester, 120);
+      expect(pos.pixels, greaterThan(top));
+      expect(sent.where((m) => m['type'] == 'pty.input'), isEmpty);
+    }
+  });
+
+  testWidgets('기록이 없는 화면과 대체 화면에서는 연결 중에만 프로그램에 휠을 보낸다', (tester) async {
+    await pump(tester);
+    final terminal = view(tester).terminal;
+    for (final screen in ['', '\x1b[?1049h']) {
+      terminal.write('$screen\x1b[?1003h\x1b[?1006h');
+      for (final locked in [false, true]) {
+        readOnly.value = locked;
+        await tester.pumpAndSettle();
+        sent.clear();
+        await wheel(tester, -120);
+        expect(sent.any((m) => m['type'] == 'pty.input'), !locked);
       }
+    }
+  });
+
+  testWidgets('대화 중 휠을 올리다가 마우스 보고가 켜지고 출력이 계속돼도 이전 기록을 읽는다', (tester) async {
+    await pump(tester);
+    readOnly.value = false;
+    await tester.pump();
+    final terminal = view(tester).terminal;
+    final scroll = view(tester).scrollController!;
+    terminal.write('line\r\n' * 200);
+    await tester.pumpAndSettle();
+    await wheel(tester, -120);
+    var top = scroll.offset;
+    expect(top, lessThan(scroll.position.maxScrollExtent));
+
+    for (final mode in ['\x1b[?1003h\x1b[?1006h', '', '\x1b[?1003l']) {
+      terminal.write('$mode새 답변\r\n');
+      await tester.pumpAndSettle();
+      expect(scroll.offset, top);
+      sent.clear();
+      await wheel(tester, -120);
+      expect(scroll.offset, lessThan(top));
+      expect(sent.where((m) => m['type'] == 'pty.input'), isEmpty);
+      top = scroll.offset;
     }
   });
 

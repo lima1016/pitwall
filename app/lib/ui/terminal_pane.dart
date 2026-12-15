@@ -1221,7 +1221,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
                 cursorBlink: false,
                 shortcuts: terminalShortcuts,
                 onCopy: _copySelection,
-                // Codex처럼 마우스를 잡는 프로그램에서도 왼쪽 드래그는 글자 고르기. 클릭·휠은 프로그램에 간다.
+                // Codex처럼 마우스를 잡는 프로그램에서도 왼쪽 드래그는 글자 고르기. 클릭은 프로그램에 보낸다.
                 dragOverridesMouseReporting: true,
                 mouseCursor: _linkCells == null ? SystemMouseCursors.text : SystemMouseCursors.click,
               ),
