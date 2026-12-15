@@ -702,6 +702,15 @@ abstract class Strings {
   String get teamExisting;
   String get approvalEmpty;
   String get approvalTitle;
+
+  /// 권한 팝업·펫 말풍선: 다음 요청으로 넘기기, 나머지 요청 수와 승인함 열기.
+  String get noticeNext;
+  String approvalMore(int n);
+
+  /// 승인함 일괄 허용: 처음, 두 번째로 누를 때, 그사이 들어와 빠진 요청 표시.
+  String approvalAllowAll(int n);
+  String approvalAllowAllConfirm(int n);
+  String get approvalNew;
   String get inboxTitle;
   String inboxWaiting(int n);
   String chipWorking(int n);

@@ -1408,6 +1408,16 @@ class EnStrings extends Strings {
   @override
   final approvalTitle = 'Approvals';
   @override
+  final noticeNext = 'Next';
+  @override
+  String approvalMore(int n) => '+$n in Approvals';
+  @override
+  String approvalAllowAll(int n) => 'Allow all $n';
+  @override
+  String approvalAllowAllConfirm(int n) => 'Confirm · allow $n';
+  @override
+  final approvalNew = 'New';
+  @override
   final inboxTitle = 'Waiting for you';
   @override
   String inboxWaiting(int n) => '$n waiting';

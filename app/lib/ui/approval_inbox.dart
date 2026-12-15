@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../notify/notify_prefs.dart';
+import '../pet/pet_controller.dart' show PetApproval, PetController;
+import '../pet/pet_overlay.dart' show PetScope;
 import '../state/board_controller.dart';
 import '../state/inbox.dart';
 import '../theme/tokens.dart';
@@ -15,61 +17,129 @@ import 'permission_actions.dart';
 
 Future<void> showApprovalInbox(BuildContext context, BoardController controller) => showDialog<void>(
   context: context,
-  builder: (context) {
-    final p = context.pal;
-    return Align(
-      alignment: Alignment.centerRight,
-      child: Material(
-        key: const ValueKey('approval-inbox'),
-        color: p.panel,
-        child: SizedBox(
-          width: 380,
-          child: ListenableBuilder(
-            listenable: controller,
-            builder: (context, _) {
-              final sessions = inboxSessions(controller.board.sessions);
-              return Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(L.approvalTitle, style: F.title(size: 17, weight: 650, color: p.fg)),
-                        ),
-                        Text(L.inboxWaiting(sessions.length), style: F.text(size: 13, color: p.hot)),
-                        PwIconButton(icon: Icons.close, tooltip: L.panelClose, onPressed: () => Navigator.pop(context)),
-                      ],
-                    ),
-                  ),
-                  if (controller.actionError case final error?) Text(error, style: F.text(size: 13, color: p.hot)),
-                  Expanded(
-                    child: ListView(
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      children: [
-                        if (sessions.isEmpty)
-                          Center(
-                            child: Text(L.approvalEmpty, style: F.text(size: 13, color: p.muted)),
-                          ),
-                        for (final s in sessions)
-                          _RequestCard(
-                            key: ValueKey((s.key, s.answerableRequestId)),
-                            controller: controller,
-                            session: s,
-                            onClose: () => Navigator.pop(context),
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-              );
-            },
-          ),
-        ),
-      ),
-    );
-  },
+  builder: (context) => Align(
+    alignment: Alignment.centerRight,
+    child: Material(
+      key: const ValueKey('approval-inbox'),
+      color: context.pal.panel,
+      child: SizedBox(width: 380, child: _ApprovalInbox(controller: controller)),
+    ),
+  ),
 );
+
+/// 승인함 목록. 답할 수 있는 요청이 둘 이상이면 [N개 모두 허용]: 두 번 눌러야 보내고,
+/// 처음 누를 때 보이던 요청만 허용한다(DESIGN.md 7장 9). 단축키는 없다.
+class _ApprovalInbox extends StatefulWidget {
+  const _ApprovalInbox({required this.controller});
+  final BoardController controller;
+
+  @override
+  State<_ApprovalInbox> createState() => _ApprovalInboxState();
+}
+
+class _ApprovalInboxState extends State<_ApprovalInbox> {
+  /// 확인 상태일 때 처음 누를 때 보이던 요청 id. null이면 확인 전.
+  Set<String>? _picked;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final controller = widget.controller;
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        final sessions = inboxSessions(controller.board.sessions);
+        final answerable = [
+          for (final s in sessions)
+            if (s.pending is PermissionPending && s.answerableRequestId != null && !controller.isAnswering(s)) s,
+        ];
+        final picked = _picked;
+        final live = picked == null ? const <Session>[] : [for (final s in answerable) if (picked.contains(s.answerableRequestId)) s];
+        if (picked != null && live.isEmpty) _picked = null;
+        final confirming = _picked != null;
+        final busy = controller.status != ConnectionStatus.open;
+        return Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(L.approvalTitle, style: F.title(size: 17, weight: 650, color: p.fg)),
+                  ),
+                  Text(L.inboxWaiting(sessions.length), style: F.text(size: 13, color: p.hot)),
+                  PwIconButton(icon: Icons.close, tooltip: L.panelClose, onPressed: () => Navigator.pop(context)),
+                ],
+              ),
+            ),
+            if (confirming || answerable.length > 1)
+              Padding(
+                key: const ValueKey('approval-allow-all'),
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: confirming
+                          ? PwButton(
+                              label: L.approvalAllowAllConfirm(live.length),
+                              icon: Icons.done_all,
+                              onPressed: busy
+                                  ? null
+                                  : () {
+                                      setState(() => _picked = null);
+                                      for (final s in live) {
+                                        controller.answerPermission(s, Decision.allow);
+                                      }
+                                    },
+                            )
+                          : PwButton(
+                              label: L.approvalAllowAll(answerable.length),
+                              icon: Icons.done_all,
+                              kind: ButtonKind.secondary,
+                              onPressed: busy
+                                  ? null
+                                  : () => setState(
+                                      () => _picked = {for (final s in answerable) s.answerableRequestId!},
+                                    ),
+                            ),
+                    ),
+                    if (confirming) ...[
+                      const SizedBox(width: S.s2),
+                      PwButton(
+                        label: L.permCancel,
+                        kind: ButtonKind.secondary,
+                        onPressed: () => setState(() => _picked = null),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            if (controller.actionError case final error?) Text(error, style: F.text(size: 13, color: p.hot)),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                children: [
+                  if (sessions.isEmpty)
+                    Center(
+                      child: Text(L.approvalEmpty, style: F.text(size: 13, color: p.muted)),
+                    ),
+                  for (final s in sessions)
+                    _RequestCard(
+                      key: ValueKey((s.key, s.answerableRequestId)),
+                      controller: controller,
+                      session: s,
+                      fresh: confirming && s.answerableRequestId != null && !_picked!.contains(s.answerableRequestId),
+                      onClose: () => Navigator.pop(context),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
 
 class _RequestCard extends StatelessWidget {
   const _RequestCard({
@@ -77,9 +147,11 @@ class _RequestCard extends StatelessWidget {
     required this.controller,
     required this.session,
     required this.onClose,
-    this.onDefer,
+    this.fresh = false,
   });
-  final VoidCallback? onDefer;
+
+  /// 일괄 허용 확인 중에 들어와 거기서 빠진 요청.
+  final bool fresh;
   final BoardController controller;
   final Session session;
   final VoidCallback onClose;
@@ -99,7 +171,7 @@ class _RequestCard extends StatelessWidget {
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: p.surface,
-        border: Border.all(color: p.line),
+        border: Border.all(color: fresh ? p.hot.withValues(alpha: 0.45) : p.line),
         borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
@@ -112,6 +184,7 @@ class _RequestCard extends StatelessWidget {
               Expanded(
                 child: Text(s.name, style: F.title(size: 14, weight: 650, color: p.fg)),
               ),
+              if (fresh) Text(L.approvalNew, style: F.text(size: 12, weight: 590, color: p.hot)),
               PwIconButton(
                 icon: Icons.open_in_new,
                 tooltip: L.jiraSessionOpen,
@@ -126,7 +199,6 @@ class _RequestCard extends StatelessWidget {
           const SizedBox(height: 10),
           if (s.pending is PermissionPending)
             PermissionBlock(
-              onDefer: onDefer,
               session: s,
               busy: controller.isAnswering(s) || controller.status != ConnectionStatus.open,
               onAnswer: (decision, message) => controller.answerPermission(s, decision, message: message),
@@ -159,6 +231,7 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
   final _queue = <String>{};
   final _dismissed = <String>{};
   Timer? _typing;
+  PetController? _pet;
 
   @override
   void initState() {
@@ -170,6 +243,8 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
   void dispose() {
     FocusManager.instance.removeEarlyKeyEventHandler(_trackTyping);
     _typing?.cancel();
+    final pet = _pet;
+    if (pet != null) WidgetsBinding.instance.addPostFrameCallback((_) => pet.releaseApproval(this));
     super.dispose();
   }
 
@@ -220,17 +295,26 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
       }
     }
     final shown = _queue.firstOrNull;
-    void dismiss() => setState(() {
-      if (shown != null) {
-        _queue.remove(shown);
-        _dismissed.add(shown);
-      }
-    });
-    void defer() {
-      if (_queue.length < 2) return dismiss();
-      setState(() {
-        _queue.remove(shown);
-        _queue.add(shown!);
+    final s = requests[shown];
+    // 지금 포커스를 여기서 본다: 펫 말풍선이 그릴 때는 바뀌는 중인 옛 칸을 볼 수 있다.
+    final autofocus =
+        _typing == null &&
+        FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<EditableText>() == null;
+    // 펫과 대기 말풍선을 켰으면 펫 말풍선에 그린다(빌드 중에는 다른 위젯을 바꾸지 않게 다음 프레임에 넘긴다).
+    final pet = PetScope.maybeOf(context);
+    final toPet = pet != null && pet.hostsApproval;
+    if (pet != _pet) {
+      final old = _pet;
+      if (old != null) WidgetsBinding.instance.addPostFrameCallback((_) => old.releaseApproval(this));
+      _pet = pet;
+    }
+    if (pet != null) {
+      final value = toPet && s != null && shown != null
+          ? PetApproval(owner: this, id: shown, builder: (context) => _body(context, s, shown, autofocus))
+          : null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        value == null ? pet.releaseApproval(this) : pet.approval.value = value;
       });
     }
 
@@ -238,9 +322,10 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
       fit: StackFit.expand,
       children: [
         _PopupRequests(ids: {..._queue, ..._dismissed}, child: widget.child),
-        if (requests[shown] case final s?)
+        // 펫이 없으면 오른쪽 위: 오른쪽 아래는 OS 알림 자리다.
+        if (!toPet && s != null && shown != null)
           Align(
-            alignment: Alignment.bottomRight,
+            alignment: Alignment.topRight,
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: Material(
@@ -252,45 +337,120 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
                   width: 350,
                   child: SingleChildScrollView(
                     key: ValueKey(shown),
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    child: ApprovalFocus(
-                      autofocus: _typing == null &&
-                          FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<EditableText>() == null,
-                      onActivate: () {
-                        _typing?.cancel();
-                        _typing = null;
-                      },
-                      builder: (active) => Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: TextButton(
-                                  onPressed: () {
-                                    dismiss();
-                                    showApprovalInbox(context, c);
-                                  },
-                                  child: Text(_queue.length > 1 ? L.inboxWaiting(_queue.length) : L.approvalTitle),
-                                ),
-                              ),
-                              TextButton(
-                                onPressed: c.isAnswering(s) ? null : defer,
-                                child: Text(active ? 'Esc  ${L.noticeLater}' : L.noticeLater),
-                              ),
-                              PwIconButton(icon: Icons.close, tooltip: L.panelClose, onPressed: dismiss),
-                            ],
-                          ),
-                          _RequestCard(key: ValueKey(shown), onDefer: defer, controller: c, session: s, onClose: dismiss),
-                        ],
-                      ),
-                    ),
+                    padding: const EdgeInsets.fromLTRB(14, 8, 8, 10),
+                    child: _body(context, s, shown, autofocus),
                   ),
                 ),
               ),
             ),
           ),
       ],
+    );
+  }
+
+  void _dismiss(String id) {
+    if (!mounted) return;
+    setState(() {
+      _queue.remove(id);
+      _dismissed.add(id);
+    });
+  }
+
+  /// 맨 뒤로 보낸다. 하나뿐이면 닫는다.
+  void _defer(String id) {
+    if (!mounted) return;
+    if (_queue.length < 2) return _dismiss(id);
+    setState(() {
+      _queue.remove(id);
+      _queue.add(id);
+    });
+  }
+
+  /// 팝업과 펫 말풍선이 같이 쓰는 내용: 세션, 요청 요약과 [허용] [거부], 다음·승인함.
+  Widget _body(BuildContext context, Session s, String id, bool autofocus) {
+    final c = widget.controller;
+    final p = context.pal;
+    final count = _queue.length;
+    final team = s.team == null ? null : c.teams.team(s.team!)?.name;
+    final subtitle = [
+      c.board.projectName(s.projectId) ?? L.projectsUnclassified,
+      ?team,
+      agentName(s.agent),
+    ].join(' · ');
+    return ApprovalFocus(
+      autofocus: autofocus,
+      onActivate: () {
+        _typing?.cancel();
+        _typing = null;
+      },
+      builder: (active) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              AgentLogo(s.agent, size: 16),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  s.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: F.title(size: 14, weight: 650, color: p.fg),
+                ),
+              ),
+              if (count > 1)
+                Text(
+                  '1/$count',
+                  style: F.text(size: 12, weight: 590, color: p.hot).copyWith(
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              PwIconButton(
+                icon: Icons.open_in_new,
+                tooltip: L.jiraSessionOpen,
+                onPressed: () {
+                  _dismiss(id);
+                  c.openSession(s);
+                },
+              ),
+              PwIconButton(icon: Icons.close, tooltip: L.panelClose, onPressed: () => _dismiss(id)),
+            ],
+          ),
+          Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 12, color: p.muted)),
+          const SizedBox(height: 8),
+          if (s.pending is PermissionPending)
+            PermissionBlock(
+              onDefer: () => _defer(id),
+              session: s,
+              busy: c.isAnswering(s) || c.status != ConnectionStatus.open,
+              onAnswer: (decision, message) => c.answerPermission(s, decision, message: message),
+            )
+          else ...[
+            Text(L.status(s.status), style: F.text(size: 13, color: p.hot)),
+            AnswerHint(owned: s.isOwned),
+          ],
+          Row(
+            children: [
+              if (count >= 4)
+                TextButton(
+                  onPressed: () {
+                    _dismiss(id);
+                    showApprovalInbox(context, c);
+                  },
+                  child: Text(L.approvalMore(count - 1)),
+                ),
+              const Spacer(),
+              TextButton(
+                onPressed: c.isAnswering(s) ? null : () => _defer(id),
+                child: Text(
+                  active ? 'Esc  ${count > 1 ? L.noticeNext : L.noticeLater}' : (count > 1 ? L.noticeNext : L.noticeLater),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

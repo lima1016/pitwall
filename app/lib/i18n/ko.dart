@@ -1381,6 +1381,16 @@ class KoStrings extends Strings {
   @override
   final approvalTitle = '승인함';
   @override
+  final noticeNext = '다음';
+  @override
+  String approvalMore(int n) => '+$n 승인함';
+  @override
+  String approvalAllowAll(int n) => '$n개 모두 허용';
+  @override
+  String approvalAllowAllConfirm(int n) => '확인 · $n개 허용';
+  @override
+  final approvalNew = '새 요청';
+  @override
   final inboxTitle = '나를 기다림';
   @override
   String inboxWaiting(int n) => '대기 $n';
