@@ -493,7 +493,8 @@ void main() {
       final (pet, store) = await pumpMenu(tester);
       expect(find.descendant(of: find.byKey(const ValueKey('pet-tile-@nori')), matching: find.text('파이')), findsOneWidget);
       expect(find.descendant(of: find.byKey(const ValueKey('pet-tile-@bunny')), matching: find.text('코니')), findsOneWidget);
-      for (final id in ['@nori', '@bunny', '@classic', null]) {
+      expect(find.byKey(const ValueKey('pet-tile-@classic')), findsNothing);
+      for (final id in ['@nori', '@bunny', null]) {
         final tile = find.byKey(ValueKey('pet-tile-${id ?? 'builtin'}'));
         await tester.ensureVisible(tile);
         await tester.tap(tile);

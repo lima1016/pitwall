@@ -103,7 +103,7 @@ Future<void> main(List<String> args) async {
     tree.seeProjects(controller.connectionEpoch, {for (final p in projects) p.id});
   });
   // 펫. 설정은 같은 app_settings.json의 `pet`.
-  final pet = PetController(board: controller, store: PetSettingsStore.shared(settings), builtin: loadBuiltinPetAsset);
+  final pet = PetController(board: controller, store: PetSettingsStore.shared(settings));
   // 커스텀 제목 표시줄의 창 명령.
   // 창에 파일을 끌어다 놓으면 놓은 자리의 터미널 칸에 경로를 넣는다 (DESIGN.md M6.6 "파일 끌어다 놓기").
   final chrome = WindowChrome()..onFilesDropped = (paths, at) => terminalDropTargets.dropPhysical(paths, at);

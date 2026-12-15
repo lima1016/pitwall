@@ -637,6 +637,21 @@ void main() {
       expect(sent.join(), '안녕하');
     });
 
+    testWidgets('조합 글자는 여백을 포함해 확정된 한글 바로 다음 칸에 그린다', (tester) async {
+      final hub = await pumpLive(tester);
+      hub.handleOutput('t1', base64Encode(utf8.encode('견')));
+      await tester.pump();
+      await engine(tester, '치', composing: 1);
+      final view = tester.state<TerminalViewState>(find.byType(TerminalView));
+      final overlay = find.byWidgetPredicate(
+        (w) => w is CustomPaint && w.painter.runtimeType.toString() == '_ImePainter',
+      );
+      final dynamic painter = tester.widget<CustomPaint>(overlay).painter;
+      final Rect caret = painter.caret();
+      expect(tester.getTopLeft(overlay) + caret.topLeft, view.globalCursorRect.topLeft);
+      await engine(tester, '치');
+    });
+
     testWidgets('조합 중 글자는 보내지 않고, 확정되면 그 글자만 보낸다', (tester) async {
       await pumpLive(tester);
       await engine(tester, 'ㅇ', composing: 1);

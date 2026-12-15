@@ -185,7 +185,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 
 - `app_settings.json`의 `palette`는 현재 스타일을 저장한다. 펫(`pit`·`pi`·`coni`)과 파노라마(`midnight`·`aurora`·`sunset`)는 각각 고유 색을 쓰며 일반 스타일의 밝기 설정 `theme`는 유지한다. `mugunghwa`는 `pit`로 읽는다. 각 묶음의 마지막 선택은 `last_pet_palette`와 `last_panorama_palette`에 기억한다. 현재 선택이 우선이며 저장값이 없거나 유효하지 않으면 `pit`과 `midnight`를 쓴다.
 - `app_settings.json`의 `terminal_transparency`는 터미널 배경 투명도(0~100 정수, 모든 그림 테마에 공통)다. 생략하거나 잘못된 값이면 테마 기본값을 쓴다. 배경 그림을 끄면 값은 유지하고 불투명하게 표시한다.
-- `app_settings.json`의 `pet.selected`는 기본 랙돌이면 `null`, 다른 내장 펫이면 `@nori`·`@bunny`·`@classic`, 가져온 펫이면 등록된 영숫자 id다. 알 수 없는 값은 기본으로 돌아간다.
+- `app_settings.json`의 `pet.selected`는 기본 랙돌이면 `null`, 다른 내장 펫이면 `@nori`·`@bunny`, 가져온 펫이면 등록된 영숫자 id다. 이전 값 `@classic`과 알 수 없는 값은 기본 랙돌로 돌아간다.
 
 ---
 

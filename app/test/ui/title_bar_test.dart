@@ -9,6 +9,7 @@ import 'package:pitwall_app/main.dart';
 import 'package:pitwall_app/notify/desktop_shell.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart' show ConnectionStatus;
+import 'package:pitwall_app/theme/tokens.dart' show Palette;
 import 'package:pitwall_app/ui/sidebar.dart';
 import 'package:pitwall_app/ui/title_bar.dart';
 
@@ -38,6 +39,16 @@ void main() {
     await tester.pumpWidget(PitwallApp(controller: c, theme: ThemeController(SettingsStore(null)), chrome: chrome));
     return (calls, chrome);
   }
+
+  testWidgets('기본과 파노라마 사이를 바꿔도 사이드바가 앱 아이콘을 표시한다', (tester) async {
+    const asset = AssetImage('macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_64.png');
+    for (final p in [Palette.dark, Palette.midnight, Palette.aurora, Palette.sunset, Palette.light]) {
+      await tester.pumpWidget(MaterialApp(theme: themeFor(p), home: const Center(child: BrandMark(size: 18))));
+      await tester.pumpAndSettle();
+      expect(find.image(asset), findsOneWidget);
+      expect(tester.getSize(find.image(asset)), const Size.square(18));
+    }
+  });
 
   testWidgets('상단 바가 없다: 사이드바는 창 맨 위부터, 보드 머리 줄이 가운데 영역 맨 위 줄과 창 버튼을 겸한다', (tester) async {
     await pump(tester);

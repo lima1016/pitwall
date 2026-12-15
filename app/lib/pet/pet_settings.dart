@@ -12,8 +12,7 @@ import '../settings/app_settings.dart';
 enum BuiltinPet {
   pit(null),
   nori('@nori'),
-  bunny('@bunny'),
-  classic('@classic');
+  bunny('@bunny');
 
   const BuiltinPet(this.id);
   final String? id;
