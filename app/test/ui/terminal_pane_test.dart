@@ -8,7 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/pty.dart';
-import 'package:pitwall_app/api/types.dart' show SizeMark;
+import 'package:pitwall_app/api/types.dart' show Agent, SizeMark;
 import 'package:pitwall_app/diag/diag_recorder.dart';
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/terminal_faint.dart';
@@ -340,7 +340,7 @@ void main() {
       clipboard = null;
     });
 
-    Future<void> pumpLive(WidgetTester tester, {bool readOnly = false}) async {
+    Future<void> pumpLive(WidgetTester tester, {bool readOnly = false, Agent agent = Agent.claude}) async {
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
         if (call.method == 'Clipboard.getData') return clipboard == null ? null : {'text': clipboard};
         return null;
@@ -355,7 +355,7 @@ void main() {
         MaterialApp(
           theme: ThemeData(extensions: const [Palette.dark]),
           home: Scaffold(
-            body: TerminalPane(hub: hub, tag: 't1', readOnly: readOnly),
+            body: TerminalPane(hub: hub, tag: 't1', readOnly: readOnly, agent: agent),
           ),
         ),
       );
@@ -516,6 +516,15 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.enter, platform: 'windows');
       await tester.pump();
       expect(sent.last, '\r', reason: 'Enter는 제출');
+    });
+
+    testWidgets('Codex에서 Shift+Enter는 Windows의 Ctrl+J를 누르고 떼며 일반 Enter는 제출한다', (tester) async {
+      await pumpLive(tester, agent: Agent.codex);
+      await shiftEnter(tester);
+      expect(sent, [Platform.isWindows ? '\x1b[74;36;10;1;8;1_\x1b[74;36;10;0;8;1_' : '\n']);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter, platform: 'windows');
+      await tester.pump();
+      expect(sent.last, '\r');
     });
 
     testWidgets('끝난 세션(readOnly)에서는 Shift+Enter도 아무것도 보내지 않는다', (tester) async {

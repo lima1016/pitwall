@@ -888,6 +888,7 @@ class FocusView extends StatelessWidget {
           key: ValueKey('terminal-${owned.tag}'),
           hub: controller.pty,
           tag: owned.tag,
+          agent: s.agent,
           readOnly: finished || !connected,
           autofocus: autofocus,
           workspace: s.workspace,

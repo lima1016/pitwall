@@ -47,6 +47,7 @@ extension _Tools on _TeamChannelScreenState {
                     child: TerminalPane(
                       hub: controller.pty,
                       tag: s.key,
+                      agent: s.agent,
                       workspace: s.workspace,
                       autofocus: false,
                       readOnly: current == null || current.team != s.team || controller.status != ConnectionStatus.open,
