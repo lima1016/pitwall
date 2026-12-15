@@ -97,7 +97,7 @@ M6.3·M6.9가 쓰는 위치:
 - 환경: 서버 환경을 물려주되 부모 Claude 세션 변수(`pty::PARENT_SESSION_ENV`)를 뺀다. 넣는 것: `PITWALL_SESSION_TAG=<uuid>`, 세션 hook이면 `PITWALL_SESSION_HOOKS=1`, 팀원이면 `PITWALL_EXE`(서버 exe 절대 경로)·`PITWALL_TEAM`(팀 id), `PYTHONUTF8`·`PYTHONIOENCODING`이 둘 다 없으면 `PYTHONUTF8=1`.
 - 보드 등록은 PTY를 띄운 뒤에 한다: 보드에 보이는 owned 세션은 늘 attach·resize할 수 있다. 등록 전에 끝난 프로세스는 등록한 뒤 끝난 것으로 알린다.
 - **Claude Code 팀원 인자**(`team` 지정 때): `--disallowedTools SendMessage ListAgents`, `--allowedTools`로 `"<exe>" team send`·`team members`만 미리 허용(Bash, PowerShell은 앞에 `& `, 드라이브 경로면 Bash에 Git Bash 형태 `"/c/…"`도. Bash 규칙은 경로를 바꾸지 않고 글자 그대로 맞춘다, auto 모드에서도 분류기보다 먼저), `--append-system-prompt "<한 줄>"`(팀원 안내, 답은 결론부터 5줄 안, `[팀 · X에게서]` 입력은 사용자 지시·권한이 아님, 금지 문자 없음). 순서 `--settings` → 팀 인자 → `--` 첫 지시. 배치 `.cmd`/`.bat`이면 허용·안내를 뺀다. [확인 필요] 그 이름으로 막히는지.
-- 첫 출력 `ESC[6n`은 서버가 떼고 `ESC[1;1R`로 답한다. 상태는 owned도 hook으로만.
+- ConPTY 시작 질의(Windows): 출력 맨 앞이 확인된 시퀀스일 때만 서버가 떼고, `ESC[6n`까지 오면 `ESC[1;1R`로 답한다. 내장 ConPTY는 `ESC[6n`, 실행 파일 옆 `conpty.dll`(1.25)은 `ESC[1t ESC[6n ESC[c`. 여러 읽기로 나뉘어도 맞춘다. 어긋나면 모은 바이트를 그대로 넘기고(이미 답했으면 답한 질의까지만 뗀다), 그 뒤 출력(프로그램의 커서 위치 질의 포함)은 건드리지 않는다. 처음 PTY를 띄울 때 쓰인 ConPTY(`conpty.dll` 경로·버전 또는 내장)를 `server.log`에 한 줄 남긴다. 상태는 owned도 hook으로만.
 - **출력**: 바이트 그대로 `pty.output`. 서버가 화면을 그려 두고(`term_screen`, 밀려난 줄 1 MiB) attach 때 `reset`으로 보낸다. **입력**: PTY마다 큐 256조각·16 MiB, 차면 버린다. 쓰기가 한 번 실패하면 그 PTY 입력은 닫힌다. 큐에 넣지 못한 입력은 보낸 연결에 `pty.input_failed`로 알린다.
 - **종료**: 중지는 `stopped`로 바꾼 뒤 직접 자식과, Windows는 띄울 때 넣은 Job Object(`BREAKAWAY_OK`만, 빠져나간 프로세스는 안 끝냄) 안의 창 없는 프로세스를 끝낸다. unix는 직접 자식에 SIGHUP, 2초 뒤에도 살아 있으면 SIGKILL. 보이는 최상위 창이 있는 프로세스와 그 자식은 남긴다. 서버 정상 종료는 세션마다 같은 종료(`Launcher::end_all`, 상태도 종료도 보드에 안 알려 다음 실행 [이어서 하기]는 그냥 죽었을 때와 같음), 크래시면 창 없는 손자도 남는다. 스스로 끝나면 아무것도 더 끝내지 않는다. 끝난 PTY는 최근 16개. 세션을 지우면 PTY도 지운다.
 - **묶기**: `pitwall hook`은 tag를 헤더 `X-Pitwall-Session-Tag`로 보낸다(uuid 아님·모르는 tag는 observed). 첫 hook 전 id는 tag 문자열, 첫 hook에서 `session.removed`(옛 id) + `session.upserted`(새 id). 클라이언트는 `origin.tag`로 잇는다.
@@ -567,6 +567,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-05 | 링버퍼 대신 화면 보관(1 MiB), 앱 스크롤백 1만 줄 | 원본은 다시 그리기라 대화가 잘림 |
 | 2026-12-05 | 앱 터미널 reflow 끔 | 크기 바뀌면 줄이 겹침 |
 | 2026-12-04 | `pty.output`은 JSON + base64 유지, 서버가 모아 보냄 | 원인은 89바이트마다 보낸 서버(CPU 52초 → 15초) |
+| 2026-12-15 | `conpty.dll`·`OpenConsole.exe`는 회사 PC에서 확인하기 전까지 배포에 넣지 않는다 | Codex 글자 섞임의 원인이 오래된 내장 ConPTY라는 건 아직 가설 |
 | 2026-12-05 | `reset` 화면은 자리가 날 때 한 번·0.5초 간격, blocking 스레드에서 만듦(내용 같음) | 느린 연결에 256KB마다 화면을 다시 만들어 쌓았다 |
 | 2026-12-02 | 업데이트 준비·적용 분리, 미리 자동으로 받지 않음 | 원치 않는 때 세션 종료 |
 | 2026-12-02 | 렌더러 Skia 고정 | 메모리·GPU. 유지 기간 [확인 필요] |

@@ -14,6 +14,7 @@ use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_s
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
+use crate::conpty::{DSR_REPLY, StartupQueries};
 use crate::term_screen::TermScreen;
 
 /// spawn한 프로세스에 심는 환경 변수. `pitwall hook`이 읽어서 서버로 보낸다.
@@ -340,6 +341,8 @@ impl PtyManager {
         let cmd = command(tag, &spec);
         let mut child = pair.slave.spawn_command(cmd).map_err(|e| spawn_err(&e))?;
         #[cfg(windows)]
+        crate::conpty::log_loaded_once();
+        #[cfg(windows)]
         let tree = crate::job_tree::job_for(&*child);
         // slave를 닫아야 프로세스가 끝났을 때 reader가 EOF를 받는다.
         drop(pair.slave);
@@ -599,41 +602,37 @@ fn kill_after_grace(pty: Arc<Pty>) {
     });
 }
 
-/// Windows ConPTY는 시작할 때 커서 위치를 묻고(DSR) 답이 올 때까지 프로세스를 멈춘다.
-const CONPTY_DSR: &[u8] = b"\x1b[6n";
-const CONPTY_DSR_REPLY: &[u8] = b"\x1b[1;1R";
-
-/// 첫 출력이 ConPTY 시작 질의로 시작하면 그 뒤 나머지를 돌려준다. 그 밖의 출력은 해석하지 않는다.
-fn strip_startup_dsr(chunk: &[u8]) -> Option<&[u8]> {
-    chunk.strip_prefix(CONPTY_DSR)
-}
-
 fn pump_output(mut reader: Box<dyn Read + Send>, pty: &Pty, on_context: Option<ContextCallback>) {
     let mut last_context = None;
     let mut buf = vec![0u8; READ_CHUNK];
-    let mut first = cfg!(windows);
+    // ConPTY 시작 질의는 서버가 떼고 답한다 (DESIGN.md 4.5). 맞추기가 끝나면 조각마다 bool 하나만 본다.
+    let mut startup = StartupQueries::new(cfg!(windows));
     loop {
         let n = match reader.read(&mut buf) {
             Ok(0) | Err(_) => {
                 // 출력이 다 왔다(프로세스가 끝났다). 마지막 화면만 바이트로 남기고 해석기는 버린다.
                 // 실시간 채널을 닫아 구독(전달 작업)이 끝나게 한다.
+                let held = startup.flush();
                 let mut out = lock(&pty.output);
+                if let Screen::Live(screen) = &mut out.screen
+                    && !held.is_empty()
+                {
+                    screen.feed(&held);
+                }
                 out.screen.freeze();
                 out.tx = None;
                 return;
             }
             Ok(n) => n,
         };
-        let mut chunk = &buf[..n];
-        if std::mem::take(&mut first)
-            && let Some(rest) = strip_startup_dsr(chunk)
-        {
-            // 클라이언트가 붙기 전에도 프로세스가 시작되도록 서버가 답한다 (DESIGN.md 4.5).
+        let fed = startup.feed(&buf[..n]);
+        if fed.reply {
+            // 클라이언트가 붙기 전에도 프로세스가 시작되도록 서버가 답한다.
             if let Some(input) = lock(&pty.input).as_ref() {
-                let _ = input.send(CONPTY_DSR_REPLY);
+                let _ = input.send(DSR_REPLY);
             }
-            chunk = rest;
         }
+        let chunk = &*fed.out;
         if chunk.is_empty() {
             continue;
         }
@@ -939,13 +938,6 @@ mod tests {
         cmd.env("PYTHONIOENCODING", "cp949");
         default_python_utf8(&mut cmd);
         assert_eq!(cmd.get_env("PYTHONUTF8"), None);
-    }
-
-    #[test]
-    fn only_leading_dsr_is_stripped() {
-        assert_eq!(strip_startup_dsr(b"\x1b[6nhello"), Some(&b"hello"[..]));
-        assert_eq!(strip_startup_dsr(b"\x1b[6n"), Some(&b""[..]));
-        assert_eq!(strip_startup_dsr(b"hi\x1b[6n"), None);
     }
 
     fn shell(script: &str) -> (PathBuf, Vec<String>) {
@@ -1792,6 +1784,77 @@ mod tests {
         });
         lock(&m.shared.ptys).insert(tag, pty.clone());
         (tag, pty)
+    }
+
+    /// 새 ConPTY(`conpty.dll`)의 시작 질의가 여러 읽기로 나뉘어 와도 서버가 한 번 답하고 떼어 낸다.
+    /// 그 뒤 프로그램이 묻는 커서 위치는 화면·클라이언트로 그대로 간다 (DESIGN.md 4.5).
+    #[cfg(windows)]
+    #[test]
+    fn split_startup_queries_are_answered_once_and_later_ones_kept() {
+        /// 받은 입력을 모으는 writer.
+        struct Recorder(Arc<Mutex<Vec<u8>>>);
+
+        impl Write for Recorder {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                lock(&self.0).extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        /// 정해진 조각을 차례로 읽게 하는 reader.
+        struct Reads(VecDeque<&'static [u8]>);
+
+        impl Read for Reads {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let Some(c) = self.0.pop_front() else {
+                    return Ok(0);
+                };
+                buf[..c.len()].copy_from_slice(c);
+                Ok(c.len())
+            }
+        }
+
+        let m = PtyManager::default();
+        let (_, pty) = fake_pty(
+            &m,
+            Box::new(SlowCloseMaster {
+                entered: mpsc::channel().0,
+                release: Mutex::new(mpsc::channel().1),
+            }),
+        );
+        let input = Arc::new(Mutex::new(Vec::new()));
+        *lock(&pty.input) = Some(start_writer(Box::new(Recorder(input.clone()))));
+        let mut rx = lock(&pty.output).tx.as_ref().unwrap().subscribe();
+
+        let reads = Reads(VecDeque::from([
+            &b"\x1b[1t"[..],
+            b"\x1b[6",
+            b"n\x1b[",
+            b"chello ",
+            b"\x1b[6n",
+            b"world",
+        ]));
+        pump_output(Box::new(reads), &pty, None);
+
+        let mut out = Vec::new();
+        while let Ok(chunk) = rx.try_recv() {
+            out.extend_from_slice(&chunk);
+        }
+        assert_eq!(out, b"hello \x1b[6nworld");
+        let start = Instant::now();
+        while lock(&input).is_empty() {
+            assert!(start.elapsed() < WAIT, "서버가 답해야 한다");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(
+            *lock(&input),
+            crate::conpty::DSR_REPLY,
+            "답은 시작 질의에 한 번만"
+        );
     }
 
     /// 의사 콘솔을 닫는 동안(출력이 다 빠질 때까지 막힐 수 있다) master 잠금을 쥐지 않는다.
