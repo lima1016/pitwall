@@ -97,6 +97,7 @@ Uint8List encodeReport(DiagSummary s, [String comparison = '']) {
   );
   json('terminal.json', {
     'commits': s.commits,
+    'syncMarkers': s.syncMarkers,
     'double': s.doubleSend,
     'lost': s.dropped,
     'diverged': s.diverged,
@@ -142,6 +143,8 @@ Uint8List encodeReport(DiagSummary s, [String comparison = '']) {
     'windowsMessages': [for (final m in s.winMessages) m.toText(stamp)],
     'windowDrag': s.winDrag,
     'isolateMaxMs': s.isoMaxMs,
+    'backgroundStalls': s.backgroundStalls,
+    'backgroundStallMaxMs': s.backgroundMaxMs,
     'stalls': s.stallLog.map((st) => st.toText()).toList(),
     'spikes': [
       for (final (ms, at) in s.rasterSpikes) [at, ms],

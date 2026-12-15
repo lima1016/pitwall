@@ -31,6 +31,9 @@ class PetScope extends InheritedNotifier<PetController> {
 /// 펫 위 자리가 이보다 좁으면 말풍선을 펫 아래로 뒤집는다(창 밖으로 잘리지 않게).
 const _flipRoom = 160.0;
 
+/// 권한 요청 말풍선은 버튼까지 들어가 더 높다.
+const _approvalFlipRoom = 300.0;
+
 /// 펫과 창 가장자리 사이 최소 여백. 0이라 창 끝까지 붙여 놓을 수 있다(2026-12-01 사용자 요청).
 const petEdge = 0.0;
 
@@ -185,7 +188,7 @@ class _PetLayerState extends State<PetLayer> implements PetPointerHandler {
   @override
   Widget build(BuildContext context) => Positioned.fill(
     child: ListenableBuilder(
-      listenable: pet,
+      listenable: Listenable.merge([pet, pet.approval]),
       builder: (context, _) => LayoutBuilder(builder: (context, box) => _build(context, box.biggest)),
     ),
   );
@@ -205,12 +208,16 @@ class _PetLayerState extends State<PetLayer> implements PetPointerHandler {
     WidgetsBinding.instance.addPostFrameCallback((_) => _publishRect());
     // 말풍선은 펫이 화면 왼쪽 절반이면 왼쪽 정렬(꼬리 왼쪽), 오른쪽 절반이면 오른쪽 정렬.
     final leftSide = at.dx + size / 2 <= area.width / 2;
-    final bubble = pet.bubble;
+    // 권한 요청이 있으면 요약 말풍선 자리에 그 요청을 그린다(말풍선은 늘 하나).
+    final approval = pet.hostsApproval ? pet.approval.value : null;
+    final bubble = approval == null ? pet.bubble : null;
     // 앱 알림(#273)은 대기 말풍선 위에 쌓는다(대기가 펫 쪽). 펫 위에 자리가 모자라면 둘 다 펫 아래로 뒤집는다.
     final notices = NoticeScope.maybeOf(context);
     final notice = notices?.current;
     final petTop = area.height - at.dy - size;
-    final below = (bubble != null || notice != null) && petTop < _flipRoom;
+    final below =
+        (bubble != null || notice != null || approval != null) &&
+        petTop < (approval == null ? _flipRoom : _approvalFlipRoom);
     // 흐리게: 펫 그림만. 말풍선은 그대로 읽힌다. 0이어도 Opacity를 늘 둔다: 0일 때만 빼면 흐리게를 켜고 끌 때
     // 위젯 구조가 바뀌어 PetFigure가 새로 만들어지고, 움직임 시계와 구운 그림이 처음으로 돌아가 펫이 튄다.
     // (불투명도 1이면 Opacity는 따로 합성하지 않고 그대로 그린다.)
@@ -219,7 +226,8 @@ class _PetLayerState extends State<PetLayer> implements PetPointerHandler {
       opacity: 1 - s.fade,
       child: PetFigure(
         key: const ValueKey('pet-figure'), mood: pet.mood, art: pet.artFor(pet.mood),
-        size: size, builtin: s.selectedEntry == null,
+        size: size,
+        crew: s.builtin,
       ),
     );
     final figure = Tooltip(
@@ -234,7 +242,14 @@ class _PetLayerState extends State<PetLayer> implements PetPointerHandler {
     );
     // 펫에 가장 가까운 말풍선만 꼬리를 단다.
     final waitingTail = BubbleTail(left: leftSide, inset: size / 2, up: below);
-    final Widget? waitingView = bubble == null
+    final Widget? waitingView = approval != null
+        ? PetApprovalView(
+            key: const ValueKey('pet-approval'),
+            approval: approval,
+            tail: waitingTail,
+            maxHeight: math.max(160, (below ? at.dy : petTop) - S.s4),
+          )
+        : bubble == null
         ? null
         : PetBubbleView(
             key: const ValueKey('pet-bubble-view'),
@@ -249,7 +264,7 @@ class _PetLayerState extends State<PetLayer> implements PetPointerHandler {
             key: ValueKey('pet-notice-${notice.id}'),
             notice: notice,
             notices: notices,
-            tail: bubble == null ? waitingTail : null,
+            tail: waitingView == null ? waitingTail : null,
           );
     // 펫 바로 위에 붙인다. 대기 중이면 펫이 뛰어오르므로 그 높이만큼만 더 띄운다(펫 위일 때만).
     final rise = S.s1 + (pet.mood == PetMood.waiting ? petPeakRise(PetMood.waiting, size) : 0);
@@ -265,7 +280,8 @@ class _PetLayerState extends State<PetLayer> implements PetPointerHandler {
       child: waitingView == null && noticeView == null
           ? const SizedBox.shrink(key: ValueKey('pet-no-bubble'))
           : Padding(
-              key: ValueKey('pet-bubble-${notice?.id}-${bubble != null}-$below'),
+              // 권한 요청끼리 바뀔 때는 애니메이션 없이 갈아 끼운다: 사라지는 말풍선의 버튼이 눌리지 않게.
+              key: ValueKey('pet-bubble-${notice?.id}-${bubble != null}-${approval != null}-$below'),
               padding: below ? const EdgeInsets.only(top: S.s1 + 2) : EdgeInsets.only(bottom: rise),
               child: Column(
                 key: const ValueKey('pet-bubble'),
@@ -300,6 +316,58 @@ class _PetLayerState extends State<PetLayer> implements PetPointerHandler {
               ? Positioned(left: at.dx, bottom: at.dy, child: layer)
               : Positioned(right: area.width - at.dx - size, bottom: at.dy, child: layer),
       ],
+    );
+  }
+}
+
+/// 권한 요청 말풍선. 내용(세션·요약·[허용] [거부])은 승인 팝업이 그린다. 높으면 안에서 스크롤한다.
+class PetApprovalView extends StatelessWidget {
+  const PetApprovalView({super.key, required this.approval, required this.tail, required this.maxHeight});
+  final PetApproval approval;
+  final BubbleTail tail;
+  final double maxHeight;
+
+  static const width = 340.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final border = p.hot.withValues(alpha: 0.45);
+    final inset = (tail.inset - BubbleTail.width / 2).clamp(R.lg, width - BubbleTail.width - R.lg).toDouble();
+    Widget tailView() => Padding(
+      padding: tail.left ? EdgeInsets.only(left: inset) : EdgeInsets.only(right: inset),
+      child: CustomPaint(
+        size: const Size(BubbleTail.width, BubbleTail.height),
+        painter: BubbleTailPainter(fill: p.surface, border: border, up: tail.up),
+      ),
+    );
+    return SizedBox(
+      width: width,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: tail.left ? CrossAxisAlignment.start : CrossAxisAlignment.end,
+        children: [
+          if (tail.up) tailView(),
+          Material(
+            color: p.surface,
+            elevation: 8,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(R.md + 2),
+              side: BorderSide(color: border),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: maxHeight),
+              child: SingleChildScrollView(
+                key: ValueKey(approval.id),
+                padding: const EdgeInsets.fromLTRB(12, 8, 8, 10),
+                child: Builder(builder: approval.builder),
+              ),
+            ),
+          ),
+          if (!tail.up) tailView(),
+        ],
+      ),
     );
   }
 }

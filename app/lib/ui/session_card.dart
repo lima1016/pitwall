@@ -10,6 +10,7 @@ import '../state/board_controller.dart';
 import '../state/status_groups.dart';
 import '../theme/tokens.dart';
 import 'agent_logo.dart';
+import 'approval_inbox.dart' show ApprovalPopupHost;
 import 'common.dart';
 import 'context_chip.dart';
 import 'live_session.dart';
@@ -291,7 +292,7 @@ class _CardSurfaceState extends State<_CardSurface> {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final border = widget.question && (p.racing || p.look.scenery || p.hanji)
+    final border = widget.question && (p.racing || p.look.scenery || p.petTheme)
         ? p.question.withValues(alpha: .45)
         : widget.hot
         ? p.hotLine
@@ -312,7 +313,7 @@ class _CardSurfaceState extends State<_CardSurface> {
             margin: widget.hot ? const EdgeInsets.all(4) : EdgeInsets.zero,
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: p.hanji
+              color: p.petTheme
                   ? p.surface.withValues(alpha: .94)
                   : p.racing && _hover ? p.surfaceHover : p.surface,
               borderRadius: BorderRadius.circular(p.racing ? R.sm : 10),
@@ -438,12 +439,14 @@ class _AskBox extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           CommandBlock(pending.summary.isEmpty ? pending.toolName : pending.summary),
-          const SizedBox(height: S.s2),
-          if (requestId != null)
-            // 요청이 바뀌면 사유 입력 상태를 새로 시작한다.
-            PermissionActions(key: ValueKey(requestId), busy: answering, onAnswer: onAnswer)
-          else
-            AnswerHint(owned: session.isOwned),
+          if (!ApprovalPopupHost.handles(context, requestId)) ...[
+            const SizedBox(height: S.s2),
+            if (requestId != null)
+              // 요청이 바뀌면 사유 입력 상태를 새로 시작한다.
+              PermissionActions(key: ValueKey(requestId), busy: answering, onAnswer: onAnswer)
+            else
+              AnswerHint(owned: session.isOwned),
+          ],
         ],
       ),
     );

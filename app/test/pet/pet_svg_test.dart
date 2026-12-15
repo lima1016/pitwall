@@ -7,7 +7,6 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/pet/pet_anim.dart';
-import 'package:pitwall_app/pet/pet_controller.dart';
 import 'package:pitwall_app/pet/pet_settings.dart';
 import 'package:pitwall_app/pet/pet_svg.dart';
 
@@ -169,22 +168,27 @@ void main() {
     });
   });
 
-  test('내장 펫 SVG(기본·상태별 3장)는 검사를 통과한다', () async {
-    for (final f in builtinPetAssets.values) {
+  const svgFiles = {
+    PetSlot.base: 'test/pet/fixtures/default.svg',
+    PetSlot.working: 'test/pet/fixtures/default-working.svg',
+    PetSlot.waiting: 'test/pet/fixtures/default-waiting.svg',
+  };
+  test('상태별 SVG 예제 3장은 검사를 통과한다', () async {
+    for (final f in svgFiles.values) {
       final bytes = File(f).readAsBytesSync();
       expect(bytes.length, lessThan(8 * 1024), reason: f);
       expect(await problemOf(bytes), isNull, reason: f);
     }
   });
 
-  test('피트의 각 동작이 Flutter에서 층을 나눈 뒤에도 재생된다', () async {
+  test('예제 SVG의 각 동작이 Flutter에서 층을 나눈 뒤에도 재생된다', () async {
     const motions = {
       PetSlot.base: {'breathe', 'blink', 'flick'},
       PetSlot.working: {'bank', 'race'},
       PetSlot.waiting: {'tilt', 'wave', 'bounce'},
     };
     for (final slot in PetSlot.values) {
-      final art = await preparePetArt(File(builtinPetAssets[slot]!).readAsStringSync());
+      final art = await preparePetArt(File(svgFiles[slot]!).readAsStringSync());
       final names = {
         for (final layer in art.layers)
           for (final link in layer.chain) link.animation.name,

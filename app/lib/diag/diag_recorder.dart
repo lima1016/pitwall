@@ -13,6 +13,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
 
+import '../api/pty_control.dart';
 import '../ui/frame_cost.dart';
 import 'isolate_beat.dart';
 import 'keyboard_layout.dart';
@@ -394,6 +395,8 @@ class DiagSummary {
   /// 서버 연결이 다시 열린 횟수(보던 터미널이 있을 때만). [terminalResets] 중 이 때문인 것을 가른다.
   int reconnects = 0;
   int stalls = 0;
+  int backgroundStalls = 0, backgroundMaxMs = 0;
+  int syncMarkers = 0;
   int? maxStallMs;
   int frames = 0;
   int slowFrames = 0;
@@ -544,7 +547,8 @@ class DiagSummary {
       'echo ${_echo()} (n ${echoMs.length})',
       'output clear $clears (composing $clearsComposing) · sync $syncs (composing $syncsComposing) · terminal-reset $terminalResets (reconnect $reconnects)',
       'size-mismatch $sizeMismatch',
-      'frames $frames · slow(${refreshHz > 0 ? '${refreshHz.round()}Hz' : '>16ms'}) $slowFrames · max $max · stall max $stall (>100ms $stalls)',
+      'frames $frames · slow(${refreshHz > 0 ? '${refreshHz.round()}Hz' : '>16ms'}) $slowFrames · max $max · stall max $stall (>100ms $stalls)'
+          '${backgroundStalls == 0 ? '' : ' · background $backgroundStalls (max ${backgroundMaxMs}ms)'}',
       'memory $mem',
       'raster ${_raster()} · build ${_build()} · fps ${_fps()} · beats $beats · heavy ${_heavy()}'
           '${spikes.isEmpty ? '' : ' · spikes ${spikes.join(' ')}'}',
@@ -622,6 +626,7 @@ class DiagRecorder extends ChangeNotifier {
     void Function(TimingsCallback)? addTimings,
     void Function(TimingsCallback)? removeTimings,
     int Function()? rss,
+    bool Function()? windowActive,
     String Function()? keyboard,
     int Function()? displays,
     double Function()? viewDpr,
@@ -644,11 +649,13 @@ class DiagRecorder extends ChangeNotifier {
        _viewSize = viewSize ?? _firstViewSize,
        _addTimings = addTimings ?? ((c) => SchedulerBinding.instance.addTimingsCallback(c)),
        _removeTimings = removeTimings ?? ((c) => SchedulerBinding.instance.removeTimingsCallback(c)),
+       _windowActive = windowActive ?? (() => WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed),
        _rss = rss ?? (() => ProcessInfo.currentRss);
 
   final DateTime Function() _clock;
   final void Function(TimingsCallback) _addTimings;
   final void Function(TimingsCallback) _removeTimings;
+  final bool Function() _windowActive;
   final int Function() _rss;
 
   /// 논리 코어 수. CPU %는 PC 전체 대비라, 코어 하나를 다 쓰면 100/코어 수 %다.
@@ -700,6 +707,7 @@ class DiagRecorder extends ChangeNotifier {
   Timer? _stallTimer;
   DateTime? _lastTick;
   double? _dpr;
+  final _waitingContent = <Object, DateTime>{};
   final _pending = <Object, DateTime>{};
   final _warned = <Object>{};
   final _stages = <Object, Map<InputStage, int>>{};
@@ -709,6 +717,7 @@ class DiagRecorder extends ChangeNotifier {
     _stages.putIfAbsent(pane, () => {})[stage] = elapsed.inMicroseconds;
   }
 
+  final markCount = ValueNotifier<int>(0);
   DiagSummary? get current => _s;
   bool detailed = false;
   int _build = 0, _raster = 0;
@@ -724,14 +733,15 @@ class DiagRecorder extends ChangeNotifier {
 
   DateTime? _startedAt;
   DiagSummary? _s;
-  String? _lastKey;
+  // 중복 여부만 비교하고 입력 원문은 보관하지 않는다.
+  int? _lastKey;
   DateTime? _lastKeyAt;
   int? _composingRow;
 
   /// 세션 시작: 응답을 기다리는 것(토큰 → 기록), 응답 받은 tag → 기록(첫 hook까지), 응답 전에 온 첫 출력.
   final _launchOpen = <int, DiagLaunch>{};
-  final _launchByTag = <String, DiagLaunch>{};
-  final _launchEarlyOut = <String, int>{};
+  final _launchByTag = <int, DiagLaunch>{};
+  final _launchEarlyOut = <int, int>{};
   int _launchNext = 0;
   static const _launchKeepTags = 32;
   bool _composingJumped = false;
@@ -782,6 +792,7 @@ class DiagRecorder extends ChangeNotifier {
     _launchEarlyOut.clear();
     _composingJumped = false;
     _composingOut = false;
+    _waitingContent.clear();
     _pending.clear();
     _stages.clear();
     _warned.clear();
@@ -1115,6 +1126,10 @@ class DiagRecorder extends ChangeNotifier {
     final rss = _rssMb();
     if (lag > _stallOver) {
       s.stalls++;
+      if (!_windowActive()) {
+        s.backgroundStalls++;
+        if (lag > s.backgroundMaxMs) s.backgroundMaxMs = lag;
+      }
       note(Incident.stall, lag);
       final before = _win.rssMb;
       final stall = DiagStall._(
@@ -1149,6 +1164,7 @@ class DiagRecorder extends ChangeNotifier {
     final s = _s;
     if (s == null) return null;
     _expireInputs(_clock());
+    _waitingContent.clear();
     _pending.clear();
     _stages.clear();
     _warned.clear();
@@ -1196,7 +1212,7 @@ class DiagRecorder extends ChangeNotifier {
     s.commits++;
     s.chars += fresh.runes.length;
     final at = _lastKeyAt;
-    if (at != null && fresh == _lastKey && _clock().difference(at) <= _doubleSendWindow) {
+    if (at != null && Object.hash(s, fresh) == _lastKey && _clock().difference(at) <= _doubleSendWindow) {
       s.doubleSend++;
       note(Incident.duplicate);
     }
@@ -1205,7 +1221,7 @@ class DiagRecorder extends ChangeNotifier {
   /// 키 이벤트 경로로 PTY에 간 글자 하나.
   void keyText(String char) {
     if (_s == null) return;
-    _lastKey = char;
+    _lastKey = Object.hash(_s, char);
     _lastKeyAt = _clock();
   }
 
@@ -1263,10 +1279,10 @@ class DiagRecorder extends ChangeNotifier {
     if (tag == null) {
       l.failed = true;
     } else {
-      final early = _launchEarlyOut.remove(tag);
+      final early = _launchEarlyOut.remove(Object.hash(_s, tag));
       if (early != null) l.outMs = (early - l.atMs).clamp(0, 1 << 31);
       if (_launchByTag.length >= _launchKeepTags) _launchByTag.remove(_launchByTag.keys.first);
-      _launchByTag[tag] = l;
+      _launchByTag[Object.hash(_s, tag)] = l;
     }
     if (_launchOpen.isEmpty) _launchEarlyOut.clear();
   }
@@ -1276,18 +1292,18 @@ class DiagRecorder extends ChangeNotifier {
 
   /// [tag] 터미널에 출력이 왔다. 시작 중인 세션의 첫 출력만 남긴다.
   void launchOutput(String tag) {
-    final l = _launchByTag[tag];
+    final l = _launchByTag[Object.hash(_s, tag)];
     final now = elapsed.inMilliseconds;
     if (l != null) {
       l.outMs ??= now - l.atMs;
     } else if (_launchOpen.isNotEmpty && _launchEarlyOut.length < _launchKeepTags) {
-      _launchEarlyOut.putIfAbsent(tag, () => now);
+      _launchEarlyOut.putIfAbsent(Object.hash(_s, tag), () => now);
     }
   }
 
   /// [tag] 세션의 첫 hook(세션 id가 claude id로 바뀜). 그 뒤로는 그 세션을 보지 않는다.
   void launchHook(String tag) {
-    final l = _launchByTag.remove(tag);
+    final l = _launchByTag.remove(Object.hash(_s, tag));
     if (l == null) return;
     l.hookMs = elapsed.inMilliseconds - l.atMs;
   }
@@ -1346,6 +1362,7 @@ class DiagRecorder extends ChangeNotifier {
         if (us >= 0 && us <= 2000000) _s!.timeline.stage('${e.key.name}ToSend', us);
       }
     }
+    _waitingContent.remove(pane);
     _pending.putIfAbsent(pane, _clock);
   }
 
@@ -1353,14 +1370,24 @@ class DiagRecorder extends ChangeNotifier {
   void output(Uint8List data, {required bool composing, Object pane = 0, bool matchInput = true}) {
     final s = _s;
     if (s == null) return;
-    if (matchInput) arrived(pane);
+    if (matchInput) arrived(pane, data);
     _scanOutput(s, data, composing);
   }
 
-  void arrived(Object pane) {
+  void arrived(Object pane, [Uint8List? bytes]) {
     final s = _s;
     if (s == null) return;
     final at = _pending.remove(pane);
+    final start = _waitingContent.remove(pane) ?? at;
+    if (start != null) {
+      if (bytes != null && syncMarkerOnly(bytes)) {
+        if (_waitingContent.length >= 128) _waitingContent.remove(_waitingContent.keys.first);
+        _waitingContent[pane] = start;
+      } else {
+        final us = _clock().difference(start).inMicroseconds;
+        if (us >= 0) s.timeline.stage('sendToNonMarker', us);
+      }
+    }
     if (at != null) {
       _warned.remove(pane);
       final d = _clock().difference(at).inMilliseconds.clamp(0, 1 << 40);

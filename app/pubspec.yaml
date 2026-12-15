@@ -2,7 +2,7 @@ name: pitwall_app
 description: "pitwall 데스크톱 앱 (Windows). pitwall 서버 REST/WebSocket API의 클라이언트."
 publish_to: 'none'
 
-version: 1.0.0+18
+version: 1.1.0+19
 
 environment:
   sdk: ^3.14.0
@@ -14,8 +14,9 @@ dependencies:
     sdk: flutter
   flutter_svg: ^2.5.1
   material_ui: ^1.1.0
-  vector_graphics_compiler: ^1.3.7
-  xterm2: ^5.5.0
+  path_parsing: ^1.1.0
+  vector_graphics_compiler: ^1.3.8
+  xterm2: ^5.6.0
 
 dev_dependencies:
   flutter_test:
@@ -26,7 +27,8 @@ flutter:
   uses-material-design: true
   assets:
     # 테마 바탕 그림 (출처는 같은 폴더 SOURCES.md)
-    - assets/theme/mugunghwa.png
+    - assets/theme/panorama/
+    - assets/theme/pets/
     - assets/theme/lake/
     - assets/theme/circuit/
     - assets/release_notes.json
@@ -36,9 +38,8 @@ flutter:
     # 테마별 정적 프로필 (팀원 0~11, 나 = me)
     - assets/faces/
     - assets/team.svg
-    - assets/pets/default.svg
-    - assets/pets/default-working.svg
-    - assets/pets/default-waiting.svg
+    - macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_64.png
+    - assets/pets/
   # 글꼴 (SIL OFL, 라이선스는 같은 폴더의 *-OFL.txt).
   # Pitwall Sans = Pretendard 1.3.9를 KS X 1001 한글 2350자 + 라틴·기호 + 앱 문구 글자로 줄인 것(pyftsubset).
   # OFL 예약 이름 때문에 이름을 바꿨다. 없는 한글은 Malgun Gothic으로 그린다.

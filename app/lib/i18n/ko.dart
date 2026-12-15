@@ -71,6 +71,20 @@ class KoStrings extends Strings {
   @override
   String get diagEventLaunch => '세션 시작';
   @override
+  String get diagSessions => '세션 진단';
+  @override
+  String get diagSessionHelp => '직접 실행한 세션의 상태가 바뀌면 표시합니다. 실패 전 30초와 이후 최대 15초를 자동으로 표시합니다.';
+  @override
+  String get diagWaitFailed => '종료 확인 실패';
+  @override
+  String get diagStopRequested => '중지 요청';
+  @override
+  String get diagConversation => '대화 종료 신호';
+  @override
+  String get diagExitCode => '종료 코드';
+  @override
+  String get diagDetails => '성능 상세';
+  @override
   String get diagEventExit => '세션 종료';
   @override
   String get diagEventObserved => '외부 세션';
@@ -246,6 +260,8 @@ class KoStrings extends Strings {
   final focusDisconnected = 'pitwall 연결이 끊겼습니다. 다시 연결될 때까지 터미널 입력이 멈춥니다.';
   @override
   final focusFinished = '세션이 끝났습니다. 마지막 화면입니다.';
+  @override
+  final focusInputLost = '입력이 세션에 전달되지 않습니다. 세션을 끝내고 새로 시작하세요.';
   @override
   final focusRestart = '새로 시작';
   @override
@@ -765,9 +781,21 @@ class KoStrings extends Strings {
   @override
   final paletteBasic = '기본';
   @override
-  final paletteMugunghwa = '무궁화';
+  final palettePet = '펫';
   @override
-  final mugunghwaPetals = '흩날리는 꽃잎';
+  final palettePanorama = '파노라마';
+  @override
+  final paletteMidnight = '미드나이트';
+  @override
+  final paletteAurora = '오로라';
+  @override
+  final paletteSunset = '노을';
+  @override
+  final panoramaHint = '작업 화면에 펼쳐질 풍경을 고르세요.';
+  @override
+  final petStyleHint = '함께할 캐릭터를 고르세요.';
+  @override
+  final palettePit = '피트';
   @override
   final paletteForest = '숲';
   @override
@@ -1243,6 +1271,10 @@ class KoStrings extends Strings {
   @override
   final petBuiltinName = '피트 (기본)';
   @override
+  final petNori = '파이';
+  @override
+  final petBunny = '코니';
+  @override
   final petInUse = '사용 중';
   @override
   final petUse = '이 펫 쓰기';
@@ -1348,6 +1380,16 @@ class KoStrings extends Strings {
   final approvalEmpty = '대기 중인 요청이 없습니다.';
   @override
   final approvalTitle = '승인함';
+  @override
+  final noticeNext = '다음';
+  @override
+  String approvalMore(int n) => '+$n 승인함';
+  @override
+  String approvalAllowAll(int n) => '$n개 모두 허용';
+  @override
+  String approvalAllowAllConfirm(int n) => '확인 · $n개 허용';
+  @override
+  final approvalNew = '새 요청';
   @override
   final inboxTitle = '나를 기다림';
   @override
@@ -1864,6 +1906,10 @@ class KoStrings extends Strings {
   final terminalSettings = '터미널';
   @override
   final lineSpacing = '줄 간격';
+  @override
+  final terminalTransparency = '배경 투명도';
+  @override
+  final terminalArtOff = '배경 그림이 있는 스타일에서 그림을 켜면 조절할 수 있습니다.';
   @override
   final spacingTight = '좁게';
   @override

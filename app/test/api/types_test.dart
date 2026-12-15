@@ -219,6 +219,12 @@ void main() {
       expect(BoardEvent.parse('{"type":"pty.output","session_id":"s1"}'), isNull);
     });
 
+    test('pty.input_failed', () {
+      final e = BoardEvent.parse('{"type":"pty.input_failed","session_id":"t1"}');
+      expect((e as PtyInputFailed).sessionId, 't1');
+      expect(BoardEvent.parse('{"type":"pty.input_failed"}'), isNull);
+    });
+
     test('answerableRequestId: needs_permission이고 request_id가 있을 때만', () {
       Session with_(String status, String? rid) => Session.fromJson(sessionJson({
         'status': status,

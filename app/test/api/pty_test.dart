@@ -537,6 +537,31 @@ void main() {
     expect(w.ofType('pty.attach').length, 1);
   });
 
+  test('pty.input_failed: 버린 입력을 화면을 새로 받을 때(reset)까지 기억한다', () {
+    var changes = 0;
+    final hub = PtyHub(onInputLost: () => changes++);
+    hub.connected(Wire().send);
+    hub.subscribe('tag-1', FakeView());
+    hub.noteSession(owned('claude-1', 'tag-1'));
+    expect(hub.inputLost('tag-1'), isFalse);
+
+    hub.handleInputFailed('tag-1');
+    hub.handleInputFailed('tag-1');
+    expect(hub.inputLost('tag-1'), isTrue);
+    expect(changes, 1, reason: '같은 터미널은 한 번만 알린다');
+
+    hub.handleOutput('claude-1', b64('x'));
+    expect(hub.inputLost('tag-1'), isTrue, reason: '살아 있는 프로세스의 출력으로는 지우지 않는다');
+    hub.handleOutput('claude-1', b64('screen'), reset: true);
+    expect(hub.inputLost('tag-1'), isFalse);
+    expect(changes, 2);
+
+    hub.handleInputFailed('claude-1');
+    expect(hub.inputLost('tag-1'), isTrue, reason: 'claude id로 와도 tag로 찾는다');
+    hub.connected(Wire().send);
+    expect(hub.inputLost('tag-1'), isFalse, reason: '다시 연결하면 지운다');
+  });
+
   group('detach (DESIGN.md M6.7 오래 켜 두기)', () {
     const wait = Duration(seconds: 5);
 
@@ -852,6 +877,37 @@ void main() {
       await wait();
       expect(a.writes, ['abc'], reason: '모은 것을 한 번에');
       expect(b.writes, ['ABC']);
+    });
+
+    test('늦은 응답도 동기화 시작과 첫 본문까지는 출력 박자를 기다리지 않는다', () async {
+      var now = DateTime(2026);
+      final hub = PtyHub(outputInterval: tick, windowActive: () => true, clock: () => now);
+      hub.connected(Wire().send);
+      final view = FakeView();
+      hub.subscribe('t1', view);
+      hub.input('t1', 'a');
+      now = now.add(const Duration(milliseconds: 1300));
+      hub.handleOutput('t1', b64('\x1b[?2026h'));
+      expect(view.writes, hasLength(1));
+      hub.handleOutput('t1', b64('a\x1b[?2026l'));
+      expect(view.writes, hasLength(2));
+      hub.handleOutput('t1', b64('more'));
+      expect(view.writes, hasLength(2));
+      await wait();
+      expect(view.text, endsWith('more'));
+    });
+
+    test('터미널 자동 응답은 대기 중인 출력을 비우거나 입력 우선 처리를 켜지 않는다', () async {
+      final hub = PtyHub(outputInterval: tick, windowActive: () => true);
+      hub.connected(Wire().send);
+      final view = FakeView();
+      hub.subscribe('t1', view);
+      hub.handleOutput('t1', b64('a'));
+      expect(hub.reply('t1', 'reply'), isTrue);
+      hub.handleOutput('t1', b64('b'));
+      expect(view.writes, isEmpty);
+      await wait();
+      expect(view.text, 'ab');
     });
 
     test('키를 누른 터미널의 출력은 바로 넘기고, 모아 둔 것도 그때 먼저 넘긴다', () async {

@@ -6,7 +6,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter/widgets.dart' show WidgetBuilder;
 
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
@@ -25,20 +25,16 @@ PetSlot slotFor(PetMood mood) => switch (mood) {
   PetMood.waiting => PetSlot.waiting,
 };
 
-/// 내장 펫 "피트"의 칸별 그림.
-const builtinPetAssets = {
-  PetSlot.base: 'assets/pets/default.svg',
-  PetSlot.working: 'assets/pets/default-working.svg',
-  PetSlot.waiting: 'assets/pets/default-waiting.svg',
-};
+/// 펫 말풍선에 옮겨 그리는 권한 요청 내용. 승인 팝업(approval_inbox.dart)이 매번 새로 채운다.
+class PetApproval {
+  const PetApproval({required this.owner, required this.id, required this.builder});
 
-/// 내장 펫 칸 그림을 읽는다. 없으면 null.
-typedef BuiltinPetLoader = Future<String?> Function(PetSlot slot);
+  /// 채운 쪽. 사라질 때 자기 것만 지운다([releaseApproval]).
+  final Object owner;
 
-/// 앱 번들에서 내장 펫 그림을 읽는다.
-Future<String?> loadBuiltinPetAsset(PetSlot slot) async {
-  final path = builtinPetAssets[slot];
-  return path == null ? null : rootBundle.loadString(path);
+  /// 보이는 요청 id. 바뀌면 말풍선을 바꿈 애니메이션으로 갈아 끼운다.
+  final String id;
+  final WidgetBuilder builder;
 }
 
 class PetController extends ChangeNotifier {
@@ -48,7 +44,6 @@ class PetController extends ChangeNotifier {
     PetLibrary? library,
     PickSvgFile? pickFile,
     DateTime Function()? now,
-    this.builtin,
   }) : _store = store,
        library = library ?? (store.petsRoot == null ? null : PetLibrary(store.petsRoot!)),
        _pick = pickFile ?? pickSvgFile,
@@ -92,8 +87,16 @@ class PetController extends ChangeNotifier {
 
   Timer? _doneTimer;
 
-  /// 고른 가져온 펫이 없을 때 내장 펫 칸 그림을 읽는다. null이면 한 장짜리 내장 펫(`builtinPetPicture`).
-  final BuiltinPetLoader? builtin;
+  /// 펫 말풍선에 띄울 권한 요청. null이면 없다. 응답은 그 안의 버튼·단축키를 사용자가 눌렀을 때만 간다.
+  final approval = ValueNotifier<PetApproval?>(null);
+
+  /// 승인 팝업을 펫 말풍선으로 옮길지: 펫과 대기 말풍선을 둘 다 켰을 때.
+  bool get hostsApproval => _settings.enabled && _settings.bubble;
+
+  /// [owner]가 채운 권한 요청을 지운다. 펫이 이미 닫혔으면 아무것도 하지 않는다.
+  void releaseApproval(Object owner) {
+    if (!_disposed && approval.value?.owner == owner) approval.value = null;
+  }
 
   /// 고른 펫의 칸별 그림(검사·정리된 SVG와, CSS 애니메이션이 있으면 미리 나눈 층). 비었으면 내장 펫.
   Map<PetSlot, PetArt> _arts = const {};
@@ -199,9 +202,9 @@ class PetController extends ChangeNotifier {
 
   void setBubble(bool v) => _update(_settings.copyWith(bubble: v));
 
-  /// null이면 내장 펫.
+  /// null이면 기본 랙돌.
   Future<void> select(String? id) async {
-    if (id != null && !_settings.pets.any((p) => p.id == id)) return;
+    if (BuiltinPet.find(id) == null && !_settings.pets.any((p) => p.id == id)) return;
     _update(_settings.copyWith(selected: () => id));
     await (_loaded = _loadSvgs());
   }
@@ -227,18 +230,6 @@ class PetController extends ChangeNotifier {
         if (gen != _loadGen || _disposed) return;
         // 층 나누기·미리 파싱은 여기서 한 번만(별도 isolate). 그릴 때는 다시 파싱하지 않는다.
         if (text != null) next[slot] = await preparePetArt(text);
-      }
-    } else if (_settings.enabled && entry == null && builtin != null) {
-      // 내장 펫 "피트"의 상태별 그림. 하나라도 못 읽으면 모두 버리고 한 장짜리 내장 펫으로 둔다.
-      try {
-        for (final slot in builtinPetAssets.keys) {
-          final text = await builtin!(slot);
-          if (gen != _loadGen || _disposed) return;
-          if (text == null) throw StateError('missing builtin pet $slot');
-          next[slot] = await preparePetArt(text);
-        }
-      } on Object {
-        next.clear();
       }
     }
     if (gen != _loadGen || _disposed) return;
@@ -357,6 +348,7 @@ class PetController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     grip.dispose();
+    approval.dispose();
     _doneTimer?.cancel();
     board.removeListener(_onBoard);
     super.dispose();

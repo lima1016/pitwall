@@ -202,43 +202,137 @@ class StatusBadge extends StatelessWidget {
   }
 }
 
-/// 상태 기: 완료(`idle`/`ended`) = 체크 `ok`, 실패 = 오류 `bad`, 중지 = 정지 `muted`,
-/// 그 밖은 상태 색 점. 색만으로 구분하지 않게 끝난 상태는 모양이 다르다. 목록 줄·탭이 같이 쓴다.
+/// 목록, 탭, 접힌 사이드바에서 같은 정지 아이콘을 쓴다.
 class StatusGlyph extends StatelessWidget {
-  const StatusGlyph(this.status, {super.key, this.size = 14});
+  const StatusGlyph(this.status, {super.key, this.size = 14, this.color});
   final Status status;
   final double size;
+  final Color? color;
 
-  /// 상태마다 모양이 다른 정지 아이콘 (2026-12-05 사용자 결정: 돌지 않고 모양으로 알아본다).
-  /// 준비됨 ▶, 작업 중 맥박, 승인 대기 방패, 입력 대기 말풍선, 응답 완료 체크, 종료됨 결승 깃발, 실패 ✕, 중지됨 ■.
-  /// 숲 테마는 준비됨 새싹, 응답 완료 체크.
-  static IconData? iconOf(Status s) => switch (s) {
-    Status.starting when Look.current.scenery => Icons.spa_outlined,
-    Status.idle when Look.current.scenery => Icons.task_alt_rounded,
-    Status.starting => Icons.play_arrow_rounded,
-    Status.working => Icons.monitor_heart_outlined,
-    Status.needsPermission => Icons.gpp_maybe_outlined,
-    Status.needsInput => Icons.question_answer_outlined,
-    Status.idle => Icons.check_circle_outline_rounded,
-    Status.ended => Icons.sports_score_rounded,
-    Status.failed => Icons.close_rounded,
-    Status.stopped => Icons.stop_rounded,
-    Status.unknown => null,
+  static StatusShape iconOf(Status s) => switch (s) {
+    Status.starting =>
+      Look.current.scenery ? StatusShape.sprout : StatusShape.play,
+    Status.working => StatusShape.wave,
+    Status.needsPermission => StatusShape.shield,
+    Status.needsInput => StatusShape.bubble,
+    Status.idle => StatusShape.check,
+    Status.ended => StatusShape.flag,
+    Status.failed => StatusShape.cross,
+    Status.stopped => StatusShape.stop,
+    Status.unknown => StatusShape.dot,
   };
 
   @override
   Widget build(BuildContext context) {
-    final p = context.pal;
-    final icon = iconOf(status);
-    return SizedBox.square(
-      dimension: size,
-      child: Center(
-        child: icon == null
-            ? Container(width: 6, height: 6, decoration: BoxDecoration(color: p.status(status), shape: BoxShape.circle))
-            : Icon(icon, size: size, color: p.status(status)),
-      ),
+    final tint = color ?? context.pal.status(status);
+    final shape = iconOf(status);
+    if (shape.icon != null) return Icon(shape.icon, size: size, color: tint);
+    if (shape == StatusShape.dot) {
+      return SizedBox.square(
+        dimension: size,
+        child: Center(
+          child: Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(color: tint, shape: BoxShape.circle),
+          ),
+        ),
+      );
+    }
+    return CustomPaint(
+      size: Size.square(size),
+      painter: StatusPainter(shape, tint),
     );
   }
+}
+
+enum StatusShape {
+  play(Icons.play_arrow_rounded),
+  sprout(Icons.spa_outlined),
+  wave,
+  check,
+  shield,
+  bubble,
+  flag(Icons.sports_score_rounded),
+  cross(Icons.close_rounded),
+  stop(Icons.stop_rounded),
+  dot;
+
+  const StatusShape([this.icon]);
+  final IconData? icon;
+}
+
+/// 24 단위로 만든 경로를 모든 세션이 공유한다.
+class StatusPainter extends CustomPainter {
+  const StatusPainter(this.shape, this.color);
+  final StatusShape shape;
+  final Color color;
+
+  static final _paths = {
+    StatusShape.wave: Path()
+      ..moveTo(4, 10)
+      ..lineTo(4, 15)
+      ..moveTo(9, 4)
+      ..lineTo(9, 20)
+      ..moveTo(15, 7)
+      ..lineTo(15, 17)
+      ..moveTo(20, 10)
+      ..lineTo(20, 14),
+    StatusShape.check: Path()
+      ..moveTo(3, 12)
+      ..lineTo(9, 18)
+      ..lineTo(21, 6),
+    StatusShape.shield: Path()
+      ..moveTo(12, 2)
+      ..lineTo(21, 6)
+      ..lineTo(21, 12)
+      ..quadraticBezierTo(20, 19, 12, 22)
+      ..quadraticBezierTo(4, 19, 3, 12)
+      ..lineTo(3, 6)
+      ..close()
+      ..moveTo(12, 8)
+      ..lineTo(12, 13)
+      ..moveTo(12, 16)
+      ..lineTo(12, 16.1),
+    StatusShape.bubble: Path()
+      ..moveTo(4, 4)
+      ..lineTo(20, 4)
+      ..quadraticBezierTo(22, 4, 22, 6)
+      ..lineTo(22, 16)
+      ..quadraticBezierTo(22, 18, 20, 18)
+      ..lineTo(9, 18)
+      ..lineTo(3, 22)
+      ..lineTo(3, 6)
+      ..quadraticBezierTo(3, 4, 4, 4)
+      ..close()
+      ..moveTo(8, 11)
+      ..lineTo(8.1, 11)
+      ..moveTo(12, 11)
+      ..lineTo(12.1, 11)
+      ..moveTo(16, 11)
+      ..lineTo(16.1, 11),
+  };
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final stroke = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..strokeWidth = switch (shape) {
+        StatusShape.wave || StatusShape.check => 3.6,
+        _ => size.width < 16 ? 2.9 : 2.2,
+      };
+    canvas.save();
+    canvas.scale(size.width / 24, size.height / 24);
+    canvas.drawPath(_paths[shape]!, stroke);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(StatusPainter oldDelegate) =>
+      oldDelegate.shape != shape || oldDelegate.color != color;
 }
 
 /// 확인하지 않은 완료 점 (accent 7px). 접근성 라벨·툴팁은 "새로 끝남".

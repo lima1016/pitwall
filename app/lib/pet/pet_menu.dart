@@ -10,6 +10,7 @@ import '../ui/common.dart';
 import '../ui/dialog_kit.dart';
 import 'pet_controller.dart';
 import 'pet_figure.dart';
+import 'pet_mood.dart';
 import 'pet_settings.dart';
 import 'pet_svg.dart' show petSvgHardLimitBytes;
 
@@ -124,14 +125,20 @@ class _PetSettingsPaneState extends State<PetSettingsPane> {
               Divider(height: 1, color: p.lineSoft),
               const SizedBox(height: S.s2),
               Label(L.petList, upper: true),
-              const SizedBox(height: S.s1 + 2),
-              _PetTile(
-                key: const ValueKey('pet-tile-builtin'),
-                name: L.petBuiltinName,
-                selected: s.selected == null,
-                thumb: builtinPetPicture(_thumbSize),
-                onSelect: () => pet.select(null),
-              ),
+              for (final option in BuiltinPet.values) ...[
+                const SizedBox(height: S.s1 + 2),
+                _PetTile(
+                  key: ValueKey('pet-tile-${option.id ?? 'builtin'}'),
+                  name: switch (option) {
+                    BuiltinPet.pit => L.petBuiltinName,
+                    BuiltinPet.nori => L.petNori,
+                    BuiltinPet.bunny => L.petBunny,
+                  },
+                  selected: s.builtin == option,
+                  thumb: crewPicture(option, PetMood.working, _thumbSize),
+                  onSelect: () => pet.select(option.id),
+                ),
+              ],
               for (final e in s.pets) ...[
                 const SizedBox(height: S.s1 + 2),
                 _PetTile(

@@ -140,6 +140,7 @@ const RELEASED_IDS: usize = 64;
 /// 묶인 owned 세션이 살아 있어도 새 `session_id`로 옮기는 경우 (DESIGN.md 4.5).
 #[derive(Clone, Copy)]
 struct Rebind {
+    starting: bool,
     /// `/clear`의 SessionStart.
     clearing: bool,
     /// `resume` SessionStart. 아직 지시를 받지 않은 세션만(대화 고르기).
@@ -337,6 +338,7 @@ impl Board {
         let mut found = inner.sessions.values().filter_map(|s| {
             let tag = s.origin.tag()?;
             (s.agent == Agent::Codex
+                && !s.status.is_terminal()
                 && s.id == tag.to_string()
                 && crate::paths::compare_key(&s.workspace) == key)
                 .then_some(tag)
@@ -535,7 +537,11 @@ impl Board {
         // 대화 고르기(`claude --resume`, id 없이)로 고른 대화. Codex `fork`도 같다 (DESIGN.md 4.8).
         let resuming = kind == HookKind::SessionStart
             && matches!(payload.source.as_deref(), Some("resume" | "fork"));
-        let rebind_when = Rebind { clearing, resuming };
+        let rebind_when = Rebind {
+            starting: kind == HookKind::SessionStart,
+            clearing,
+            resuming,
+        };
         // 고른 id의 끝난 세션을 보드에서 뺐으면 그 id. 새 카드보다 먼저 removed를 보낸다.
         let mut replaced: Option<SessionId> = None;
 
@@ -543,7 +549,7 @@ impl Board {
         // 그 사이에 바뀌었을 수 있으므로 판단은 다시 잡은 잠금 아래에서 한 번 더 한다.
         let mut branch: Option<Option<String>> = None;
         let mut inner = loop {
-            let inner = self.lock();
+            let mut inner = self.lock();
             // 지운 owned 세션의 늦은 hook (#72). 받으면 observed 세션이 새로 생긴다.
             if let Some(tag) = tag
                 && inner.retired.contains(&tag)
@@ -555,12 +561,48 @@ impl Board {
             if tag.is_some() && kind != HookKind::SessionStart && inner.released.contains(&id) {
                 return None;
             }
-            let mut inner = inner;
+            // 끝난 프로세스의 늦은 시작은 같은 탭을 되살리거나 다른 대화로 옮길 수 없다.
+            if kind == HookKind::SessionStart
+                && let Some(tag) = tag
+                && inner.sessions.values().any(|s| {
+                    s.origin.tag() == Some(tag) && s.agent == Agent::Codex && s.status.is_terminal()
+                })
+            {
+                return None;
+            }
+            if kind == HookKind::SessionEnd {
+                if let Some(s) = inner.sessions.get_mut(&id) {
+                    if s.agent == Agent::Codex
+                        && let Some(owner) = s.origin.tag()
+                    {
+                        if !s.status.is_terminal() && tag.is_none_or(|t| t == owner) {
+                            s.codex_conversation_ended = true;
+                            inner.dirty.insert(id.clone());
+                        }
+                        return None;
+                    }
+                } else if let Some(tag) = tag
+                    && inner
+                        .sessions
+                        .values()
+                        .any(|s| s.agent == Agent::Codex && s.origin.tag() == Some(tag))
+                {
+                    // 다른 대화의 종료만으로 아직 연결되지 않은 탭을 차지할 수 없다.
+                    return None;
+                }
+            }
             if resuming
                 && let Some(tag) = tag
                 && Self::take_ended_for_resume(&mut inner, tag, &id, rebind_when)
             {
                 replaced = Some(id.clone());
+            }
+            if kind == HookKind::SessionStart
+                && inner.sessions.get(&id).is_some_and(|s| {
+                    s.agent == Agent::Codex && s.origin.tag().is_some() && s.status.is_terminal()
+                })
+            {
+                return None;
             }
             let creates = !inner.sessions.contains_key(&id)
                 && tag.is_none_or(|tag| Self::rebind_source(&inner, tag, rebind_when).is_none());
@@ -605,6 +647,7 @@ impl Board {
             inner.sessions.insert(id.clone(), session);
         }
 
+        inner.sessions.get_mut(&id)?.codex_conversation_ended = false;
         match &event {
             // 터미널에서 먼저 답했거나 같은 세션에 새 요청이 오면 앞 요청은 여기서 정리된다.
             Some(event) => {
@@ -710,6 +753,7 @@ impl Board {
             .find(|s| s.origin.tag() == Some(tag))
             .filter(|s| {
                 when.clearing
+                    || (when.starting && s.codex_conversation_ended)
                     || s.id == unbound
                     || s.status.is_terminal()
                     || (when.resuming && s.last_prompt.is_none())
@@ -906,6 +950,16 @@ impl Board {
         inner.sessions.get(&key)?.origin.tag()
     }
 
+    /// 종료된 탭의 대화를 새 프로세스에서 열 때는 이전 tag를 재사용하지 않는다.
+    pub fn live_owned_tag(&self, id: &str) -> Option<Uuid> {
+        let inner = self.lock();
+        let session = inner.sessions.get(id)?;
+        if session.status.is_terminal() {
+            return None;
+        }
+        session.origin.tag()
+    }
+
     /// tag가 지금 묶인 세션 id.
     pub fn session_id_for_tag(&self, tag: Uuid) -> Option<SessionId> {
         let inner = self.lock();
@@ -1088,6 +1142,16 @@ impl Board {
 
     /// owned 프로세스가 끝났다.
     pub fn process_exited(&self, tag: Uuid, success: bool, now: Timestamp) {
+        self.process_exited_with_code(tag, success, None, now);
+    }
+
+    pub(crate) fn process_exited_with_code(
+        &self,
+        tag: Uuid,
+        success: bool,
+        code: Option<i64>,
+        now: Timestamp,
+    ) {
         let mut inner = self.lock();
         let Some(key) = inner
             .sessions
@@ -1097,6 +1161,9 @@ impl Board {
         else {
             return;
         };
+        if let Some(s) = inner.sessions.get_mut(&key) {
+            s.exit_code = code;
+        }
         let event = SessionEvent::ProcessExited { success };
         let gone = Self::apply_event(&mut inner, &key, &event, now);
         inner.dirty.insert(key.clone());
@@ -2086,6 +2153,186 @@ mod tests {
         assert_eq!(list.len(), 1, "{list:?}");
         assert_eq!(list[0].id, "forked");
         assert_eq!(list[0].agent, Agent::Codex);
+    }
+
+    #[test]
+    fn early_codex_end_does_not_claim_an_unbound_tab() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        b.register_owned_as(
+            tag,
+            dir.path().to_owned(),
+            None,
+            Agent::Codex,
+            Timestamp::now(),
+        );
+        let old = payload("old", dir.path());
+        assert_eq!(
+            b.handle_hook_agent(
+                HookKind::SessionEnd,
+                &old,
+                None,
+                Agent::Codex,
+                Timestamp::now()
+            ),
+            None
+        );
+        assert_eq!(b.session_id_for_tag(tag), Some(tag.to_string()));
+        tagged_start(&b, "main", dir.path(), tag, "startup");
+        assert_eq!(b.session_id_for_tag(tag).as_deref(), Some("main"));
+        b.handle_hook_agent(
+            HookKind::SessionEnd,
+            &old,
+            None,
+            Agent::Codex,
+            Timestamp::now(),
+        );
+        assert_eq!(session(&b, "old").status, Status::Ended);
+        b.stop("main", Timestamp::now()).unwrap();
+        assert_eq!(session(&b, "main").status, Status::Stopped);
+    }
+
+    #[test]
+    fn codex_switch_after_session_end_keeps_the_terminal() {
+        for source in ["resume", "fork", "startup"] {
+            let dir = tempfile::tempdir().unwrap();
+            let b = board(dir.path());
+            let tag = Uuid::new_v4();
+            b.register_owned_as(
+                tag,
+                dir.path().to_owned(),
+                None,
+                Agent::Codex,
+                Timestamp::now(),
+            );
+            tagged_start(&b, "first", dir.path(), tag, "startup");
+            let mut first = payload("first", dir.path());
+            first.prompt = Some("작업".into());
+            b.handle_hook_tagged(
+                HookKind::UserPromptSubmit,
+                &first,
+                Some(tag),
+                Timestamp::now(),
+            );
+            tagged(&b, HookKind::SessionEnd, "first", dir.path(), tag);
+            tagged_start(&b, "second", dir.path(), tag, source);
+            assert_eq!(b.session_id_for_tag(tag).as_deref(), Some("second"));
+            assert_eq!(session(&b, "second").status, Status::Starting);
+            tagged(&b, HookKind::SessionEnd, "first", dir.path(), tag);
+            tagged_start(&b, "other", dir.path(), tag, "startup");
+            assert_eq!(b.session_id_for_tag(tag).as_deref(), Some("second"));
+        }
+    }
+
+    #[test]
+    fn codex_late_start_cannot_revive_a_dead_terminal() {
+        for stopped in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let b = board(dir.path());
+            let tag = Uuid::new_v4();
+            b.register_owned_as(
+                tag,
+                dir.path().to_owned(),
+                None,
+                Agent::Codex,
+                Timestamp::now(),
+            );
+            tagged_start(&b, "first", dir.path(), tag, "startup");
+            if stopped {
+                b.stop("first", Timestamp::now()).unwrap();
+            }
+            b.process_exited(tag, false, Timestamp::now());
+            tagged_start(&b, "first", dir.path(), tag, "startup");
+            tagged_start(&b, "second", dir.path(), tag, "resume");
+            assert_eq!(b.session_id_for_tag(tag).as_deref(), Some("first"));
+            assert_eq!(
+                session(&b, "first").status,
+                if stopped {
+                    Status::Stopped
+                } else {
+                    Status::Failed
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn codex_continued_input_cancels_switch_and_exit_keeps_resume_available() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        b.register_owned_as(
+            tag,
+            dir.path().to_owned(),
+            None,
+            Agent::Codex,
+            Timestamp::now(),
+        );
+        tagged_start(&b, "main", dir.path(), tag, "startup");
+        tagged(&b, HookKind::SessionEnd, "main", dir.path(), tag);
+        let mut p = payload("main", dir.path());
+        p.prompt = Some("계속".into());
+        b.handle_hook_tagged(HookKind::UserPromptSubmit, &p, Some(tag), Timestamp::now());
+        tagged_start(&b, "other", dir.path(), tag, "resume");
+        assert_eq!(b.session_id_for_tag(tag).as_deref(), Some("main"));
+        assert_eq!(b.live_owned_tag("main"), Some(tag));
+        b.process_exited(tag, true, Timestamp::now());
+        assert_eq!(b.live_owned_tag("main"), None);
+        let new_tag = Uuid::new_v4();
+        b.register_owned_as(
+            new_tag,
+            dir.path().to_owned(),
+            None,
+            Agent::Codex,
+            Timestamp::now(),
+        );
+        tagged_start(&b, "main", dir.path(), new_tag, "resume");
+        assert_eq!(b.live_owned_tag("main"), Some(new_tag));
+    }
+
+    #[test]
+    fn owned_codex_waits_for_process_exit() {
+        for (idle, success) in [(false, false), (true, true)] {
+            let dir = tempfile::tempdir().unwrap();
+            let b = board(dir.path());
+            let tag = Uuid::new_v4();
+            b.register_owned_as(
+                tag,
+                dir.path().to_owned(),
+                None,
+                Agent::Codex,
+                Timestamp::now(),
+            );
+            tagged_start(&b, "main", dir.path(), tag, "startup");
+            tagged(&b, HookKind::UserPromptSubmit, "main", dir.path(), tag);
+            if idle {
+                tagged(&b, HookKind::Stop, "main", dir.path(), tag);
+            }
+            let expected = if idle { Status::Idle } else { Status::Working };
+            assert_eq!(session(&b, "main").status, expected);
+            b.handle_hook_agent(
+                HookKind::SessionEnd,
+                &payload("main", dir.path()),
+                None,
+                Agent::Codex,
+                Timestamp::now(),
+            );
+            assert_eq!(session(&b, "main").status, expected);
+            b.handle_tag_only(HookKind::SessionEnd, tag, Timestamp::now());
+            assert_eq!(session(&b, "main").status, expected);
+            tagged(&b, HookKind::UserPromptSubmit, "main", dir.path(), tag);
+            assert_eq!(session(&b, "main").status, Status::Working);
+            b.process_exited(tag, success, Timestamp::now());
+            assert_eq!(
+                session(&b, "main").status,
+                if success {
+                    Status::Ended
+                } else {
+                    Status::Failed
+                }
+            );
+        }
     }
 
     #[test]

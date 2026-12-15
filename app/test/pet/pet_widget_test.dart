@@ -98,6 +98,30 @@ final figure = find.byKey(const ValueKey('pet-figure'));
 final bubble = find.byKey(const ValueKey('pet-bubble'));
 
 void main() {
+  for (final (id, name) in [(null, 'pit'), ('@nori', 'nori'), ('@bunny', 'bunny')]) {
+    testWidgets('$name 펫은 세션 상태에 따라 네 그림을 바꿔 보여준다', (tester) async {
+      final h = await pumpLayer(
+        tester,
+        settings: PetSettings(selected: id),
+        make: (board, store) => PetController(board: board, store: store, now: tester.binding.clock.now),
+      );
+      for (final (status, mood) in [
+        (Status.starting, 'idle'),
+        (Status.working, 'working'),
+        (Status.needsInput, 'waiting'),
+        (Status.idle, 'done'),
+      ]) {
+        h.board.set([session('a', status)]);
+        await tester.pump();
+        final path = 'assets/pets/$name-$mood.png';
+        expect(find.image(AssetImage(path)), findsOneWidget);
+        expect(File(path).existsSync(), isTrue);
+      }
+      await tester.pump(PetMoodTracker.doneFor);
+      expect(find.image(AssetImage('assets/pets/$name-idle.png')), findsOneWidget);
+    });
+  }
+
   group('말풍선', () {
     testWidgets('대기 세션이 있으면 개수와 첫 세션 이름', (tester) async {
       final waiting = session('abcdef1234', Status.needsPermission);
@@ -464,6 +488,23 @@ void main() {
       await tester.pumpAndSettle();
       return (pet, store);
     }
+
+    testWidgets('내장 펫을 바꿔도 가져온 펫 목록과 섞이지 않고 선택을 복원한다', (tester) async {
+      final (pet, store) = await pumpMenu(tester);
+      expect(find.descendant(of: find.byKey(const ValueKey('pet-tile-@nori')), matching: find.text('파이')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('pet-tile-@bunny')), matching: find.text('코니')), findsOneWidget);
+      expect(find.byKey(const ValueKey('pet-tile-@classic')), findsNothing);
+      for (final id in ['@nori', '@bunny', null]) {
+        final tile = find.byKey(ValueKey('pet-tile-${id ?? 'builtin'}'));
+        await tester.ensureVisible(tile);
+        await tester.tap(tile);
+        await tester.pumpAndSettle();
+        expect(pet.settings.selected, id);
+        final saved = PetSettings.fromJson(store.saves.last.toJson());
+        expect(saved.selected, id);
+        expect(saved.pets, isEmpty);
+      }
+    });
 
     testWidgets('켜기·말풍선을 바꾸면 저장된다. 위치 선택은 없다(끌어서 놓는다)', (tester) async {
       final (pet, store) = await pumpMenu(tester);

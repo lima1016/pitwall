@@ -5,7 +5,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/services.dart' show LogicalKeyboardKey, MethodCall, StandardMethodCodec;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/agent.dart';
@@ -13,6 +13,7 @@ import 'package:pitwall_app/i18n/en.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/main.dart';
+import 'package:pitwall_app/notify/desktop_shell.dart';
 import 'package:pitwall_app/notify/notify_prefs.dart' show effectiveNotifyPrefs;
 import 'package:pitwall_app/pet/pet_controller.dart';
 import 'package:pitwall_app/pet/pet_menu.dart';
@@ -33,6 +34,26 @@ import 'focus_split_test.dart' show owned, connectFakeSocket;
 import 'language_test.dart' show expectClean, hangulTexts;
 
 void main() {
+  testWidgets('macOS 메뉴의 설정 요청은 설정 창을 한 번만 연다', (tester) async {
+    final chrome = WindowChrome();
+    addTearDown(chrome.dispose);
+    final c = FakeController();
+    addTearDown(c.dispose);
+    await tester.pumpWidget(PitwallApp(controller: c, theme: ThemeController(SettingsStore(null)), chrome: chrome));
+    for (var i = 0; i < 2; i++) {
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        WindowChrome.channelName,
+        const StandardMethodCodec().encodeMethodCall(const MethodCall('openSettings')),
+        null,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsDialog, skipOffstage: false), findsOneWidget);
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsDialog), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   late Directory dir;
   late File config;
   setUp(() {
@@ -261,12 +282,8 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(find.byType(SettingsDialog), findsNothing);
-    final shortcut = find.byWidgetPredicate((w) => w.key.toString().contains('terminal-settings-'));
-    await tester.tap(shortcut.first);
-    await tester.pumpAndSettle();
-    expect(nav, findsNothing);
-    await tester.tap(find.byKey(const ValueKey('open-terminal-preview')));
-    await tester.pumpAndSettle();
+    await openSettings(tester);
+    await section(tester, SettingsSection.terminal);
     expect(nav, findsOneWidget);
     expect(tester.widget<TextField>(input).controller!.text, isEmpty);
   });
@@ -296,33 +313,80 @@ void main() {
     expect(theme.terminalFontSize, terminalFontMax);
   });
 
-  testWidgets('일반: 스타일 [기본] [무궁화]를 누르면 색과 바탕 그림이 바로 바뀐다', (tester) async {
-    final theme = ThemeController(SettingsStore(null));
-    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+  testWidgets('스타일 다섯 개와 고정 색상 선택은 시스템 및 일반 밝기에서 독립적이다', (tester) async {
     addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+    final theme = ThemeController(SettingsStore(null));
     await pumpApp(tester, theme: theme);
-    expect(find.byKey(const ValueKey('mugunghwa-art')), findsNothing);
     await openSettings(tester);
     await section(tester, SettingsSection.appearance);
-    await tester.tap(find.byKey(const ValueKey('palette-mugunghwa')));
+    Finder key(String id) => find.byKey(ValueKey('palette-$id'));
+    Future<void> pick(String id) async {
+      await tester.ensureVisible(key(id));
+      await tester.tap(key(id));
+      await tester.pumpAndSettle();
+    }
+    expect(key('pi'), findsNothing);
+    expect(key('aurora'), findsNothing);
+    expect(tester.getSize(key('pet')).width, greaterThan(tester.getSize(key('basic')).width));
+    await pick('panorama');
+    expect(paletteOf(tester), same(Palette.midnight));
+    for (final (id, palette) in [('midnight', Palette.midnight), ('sunset', Palette.sunset), ('aurora', Palette.aurora)]) {
+      await pick(id);
+      expect(find.byKey(const ValueKey('theme-light')), findsNothing);
+      for (final b in Brightness.values) {
+        tester.platformDispatcher.platformBrightnessTestValue = b;
+        await tester.pumpAndSettle();
+        expect(paletteOf(tester), same(palette));
+        expect(find.byKey(const ValueKey('panorama-scenery')), findsOneWidget);
+      }
+    }
+    await pick('pet');
+    for (final (id, palette) in [('pit', Palette.pit), ('coni', Palette.coni), ('pi', Palette.pi)]) {
+      await pick(id);
+      for (final b in Brightness.values) {
+        tester.platformDispatcher.platformBrightnessTestValue = b;
+        await tester.pumpAndSettle();
+        expect(paletteOf(tester), same(palette));
+      }
+    }
+    await pick('panorama');
+    expect(paletteOf(tester), same(Palette.aurora));
+    await pick('pet');
+    expect(paletteOf(tester), same(Palette.pi));
+    await pick('basic');
+    expect(theme.choice, ThemeChoice.system);
+    for (final b in Brightness.values) {
+      tester.platformDispatcher.platformBrightnessTestValue = b;
+      await tester.pumpAndSettle();
+      expect(paletteOf(tester).brightness, b);
+    }
+  });
+
+  testWidgets('펫 스타일은 고유 색과 그림을 쓰고 기본으로 돌아오면 밝기 선택을 복원한다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    await theme.setChoice(ThemeChoice.dark);
+    await pumpApp(tester, theme: theme);
+    await openSettings(tester);
+    await section(tester, SettingsSection.appearance);
+    expect(find.byKey(const ValueKey('palette-mugunghwa')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('palette-pet')));
     await tester.pumpAndSettle();
-    expect(theme.palette, PaletteChoice.mugunghwa);
-    final off = find.byKey(const ValueKey('petals-switch'));
-    expect(off, findsOneWidget);
-    await tester.tap(off);
-    await tester.pumpAndSettle();
-    expect(theme.petals, isFalse);
-    expect(find.byKey(const ValueKey('hanji-petal-0')), findsNothing);
-    expect(paletteOf(tester), same(Palette.mugunghwaDark));
-    expect(find.byKey(const ValueKey('mugunghwa-art')), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('theme-light')));
-    await tester.pumpAndSettle();
-    expect(paletteOf(tester), same(Palette.mugunghwaLight));
-    await tester.tap(find.byKey(const ValueKey('palette-basic')));
-    await tester.pumpAndSettle();
-    expect(paletteOf(tester), same(Palette.light));
-    expect(off, findsNothing);
-    expect(find.byKey(const ValueKey('mugunghwa-art')), findsNothing);
+    for (final (choice, palette) in [
+      (PaletteChoice.pit, Palette.pit),
+      (PaletteChoice.pi, Palette.pi),
+      (PaletteChoice.coni, Palette.coni),
+      (PaletteChoice.basic, Palette.dark),
+    ]) {
+      final card = find.byKey(ValueKey('palette-${choice.name}'));
+      await tester.ensureVisible(card);
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+      expect(theme.palette, choice);
+      expect(theme.choice, ThemeChoice.dark);
+      expect(paletteOf(tester), same(palette));
+      expect(find.byKey(const ValueKey('theme-light')), choice == PaletteChoice.basic ? findsOneWidget : findsNothing);
+      expect(find.byKey(const ValueKey('pet-scenery')), choice == PaletteChoice.basic ? findsNothing : findsOneWidget);
+    }
   });
 
   testWidgets('일반: 스타일 [숲]을 누르면 색·모양이 바로 바뀌고, [기본]으로 돌아오면 모양도 돌아온다', (tester) async {
@@ -341,7 +405,7 @@ void main() {
     expect(paletteOf(tester), same(Palette.grandPrixDark));
     await tester.tap(find.byKey(const ValueKey('palette-forest')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('mugunghwa-art')), findsNothing);
+    expect(find.byKey(const ValueKey('pet-scenery')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('theme-light')));
     await tester.pumpAndSettle();
     expect(paletteOf(tester), same(Palette.forestLight));
@@ -584,6 +648,32 @@ void main() {
     await tester.tap(undo);
     await tester.pumpAndSettle();
     expect(theme.palette, PaletteChoice.basic);
+  });
+
+  testWidgets('터미널 배경 투명도는 미리보기와 기본값 복원, 취소에 반영된다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    await theme.setPalette(PaletteChoice.grandPrix);
+    await theme.setTerminalTransparency(23);
+    await pumpApp(tester, theme: theme);
+    await openSettings(tester);
+    await section(tester, SettingsSection.terminal);
+    final slider = find.byKey(const ValueKey('terminal-transparency'));
+    await tester.ensureVisible(slider);
+    await tester.tap(slider);
+    await tester.pumpAndSettle();
+    expect(theme.terminalTransparency, 50);
+    final preview = find.byKey(const ValueKey('terminal-preview-background'));
+    expect(tester.widget<ColoredBox>(preview).color.a, .5);
+    await tester.tap(find.byKey(const ValueKey('terminal-reset')));
+    await tester.pumpAndSettle();
+    expect(theme.terminalTransparency, isNull);
+    await tester.tap(find.byKey(const ValueKey('terminal-undo')));
+    await tester.pumpAndSettle();
+    expect(theme.terminalTransparency, 23);
+    await theme.setArt(false);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Slider>(slider).onChanged, isNull);
+    expect(tester.widget<ColoredBox>(preview).color.a, 1);
   });
 
   testWidgets('터미널 기본값 복원과 변경 취소는 크기와 줄 간격을 함께 바꾼다', (tester) async {

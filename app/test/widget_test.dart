@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
@@ -14,6 +15,7 @@ import 'package:pitwall_app/api/runtime.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/main.dart';
+import 'package:pitwall_app/pet/pet_controller.dart' show PetController;
 import 'package:pitwall_app/server/supervisor.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/update/release_notes.dart' show WhatsNew;
@@ -296,6 +298,7 @@ Future<FakeController> pumpApp(
   WhatsNew? whatsNew,
   Size size = const Size(1400, 900),
   void Function(FakeController c)? setup,
+  PetController Function(FakeController c)? pet,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -305,9 +308,12 @@ Future<FakeController> pumpApp(
   c.board.replace(projects, sessions);
   c.debugSet(status: status, reason: reason);
   setup?.call(c);
+  final petController = pet?.call(c);
+  if (petController != null) addTearDown(petController.dispose);
   await tester.pumpWidget(
     PitwallApp(
       controller: c,
+      pet: petController,
       theme: theme ?? ThemeController(SettingsStore(null)),
       supervisor: supervisor,
       language: language,
@@ -464,6 +470,30 @@ void main() {
     expect(find.text('feat/aaaa1111'), findsOneWidget);
   });
 
+  testWidgets('macOS 2배율 작은 창에서 종료를 취소하면 세션과 권한 요청이 남는다', (tester) async {
+    final sup = FakeSupervisor()..set(LaunchPhase.ready);
+    addTearDown(sup.dispose);
+    final c = await pumpApp(
+      tester,
+      supervisor: sup,
+      size: const Size(1800, 1200),
+      sessions: [session('mac1', tag: 'mac1', status: Status.needsPermission, pending: answerable)],
+    );
+    tester.view.devicePixelRatio = 2;
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('window-close')), findsNothing);
+    final pending = tester.binding.handleRequestAppExit();
+    await tester.pumpAndSettle();
+    expect(find.text(ko.exitTitle(1)), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(await pending, AppExitResponse.cancel);
+    expect(sup.choices, [ExitChoice.cancel]);
+    expect(c.stops, isEmpty);
+    expect(c.answers, isEmpty);
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   testWidgets('좁은 창과 긴 값에서도 넘치지 않는다', (tester) async {
     final long = 'x' * 300;
     await pumpApp(
@@ -523,6 +553,23 @@ void main() {
       final term = tester.getRect(find.byType(TerminalView));
       expect(term.contains(card.topLeft) && term.contains(card.bottomRight), isTrue, reason: '터미널 안 오른쪽 위');
       expect(card.right, greaterThan(term.center.dx));
+    });
+
+    testWidgets('세션이 입력을 버리면 터미널 위에 알린다. 화면을 새로 받으면 지운다', (tester) async {
+      final c = await pumpApp(tester, sessions: [session('tag-l', tag: 'tag-l')]);
+      await tester.tap(find.text('feat/tag-l'));
+      await tester.pump();
+      final before = tester.getSize(find.byType(TerminalView));
+      expect(find.text(ko.focusInputLost), findsNothing);
+
+      c.pty.handleInputFailed('tag-l');
+      await tester.pump();
+      expect(find.text(ko.focusInputLost), findsOneWidget);
+      expect(tester.getSize(find.byType(TerminalView)), before, reason: '터미널 크기는 그대로');
+
+      c.pty.handleOutput('tag-l', base64Encode(utf8.encode('x')), reset: true);
+      await tester.pump(const Duration(milliseconds: 100)); // 출력 박자를 넘긴다
+      expect(find.text(ko.focusInputLost), findsNothing);
     });
 
     testWidgets('대화 ID가 없는 Codex 종료 화면에서 새로 시작하거나 이전 대화를 고른다', (tester) async {

@@ -1,4 +1,4 @@
-// 왼쪽 사이드바 (DESIGN.md M5.3): 맨 위 화면 메뉴 [세션 · 대시보드 · Jira](M6.5-J3), [프로젝트 추가],
+// 왼쪽 사이드바 맨 위 화면 메뉴 [세션 · 대시보드 · Jira](M6.5-J3), [프로젝트 추가],
 // 전체 세션·프로젝트·미분류 줄, 연결 상태. Jira 화면에서는 화면 메뉴 아래가 Jira 메뉴다(사이드바 하나).
 // 프로젝트 줄: 꺾쇠 + 이름 + 상태 점(종류별 하나) + 살아 있는 수·대기 배지. 호버/포커스 때 [⋯] 메뉴(새 세션은 탭 줄 [+], 2026-12-08).
 // 트리 (8.1 "사이드바 트리와 프로젝트 = 터미널"): 프로젝트 줄을 누르면 펼쳐지고 그 프로젝트 터미널이 열린다
@@ -51,6 +51,7 @@ class Sidebar extends StatefulWidget {
     super.key,
     required this.controller,
     this.onOpenPanels,
+    this.showArt = true,
     this.onNavigate,
     this.now,
     this.tree,
@@ -60,6 +61,7 @@ class Sidebar extends StatefulWidget {
     this.update,
   });
   final BoardController controller;
+  final bool showArt;
   final VoidCallback? onNavigate;
 
   /// 업데이트를 기다리면 아래 줄 ⚙에 점 (#273 U2).
@@ -738,11 +740,11 @@ class _SidebarState extends State<Sidebar> {
       padding: const EdgeInsets.fromLTRB(S.s2, 10, S.s2, 10),
       sliver: SliverMainAxisGroup(slivers: slivers),
     );
-    return Container(
+    final frame = Container(
       width: Sidebar.width,
       decoration: BoxDecoration(
-        color: p.sidebarFill,
-        border: p.hanji ? null : Border(right: BorderSide(color: p.line)),
+        color: p.petTheme ? null : p.sidebarFill,
+        border: p.petTheme ? null : Border(right: BorderSide(color: p.line)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -785,6 +787,50 @@ class _SidebarState extends State<Sidebar> {
               ),
             ),
           ),
+        ],
+      ),
+    );
+    return Stack(
+      children: [
+        if (p.petTheme) Positioned.fill(child: ColoredBox(color: p.panel)),
+        if (p.petTheme && widget.showArt)
+          const Positioned(
+            right: 12,
+            bottom: 50,
+            child: IgnorePointer(child: ExcludeSemantics(child: _PawTrail(key: ValueKey('sidebar-paw-trail')))),
+          ),
+        frame,
+      ],
+    );
+  }
+}
+
+/// 글자 뒤로 지나가는 발자국은 위로 갈수록 옅어진다. 스크롤과 무관하게 아래에 고정한다.
+class _PawTrail extends StatelessWidget {
+  const _PawTrail({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = context.pal.brand;
+    Widget paw(double x, double y, double turn, double size, double alpha) => Positioned(
+      left: x,
+      bottom: y,
+      child: Transform.rotate(
+        angle: turn,
+        child: Icon(Icons.pets, size: size, color: ink.withValues(alpha: alpha)),
+      ),
+    );
+    return SizedBox(
+      width: 152,
+      height: 196,
+      child: Stack(
+        children: [
+          paw(4, 5, .57, 29, .18),
+          paw(48, 19, .94, 27, .16),
+          paw(62, 58, .41, 26, .14),
+          paw(104, 78, .74, 24, .12),
+          paw(97, 120, -.14, 22, .09),
+          paw(120, 157, .14, 20, .06),
         ],
       ),
     );
@@ -899,7 +945,7 @@ class _ViewRow extends StatelessWidget {
             semanticLabel: label,
             color: selected
                 ? Color.alphaBlend(
-                    p.hanji
+                    p.petTheme
                         ? p.navigation.withValues(alpha: .11)
                         : p.racing
                         ? p.brand.withValues(alpha: .12)
@@ -920,30 +966,16 @@ class _ViewRow extends StatelessWidget {
                     style: F.text(
                       size: 13,
                       weight: selected ? 590 : 400,
-                      color: selected ? (p.hanji ? p.navigation : p.fg) : p.fg2,
+                      color: selected ? (p.petTheme ? p.navigation : p.fg) : p.fg2,
                     ),
                   ),
                 ),
                 if (trailing case final t?) ...[const SizedBox(width: 6), t],
-                if (selected && p.hanji)
-                  Transform.rotate(
-                    angle: .42,
-                    child: Container(
-                      width: 7,
-                      height: 11,
-                      decoration: BoxDecoration(
-                        color: p.navigation,
-                        borderRadius: const BorderRadius.only(
-                          topLeft: Radius.circular(8),
-                          bottomRight: Radius.circular(8),
-                        ),
-                      ),
-                    ),
-                  ),
+                if (selected && p.petTheme) Icon(Icons.pets, size: 13, color: p.navigation),
               ],
             ),
           ),
-          if (selected && !p.hanji)
+          if (selected && !p.petTheme)
             Positioned(
               left: 0,
               top: 6,
@@ -1123,7 +1155,7 @@ class _ProjectRowState extends State<_ProjectRow> {
     final hasActions = widget.menu != null;
     final active = hasActions && _active;
     final rowBg = Color.alphaBlend(
-      widget.selected ? (p.hanji ? p.navigation.withValues(alpha: .11) : p.sidebarSelection) : p.fillHover,
+      widget.selected ? (p.petTheme ? p.navigation.withValues(alpha: .11) : p.sidebarSelection) : p.fillHover,
       p.panel,
     );
     final bg = widget.selected || _hover ? rowBg : const Color(0x00000000);

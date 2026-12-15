@@ -8,6 +8,23 @@ import 'package:flutter/foundation.dart';
 import '../i18n/strings.dart';
 import '../settings/app_settings.dart';
 
+/// 가져온 펫의 영숫자 id와 겹치지 않는다. 기존 기본 선택(null)은 랙돌로 이어진다.
+enum BuiltinPet {
+  pit(null),
+  nori('@nori'),
+  bunny('@bunny');
+
+  const BuiltinPet(this.id);
+  final String? id;
+
+  static BuiltinPet? find(String? id) {
+    for (final pet in values) {
+      if (pet.id == id) return pet;
+    }
+    return null;
+  }
+}
+
 /// 펫 그림 칸. `base`는 필수(쉬는 중·완료도 이 그림), 나머지는 상태별 선택.
 /// 예전 칸 `idle`·`done`은 읽을 때 버리고 파일은 시작할 때 지운다([retiredPetSlotFiles]).
 enum PetSlot {
@@ -106,8 +123,9 @@ class PetSettings {
   final int size;
   final bool bubble;
 
-  /// 고른 펫 id. null이면 내장 펫.
+  /// 고른 펫 id. null이면 기본 랙돌.
   final String? selected;
+  BuiltinPet? get builtin => BuiltinPet.find(selected);
   final List<PetEntry> pets;
 
   /// 펫 자리. 펫이 움직일 수 있는 범위(오버레이에서 펫 크기와 양쪽 여백을 뺀
@@ -183,7 +201,7 @@ class PetSettings {
       enabled: enabled is bool ? enabled : true,
       size: size is num && size.isFinite ? clampPetSize(size) : defaultPetSize,
       bubble: bubble is bool ? bubble : true,
-      selected: sel is String && seen.contains(sel) ? sel : null,
+      selected: sel is String && (seen.contains(sel) || BuiltinPet.find(sel) != null) ? sel : null,
       pets: List.unmodifiable(pets),
       x: x,
       y: y,

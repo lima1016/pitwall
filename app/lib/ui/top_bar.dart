@@ -467,7 +467,7 @@ class _CountChip extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _ChipIcon(status: status, color: dot),
+            StatusGlyph(status, size: 13, color: dot),
             const SizedBox(width: 4),
             Text(compact ? '$count' : label, maxLines: 1, style: _InboxPill.style.copyWith(color: p.fg2)),
           ],
@@ -475,16 +475,6 @@ class _CountChip extends StatelessWidget {
       ),
     );
   }
-}
-
-/// 칩 안 상태 아이콘. 색만으로는 무슨 수인지 몰라 세션 줄과 같은 모양을 쓴다(2026-12-08 사용자 요청).
-class _ChipIcon extends StatelessWidget {
-  const _ChipIcon({required this.status, required this.color});
-  final Status status;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) => Icon(StatusGlyph.iconOf(status), size: 13, color: color);
 }
 
 /// 대기 칩: 아이콘 + "대기 N" (좁으면 점과 "N"). 연결된 동안 늘 보인다. N>0이면 `hot` 색이고 누르면
@@ -591,7 +581,7 @@ class _InboxPillState extends State<_InboxPill> with SingleTickerProviderStateMi
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _ChipIcon(status: widget.status, color: hot ? p.hot : p.faint),
+            StatusGlyph(widget.status, size: 13, color: hot ? p.hot : p.faint),
             const SizedBox(width: 4),
             Text(
               widget.compact ? '${widget.count}' : L.inboxWaiting(widget.count),

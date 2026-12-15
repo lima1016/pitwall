@@ -235,9 +235,9 @@ void main() {
     });
   }
 
-  testWidgets('무궁화 대시보드는 넓으면 두 묶음을 나란히, 좁으면 위아래로 배치한다', (tester) async {
+  testWidgets('펫 대시보드는 넓으면 두 묶음을 나란히, 좁으면 위아래로 배치한다', (tester) async {
     final styles = ThemeController(SettingsStore(null));
-    await styles.setPalette(PaletteChoice.mugunghwa);
+    await styles.setPalette(PaletteChoice.pit);
     await pump(tester, styles: styles, size: const Size(1440, 900));
     await openDashboard(tester);
     final temp = find.byKey(const ValueKey('disk-days-group'));
@@ -273,7 +273,7 @@ void main() {
       expect(find.byType(StatTile), findsNWidgets(4));
       expect(tester.takeException(), isNull);
     }
-    for (final style in [PaletteChoice.basic, PaletteChoice.mugunghwa, PaletteChoice.forest]) {
+    for (final style in [PaletteChoice.basic, PaletteChoice.pit, PaletteChoice.forest]) {
       await styles.setPalette(style);
       await tester.pumpAndSettle();
       expect(car, findsNothing);

@@ -780,14 +780,20 @@ async fn handle_client(
                 dropped,
                 sent.is_err() && !dropped,
             );
-            match sent {
+            match &sent {
                 // 사용자가 친 것만 허브에 알린다(허브가 넣은 것은 이 길로 오지 않는다). 팀원이 아니면 바로 돌아온다.
                 Ok(()) => st.teams.on_user_input(&session_id, data.as_bytes()),
                 // 입력이 버려졌다(큐가 참). 사용자가 알아챌 수 있게 info로 남긴다. 내용은 남기지 않는다.
-                Err(e) if input_dropped(&e) => {
+                Err(e) if input_dropped(e) => {
                     tracing::info!(bytes = data.len(), "pty.input dropped: {e}");
                 }
                 Err(e) => tracing::debug!("pty.input failed: {e}"),
+            }
+            // owned 세션에 친 글을 버렸으면 보낸 연결에 알린다 (DESIGN.md 6.2). 보드에 없는 id는 지금처럼 무시한다.
+            if matches!(sent, Err(PtyAccessError::Pty(_))) {
+                let text =
+                    serde_json::json!({"type": "pty.input_failed", "session_id": session_id});
+                return send_text(socket, text.to_string()).await;
             }
         }
         ClientMessage::Resize {

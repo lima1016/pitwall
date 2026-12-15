@@ -8,6 +8,7 @@ class DiagDashboard extends StatefulWidget {
 
 class _DiagDashboardState extends State<DiagDashboard> {
   Timer? timer;
+  bool details = false;
   @override
   void initState() {
     super.initState();
@@ -98,57 +99,68 @@ class _DiagDashboardState extends State<DiagDashboard> {
               style: F.title(size: 14, weight: 590, color: p.fg),
             ),
             const SizedBox(height: 10),
-            if (rows.isEmpty)
-              small(L.diagWaiting)
-            else ...[
+            _SessionHistory(t),
+            const SizedBox(height: 8),
+            PwButton(
+              key: const ValueKey('diag-details'),
+              label: L.diagDetails,
+              kind: ButtonKind.secondary,
+              icon: details ? Icons.expand_less : Icons.expand_more,
+              onPressed: () => setState(() => details = !details),
+            ),
+            if (details) ...[
+              if (rows.isEmpty)
+                small(L.diagWaiting)
+              else ...[
+                Wrap(
+                  spacing: 14,
+                  runSpacing: 12,
+                  children: [
+                    graph(L.diagAppCpu, 2, '%'),
+                    graph(L.diagAppMem, 5, ' MB'),
+                    graph(L.diagGpu, 8, '%'),
+                    graph(L.diagServerCpu, 3, '%'),
+                    graph(L.diagTreeCpu, 4, '%'),
+                    graph(L.diagTreeMem, 25, ' MB'),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                small(L.diagUnits),
+                for (final e in t.sessions.entries.where((e) => e.value[6] == rows.last.first).take(8))
+                  small(
+                    '${switch (e.value[0]) {
+                      1 => 'Codex',
+                      2 => 'Claude',
+                      _ => 'Process',
+                    }} #${e.key}   CPU ${(100 * e.value[1] / e.value[2]).toStringAsFixed(1)}%   ${e.value[3] < 0 ? '—' : '${e.value[3]} MB'}',
+                  ),
+              ],
+              const SizedBox(height: 10),
+              small(L.diagSlow(s.slowFrames, s.frames, s.stalls, t.inputMax)),
+              small(L.diagInput(s.diverged, s.sizeMismatch, s.reconnects)),
+              const SizedBox(height: 8),
               Wrap(
-                spacing: 14,
-                runSpacing: 12,
+                spacing: 6,
+                runSpacing: 6,
                 children: [
-                  graph(L.diagAppCpu, 2, '%'),
-                  graph(L.diagAppMem, 5, ' MB'),
-                  graph(L.diagGpu, 8, '%'),
-                  graph(L.diagServerCpu, 3, '%'),
-                  graph(L.diagTreeCpu, 4, '%'),
-                  graph(L.diagTreeMem, 25, ' MB'),
+                  for (final k in [
+                    Incident.manual,
+                    Incident.ime,
+                    Incident.screen,
+                    Incident.input,
+                    Incident.stall,
+                    Incident.cpu,
+                    Incident.session,
+                  ])
+                    PwButton(
+                      label: k == Incident.manual ? L.diagMark : k.label,
+                      kind: ButtonKind.secondary,
+                      onPressed: () => setState(() => _markIssue(k)),
+                    ),
                 ],
               ),
               const SizedBox(height: 8),
-              small(L.diagUnits),
-              for (final e in t.sessions.entries.where((e) => e.value[6] == rows.last.first).take(8))
-                small(
-                  '${switch (e.value[0]) {
-                    1 => 'Codex',
-                    2 => 'Claude',
-                    _ => 'Process',
-                  }} #${e.key}   CPU ${(100 * e.value[1] / e.value[2]).toStringAsFixed(1)}%   ${e.value[3] < 0 ? '—' : '${e.value[3]} MB'}',
-                ),
             ],
-            const SizedBox(height: 10),
-            small(L.diagSlow(s.slowFrames, s.frames, s.stalls, t.inputMax)),
-            small(L.diagInput(s.diverged, s.sizeMismatch, s.reconnects)),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final k in [
-                  Incident.manual,
-                  Incident.ime,
-                  Incident.screen,
-                  Incident.input,
-                  Incident.stall,
-                  Incident.cpu,
-                  Incident.session,
-                ])
-                  PwButton(
-                    label: k == Incident.manual ? L.diagMark : k.label,
-                    kind: ButtonKind.secondary,
-                    onPressed: () => setState(() => _markIssue(k)),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 8),
             small(L.diagMarkHint(t.marks.length + t.expiredMarks)),
             for (final e in ([...t.events, ...t.marks]..sort((a, b) => b.at.compareTo(a.at))).take(6))
               Text(
@@ -198,6 +210,34 @@ class _Trend extends CustomPainter {
 
   @override
   bool shouldRepaint(_Trend old) => true;
+}
+
+class _SessionHistory extends StatelessWidget {
+  const _SessionHistory(this.timeline, {this.expanded = false});
+  final Timeline timeline;
+  final bool expanded;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final events = timeline.sessionEvents.toList().reversed;
+    if (events.isEmpty) {
+      return Text(L.diagSessionHelp, style: F.text(size: 12, color: p.muted));
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final e in events.take(expanded ? 100 : 6))
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Text(
+              '${stamp(e.at)}   ${e.label}',
+              style: F.code(size: 12, color: e.status == Status.failed ? p.bad : p.fg),
+            ),
+          ),
+      ],
+    );
+  }
 }
 
 class ReportActions extends StatefulWidget {
@@ -269,7 +309,9 @@ class _ReportActionsState extends State<ReportActions> {
                       [dir!.path],
                     );
                   } on ProcessException {
-                    if (mounted) setState(() => message = L.diagOpenFail(dir!.path));
+                    if (mounted) {
+                      setState(() => message = L.diagOpenFail(dir!.path));
+                    }
                   }
                 },
         ),

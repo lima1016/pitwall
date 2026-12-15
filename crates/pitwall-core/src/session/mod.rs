@@ -85,6 +85,15 @@ pub struct Session {
     /// 늦게 온 도구 이벤트를 무시하기 시작한 시각(권한 요청·Stop). 서버 안에서만 쓴다 (state.rs `LATE_TOOL_EVENT`).
     #[serde(skip)]
     pub late_guard_at: Option<Timestamp>,
+    /// 터미널이 살아 있는 동안 대화 종료 직후의 새 시작만 같은 탭에 연결한다.
+    #[serde(
+        rename = "conversation_ended",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub(super) codex_conversation_ended: bool,
+    /// 운영체제 종료 코드. 종료 확인 자체가 실패하면 -1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i64>,
 }
 
 impl Session {
@@ -108,6 +117,8 @@ impl Session {
             started_at: now,
             updated_at: now,
             late_guard_at: None,
+            codex_conversation_ended: false,
+            exit_code: None,
         }
     }
 }

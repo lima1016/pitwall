@@ -1,6 +1,5 @@
 // 앱 설정 (DESIGN.md 7.2). `%APPDATA%\pitwall\app_settings.json` 한 파일.
 // 필드: `theme`(앱이 읽고 쓴다), `palette`(PaletteChoice의 색 묶음과 바탕 그림, 앱이 읽고 쓴다), `server_exe`(사용자가 직접 넣고 앱은 읽기만 한다),
-// `mugunghwa_petals`(무궁화 꽃잎 효과, 기본 켜짐),
 // `sidebar_expanded`(사이드바 트리에서 펼친 프로젝트 id 배열, 앱이 읽고 쓴다),
 // `sidebar_collapsed`(bool, 기본 false, 사이드바 전체 접기, 앱이 읽고 쓴다),
 // `project_order`(사이드바 프로젝트 순서, 앱이 읽고 쓴다),
@@ -52,23 +51,37 @@ enum ThemeChoice {
   }
 }
 
-/// 색 묶음(스타일). 밝기(ThemeChoice)와 따로 고른다: 묶음마다 라이트·다크 한 쌍이 있다.
+/// 색 묶음(스타일). 밝기(ThemeChoice)와 따로 고른다: 펫과 파노라마는 고유 밝기를 쓴다.
 enum PaletteChoice {
   basic('basic'),
-  mugunghwa('mugunghwa'),
   forest('forest'),
-  grandPrix('grandPrix');
+  grandPrix('grandPrix'),
+  midnight('midnight'),
+  aurora('aurora'),
+  sunset('sunset'),
+  pit('pit'),
+  pi('pi'),
+  coni('coni');
+
+  bool get isPanorama => this == midnight || this == aurora || this == sunset;
+  bool get fixed => isPet || isPanorama;
+  bool get isPet => this == pit || this == pi || this == coni;
 
   const PaletteChoice(this.wire);
   final String wire;
 
   static PaletteChoice parse(Object? v) {
+    if (v == 'mugunghwa') return pit;
     for (final c in values) {
       if (c.wire == v) return c;
     }
     return basic;
   }
 }
+
+typedef StyleSelection = ({PaletteChoice current, PaletteChoice pet, PaletteChoice panorama});
+
+const defaultStyles = (current: PaletteChoice.basic, pet: PaletteChoice.pit, panorama: PaletteChoice.midnight);
 
 /// 화면 언어 설정. `system`은 Windows UI 언어를 따른다.
 enum LanguageChoice {
@@ -171,10 +184,26 @@ class SettingsStore
   /// 없거나 깨졌거나 모르는 값이면 시스템.
   ThemeChoice loadTheme() => ThemeChoice.parse(_read()?['theme']);
 
-  bool loadPetals() => _read()?['mugunghwa_petals'] != false;
-  Future<void> savePetals(bool value) => _save('mugunghwa_petals', value);
-
   /// `palette`. 없거나 깨졌거나 모르는 값이면 기본.
+  StyleSelection _loadStyles() {
+    final data = _read();
+    final current = PaletteChoice.parse(data?['palette']);
+    final pet = current.isPet ? current : PaletteChoice.parse(data?['last_pet_palette']);
+    final panorama = current.isPanorama ? current : PaletteChoice.parse(data?['last_panorama_palette']);
+    return (
+      current: current,
+      pet: pet.isPet ? pet : defaultStyles.pet,
+      panorama: panorama.isPanorama ? panorama : defaultStyles.panorama,
+    );
+  }
+
+  Future<void> _saveStyles(StyleSelection styles) => _updateAll((old) => {
+    ...?old,
+    'palette': styles.current.wire,
+    'last_pet_palette': styles.pet.wire,
+    'last_panorama_palette': styles.panorama.wire,
+  });
+
   PaletteChoice loadPalette() => PaletteChoice.parse(_read()?['palette']);
 
   /// `palette`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
@@ -182,6 +211,19 @@ class SettingsStore
 
   bool get confirmExit => _read()?['confirm_exit'] != false;
   bool get restoreTabs => _read()?['restore_tabs'] != false;
+  int? get terminalTransparency => switch (_read()?['terminal_transparency']) {
+    final int v when v >= 0 && v <= 100 => v,
+    _ => null,
+  };
+
+  Future<void> saveTerminalTransparency(int? percent) => _updateAll(
+    (old) => {
+      for (final e in (old ?? const <String, Object?>{}).entries)
+        if (e.key != 'terminal_transparency') e.key: e.value,
+      'terminal_transparency': ?percent,
+    },
+  );
+
   bool get showArt => _read()?['background_art'] != false;
   LineSpacing get spacing {
     final name = _read()?['line_spacing'];
@@ -557,10 +599,10 @@ enum PerformanceMode {
 class ThemeController extends ChangeNotifier {
   ThemeController(this._store)
     : _choice = _store.loadTheme(),
-      _palette = _store.loadPalette(),
-      _petals = _store.loadPetals(),
+      _styles = _store._loadStyles(),
       _terminalFontSize = _store.loadTerminalFontSize(),
       _spacing = _store.spacing,
+      _terminalTransparency = _store.terminalTransparency,
       _performance = _store.performance,
       _showArt = _store.showArt,
       _restoreTabs = _store.restoreTabs,
@@ -583,6 +625,28 @@ class ThemeController extends ChangeNotifier {
     _restoreTabs = v;
     notifyListeners();
     await _store._save('restore_tabs', v);
+  }
+
+  int? _terminalTransparency;
+  int? get terminalTransparency => _terminalTransparency;
+
+  double terminalOpacity(double themeOpacity) {
+    if (!showArt || themeOpacity == 1) return 1;
+    final percent = _terminalTransparency;
+    return percent == null ? themeOpacity : (100 - percent) / 100;
+  }
+
+  // 드래그 중에는 화면만 갱신하고 손을 놓을 때 한 번 저장한다.
+  void previewTransparency(int? percent) {
+    final next = percent?.clamp(0, 100);
+    if (next == _terminalTransparency) return;
+    _terminalTransparency = next;
+    notifyListeners();
+  }
+
+  Future<void> setTerminalTransparency(int? percent) {
+    previewTransparency(percent);
+    return _store.saveTerminalTransparency(_terminalTransparency);
   }
 
   LineSpacing _spacing;
@@ -616,24 +680,23 @@ class ThemeController extends ChangeNotifier {
   final SettingsStore _store;
   ThemeChoice _choice;
   ThemeChoice get choice => _choice;
-  bool _petals;
-  bool get petals => _petals;
+  StyleSelection _styles;
+  StyleSelection get styles => _styles;
+  PaletteChoice get palette => _styles.current;
+  PaletteChoice get petStyle => _styles.pet;
+  PaletteChoice get panoramaStyle => _styles.panorama;
 
-  Future<void> setPetals(bool value) async {
-    if (value == _petals) return;
-    _petals = value;
+  Future<void> setPalette(PaletteChoice c) => setStyles((
+    current: c,
+    pet: c.isPet ? c : petStyle,
+    panorama: c.isPanorama ? c : panoramaStyle,
+  ));
+
+  Future<void> setStyles(StyleSelection next) async {
+    if (next == _styles) return;
+    _styles = next;
     notifyListeners();
-    await _store.savePetals(value);
-  }
-
-  PaletteChoice _palette;
-  PaletteChoice get palette => _palette;
-
-  Future<void> setPalette(PaletteChoice c) async {
-    if (c == _palette) return;
-    _palette = c;
-    notifyListeners();
-    await _store.savePalette(c);
+    await _store._saveStyles(next);
   }
 
   Future<void> setChoice(ThemeChoice c) async {

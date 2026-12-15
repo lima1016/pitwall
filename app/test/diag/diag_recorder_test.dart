@@ -24,6 +24,7 @@ void main() {
       addTimings: (_) {},
       removeTimings: (_) {},
       rss: () => 0,
+      windowActive: () => true,
       keyboard: () => '',
       displays: () => 1,
       viewDpr: () => 1.5,
@@ -387,6 +388,20 @@ void main() {
     expect(r.stop()!.toText().split('\n')[6], 'composing row-jump 0 · cursor-hidden 0 · at-edge 1');
   });
 
+  test('동기화 시작만 온 경우 첫 출력과 다음 내용의 대기 시간을 칸별로 나눈다', () {
+    r.start(_env);
+    r.inputSent(pane: 1);
+    later(20);
+    r.output(Uint8List.fromList(utf8.encode('\x1b[?25l\x1b[?2026h')), composing: false, pane: 1);
+    later(15);
+    r.output(Uint8List.fromList([65]), composing: false, pane: 2);
+    later(150);
+    r.output(Uint8List.fromList(utf8.encode('\x1b[?2026h가')), composing: false, pane: 1);
+    final s = r.stop()!;
+    expect(s.echoMs, [20]);
+    expect(s.timeline.stageTimes['sendToNonMarker'], [1, 185000, 185000]);
+  });
+
   test('echo: 보낸 뒤 첫 출력까지 시간의 중간값·상위 5%, 2초 이상도 포함한다', () {
     r.start(_env);
     for (var i = 1; i <= 20; i++) {
@@ -421,6 +436,7 @@ void main() {
       addTimings: (_) {},
       removeTimings: (_) {},
       rss: () => 0,
+      windowActive: () => true,
       keyboard: () => '',
       displays: () => 1,
       viewDpr: () => 1.5,
@@ -688,6 +704,7 @@ void main() {
         addTimings: (_) {},
         removeTimings: (_) {},
         rss: () => rss,
+        windowActive: () => false,
         keyboard: () => '',
         displays: () => 1,
         viewDpr: () => 1.5,
@@ -715,6 +732,9 @@ void main() {
       r.debugTick();
       final s = r.stop()!;
       expect(s.stalls, 1);
+      expect(s.backgroundStalls, 1);
+      expect(s.backgroundMaxMs, 400);
+      expect(s.toText(), contains('background 1 (max 400ms)'));
       final lines = s.toText().split('\n');
       expect(
         lines[13],

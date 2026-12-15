@@ -3,6 +3,8 @@
 
 import 'dart:io' show FileSystemEntity, FileSystemEntityType, Platform, Process;
 
+import 'system_open.dart' show openWebLink;
+
 /// 경로 조각을 끊는 글자 (공백은 따로 본다).
 const _breakers = '"\'`<>|()[]{},;';
 
@@ -35,6 +37,8 @@ bool _isBreak(int code) =>
   if (index >= end) return null;
   final shown = line.substring(start, end);
   var path = shown;
+  // 주소의 `:포트`는 줄 번호가 아니다.
+  if (_webScheme.hasMatch(path)) return (start: start, end: end, path: path);
   for (var m = _lineSuffix.firstMatch(path); m != null; m = _lineSuffix.firstMatch(path)) {
     path = path.substring(0, m.start);
     while (path.length > 2 && _trailing.contains(path[path.length - 1])) {
@@ -136,6 +140,48 @@ List<PathCandidate> pathCandidatesAt({
   }
   out.sort((a, b) => b.path.length.compareTo(a.path.length));
   return out;
+}
+
+/// 주소 첫머리. 이것으로 시작하는 조각만 주소로 본다.
+final _webScheme = RegExp(r'^https?://', caseSensitive: false);
+
+/// 이보다 긴 주소는 열지 않는다.
+const _maxUrlLength = 2000;
+
+/// [candidate]가 http·https 주소면 그 주소(붙은 한글 같은 ASCII 밖 글자부터는 뗀다), 아니면 null.
+/// 그 밖의 형식(`file:`, `javascript:` 등)은 열지 않는다.
+String? terminalUrlOf(String candidate) {
+  if (!_webScheme.hasMatch(candidate)) return null;
+  var end = 0;
+  while (end < candidate.length) {
+    final c = candidate.codeUnitAt(end);
+    if (c <= 0x20 || c >= 0x7F) break;
+    end++;
+  }
+  var url = candidate.substring(0, end);
+  while (url.isNotEmpty && _trailing.contains(url[url.length - 1])) {
+    url = url.substring(0, url.length - 1);
+  }
+  if (url.length > _maxUrlLength) return null;
+  final uri = Uri.tryParse(url);
+  if (uri == null || uri.host.isEmpty || (uri.scheme != 'http' && uri.scheme != 'https')) return null;
+  return url;
+}
+
+/// 주소를 기본 브라우저로 여는 한 곳. 테스트에서 바꿔 끼운다. http·https만 넘긴다([terminalUrlOf]).
+void Function(String url) urlLauncher = _launchUrl;
+
+void _launchUrl(String url) {
+  if (terminalUrlOf(url) == null) return;
+  if (Platform.isMacOS) {
+    Process.start('/usr/bin/open', ['--', url]).ignore();
+  } else if (Platform.isWindows) {
+    try {
+      openWebLink(url);
+    } catch (_) {
+      // 열 브라우저가 없으면 아무 일 없음(경로 Ctrl+클릭과 같다).
+    }
+  }
 }
 
 enum TerminalPathKind { file, directory }

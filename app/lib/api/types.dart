@@ -124,6 +124,8 @@ class Session {
     this.group,
     this.team,
     this.agent = Agent.claude,
+    this.exitCode,
+    this.conversationEnded = false,
   });
 
   final String id;
@@ -137,6 +139,8 @@ class Session {
   final String? branch;
   final Origin origin;
   final Status status;
+  final int? exitCode;
+  final bool conversationEnded;
   final String? currentActivity;
   final String? lastPrompt;
   final PendingRequest? pending;
@@ -169,6 +173,11 @@ class Session {
       branch: _as<String>(m['branch']),
       origin: Origin.parse(m['origin']),
       status: Status.parse(m['status']),
+      exitCode: switch (m['exit_code']) {
+        final int code when code >= -1 && code <= 0xffffffff => code,
+        _ => null,
+      },
+      conversationEnded: m['conversation_ended'] == true,
       currentActivity: _as<String>(m['current_activity']),
       lastPrompt: _as<String>(m['last_prompt']),
       pending: PendingRequest.parse(m['pending']),
@@ -321,6 +330,9 @@ sealed class BoardEvent {
         return id == null || data == null
             ? null
             : PtyOutputEvent(id, data, reset: reset, sizes: SizeMark.parseList(m['sizes']));
+      case 'pty.input_failed':
+        final id = _as<String>(m['session_id']);
+        return id == null ? null : PtyInputFailed(id);
       case 'memory.changed':
         final project = _as<String>(m['project_id']);
         return project == null ? null : MemoryChanged(project, _as<String>(m['path']) ?? '');      case 'jira.notice':
@@ -384,6 +396,12 @@ class JiraUnreadEvent extends BoardEvent {
   final int count;
   final int seq;
   final List<JiraSiteStatus> sites;
+}
+
+/// 서버가 이 연결이 보낸 `pty.input`을 버렸다 (DESIGN.md 6.2). `sessionId`는 보낸 값 그대로(tag).
+class PtyInputFailed extends BoardEvent {
+  const PtyInputFailed(this.sessionId);
+  final String sessionId;
 }
 
 /// 서버 → 클라이언트 터미널 출력. `sessionId`는 보낼 때의 현재 id, `data`는 base64.

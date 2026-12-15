@@ -30,11 +30,16 @@ class WindowChrome extends ChangeNotifier {
   /// 좌표의 물리 픽셀(= Flutter 화면 물리 픽셀).
   void Function(List<String> paths, Offset physical)? onFilesDropped;
 
+  /// macOS 앱 메뉴에서 설정을 선택했다.
+  void Function()? onOpenSettings;
+
   Future<Object?> _onCall(MethodCall call) async {
     final args = call.arguments;
     if (call.method == 'maximizedChanged') {
       final v = args is Map ? args['maximized'] : null;
       if (v is bool) _set(v);
+    } else if (call.method == 'openSettings' && !_disposed) {
+      onOpenSettings?.call();
     } else if (call.method == 'filesDropped' && args is Map) {
       final raw = args['paths'], x = args['x'], y = args['y'];
       if (raw is! List || x is! num || y is! num) return null;

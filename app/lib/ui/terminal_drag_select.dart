@@ -1,9 +1,5 @@
-// 터미널 마우스 드래그 선택 보정 (2026-12-08).
-//
-// xterm2 5.5.0은 드래그 시작점을 화면 좌표로만 들고 있다가 움직일 때마다 지금 스크롤 위치로 다시 칸을 계산한다.
-// 그래서 드래그 중에 스크롤하면 시작점이 같이 움직여 선택이 줄어든다. 가장자리 자동 스크롤도 하지 않는다.
-// 여기서는 누른 칸을 버퍼 앵커로 붙잡아 두고, xterm이 선택을 고친 직후(마이크로태스크)와 스크롤될 때마다
-// 시작점은 앵커, 끝점은 지금 마우스 아래 칸으로 선택을 다시 놓는다. 위·아래 끝 밖으로 끌면 저절로 스크롤한다.
+// xterm2 5.6.0은 드래그와 가장자리 자동 스크롤 때 처음 누른 화면 좌표로 선택을 다시 만든다.
+// 선택이 바뀌거나 스크롤할 때 처음 누른 버퍼 칸을 기준으로 바로잡는다.
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -27,14 +23,12 @@ class TerminalDragSelect {
   Offset? _down;
   Offset? _last;
   bool _dragging = false;
+  Timer? _edgeTimer;
 
   /// 누를 때의 선택. xterm이 이번 드래그로 선택을 바꿨는지 보려고 둔다(프로그램이 마우스를 가져가면 안 바꾼다).
   BufferRange? _before;
   ScrollPosition? _position;
-  Timer? _auto;
-
-  /// 자동 스크롤 한 번 간격.
-  static const autoInterval = Duration(milliseconds: 40);
+  bool _applying = false;
 
   void down(PointerDownEvent e) {
     reset();
@@ -49,23 +43,63 @@ class TerminalDragSelect {
     _last = e.position;
     _before = controller.selection;
     _position = v.scrollableState?.position;
-    _position?.addListener(_onScroll);
   }
 
   void move(PointerMoveEvent e) {
     if (_start == null) return;
     _last = e.position;
-    if (!_dragging && (e.position - _down!).distance < 2) return;
-    _dragging = true;
-    // xterm 제스처는 이 이벤트를 우리보다 뒤에 받아 선택을 고친다. 그 뒤에 바로잡는다.
-    scheduleMicrotask(_apply);
-    _syncAuto();
+    if (!_dragging) {
+      if ((e.position - _down!).distance < 2) return;
+      _dragging = true;
+      controller.addListener(_apply);
+      _position?.addListener(_apply);
+    }
+    if (_edgeStep() == 0) {
+      _stopEdge();
+    } else {
+      _edgeTimer ??= Timer.periodic(const Duration(milliseconds: 50), (_) => _scrollEdge());
+    }
+  }
+
+  // 화면 밖은 xterm이 처리한다. 안쪽 한 줄에 머무를 때만 한 줄씩 이어서 선택한다.
+  double _edgeStep() {
+    final rt = view()?.renderTerminal;
+    if (rt == null || !rt.attached || !rt.hasSize || _last == null) return 0;
+    final y = rt.globalToLocal(_last!).dy;
+    if (y < 0 || y > rt.size.height) return 0;
+    final band = math.min(rt.lineHeight, rt.size.height / 2);
+    if (y < band) return -rt.lineHeight;
+    if (y > rt.size.height - band) return rt.lineHeight;
+    return 0;
+  }
+
+  void _scrollEdge() {
+    final pos = _position;
+    final step = _edgeStep();
+    if (pos == null || step == 0 || _start?.attached != true || controller.selection == null ||
+        view()?.scrollableState?.position != pos || !pos.hasContentDimensions) {
+      _stopEdge();
+      return;
+    }
+    final next = (pos.pixels + step).clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    if (next == pos.pixels) {
+      _stopEdge();
+      return;
+    }
+    pos.jumpTo(next);
+  }
+
+  void _stopEdge() {
+    _edgeTimer?.cancel();
+    _edgeTimer = null;
   }
 
   void reset() {
-    _auto?.cancel();
-    _auto = null;
-    _position?.removeListener(_onScroll);
+    _stopEdge();
+    if (_dragging) {
+      controller.removeListener(_apply);
+      _position?.removeListener(_apply);
+    }
     _position = null;
     _start?.dispose();
     _start = null;
@@ -75,49 +109,18 @@ class TerminalDragSelect {
     _dragging = false;
   }
 
-  void _onScroll() {
-    if (_dragging) _apply();
-  }
-
-  /// 마우스가 터미널 위·아래 끝 밖이면 그만큼 계속 스크롤한다.
-  void _syncAuto() {
-    final dir = _outside();
-    if (dir == 0) {
-      _auto?.cancel();
-      _auto = null;
-    } else {
-      _auto ??= Timer.periodic(autoInterval, (_) => _tick());
-    }
-  }
-
-  /// 끝 밖으로 나간 거리(줄 수, 위는 음수). 안이면 0.
-  double _outside() {
-    final v = view();
-    final last = _last;
-    if (v == null || last == null) return 0;
-    final rt = v.renderTerminal;
-    final y = rt.globalToLocal(last).dy;
-    if (y < 0) return y / rt.lineHeight;
-    if (y > rt.size.height) return (y - rt.size.height) / rt.lineHeight;
-    return 0;
-  }
-
-  void _tick() {
-    final pos = _position;
-    final v = view();
-    final out = _outside();
-    if (pos == null || v == null || out == 0 || !_dragging) {
-      _auto?.cancel();
-      _auto = null;
-      return;
-    }
-    // 멀리 끌수록 빨리: 한 번에 1~5줄.
-    final lines = out.sign * math.min(5, math.max(1, out.abs().ceil()));
-    final to = (pos.pixels + lines * v.renderTerminal.lineHeight).clamp(pos.minScrollExtent, pos.maxScrollExtent);
-    if (to != pos.pixels) pos.jumpTo(to);
-  }
-
   void _apply() {
+    // setSelection도 같은 리스너를 호출한다.
+    if (_applying) return;
+    _applying = true;
+    try {
+      _restoreSelection();
+    } finally {
+      _applying = false;
+    }
+  }
+
+  void _restoreSelection() {
     final start = _start;
     final last = _last;
     final v = view();

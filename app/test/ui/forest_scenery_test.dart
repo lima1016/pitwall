@@ -8,7 +8,7 @@ import 'package:pitwall_app/main.dart' show themeFor;
 import 'package:pitwall_app/theme/day_phase.dart';
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/api/types.dart';
-import 'package:pitwall_app/ui/common.dart' show StatusGlyph;
+import 'package:pitwall_app/ui/common.dart' show StatusGlyph, StatusShape;
 import 'package:pitwall_app/ui/theme_art.dart';
 
 void main() {
@@ -56,8 +56,38 @@ void main() {
       .whereType<ForestScenePainter>()
       .last;
 
-  testWidgets('기본·무궁화 테마에는 풍경이 없다', (tester) async {
-    for (final p in [Palette.dark, Palette.light, Palette.mugunghwaDark, Palette.grandPrixDark]) {
+  testWidgets('숲은 두 밝기에서 새벽·낮·저녁 하늘과 호수를 함께 교체하고 밤에는 별을 그린다', (tester) async {
+    for (final palette in [Palette.forestLight, Palette.forestDark]) {
+      final clock = await pump(tester, palette);
+      for (final phase in DayPhase.values) {
+        clock.set(phase);
+        await tester.pumpAndSettle();
+        final layer = find.byKey(const ValueKey('forest-sky'));
+        final sky = painter(tester).sky;
+        expect(sky.phase, phase);
+        expect(sky.dark, palette.brightness == Brightness.dark);
+        expect(find.byKey(ValueKey('lake-${sky.id}')), findsOneWidget);
+        if (phase == DayPhase.night) {
+          expect(layer, findsNothing);
+        } else {
+          expect(tester.getTopLeft(layer), Offset.zero);
+          expect(tester.getSize(layer).width, 1200);
+          expect(
+            tester.getBottomLeft(layer).dy,
+            greaterThan(tester.getTopLeft(find.byKey(ValueKey('lake-${sky.id}'))).dy),
+          );
+          final provider = tester.widget<Image>(layer).image;
+          expect(
+            provider is ResizeImage ? provider.imageProvider : provider,
+            AssetImage('assets/theme/lake/${phase.name}-sky.webp'),
+          );
+        }
+      }
+    }
+  });
+
+  testWidgets('기본·펫 테마에는 풍경이 없다', (tester) async {
+    for (final p in [Palette.dark, Palette.light, Palette.pit, Palette.grandPrixDark]) {
       await pump(tester, p);
       expect(find.byKey(const ValueKey('forest-scenery')), findsNothing, reason: '$p');
     }
@@ -76,9 +106,9 @@ void main() {
     expect(painter(tester).dark, isTrue);
     expect(find.byKey(const ValueKey('lake-day-dark')), findsOneWidget);
     final lake = tester.widget<Image>(find.byKey(const ValueKey('lake-day-dark')));
-    expect((lake.image as ResizeImage).width, 1280);
+    expect(lake.image, const AssetImage('assets/theme/lake/day.webp'));
     expect(lakeDecodeWidth(1200, 350, 2), isNull);
-    expect(lakeDecodeWidth(1200, 408, 1), 1536);
+    expect(lakeDecodeWidth(900, 210, 1), 1024);
   });
 
   testWidgets('시간대가 바뀌면 그 시간대로 다시 그린다', (tester) async {
@@ -107,7 +137,7 @@ void main() {
     expect(SkyLook.of(DayPhase.dawn, dark: true).stars, 0);
   });
 
-  test('새벽·낮·저녁·밤 풍경은 밝기별 별도 자산이며 밤하늘은 상단에도 별이 있다', () async {
+  test('시간대별 원화는 두 밝기에서 공유하고 밤하늘은 상단에도 별이 있다', () async {
     final paths = <String>{};
     for (final phase in DayPhase.values) {
       for (final dark in [true, false]) {
@@ -122,7 +152,7 @@ void main() {
         }
       }
     }
-    expect(paths, hasLength(8));
+    expect(paths, hasLength(4));
   });
 
   testWidgets('접힌 띠: panel 띠는 띠 폭, 풍경은 그대로', (tester) async {
@@ -131,19 +161,21 @@ void main() {
     expect(find.byKey(const ValueKey('forest-scenery')), findsOneWidget);
   });
 
-  test('숲 상태 아이콘: 준비됨 새싹, 응답 완료 잎사귀. 나머지와 다른 테마는 그대로', () {
+  test('숲 상태 아이콘: 준비됨만 새싹이고 나머지는 기본 테마와 같다', () {
     addTearDown(() => Look.current = Look.basic);
     final basic = {for (final st in Status.values) st: StatusGlyph.iconOf(st)};
-    expect(basic[Status.starting], Icons.play_arrow_rounded);
-    expect(basic[Status.idle], Icons.check_circle_outline_rounded);
+    expect(basic[Status.starting], StatusShape.play);
+    expect(basic[Status.working], StatusShape.wave);
+    expect(basic[Status.idle], StatusShape.check);
+    expect(basic[Status.needsPermission], StatusShape.shield);
+    expect(basic[Status.needsInput], StatusShape.bubble);
     Look.current = Look.forest;
-    expect(StatusGlyph.iconOf(Status.starting), Icons.spa_outlined);
-    expect(StatusGlyph.iconOf(Status.idle), Icons.task_alt_rounded);
-    for (final st in Status.values.where((s) => s != Status.starting && s != Status.idle)) {
+    expect(StatusGlyph.iconOf(Status.starting), StatusShape.sprout);
+    for (final st in Status.values.where((s) => s != Status.starting)) {
       expect(StatusGlyph.iconOf(st), basic[st], reason: '$st');
     }
     // 모든 상태 모양이 서로 다르다.
-    final icons = Status.values.map(StatusGlyph.iconOf).whereType<IconData>().toList();
+    final icons = Status.values.map(StatusGlyph.iconOf).toList();
     expect(icons.toSet().length, icons.length);
   });
 }

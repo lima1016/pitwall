@@ -1,5 +1,6 @@
-// 크게 보기 정보 줄의 PR·CI 칩 (M6.5-3). 열 때와 ↻ 때만 묻고, 누르면 브라우저만 연다.
+// PR·CI 칩은 세션을 열거나 메뉴에서 다시 확인할 때만 조회한다.
 
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/pr_types.dart';
@@ -44,7 +45,7 @@ void main() {
   testWidgets('CI 실패: 번호는 PR, 알약은 체크 화면을 연다', (tester) async {
     final load = FakeLoader(chip(ci: PrCi.fail, failed: 2));
     await _pump(tester, load);
-    expect(find.text('#208'), findsOneWidget);
+    expect(find.text('PR #208'), findsOneWidget);
     expect(find.text(ko.prCiFail(2)), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('pr-chip-number')));
     await tester.tap(find.byKey(const ValueKey('pr-chip-pill')));
@@ -60,17 +61,29 @@ void main() {
     expect(opened, ['https://github.com/o/r/pull/208']);
 
     await _pump(tester, FakeLoader(chip()), id: 's2');
-    expect(find.text('#208'), findsOneWidget);
+    expect(find.text('PR #208'), findsOneWidget);
     expect(find.byKey(const ValueKey('pr-chip-pill')), findsNothing);
   });
 
-  testWidgets('↻는 캐시를 건너뛰어 다시 묻고, 세션이 바뀌면 그 세션을 묻는다', (tester) async {
+  testWidgets('번호와 상태를 우클릭하면 다시 확인 메뉴가 열리고 선택해야 갱신한다', (tester) async {
     final load = FakeLoader(chip(ci: PrCi.pending));
     await _pump(tester, load);
     expect(find.text(ko.prCiPending), findsOneWidget);
     load.result = chip(ci: PrCi.pass);
-    await tester.tap(find.byKey(const ValueKey('pr-chip-refresh')));
-    await tester.pump();
+    expect(find.byIcon(Icons.refresh), findsNothing);
+    for (final key in ['pr-chip-number', 'pr-chip-pill']) {
+      await tester.tap(find.byKey(ValueKey(key)), buttons: kSecondaryButton);
+      await tester.pumpAndSettle();
+      expect(find.text(ko.prRefresh), findsOneWidget);
+      expect(load.calls, [('s1', false)]);
+      if (key == 'pr-chip-number') {
+        await tester.tapAt(const Offset(5, 5));
+        await tester.pumpAndSettle();
+      }
+    }
+    await tester.tap(find.text(ko.prRefresh));
+    await tester.pumpAndSettle();
+    expect(opened, isEmpty);
     expect(find.text(ko.prCiPass), findsOneWidget);
     await _pump(tester, load, id: 's2');
     expect(load.calls, [('s1', false), ('s1', true), ('s2', false)]);

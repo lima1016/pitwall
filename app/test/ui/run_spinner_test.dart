@@ -47,7 +47,7 @@ void main() {
     expect(offenders, isEmpty);
   });
 
-  testWidgets('상태 pill은 돌지 않는다: 작업 중도 번개 아이콘, 프레임 요청 없음', (tester) async {
+  testWidgets('상태 pill은 돌지 않는다: 작업 중도 파형 아이콘, 프레임 요청 없음', (tester) async {
     allowAnimations(tester);
     for (final s in Status.values) {
       await pumpPill(tester, s);
@@ -56,7 +56,8 @@ void main() {
       expect(tester.binding.hasScheduledFrame, isFalse, reason: s.name);
     }
     await pumpPill(tester, Status.working);
-    expect(find.byIcon(Icons.monitor_heart_outlined), findsOneWidget);
+    final paint = find.descendant(of: find.byType(StatusGlyph), matching: find.byType(CustomPaint));
+    expect((tester.widget<CustomPaint>(paint).painter as StatusPainter).shape, StatusShape.wave);
   });
 
   testWidgets('테스트 기본값(애니메이션 줄이기)에서는 멈춰 있고 pumpAndSettle이 끝난다', (tester) async {

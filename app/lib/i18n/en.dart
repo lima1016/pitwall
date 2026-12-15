@@ -75,6 +75,20 @@ class EnStrings extends Strings {
   @override
   String get diagEventLaunch => 'Session started';
   @override
+  String get diagSessions => 'Session diagnostics';
+  @override
+  String get diagSessionHelp => 'Tracks status changes in launched sessions. Marks 30 seconds before and up to 15 seconds after a failure.';
+  @override
+  String get diagWaitFailed => 'Could not verify exit';
+  @override
+  String get diagStopRequested => 'Stop requested';
+  @override
+  String get diagConversation => 'Conversation end signal';
+  @override
+  String get diagExitCode => 'Exit code';
+  @override
+  String get diagDetails => 'Performance details';
+  @override
   String get diagEventExit => 'Session ended';
   @override
   String get diagEventObserved => 'External session';
@@ -251,6 +265,8 @@ class EnStrings extends Strings {
   final focusDisconnected = 'Disconnected from pitwall. Terminal input is paused until it reconnects.';
   @override
   final focusFinished = 'The session has ended. This is its last screen.';
+  @override
+  final focusInputLost = "Input isn't reaching this session. End it and start fresh.";
   @override
   final focusRestart = 'Start fresh';
   @override
@@ -777,9 +793,21 @@ class EnStrings extends Strings {
   @override
   final paletteBasic = 'Default';
   @override
-  final paletteMugunghwa = 'Mugunghwa';
+  final palettePet = 'Pets';
   @override
-  final mugunghwaPetals = 'Drifting petals';
+  final palettePanorama = 'Panorama';
+  @override
+  final paletteMidnight = 'Midnight';
+  @override
+  final paletteAurora = 'Aurora';
+  @override
+  final paletteSunset = 'Sunset';
+  @override
+  final panoramaHint = 'Choose a landscape for your workspace.';
+  @override
+  final petStyleHint = 'Choose a character for your workspace.';
+  @override
+  final palettePit = 'Pit';
   @override
   final paletteForest = 'Forest';
   @override
@@ -1269,6 +1297,10 @@ class EnStrings extends Strings {
   @override
   final petBuiltinName = 'Pit (default)';
   @override
+  final petNori = 'Pi';
+  @override
+  final petBunny = 'Coni';
+  @override
   final petInUse = 'In use';
   @override
   final petUse = 'Use this pet';
@@ -1375,6 +1407,16 @@ class EnStrings extends Strings {
   final approvalEmpty = 'No pending requests.';
   @override
   final approvalTitle = 'Approvals';
+  @override
+  final noticeNext = 'Next';
+  @override
+  String approvalMore(int n) => '+$n in Approvals';
+  @override
+  String approvalAllowAll(int n) => 'Allow all $n';
+  @override
+  String approvalAllowAllConfirm(int n) => 'Confirm · allow $n';
+  @override
+  final approvalNew = 'New';
   @override
   final inboxTitle = 'Waiting for you';
   @override
@@ -1900,6 +1942,10 @@ class EnStrings extends Strings {
   final terminalSettings = 'Terminal';
   @override
   final lineSpacing = 'Line spacing';
+  @override
+  final terminalTransparency = 'Background transparency';
+  @override
+  final terminalArtOff = 'Enable background art in a style with artwork to adjust transparency.';
   @override
   final spacingTight = 'Tight';
   @override

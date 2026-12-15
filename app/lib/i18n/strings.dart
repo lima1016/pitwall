@@ -86,6 +86,7 @@ abstract class Strings {
   String get focusObserved;
   String get focusDisconnected;
   String get focusFinished;
+  String get focusInputLost;
   String get focusRestart;
   String get answerInIde;
   String get answerInTerminal;
@@ -382,8 +383,14 @@ abstract class Strings {
   String get terminalFontSmaller;
   String get terminalFontLarger;
   String get paletteBasic;
-  String get paletteMugunghwa;
-  String get mugunghwaPetals;
+  String get palettePet;
+  String get palettePanorama;
+  String get paletteMidnight;
+  String get paletteAurora;
+  String get paletteSunset;
+  String get panoramaHint;
+  String get petStyleHint;
+  String get palettePit;
   String get paletteForest;
   String get paletteGrandPrix;
   String get raceSystem;
@@ -628,6 +635,8 @@ abstract class Strings {
   String get petBubbleHint;
   String get petList;
   String get petBuiltinName;
+  String get petNori;
+  String get petBunny;
   String get petInUse;
   String get petUse;
   String get petImport;
@@ -693,6 +702,15 @@ abstract class Strings {
   String get teamExisting;
   String get approvalEmpty;
   String get approvalTitle;
+
+  /// 권한 팝업·펫 말풍선: 다음 요청으로 넘기기, 나머지 요청 수와 승인함 열기.
+  String get noticeNext;
+  String approvalMore(int n);
+
+  /// 승인함 일괄 허용: 처음, 두 번째로 누를 때, 그사이 들어와 빠진 요청 표시.
+  String approvalAllowAll(int n);
+  String approvalAllowAllConfirm(int n);
+  String get approvalNew;
   String get inboxTitle;
   String inboxWaiting(int n);
   String chipWorking(int n);
@@ -949,6 +967,8 @@ abstract class Strings {
   String get settingsSearch;
   String get terminalSettings;
   String get lineSpacing;
+  String get terminalTransparency;
+  String get terminalArtOff;
   String get spacingTight;
   String get spacingNormal;
   String get spacingWide;
@@ -1031,6 +1051,13 @@ abstract class Strings {
   String get diagEventFocus;
   String get diagEventResize;
   String get diagEventLaunch;
+  String get diagSessions;
+  String get diagSessionHelp;
+  String get diagWaitFailed;
+  String get diagStopRequested;
+  String get diagConversation;
+  String get diagExitCode;
+  String get diagDetails;
   String get diagEventExit;
   String get diagEventObserved;
   String get diagEventOutput;

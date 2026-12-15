@@ -23,56 +23,10 @@ void main() {
     if (sizeOf<IntPtr>() == 8) expect(debugOpenFileNameSize, 152);
   });
 
-  group('내장 펫 "피트" (가져온 펫이 없을 때 상태별 그림)', () {
-    String file(PetSlot s) => File(builtinPetAssets[s]!).readAsStringSync();
-
-    test('기본·작업 중·기다림 3장을 불러 상태마다 고른다. 쉼·끝남은 기본 그림', () async {
-      final board = FakeBoard();
-      final pet = PetController(board: board, store: PetSettingsStore(null), builtin: (s) async => file(s));
-      addTearDown(() {
-        pet.dispose();
-        board.dispose();
-      });
-      await pet.ready;
-      expect(pet.svgFor(PetMood.idle), file(PetSlot.base));
-      expect(pet.svgFor(PetMood.working), file(PetSlot.working));
-      expect(pet.svgFor(PetMood.waiting), file(PetSlot.waiting));
-      expect(pet.svgFor(PetMood.done), file(PetSlot.base));
-      expect(pet.artFor(PetMood.working)!.animated, isTrue);
-      expect(pet.artFor(PetMood.idle)!.animated, isTrue);
-      expect(pet.artFor(PetMood.waiting)!.animated, isTrue);
-    });
-
-    test('불러오기에 실패하면 그림 없음(null) = 한 장짜리 내장 펫으로 떨어진다', () async {
-      final board = FakeBoard();
-      final pet = PetController(
-        board: board,
-        store: PetSettingsStore(null),
-        builtin: (s) async => s == PetSlot.base ? null : throw StateError('no asset'),
-      );
-      addTearDown(() {
-        pet.dispose();
-        board.dispose();
-      });
-      await pet.ready;
-      for (final m in PetMood.values) {
-        expect(pet.artFor(m), isNull, reason: '$m');
-      }
-    });
-
-    test('펫을 끄면 내장 그림도 들고 있지 않는다', () async {
-      final board = FakeBoard();
-      final store = PetSettingsStore(null);
-      final pet = PetController(board: board, store: store, builtin: (s) async => file(s));
-      addTearDown(() {
-        pet.dispose();
-        board.dispose();
-      });
-      await pet.ready;
-      pet.setEnabled(false);
-      await pet.loaded;
-      expect(pet.artFor(PetMood.working), isNull);
-    });
+  test('이전 클래식 피트 선택은 기본 랙돌로 돌아간다', () {
+    final settings = PetSettings.fromJson({'selected': '@classic'});
+    expect(settings.builtin, BuiltinPet.pit);
+    expect(settings.toJson()['selected'], isNull);
   });
 
   group('상태와 말풍선', () {

@@ -1,6 +1,6 @@
 // 테마 바탕 층. 창 맨 아래 층에 그려서 사이드바 경계에 잘리지 않는다.
-// 이 층이 사이드바 바탕(panel)도 칠하므로, 바탕 층이 있는 테마에서는 사이드바 틀이 바탕을 칠하지 않는다.
-// - 무궁화: 한지와 꽃잎, 사이드바를 펼치면 왼쪽 아래에 무궁화 원화.
+// 숲은 이 층에서 사이드바 바탕도 칠한다.
+// - 펫: 캐릭터별 서킷 풍경을 아래에 맞춰 그린다.
 // - 숲: 창 아래 전체 산·숲 + 시간대 하늘(낮은 위가 밝게, 밤은 별, 라이트 밤은 위가 어둡게).
 //   움직이지 않는 그림이다. 시간대가 바뀔 때(하루 네 번)와 창 크기가 바뀔 때만 다시 그린다.
 
@@ -10,12 +10,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/day_phase.dart';
 import '../theme/tokens.dart';
-import 'petal_breeze.dart';
 
-// 물리 픽셀 기준 확대 한도. 창 밖으로 잘리는 축도 이 한도를 넘지 않는다.
+// 서킷의 물리 픽셀 기준 확대 한도. 창 밖으로 잘리는 축도 이 한도를 넘지 않는다.
 const _maxScale = 1.25;
 const _circuitSize = Size(2172, 724);
-const _lakeSize = Size(2400, 705);
+const _petSize = Size(1254, 416);
+const _lakeSize = Size(1536, 334);
 
 Size _sceneSize(Size bounds, Size source, double dpr) {
   final limit = source * (_maxScale / dpr);
@@ -43,7 +43,7 @@ int? themeDecodeWidth(double width, double dpr, int source) {
   return pixels >= source ? null : pixels;
 }
 
-/// 호수 원본은 2400×705다. 두 축 모두 화면보다 작아지지 않게 하고
+/// 호수 원본은 1536×334다. 두 축 모두 화면보다 작아지지 않게 하고
 /// 창 크기를 조절할 때마다 캐시가 늘지 않도록 256픽셀 단위로 올린다.
 int? lakeDecodeWidth(double width, double height, double dpr) => _coverWidth(width, height, dpr, _lakeSize);
 
@@ -58,14 +58,10 @@ int? _coverWidth(double width, double height, double dpr, Size source) {
 const sceneryFade = Duration(milliseconds: 1400);
 
 class ThemeArt extends StatefulWidget {
-  const ThemeArt({super.key, required this.sidebarWidth, this.collapsed = false, this.petals = true, this.clock});
+  const ThemeArt({super.key, required this.sidebarWidth, this.clock});
 
   /// 사이드바 폭(접혔으면 띠 폭). 이 폭만큼 panel 색 띠를 칠한다.
   final double sidebarWidth;
-
-  /// 사이드바가 접혔다. 무궁화 그림은 펼쳤을 때만 그린다.
-  final bool collapsed;
-  final bool petals;
 
   /// 숲 풍경의 시간대. 없으면 PC 시계를 보는 시계를 스스로 만든다.
   final DayClock? clock;
@@ -88,71 +84,106 @@ class _ThemeArtState extends State<ThemeArt> {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    if (p.panorama case final scene?) {
+      return IgnorePointer(
+        key: const ValueKey('panorama-scenery'),
+        child: RepaintBoundary(
+          child: LayoutBuilder(
+            builder: (context, box) {
+              // 해가 그림 폭의 19% 지점에 있어 사이드바가 넓으면 오른쪽으로 조금 옮긴다.
+              final inset = scene == Panorama.sunset
+                  ? ((widget.sidebarWidth - box.maxWidth * .13) / .81).clamp(0.0, box.maxWidth * .3)
+                  : 0.0;
+              final width = box.maxWidth - inset;
+              return Align(
+                alignment: Alignment.bottomRight,
+                child: SizedBox(
+                  width: width,
+                  height: math.min(width / 3, box.maxHeight * .54),
+                  child: DecoratedBox(
+                    position: DecorationPosition.foreground,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [p.bg, p.bg.withValues(alpha: .68), p.bg.withValues(alpha: .12)],
+                        stops: const [0, .26, .64],
+                      ),
+                    ),
+                    // 소수점 좌표에서 그라데이션 밖으로 원본 한 줄이 새지 않게 한다.
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: inset == 0
+                          ? PanoramaArt(scene)
+                          : DecoratedBox(
+                              position: DecorationPosition.foreground,
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: [p.bg, p.bg.withValues(alpha: 0)],
+                                  stops: const [0, .12],
+                                ),
+                              ),
+                              child: PanoramaArt(scene),
+                            ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      );
+    }
     if (p.racing) return _circuit(p);
     if (p.look.scenery) return _forest(p);
     final art = p.art;
     if (art == null) return const SizedBox.shrink();
     return IgnorePointer(
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          RepaintBoundary(
-            child: LayoutBuilder(
-              builder: (_, box) {
-                final k = math.min(
-                  math.min(widget.sidebarWidth / 240, box.maxHeight / 780),
-                  471 * _maxScale / (354 * MediaQuery.devicePixelRatioOf(context)),
-                );
-                return Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    if (!widget.collapsed) _panel(p),
-                    if (!widget.collapsed)
-                      Positioned(
-                        left: 0,
-                        bottom: 0,
-                        width: widget.sidebarWidth,
-                        height: box.maxHeight * .55,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [p.bg.withValues(alpha: 0), p.bg, p.bg],
-                              stops: const [0, .54, 1],
-                            ),
-                          ),
-                        ),
+      child: RepaintBoundary(
+        child: LayoutBuilder(
+          builder: (context, box) {
+            if (box.biggest.isEmpty) return const SizedBox.shrink();
+            final dpr = MediaQuery.devicePixelRatioOf(context);
+            // 넓은 창은 원화 높이까지 확보하고 세로 창은 기존 하단 구도를 유지한다.
+            final height = (box.maxHeight * .45)
+                .clamp(box.maxWidth / _petSize.aspectRatio, box.maxWidth * .49)
+                .toDouble();
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                ColoredBox(color: p.bg),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: math.min(box.maxHeight, height + 2),
+                  child: DecoratedBox(
+                    position: DecorationPosition.foreground,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [p.bg, p.bg.withValues(alpha: .46), p.bg.withValues(alpha: .32)],
+                        stops: const [0, .32, 1],
                       ),
-                    CustomPaint(key: const ValueKey('mugunghwa-paper'), painter: _HanjiPainter(p)),
-                    if (!widget.collapsed)
-                      Positioned(
-                        left: -40 * k,
-                        bottom: -95 * k,
-                        width: 354 * k,
-                        height: 548 * k,
-                        child: Transform.rotate(
-                          angle: 26 * math.pi / 180,
-                          child: Image.asset(
-                            art,
-                            key: const ValueKey('mugunghwa-art'),
-                            gaplessPlayback: true,
-                            cacheWidth: themeDecodeWidth(354 * k, MediaQuery.devicePixelRatioOf(context), 471),
-                            fit: BoxFit.contain,
-                            color: p.petalInk.withValues(alpha: p.brightness == Brightness.dark ? .28 : .32),
-                            colorBlendMode: BlendMode.srcIn,
-                            filterQuality: FilterQuality.medium,
-                            excludeFromSemantics: true,
-                          ),
-                        ),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Image.asset(
+                        art,
+                        key: const ValueKey('pet-scenery'),
+                        fit: BoxFit.cover,
+                        alignment: const Alignment(.44, 0),
+                        cacheWidth: _coverWidth(box.maxWidth, height, dpr, _petSize),
+                        excludeFromSemantics: true,
                       ),
-                  ],
-                );
-              },
-            ),
-          ),
-          if (widget.petals && !MediaQuery.disableAnimationsOf(context)) const RepaintBoundary(child: PetalBreeze()),
-        ],
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -268,6 +299,60 @@ class _ThemeArtState extends State<ThemeArt> {
     );
   }
 
+  Widget _sky(SkyLook sky, double width, double height, double dpr) {
+    final dusk = sky.phase == DayPhase.dusk;
+    final opacity = sky.dark ? (dusk ? .76 : .32) : (dusk ? .56 : .8);
+    final ink = Colors.white.withValues(alpha: opacity);
+    return ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (rect) => LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          ink.withValues(alpha: opacity * .31),
+          ink.withValues(alpha: opacity * .44),
+          ink,
+          ink,
+          Colors.transparent,
+        ],
+        stops: const [0, .2, .48, .78, 1],
+      ).createShader(rect),
+      child: Image.asset(
+        sky.skyAsset,
+        key: const ValueKey('forest-sky'),
+        cacheWidth: _coverWidth(width, height, dpr, Size(1536, dusk ? 648 : 508)),
+        fit: BoxFit.cover,
+        alignment: Alignment(sky.phase == DayPhase.dawn ? -.68 : .12, 0),
+        excludeFromSemantics: true,
+      ),
+    );
+  }
+
+  Widget _lake(SkyLook sky, Size size, double dpr) {
+    final ink = sky.dark && sky.phase != DayPhase.night ? const Color(0xBEFFFFFF) : Colors.white;
+    return ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (rect) => LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Colors.transparent, ink],
+        stops: const [0, .28],
+      ).createShader(rect),
+      child: Image.asset(
+        sky.asset,
+        key: ValueKey('lake-${sky.id}'),
+        cacheWidth: lakeDecodeWidth(size.width, size.height, dpr),
+        gaplessPlayback: true,
+        width: size.width,
+        height: size.height,
+        fit: BoxFit.cover,
+        alignment: const Alignment(0, .55),
+        filterQuality: FilterQuality.medium,
+        excludeFromSemantics: true,
+      ),
+    );
+  }
+
   Widget _forest(Palette p) {
     final dark = p.brightness == Brightness.dark;
     return RepaintBoundary(
@@ -291,42 +376,32 @@ class _ThemeArtState extends State<ThemeArt> {
                       builder: (context, box) {
                         if (box.biggest.isEmpty) return const SizedBox.shrink();
                         final dpr = MediaQuery.devicePixelRatioOf(context);
-                        final size = _sceneSize(
-                          Size(box.maxWidth, math.min(box.maxHeight * .46, box.maxWidth * .34)),
-                          _lakeSize,
-                          dpr,
-                        );
+                        final size = Size(box.maxWidth, math.min(box.maxHeight * .48, box.maxWidth * .26));
+                        // 산등성이 위에서 하늘과 호수 그림을 겹쳐 경계를 감춘다.
+                        final skyHeight = box.maxHeight - size.height * .65;
                         return CustomPaint(
                           isComplex: true,
                           painter: ForestScenePainter(sky),
-                          child: Align(
-                            alignment: Alignment.bottomCenter,
-                            child: _blendSides(
-                              box.maxWidth,
-                              size.width,
-                              // 넓은 창에서는 원화 상단의 투명한 부분도 잘리므로 하늘과 다시 잇는다.
-                              ShaderMask(
-                                blendMode: BlendMode.dstIn,
-                                shaderCallback: (rect) => const LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [Colors.transparent, Colors.white],
-                                  stops: [0, .22],
-                                ).createShader(rect),
-                                child: Image.asset(
-                                  sky.asset,
-                                  key: ValueKey('lake-${sky.id}'),
-                                  cacheWidth: lakeDecodeWidth(size.width, size.height, dpr),
-                                  gaplessPlayback: true,
-                                  width: size.width,
-                                  height: size.height,
-                                  fit: BoxFit.cover,
-                                  alignment: const Alignment(.32, -.4),
-                                  filterQuality: FilterQuality.medium,
-                                  excludeFromSemantics: true,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              if (sky.phase != DayPhase.night)
+                                Positioned(
+                                  top: 0,
+                                  left: 0,
+                                  right: 0,
+                                  height: skyHeight,
+                                  child: _sky(sky, box.maxWidth, skyHeight, dpr),
                                 ),
+                              Align(alignment: Alignment.bottomCenter, child: _lake(sky, size, dpr)),
+                              Positioned(
+                                left: 0,
+                                bottom: 0,
+                                width: widget.sidebarWidth + 48,
+                                height: 76,
+                                child: CustomPaint(painter: _ForestFooter(p.panel)),
                               ),
-                            ),
+                            ],
                           ),
                         );
                       },
@@ -342,7 +417,35 @@ class _ThemeArtState extends State<ThemeArt> {
   }
 }
 
-/// 위쪽 하늘은 창 크기에 맞춰 그리고, 아래 풍경만 시간대별 그림으로 불러온다.
+// 풍경의 밝기와 관계없이 하단 상태와 설정 버튼을 읽을 수 있도록 모서리만 감싼다.
+class _ForestFooter extends CustomPainter {
+  const _ForestFooter(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    canvas.scale(size.width, size.height);
+    const bounds = Rect.fromLTWH(0, 0, 1, 1);
+    canvas.drawRect(
+      bounds,
+      Paint()
+        ..shader = RadialGradient(
+          center: Alignment.bottomLeft,
+          radius: 1,
+          colors: [color, color.withValues(alpha: .9), color.withValues(alpha: 0)],
+          stops: const [0, .76, 1],
+        ).createShader(bounds),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_ForestFooter old) => color != old.color;
+}
+
+String lakeAsset(DayPhase phase) => 'assets/theme/lake/${phase.name}.webp';
+
+/// 하늘과 호수 원화는 시간대별로 공유하고 밝기에 따라 색과 농도를 조절한다.
 @immutable
 class SkyLook {
   const SkyLook._(this.phase, this.dark, this.lift, this.glow, this.stars);
@@ -353,13 +456,21 @@ class SkyLook {
   final int stars;
 
   String get id => '${phase.name}-${dark ? 'dark' : 'light'}';
-  String get asset => 'assets/theme/lake/$id.webp';
+  String get asset => lakeAsset(phase);
+  String get skyAsset => 'assets/theme/lake/${phase.name}-sky.webp';
+
+  Color get horizon => switch (phase) {
+    DayPhase.dawn => Color(dark ? 0xff785366 : 0xffffd6bc),
+    DayPhase.day => Color(dark ? 0xff385f80 : 0xffb8e0f8),
+    DayPhase.dusk => Color(dark ? 0xff713d42 : 0xffffbb85),
+    DayPhase.night => Color(dark ? 0xff081b30 : 0xff637c9c),
+  };
 
   static SkyLook of(DayPhase phase, {required bool dark}) => switch (phase) {
     DayPhase.dawn => SkyLook._(phase, dark, const Color(0x0EEAA0A5), const Color(0xFFF8B493), 0),
     DayPhase.day => SkyLook._(phase, dark, Color(dark ? 0x0EB8E5DA : 0x60FFFFFF), const Color(0xFF8FDACC), 0),
     DayPhase.dusk => SkyLook._(phase, dark, const Color(0x11844665), const Color(0xFFFFA46D), 70),
-    DayPhase.night => SkyLook._(phase, dark, dark ? null : const Color(0x152E3B48), const Color(0xFF78DCCE), 275),
+    DayPhase.night => SkyLook._(phase, dark, dark ? null : const Color(0x152E3B48), const Color(0xFF74A0F0), 170),
   };
 
   // 같은 시간대에는 창을 다시 그려도 별이 움직이지 않는다.
@@ -381,6 +492,20 @@ class ForestScenePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
     final bounds = Offset.zero & size;
+    canvas.drawRect(
+      bounds,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            sky.horizon.withValues(alpha: 0),
+            sky.horizon.withValues(alpha: .22),
+            sky.horizon.withValues(alpha: .96),
+          ],
+          stops: const [.05, .3, .65],
+        ).createShader(bounds),
+    );
     if (sky.lift case final tint?) {
       canvas.drawRect(
         bounds,
@@ -432,42 +557,30 @@ class ForestScenePainter extends CustomPainter {
   bool shouldRepaint(ForestScenePainter old) => old.phase != phase || old.dark != dark;
 }
 
-/// 색 번짐과 종이 섬유는 창 크기나 색상이 바뀔 때만 다시 그린다.
-class _HanjiPainter extends CustomPainter {
-  const _HanjiPainter(this.palette);
-  final Palette palette;
+// 세 장면을 한 번만 디코딩하고 경계가 비치지 않도록 각 띠의 위아래 2픽셀을 제외한다.
+class PanoramaArt extends StatelessWidget {
+  const PanoramaArt(this.scene, {super.key});
+  final Panorama scene;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    if (size.isEmpty) return;
-    final dark = palette.brightness == Brightness.dark;
-    final bounds = Offset.zero & size;
-    final paint = Paint();
-    void wash(double x, double y, Color color) {
-      paint.shader = RadialGradient(
-        colors: [color, color.withValues(alpha: 0)],
-      ).createShader(Rect.fromCircle(center: Offset(size.width * x, size.height * y), radius: size.shortestSide * .68));
-      canvas.drawRect(bounds, paint);
-    }
-
-    wash(.05, .93, dark ? const Color(0x18BC7568) : const Color(0x19966454));
-    wash(.86, 1.18, dark ? const Color(0x1DAA9C86) : const Color(0x24374E46));
-    final random = math.Random(83);
-    final fibers = Path();
-    final count = (size.width * size.height / 320).round().clamp(0, 6000);
-    for (var i = 0; i < count; i++) {
-      fibers.moveTo(random.nextDouble() * size.width, random.nextDouble() * size.height);
-      fibers.relativeLineTo(random.nextDouble() * 7 - 3, random.nextDouble() * 4 - 2);
-    }
-    canvas.drawPath(
-      fibers,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = .5
-        ..color = palette.fg.withValues(alpha: .035),
-    );
-  }
-
-  @override
-  bool shouldRepaint(_HanjiPainter old) => palette != old.palette;
+  Widget build(BuildContext context) => FittedBox(
+    fit: BoxFit.cover,
+    alignment: scene == Panorama.sunset ? const Alignment(-.85, .35) : const Alignment(.65, .35),
+    clipBehavior: Clip.hardEdge,
+    child: SizedBox(
+      width: 1254,
+      height: 414,
+      child: Stack(
+        children: [
+          Positioned(
+            top: -2.0 - 418 * scene.index,
+            left: 0,
+            width: 1254,
+            height: 1254,
+            child: Image.asset('assets/theme/panorama/scenes.png', excludeFromSemantics: true),
+          ),
+        ],
+      ),
+    ),
+  );
 }
