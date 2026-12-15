@@ -1,5 +1,8 @@
 // 테마 배경의 화면 배율, 자르기, 시간대 전환과 펫 풍경을 검증한다.
 
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/main.dart' show themeFor;
@@ -8,6 +11,40 @@ import 'package:pitwall_app/theme/day_phase.dart';
 import 'package:pitwall_app/ui/theme_art.dart';
 
 void main() {
+  testWidgets('노을이 반 픽셀에 걸려도 하늘 경계에 밝은 줄이 생기지 않는다', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1400, 900);
+    addTearDown(tester.view.reset);
+    final key = GlobalKey();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: themeFor(Palette.sunset),
+        home: RepaintBoundary(
+          key: key,
+          child: ColoredBox(color: Palette.sunset.bg, child: const ThemeArt(sidebarWidth: 248)),
+        ),
+      ),
+    );
+    final image = tester.widget<Image>(find.byType(Image));
+    await tester.runAsync(() => precacheImage(image.image, key.currentContext!));
+    await tester.pumpAndSettle();
+    final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(key));
+    final top = tester.getTopLeft(find.byType(PanoramaArt)).dy;
+    await tester.runAsync(() async {
+      final frame = await boundary.toImage(pixelRatio: .75);
+      try {
+        final pixels = (await frame.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+        int red(int y) => pixels.getUint8(4 * (frame.width * y + 400));
+        final start = (top * .75).floor();
+        for (var y = start - 2; y <= start + 2; y++) {
+          expect((red(y) - red(start - 4)).abs(), lessThan(5), reason: '하늘 경계 $y');
+        }
+      } finally {
+        frame.dispose();
+      }
+    });
+  });
+
   for (final palette in [Palette.forestDark, Palette.grandPrixLight]) {
     testWidgets('풍경은 창 비율과 배율이 달라도 원본 비율로 하단에 맞추고 과도하게 확대하지 않는다 ${palette.racing ? '서킷' : '숲'}', (tester) async {
       final clock = DayClock.fixed(DayPhase.dusk);

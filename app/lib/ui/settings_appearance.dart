@@ -2,7 +2,21 @@ part of 'settings_dialog.dart';
 
 extension _Appearance on _SettingsDialogState {
   Widget _art(PaletteChoice choice, {bool header = false, bool fade = false}) {
-    if (choice == PaletteChoice.basic || (header && choice.isPet)) return const SizedBox.shrink();
+    if (choice == PaletteChoice.basic || (header && choice.fixed)) return const SizedBox.shrink();
+    if (choice.isPanorama) {
+      final picture = PanoramaArt(palettesOf(choice).$1.panorama!);
+      if (!fade) return picture;
+      return ShaderMask(
+        blendMode: BlendMode.dstIn,
+        shaderCallback: (rect) => const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Colors.transparent, Color(0x38FFFFFF), Color(0x12FFFFFF)],
+          stops: [0, .6, 1],
+        ).createShader(rect),
+        child: picture,
+      );
+    }
     final p = context.pal;
     final light = p.brightness == Brightness.light;
     final phase = _clock.phase.name;
@@ -57,7 +71,10 @@ extension _Appearance on _SettingsDialogState {
           // 반 픽셀에 걸린 마스크 경계에 원본 사진이 한 줄 남지 않도록 투명한 여백을 둔다.
           child: Padding(
             padding: EdgeInsets.fromLTRB(header ? 2 : 0, 2, 2, 2),
-            child: ColorFiltered(colorFilter: const ColorFilter.mode(Color(0x88758292), BlendMode.saturation), child: image),
+            child: ColorFiltered(
+              colorFilter: const ColorFilter.mode(Color(0x88758292), BlendMode.saturation),
+              child: image,
+            ),
           ),
         ),
       );
@@ -68,7 +85,10 @@ extension _Appearance on _SettingsDialogState {
       blendMode: BlendMode.dstIn,
       shaderCallback: (rect) =>
           (header
-                  ? const LinearGradient(colors: [clear, clear, Color(0x88ffffff), clear, clear], stops: [0, .31, .62, .86, 1])
+                  ? const LinearGradient(
+                      colors: [clear, clear, Color(0x88ffffff), clear, clear],
+                      stops: [0, .31, .62, .86, 1],
+                    )
                   : const LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
@@ -88,7 +108,24 @@ extension _Appearance on _SettingsDialogState {
       key: const ValueKey('settings-group-appearance'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (!theme.palette.isPet)
+        if (theme.palette.fixed)
+          _SettingRow(
+            first: true,
+            title: theme.palette.isPet ? L.palettePet : L.palettePanorama,
+            hint: theme.palette.isPet ? L.petStyleHint : L.panoramaHint,
+            control: Segmented<PaletteChoice>(
+              keyPrefix: 'palette',
+              semanticPrefix: L.paletteLabel,
+              value: theme.palette,
+              onChanged: theme.setPalette,
+              options: [
+                for (final choice in PaletteChoice.values)
+                  if (choice.fixed && choice.isPet == theme.palette.isPet)
+                    SegmentOption(choice, _name(choice), id: choice.name),
+              ],
+            ),
+          )
+        else
           _SettingRow(
             first: true,
             title: L.themeLabel,
@@ -110,41 +147,61 @@ extension _Appearance on _SettingsDialogState {
         const SizedBox(height: 12),
         LayoutBuilder(
           builder: (context, box) {
-            final columns = box.maxWidth < 330
-                ? 1
-                : box.maxWidth < 480
-                ? 2
-                : 3;
-            final width = (box.maxWidth - 12 * (columns - 1)) / columns;
-            final h = (MediaQuery.sizeOf(context).height * .22 - 28).clamp(75.0, 151.0);
+            final width = box.maxWidth;
+            final small = width < 324 ? width : ((width - 24) / 3).floorToDouble();
+            final large = width < 324 ? width : (width - 12) / 2;
+            final h = (MediaQuery.sizeOf(context).height * .18 - 28).clamp(75.0, 116.0);
             return Wrap(
               spacing: 12,
               runSpacing: 12,
-              children: [for (final choice in PaletteChoice.values) _card(choice, width, h, light)],
+              children: [
+                for (final choice in PaletteChoice.values.where((c) => !c.fixed)) _card(choice, small, h, light),
+                _card(theme.panoramaStyle, large, h * 1.2, light),
+                _card(theme.petStyle, large, h * 1.2, light),
+              ],
             );
           },
         ),
         const SizedBox(height: 18),
         _SettingRow(
           title: L.backgroundArt,
-          control: SettingsSwitch(key: ValueKey('art-switch'), label: L.backgroundArt, on: theme.showArt, change: theme.setArt),
+          control: SettingsSwitch(
+            key: ValueKey('art-switch'),
+            label: L.backgroundArt,
+            on: theme.showArt,
+            change: theme.setArt,
+          ),
         ),
       ],
     );
   }
 
+  String _name(PaletteChoice choice) => switch (choice) {
+    PaletteChoice.basic => L.paletteBasic,
+    PaletteChoice.forest => L.paletteForest,
+    PaletteChoice.grandPrix => L.paletteGrandPrix,
+    PaletteChoice.midnight => L.paletteMidnight,
+    PaletteChoice.aurora => L.paletteAurora,
+    PaletteChoice.sunset => L.paletteSunset,
+    PaletteChoice.pit => L.palettePit,
+    PaletteChoice.pi => L.petNori,
+    PaletteChoice.coni => L.petBunny,
+  };
+
   Widget _card(PaletteChoice choice, double width, double height, bool light) {
     final p = context.pal;
     final selected = choice == widget.theme.palette;
     final circuitLight = widget.theme.showArt && choice == PaletteChoice.grandPrix && light;
-    final label = switch (choice) {
-      PaletteChoice.basic => L.paletteBasic,
-      PaletteChoice.forest => L.paletteForest,
-      PaletteChoice.grandPrix => L.paletteGrandPrix,
-      PaletteChoice.pit => L.palettePit,
-      PaletteChoice.pi => L.petNori,
-      PaletteChoice.coni => L.petBunny,
-    };
+    final label = choice.isPet
+        ? L.palettePet
+        : choice.isPanorama
+        ? L.palettePanorama
+        : _name(choice);
+    final id = choice.isPet
+        ? 'pet'
+        : choice.isPanorama
+        ? 'panorama'
+        : choice.name;
     final (day, night) = palettesOf(choice);
     final tone = light ? day : night;
     Widget bar(double width, Color color) => Container(
@@ -166,7 +223,7 @@ extension _Appearance on _SettingsDialogState {
             side: BorderSide(color: selected ? p.brand : p.line, width: selected ? 2 : 1),
           ),
           child: InkWell(
-            key: ValueKey('palette-${choice.name}'),
+            key: ValueKey('palette-$id'),
             onTap: () => widget.theme.setPalette(choice),
             child: Column(
               children: [
@@ -190,7 +247,10 @@ extension _Appearance on _SettingsDialogState {
                           ),
                           child: DecoratedBox(
                             decoration: BoxDecoration(
-                              gradient: LinearGradient(colors: [p.panel, p.panel.withValues(alpha: 0)], stops: const [.08, .55]),
+                              gradient: LinearGradient(
+                                colors: [p.panel, p.panel.withValues(alpha: 0)],
+                                stops: const [.08, .55],
+                              ),
                             ),
                           ),
                         ),
@@ -247,7 +307,7 @@ extension _Appearance on _SettingsDialogState {
                             ),
                           ),
                         ),
-                      if (!choice.isPet || !widget.theme.showArt)
+                      if (!choice.fixed || !widget.theme.showArt)
                         Positioned(
                           left: width * .29,
                           top: height * .12,
@@ -273,13 +333,23 @@ extension _Appearance on _SettingsDialogState {
                   child: Row(
                     children: [
                       Expanded(
-                        child: Text(
-                          label,
+                        child: Text.rich(
+                          TextSpan(
+                            text: label,
+                            children: [
+                              if (choice.fixed)
+                                TextSpan(
+                                  text: '  ${_name(choice)}',
+                                  style: F.text(size: 12, color: p.muted),
+                                ),
+                            ],
+                          ),
+                          maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: F.text(size: 13, weight: 560, color: p.fg),
                         ),
                       ),
-                      if (width > 200)
+                      if (width > (choice.fixed ? 255 : 200))
                         for (final color in [tone.surface, tone.brand, tone.question])
                           Container(
                             margin: const EdgeInsets.only(right: 6),

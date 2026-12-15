@@ -85,6 +85,22 @@ void main() {
       }
     });
 
+    test('펫과 파노라마를 오가고 재시작해도 마지막 선택과 일반 밝기를 보존한다', () async {
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync('{"palette":"coni","theme":"light","last_panorama_palette":"pi"}');
+      final store = SettingsStore(file);
+      final theme = ThemeController(store);
+      expect(theme.petStyle, PaletteChoice.coni);
+      expect(theme.panoramaStyle, PaletteChoice.midnight);
+      await theme.setPalette(PaletteChoice.aurora);
+      await theme.setPalette(PaletteChoice.basic);
+      final next = ThemeController(store);
+      expect(next.choice, ThemeChoice.light);
+      expect(next.palette, PaletteChoice.basic);
+      expect(next.petStyle, PaletteChoice.coni);
+      expect(next.panoramaStyle, PaletteChoice.aurora);
+    });
+
     test('무궁화는 피트로 읽고 펫 테마를 바꿔도 기존 밝기와 펫 선택을 보존한다', () async {
       file.parent.createSync(recursive: true);
       file.writeAsStringSync('{"palette":"mugunghwa","theme":"dark","pet":{"selected":"@bunny"}}');

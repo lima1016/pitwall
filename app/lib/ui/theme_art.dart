@@ -84,6 +84,56 @@ class _ThemeArtState extends State<ThemeArt> {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    if (p.panorama case final scene?) {
+      return IgnorePointer(
+        key: const ValueKey('panorama-scenery'),
+        child: RepaintBoundary(
+          child: LayoutBuilder(
+            builder: (context, box) {
+              // 해가 그림 폭의 19% 지점에 있어 사이드바가 넓으면 오른쪽으로 조금 옮긴다.
+              final inset = scene == Panorama.sunset
+                  ? ((widget.sidebarWidth - box.maxWidth * .13) / .81).clamp(0.0, box.maxWidth * .3)
+                  : 0.0;
+              final width = box.maxWidth - inset;
+              return Align(
+                alignment: Alignment.bottomRight,
+                child: SizedBox(
+                  width: width,
+                  height: math.min(width / 3, box.maxHeight * .54),
+                  child: DecoratedBox(
+                    position: DecorationPosition.foreground,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [p.bg, p.bg.withValues(alpha: .68), p.bg.withValues(alpha: .12)],
+                        stops: const [0, .26, .64],
+                      ),
+                    ),
+                    // 소수점 좌표에서 그라데이션 밖으로 원본 한 줄이 새지 않게 한다.
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: inset == 0
+                          ? PanoramaArt(scene)
+                          : DecoratedBox(
+                              position: DecorationPosition.foreground,
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: [p.bg, p.bg.withValues(alpha: 0)],
+                                  stops: const [0, .12],
+                                ),
+                              ),
+                              child: PanoramaArt(scene),
+                            ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      );
+    }
     if (p.racing) return _circuit(p);
     if (p.look.scenery) return _forest(p);
     final art = p.art;
@@ -96,11 +146,7 @@ class _ThemeArtState extends State<ThemeArt> {
             final dpr = MediaQuery.devicePixelRatioOf(context);
             // 넓은 창에서는 캐릭터의 귀와 발이 잘리지 않도록 가로 확대를 제한한다.
             final height = math.min(box.maxWidth * .49, box.maxHeight * .45);
-            final size = _sceneSize(
-              Size(math.min(box.maxWidth, height * _petSize.aspectRatio), height),
-              _petSize,
-              dpr,
-            );
+            final size = _sceneSize(Size(math.min(box.maxWidth, height * _petSize.aspectRatio), height), _petSize, dpr);
             return Stack(
               fit: StackFit.expand,
               children: [
@@ -415,4 +461,32 @@ class ForestScenePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(ForestScenePainter old) => old.phase != phase || old.dark != dark;
+}
+
+// 세 장면을 한 번만 디코딩하고 경계가 비치지 않도록 각 띠의 위아래 2픽셀을 제외한다.
+class PanoramaArt extends StatelessWidget {
+  const PanoramaArt(this.scene, {super.key});
+  final Panorama scene;
+
+  @override
+  Widget build(BuildContext context) => FittedBox(
+    fit: BoxFit.cover,
+    alignment: scene == Panorama.sunset ? const Alignment(-.85, .35) : const Alignment(.65, .35),
+    clipBehavior: Clip.hardEdge,
+    child: SizedBox(
+      width: 1254,
+      height: 414,
+      child: Stack(
+        children: [
+          Positioned(
+            top: -2.0 - 418 * scene.index,
+            left: 0,
+            width: 1254,
+            height: 1254,
+            child: Image.asset('assets/theme/panorama/scenes.png', excludeFromSemantics: true),
+          ),
+        ],
+      ),
+    ),
+  );
 }
