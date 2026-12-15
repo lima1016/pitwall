@@ -194,7 +194,7 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
         focus?.findAncestorWidgetOfExactType<EditableText>() == null;
     if (answering && _typing == null) return KeyEventResult.ignored;
     _typing?.cancel();
-    _typing = Timer(const Duration(milliseconds: 400), () => _typing = null);
+    _typing = Timer(const Duration(seconds: 2), () => _typing = null);
     return answering ? KeyEventResult.handled : KeyEventResult.ignored;
   }
 
@@ -253,29 +253,37 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
                   child: SingleChildScrollView(
                     key: ValueKey(shown),
                     padding: const EdgeInsets.symmetric(horizontal: 10),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: TextButton(
-                                onPressed: () {
-                                  dismiss();
-                                  showApprovalInbox(context, c);
-                                },
-                                child: Text(_queue.length > 1 ? L.inboxWaiting(_queue.length) : L.approvalTitle),
+                    child: ApprovalFocus(
+                      autofocus: _typing == null &&
+                          FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<EditableText>() == null,
+                      onActivate: () {
+                        _typing?.cancel();
+                        _typing = null;
+                      },
+                      builder: (active) => Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextButton(
+                                  onPressed: () {
+                                    dismiss();
+                                    showApprovalInbox(context, c);
+                                  },
+                                  child: Text(_queue.length > 1 ? L.inboxWaiting(_queue.length) : L.approvalTitle),
+                                ),
                               ),
-                            ),
-                            TextButton(
-                              onPressed: c.isAnswering(s) ? null : defer,
-                              child: Text('Esc  ${L.noticeLater}'),
-                            ),
-                            PwIconButton(icon: Icons.close, tooltip: L.panelClose, onPressed: dismiss),
-                          ],
-                        ),
-                        _RequestCard(key: ValueKey(shown), onDefer: defer, controller: c, session: s, onClose: dismiss),
-                      ],
+                              TextButton(
+                                onPressed: c.isAnswering(s) ? null : defer,
+                                child: Text(active ? 'Esc  ${L.noticeLater}' : L.noticeLater),
+                              ),
+                              PwIconButton(icon: Icons.close, tooltip: L.panelClose, onPressed: dismiss),
+                            ],
+                          ),
+                          _RequestCard(key: ValueKey(shown), onDefer: defer, controller: c, session: s, onClose: dismiss),
+                        ],
+                      ),
                     ),
                   ),
                 ),

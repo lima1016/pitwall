@@ -138,6 +138,19 @@ void main() {
     expect(FocusManager.instance.primaryFocus, terminal);
   });
 
+  testWidgets('분할과 함께 뜬 권한 팝업은 터미널이 열린 뒤에도 1로 허용한다', (tester) async {
+    final a = owned('taga1111');
+    final b = session('tagb2222', tag: 'tagb2222', status: Status.needsPermission, pending: answerable);
+    final c = await pumpApp(tester, sessions: [a, b]);
+    connectFakeSocket(c);
+    await open(tester, a.key);
+    await moveToSplit(tester, b.key, ko.splitRight);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('1  ${ko.permAllow}'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+    expect(c.answers, [(b.key, Decision.allow, null)]);
+  });
+
   testWidgets('팝업에서 터미널로 돌아가면 숫자는 권한 응답으로 쓰지 않는다', (tester) async {
     final a = owned('taga1111');
     final b = owned('tagb2222');
@@ -152,6 +165,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.byType(TerminalView).first);
     await tester.pump();
+    expect(find.text('1  ${ko.permAllow}'), findsNothing);
     await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
     await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
     expect(c.answers, isEmpty);
@@ -201,20 +215,42 @@ void main() {
     expect(popup, findsNothing);
   });
 
-  testWidgets('입력 도중 권한 팝업이 뜨면 잠시 숫자를 무시하고 Esc로 한 건도 닫는다', (tester) async {
+  testWidgets('입력 중에는 팝업이 포커스를 뺏지 않고 직접 선택해야 단축키가 작동한다', (tester) async {
     final a = owned('taga1111');
     final c = await pumpApp(tester, sessions: [a]);
     connectFakeSocket(c);
     await open(tester, a.key);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+    final terminal = FocusManager.instance.primaryFocus;
     c.board.replace(projects, [a, session('task0001', status: Status.needsPermission, pending: answerable)]);
     c.debugSet(status: ConnectionStatus.open);
     await tester.pump();
+    expect(FocusManager.instance.primaryFocus, terminal);
+    expect(find.text('1  ${ko.permAllow}'), findsNothing);
     await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
     await tester.pump(const Duration(milliseconds: 250));
     await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
     expect(c.answers, isEmpty);
-    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(seconds: 3));
+    expect(FocusManager.instance.primaryFocus, terminal);
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+    expect(c.answers, isEmpty);
+    await tester.tap(find.descendant(of: find.byKey(const ValueKey('approval-popup')), matching: find.text(ko.cardPermission)));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('1  ${ko.permAllow}'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+    expect(c.answers, [('task0001', Decision.allow, null)]);
+  });
+
+  testWidgets('권한 팝업이 하나면 Esc로 응답 없이 닫는다', (tester) async {
+    final a = owned('taga1111');
+    final c = await pumpApp(tester, sessions: [a]);
+    connectFakeSocket(c);
+    await open(tester, a.key);
+    c.board.replace(projects, [a, session('task0001', status: Status.needsPermission, pending: answerable)]);
+    c.debugSet(status: ConnectionStatus.open);
+    await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();
     expect(find.byKey(const ValueKey('approval-popup')), findsNothing);

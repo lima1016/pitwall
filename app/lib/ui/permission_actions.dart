@@ -11,6 +11,43 @@ import 'common.dart';
 
 typedef AnswerCallback = void Function(Decision decision, String? message);
 
+/// 입력 중에 뜬 팝업은 사용자가 직접 카드를 선택할 때만 포커스를 받는다.
+class ApprovalFocus extends StatefulWidget {
+  const ApprovalFocus({super.key, required this.autofocus, required this.onActivate, required this.builder});
+  final bool autofocus;
+  final VoidCallback onActivate;
+  final Widget Function(bool active) builder;
+
+  @override
+  State<ApprovalFocus> createState() => _ApprovalFocusState();
+}
+
+class _ApprovalFocusState extends State<ApprovalFocus> {
+  final keys = FocusNode(debugLabel: 'approval');
+  late bool active = widget.autofocus;
+
+  void syncFocus(bool focused) {
+    if (mounted && active != focused) setState(() => active = focused);
+  }
+
+  @override
+  void dispose() {
+    keys.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    behavior: HitTestBehavior.translucent,
+    onTap: () {
+      if (keys.context?.mounted != true) return;
+      widget.onActivate();
+      keys.requestFocus();
+    },
+    child: widget.builder(active),
+  );
+}
+
 class PermissionActions extends StatefulWidget {
   const PermissionActions({super.key, required this.busy, required this.onAnswer, this.onDefer});
   final VoidCallback? onDefer;
@@ -29,13 +66,21 @@ class _PermissionActionsState extends State<PermissionActions> {
   bool _denying = false;
   final _reason = TextEditingController();
 
-  final _keys = FocusNode(debugLabel: 'approval');
+  late final _popup = context.findAncestorStateOfType<_ApprovalFocusState>();
 
   @override
   void initState() {
     super.initState();
-    // 요청마다 새로 만들어지는 팝업만 포커스를 받는다. 보드 갱신 때 다시 빼앗지 않는다.
-    if (widget.onDefer != null) _keys.requestFocus();
+    if (_popup?.active == true) _focusPopup();
+  }
+
+  void _focusPopup() {
+    // 같은 프레임에 열린 분할 터미널이 자동 포커스를 잡은 뒤 한 번만 요청한다.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Future.microtask(() {
+        if (mounted && !_denying && ModalRoute.of(context)?.isCurrent == true) _popup?.keys.requestFocus();
+      });
+    });
   }
 
   KeyEventResult _decide(FocusNode node, KeyEvent event) {
@@ -65,7 +110,6 @@ class _PermissionActionsState extends State<PermissionActions> {
 
   @override
   void dispose() {
-    _keys.dispose();
     _reason.dispose();
     super.dispose();
   }
@@ -126,7 +170,10 @@ class _PermissionActionsState extends State<PermissionActions> {
               PwButton(
                 label: L.permCancel,
                 kind: ButtonKind.secondary,
-                onPressed: busy ? null : () => setState(() => _denying = false),
+                onPressed: busy ? null : () {
+                  setState(() => _denying = false);
+                  if (widget.onDefer != null) _focusPopup();
+                },
               ),
               sending,
             ],
@@ -135,18 +182,19 @@ class _PermissionActionsState extends State<PermissionActions> {
       );
     }
 
+    final shortcuts = _popup?.active == true && !busy;
     final buttons = Wrap(
       spacing: S.s2,
       runSpacing: S.s2,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         PwButton(
-          label: widget.onDefer != null ? '1  ${L.permAllow}' : L.permAllow,
+          label: shortcuts ? '1  ${L.permAllow}' : L.permAllow,
           icon: Icons.check,
           onPressed: busy ? null : () => widget.onAnswer(Decision.allow, null),
         ),
         PwButton(
-          label: widget.onDefer != null ? '2  ${L.permDeny}' : L.permDeny,
+          label: shortcuts ? '2  ${L.permDeny}' : L.permDeny,
           icon: Icons.close,
           kind: ButtonKind.danger,
           onPressed: busy ? null : () => setState(() => _denying = true),
@@ -155,7 +203,12 @@ class _PermissionActionsState extends State<PermissionActions> {
       ],
     );
     if (widget.onDefer == null) return buttons;
-    return Focus(focusNode: _keys, onKeyEvent: _decide, child: buttons);
+    return Focus(
+      focusNode: _popup?.keys,
+      onKeyEvent: _decide,
+      onFocusChange: _popup?.syncFocus,
+      child: buttons,
+    );
   }
 }
 
