@@ -15,6 +15,7 @@ import 'package:pitwall_app/api/runtime.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/main.dart';
+import 'package:pitwall_app/pet/pet_controller.dart' show PetController;
 import 'package:pitwall_app/server/supervisor.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/update/release_notes.dart' show WhatsNew;
@@ -297,6 +298,7 @@ Future<FakeController> pumpApp(
   WhatsNew? whatsNew,
   Size size = const Size(1400, 900),
   void Function(FakeController c)? setup,
+  PetController Function(FakeController c)? pet,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -306,9 +308,12 @@ Future<FakeController> pumpApp(
   c.board.replace(projects, sessions);
   c.debugSet(status: status, reason: reason);
   setup?.call(c);
+  final petController = pet?.call(c);
+  if (petController != null) addTearDown(petController.dispose);
   await tester.pumpWidget(
     PitwallApp(
       controller: c,
+      pet: petController,
       theme: theme ?? ThemeController(SettingsStore(null)),
       supervisor: supervisor,
       language: language,

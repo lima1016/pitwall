@@ -7,6 +7,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter/widgets.dart' show WidgetBuilder;
 
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
@@ -39,6 +40,18 @@ typedef BuiltinPetLoader = Future<String?> Function(PetSlot slot);
 Future<String?> loadBuiltinPetAsset(PetSlot slot) async {
   final path = builtinPetAssets[slot];
   return path == null ? null : rootBundle.loadString(path);
+}
+
+/// 펫 말풍선에 옮겨 그리는 권한 요청 내용. 승인 팝업(approval_inbox.dart)이 매번 새로 채운다.
+class PetApproval {
+  const PetApproval({required this.owner, required this.id, required this.builder});
+
+  /// 채운 쪽. 사라질 때 자기 것만 지운다([releaseApproval]).
+  final Object owner;
+
+  /// 보이는 요청 id. 바뀌면 말풍선을 바꿈 애니메이션으로 갈아 끼운다.
+  final String id;
+  final WidgetBuilder builder;
 }
 
 class PetController extends ChangeNotifier {
@@ -91,6 +104,17 @@ class PetController extends ChangeNotifier {
   PetBubble? get bubble => _settings.bubble ? _bubble : null;
 
   Timer? _doneTimer;
+
+  /// 펫 말풍선에 띄울 권한 요청. null이면 없다. 응답은 그 안의 버튼·단축키를 사용자가 눌렀을 때만 간다.
+  final approval = ValueNotifier<PetApproval?>(null);
+
+  /// 승인 팝업을 펫 말풍선으로 옮길지: 펫과 대기 말풍선을 둘 다 켰을 때.
+  bool get hostsApproval => _settings.enabled && _settings.bubble;
+
+  /// [owner]가 채운 권한 요청을 지운다. 펫이 이미 닫혔으면 아무것도 하지 않는다.
+  void releaseApproval(Object owner) {
+    if (!_disposed && approval.value?.owner == owner) approval.value = null;
+  }
 
   /// 고른 가져온 펫이 없을 때 내장 펫 칸 그림을 읽는다. null이면 한 장짜리 내장 펫(`builtinPetPicture`).
   final BuiltinPetLoader? builtin;
@@ -357,6 +381,7 @@ class PetController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     grip.dispose();
+    approval.dispose();
     _doneTimer?.cancel();
     board.removeListener(_onBoard);
     super.dispose();
