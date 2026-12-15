@@ -1232,6 +1232,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   Widget build(BuildContext context) {
     final p = context.pal;
     final fonts = TerminalFontScope.maybeOf(context);
+    // 조합 글자와 터미널의 좌표 원점을 맞춘다. 커서 좌표에는 바깥 여백이 없다.
+    const inset = EdgeInsets.fromLTRB(S.s2, S.s1, S.s2, S.s2);
     final fontSize = (fonts?.terminalFontSize ?? terminalFontDefault).toDouble();
     return LayoutBuilder(
       builder: (context, _) {
@@ -1290,7 +1292,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
                         fontFamily: F.mono,
                         fontFamilyFallback: [...F.monoFallback, 'Segoe UI Emoji'],
                       ),
-                      padding: const EdgeInsets.fromLTRB(S.s2, S.s1, S.s2, S.s2), // 위는 탭 줄 바로 아래라 4 (2026-12-05)
+                      padding: inset,
                       readOnly: widget.readOnly,
                       // 내장 텍스트 입력은 끈다. 글자 키는 키 이벤트의 character로, IME는 위 TextInputClient로 받는다.
                       hardwareKeyboardOnly: true,
@@ -1309,6 +1311,10 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
                 ),
                 if (_composing != null)
                   Positioned.fill(
+                    left: inset.left,
+                    top: inset.top,
+                    right: inset.right,
+                    bottom: inset.bottom,
                     child: IgnorePointer(
                       child: CustomPaint(
                         painter: _ImePainter(
@@ -1357,7 +1363,7 @@ class _ImePainter extends CustomPainter {
       text: TextSpan(text: value, style: style),
       textDirection: TextDirection.ltr,
     )..layout();
-    final left = rect.left.clamp(0.0, (size.width - line.width - S.s2).clamp(0.0, size.width));
+    final left = rect.left.clamp(0.0, (size.width - line.width).clamp(0.0, size.width));
     canvas.save();
     canvas.clipRect(Offset.zero & size);
     line.paint(canvas, Offset(left, rect.top));
