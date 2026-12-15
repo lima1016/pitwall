@@ -1,6 +1,7 @@
 // 권한 요청의 [허용] [거부] (DESIGN.md 4.4).
-// 보내는 것은 오직 사용자가 버튼을 눌렀을 때다. [거부]는 사유 입력칸(선택)을 먼저 연다.
+// 보내는 것은 오직 사용자가 버튼이나 팝업 단축키를 눌렀을 때다. 마우스로 [거부]를 누르면 사유 입력칸(선택)을 먼저 연다.
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
@@ -11,7 +12,8 @@ import 'common.dart';
 typedef AnswerCallback = void Function(Decision decision, String? message);
 
 class PermissionActions extends StatefulWidget {
-  const PermissionActions({super.key, required this.busy, required this.onAnswer});
+  const PermissionActions({super.key, required this.busy, required this.onAnswer, this.popupShortcuts = false});
+  final bool popupShortcuts;
 
   /// 응답을 보내는 중. 모든 버튼을 막는다 (중복 클릭 방지).
   final bool busy;
@@ -27,8 +29,39 @@ class _PermissionActionsState extends State<PermissionActions> {
   bool _denying = false;
   final _reason = TextEditingController();
 
+  final _keys = FocusNode(debugLabel: 'approval');
+
+  @override
+  void initState() {
+    super.initState();
+    // 요청마다 새로 만들어지는 팝업만 포커스를 받는다. 보드 갱신 때 다시 빼앗지 않는다.
+    if (widget.popupShortcuts) _keys.requestFocus();
+  }
+
+  KeyEventResult _decide(FocusNode node, KeyEvent event) {
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isControlPressed ||
+        keyboard.isShiftPressed ||
+        keyboard.isAltPressed ||
+        keyboard.isMetaPressed ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return KeyEventResult.ignored;
+    }
+    final decision = switch (event.logicalKey) {
+      LogicalKeyboardKey.digit1 || LogicalKeyboardKey.numpad1 => Decision.allow,
+      LogicalKeyboardKey.digit2 || LogicalKeyboardKey.numpad2 => Decision.deny,
+      _ => null,
+    };
+    if (decision == null) return KeyEventResult.ignored;
+    if (event is KeyDownEvent && !event.synthesized && !widget.busy) {
+      widget.onAnswer(decision, null);
+    }
+    return KeyEventResult.handled;
+  }
+
   @override
   void dispose() {
+    _keys.dispose();
     _reason.dispose();
     super.dispose();
   }
@@ -43,9 +76,7 @@ class _PermissionActionsState extends State<PermissionActions> {
   Widget build(BuildContext context) {
     final p = context.pal;
     final busy = widget.busy;
-    final sending = busy
-        ? Text(L.permSending, style: F.text(size: 12, color: p.muted))
-        : const SizedBox.shrink();
+    final sending = busy ? Text(L.permSending, style: F.text(size: 12, color: p.muted)) : const SizedBox.shrink();
 
     if (_denying) {
       return Column(
@@ -100,18 +131,18 @@ class _PermissionActionsState extends State<PermissionActions> {
       );
     }
 
-    return Wrap(
+    final buttons = Wrap(
       spacing: S.s2,
       runSpacing: S.s2,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         PwButton(
-          label: L.permAllow,
+          label: widget.popupShortcuts ? '1  ${L.permAllow}' : L.permAllow,
           icon: Icons.check,
           onPressed: busy ? null : () => widget.onAnswer(Decision.allow, null),
         ),
         PwButton(
-          label: L.permDeny,
+          label: widget.popupShortcuts ? '2  ${L.permDeny}' : L.permDeny,
           icon: Icons.close,
           kind: ButtonKind.danger,
           onPressed: busy ? null : () => setState(() => _denying = true),
@@ -119,13 +150,22 @@ class _PermissionActionsState extends State<PermissionActions> {
         sending,
       ],
     );
+    if (!widget.popupShortcuts) return buttons;
+    return Focus(focusNode: _keys, onKeyEvent: _decide, child: buttons);
   }
 }
 
 /// 권한 요청 요약 + (답할 수 있으면) [허용] [거부], 없으면 어디서 답할지 안내.
 /// 카드와 크게 보기가 같이 쓴다.
 class PermissionBlock extends StatelessWidget {
-  const PermissionBlock({super.key, required this.session, required this.busy, required this.onAnswer});
+  const PermissionBlock({
+    super.key,
+    required this.session,
+    required this.busy,
+    required this.onAnswer,
+    this.popupShortcuts = false,
+  });
+  final bool popupShortcuts;
   final Session session;
   final bool busy;
   final AnswerCallback onAnswer;
@@ -156,7 +196,7 @@ class PermissionBlock extends StatelessWidget {
         const SizedBox(height: S.s2),
         if (requestId != null)
           // 요청이 바뀌면 사유 입력 상태를 새로 시작한다.
-          PermissionActions(key: ValueKey(requestId), busy: busy, onAnswer: onAnswer)
+          PermissionActions(key: ValueKey(requestId), busy: busy, onAnswer: onAnswer, popupShortcuts: popupShortcuts)
         else
           AnswerHint(owned: session.isOwned),
       ],
