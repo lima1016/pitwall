@@ -15,6 +15,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xterm2/xterm.dart';
 
+import '../api/agent.dart';
 import '../api/pty.dart';
 import '../api/pty_control.dart';
 import '../diag/diag_recorder.dart';
@@ -81,10 +82,12 @@ const terminalScrollback = 10000;
 /// macOS는 Ctrl+V(`0x16`). xterm 패키지는 Alt+글자를 ESC + 대문자로 보내므로(= Alt+Shift+V) 직접 보낸다.
 String get imagePasteKey => isMac ? '\x16' : '\x1bv';
 
-/// Shift+Enter로 보내는 줄바꿈 (Claude Code 공식 문서 interactive-mode "Multiline input", terminal-config).
-/// 제출하지 않고 줄을 바꾸는 키는 어느 터미널에서나 Ctrl+J(LF)다. xterm 패키지는 Shift+Enter를
-/// `\x1b[13;2u`로 보내는데, 앱 터미널에서는 이것이 줄바꿈이 아니라 제출로 받아졌다(사용자 보고 2026-12-01).
+/// Claude Code와 macOS는 기존처럼 LF로 줄을 바꾼다.
 const newlineKey = '\n';
+
+/// Windows ConPTY에서 LF는 Ctrl+Enter로 읽힐 수 있어 Codex에 Ctrl+J를 직접 보낸다.
+/// Win32 입력 모드의 가상 키, 스캔 코드, 문자, 누름 여부, 왼쪽 Ctrl, 반복 횟수 순이다.
+const _codexNewline = '\x1b[74;36;10;1;8;1_\x1b[74;36;10;0;8;1_';
 
 /// 디코딩된 조각을 받는 즉시 터미널에 쓴다. close는 할 일이 없다.
 /// Windows 10 ConPTY의 잘못된 커서 숨기기는 고쳐 쓴다([ConptyCursorFix]).
@@ -155,6 +158,7 @@ class TerminalPane extends StatefulWidget {
     super.key,
     required this.hub,
     required this.tag,
+    this.agent = Agent.claude,
     this.readOnly = false,
     this.autofocus = true,
     this.workspace,
@@ -171,6 +175,7 @@ class TerminalPane extends StatefulWidget {
   final String? workspace;
 
   final PtyHub hub;
+  final Agent agent;
 
   /// owned 세션 tag. session_id가 바뀌어도 같은 값이라 터미널이 끊기지 않는다.
   final String tag;
@@ -709,7 +714,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   }
 
   /// 조합 중에는 키를 터미널로 보내지 않는다 (IME가 처리한다). xterm 내장 입력과 같은 규칙.
-  /// Alt+V·Ctrl+V·Shift+Insert는 xterm 단축키보다 먼저 여기서 받는다 (M6.6 이미지 붙여넣기). Shift+Enter는 LF로 바꿔 보낸다.
+  /// Alt+V·Ctrl+V·Shift+Insert와 Shift+Enter는 xterm 단축키보다 먼저 여기서 받는다.
   /// 글자는 텍스트 입력 한 통로로만 받는다: 텍스트 입력이 붙어 있으면 글자 키는 처리하지 않은 것으로
   /// 돌려 엔진이 텍스트 입력으로 넘기게 한다(TextField와 같은 경로). 둘 다 보내면 두 번 쳐진다.
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
@@ -731,7 +736,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     final kb = HardwareKeyboard.instance;
     if (_isShiftEnter(event, kb)) {
       if (!widget.readOnly) {
-        widget.hub.input(widget.tag, newlineKey);
+        final codexOnWindows = Platform.isWindows && widget.agent == Agent.codex;
+        widget.hub.input(widget.tag, codexOnWindows ? _codexNewline : newlineKey);
         _toBottom();
       }
       return KeyEventResult.handled;
