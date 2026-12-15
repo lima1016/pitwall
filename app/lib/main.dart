@@ -266,6 +266,9 @@ class PitwallApp extends StatelessWidget {
         Widget body = ListenableBuilder(
           listenable: Listenable.merge([controller.shell, ?tree]),
           builder: (context, _) {
+            chrome?.onOpenSettings = () {
+              if (context.mounted && ModalRoute.isCurrentOf(context) == true) openSettings(context);
+            };
             // 사이드바·가운데·창 버튼 줄·펫은 각자 RepaintBoundary 안에 둔다: 한쪽이 움직여도(펫 프레임,
             // 인박스 시간 글자) 다른 쪽 글자를 다시 칠하지 않는다 (DESIGN.md 13장 2026-12-01 "앱 성능 2차").
             // Jira 화면이 열려 있는 동안만 Jira 화면 상태를 두고 사이드바(Jira 메뉴)와 가운데에 같이 준다

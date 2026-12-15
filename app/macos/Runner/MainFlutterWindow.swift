@@ -10,6 +10,10 @@ import UserNotifications
 class MainFlutterWindow: NSWindow, NSWindowDelegate {
   private var desktop: DesktopChannel?
 
+  @IBAction func openSettings(_ sender: Any?) {
+    desktop?.openSettings()
+  }
+
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     self.contentViewController = flutterViewController
@@ -65,6 +69,11 @@ final class DesktopChannel: NSObject, UNUserNotificationCenterDelegate {
   }
 
   // MARK: pitwall/window
+
+  func openSettings() {
+    bringToFront()
+    windowChannel.invokeMethod("openSettings", arguments: nil)
+  }
 
   private func handleWindow(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
     guard let window = window else { return result(nil) }

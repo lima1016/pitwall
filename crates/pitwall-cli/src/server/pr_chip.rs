@@ -1,9 +1,8 @@
 //! `GET /api/sessions/{id}/pr` (DESIGN.md M6.5-3). 세션마다 1분 메모리 캐시, `?refresh=1`이면 다시 묻는다.
-//! 지운 세션과 지난 결과는 새 결과를 담을 때 버린다.
+//! 지운 세션과 지난 결과는 새 조회를 시작할 때 버린다.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::Json;
@@ -12,6 +11,7 @@ use axum::response::{IntoResponse, Response};
 use pitwall_core::pr::{self, GhPr, PrChip};
 use serde::Deserialize;
 use serde_json::json;
+use tokio::sync::OnceCell;
 
 use super::AppState;
 
@@ -26,10 +26,19 @@ impl GhPr for NoGh {
     }
 }
 
+type Slot = Arc<OnceCell<(Instant, Option<PrChip>)>>;
+
 struct Entry {
-    at: Instant,
     branch: String,
-    chip: Option<PrChip>,
+    slot: Slot,
+}
+
+impl Entry {
+    fn usable(&self, now: Instant) -> bool {
+        self.slot
+            .get()
+            .is_none_or(|(at, _)| now.saturating_duration_since(*at) < TTL)
+    }
 }
 
 #[derive(Default)]
@@ -38,36 +47,35 @@ pub struct PrCache {
 }
 
 impl PrCache {
-    pub(crate) fn get(&self, id: &str, branch: &str, now: Instant) -> Option<Option<PrChip>> {
-        let map = self.entries.lock().ok()?;
-        let e = map.get(id)?;
-        (e.branch == branch && now.saturating_duration_since(e.at) < TTL).then(|| e.chip.clone())
-    }
-
-    pub(crate) fn put(
+    fn slot(
         &self,
         id: &str,
         branch: &str,
-        chip: Option<PrChip>,
+        refresh: bool,
         now: Instant,
         alive: impl Fn(&str) -> bool,
-    ) {
-        if let Ok(mut map) = self.entries.lock() {
-            map.retain(|k, e| now.saturating_duration_since(e.at) < TTL && alive(k));
-            map.insert(
-                id.to_owned(),
-                Entry {
-                    at: now,
-                    branch: branch.to_owned(),
-                    chip,
-                },
-            );
+    ) -> Slot {
+        let Ok(mut map) = self.entries.lock() else {
+            return Slot::default();
+        };
+        if !refresh
+            && let Some(e) = map.get(id)
+            && e.branch == branch
+            && e.usable(now)
+        {
+            return e.slot.clone();
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
-        self.entries.lock().map(|m| m.len()).unwrap_or(0)
+        // 새로고침이나 브랜치 전환 뒤에 이전 조회가 끝나도 새 결과를 덮지 않는다.
+        map.retain(|k, e| e.usable(now) && alive(k));
+        let slot = Slot::default();
+        map.insert(
+            id.to_owned(),
+            Entry {
+                branch: branch.to_owned(),
+                slot: slot.clone(),
+            },
+        );
+        slot
     }
 }
 
@@ -82,29 +90,30 @@ pub async fn get_session_pr(
     Path(id): Path<String>,
     Query(q): Query<PrQuery>,
 ) -> Response {
-    let Some(session) = st.board.sessions(None).into_iter().find(|s| s.id == id) else {
+    let sessions = st.board.sessions(None);
+    let Some(session) = sessions.iter().find(|s| s.id == id) else {
         return super::api::error(axum::http::StatusCode::NOT_FOUND, "session not found");
     };
     let Some(branch) = session.branch.clone() else {
         return Json(json!({ "pr": null })).into_response();
     };
-    let now = Instant::now();
-    if q.refresh.is_none()
-        && let Some(chip) = st.pr_cache.get(&id, &branch, now)
-    {
-        return Json(json!({ "pr": chip })).into_response();
-    }
+    let slot = st
+        .pr_cache
+        .slot(&id, &branch, q.refresh.is_some(), Instant::now(), |k| {
+            sessions.iter().any(|s| s.id == k)
+        });
+    let dir = session.workspace.clone();
+    drop(sessions);
     let gh = st.gh_pr.clone();
-    let dir: PathBuf = session.workspace.clone();
-    let b = branch.clone();
-    let chip = tokio::task::spawn_blocking(move || pr::lookup(gh.as_ref(), &dir, &b))
-        .await
-        .ok()
-        .flatten();
-    let alive: Vec<String> = st.board.sessions(None).into_iter().map(|s| s.id).collect();
-    st.pr_cache.put(&id, &branch, chip.clone(), now, |k| {
-        alive.iter().any(|a| a == k)
-    });
+    let (_, chip) = slot
+        .get_or_init(|| async {
+            let chip = tokio::task::spawn_blocking(move || pr::lookup(gh.as_ref(), &dir, &branch))
+                .await
+                .ok()
+                .flatten();
+            (Instant::now(), chip)
+        })
+        .await;
     Json(json!({ "pr": chip })).into_response()
 }
 
@@ -128,21 +137,44 @@ mod tests {
     fn serves_within_ttl_for_same_branch() {
         let c = PrCache::default();
         let t0 = Instant::now();
-        c.put("s", "a", Some(chip(1)), t0, |_| true);
-        assert_eq!(c.get("s", "a", t0 + TTL / 2), Some(Some(chip(1))));
-        assert_eq!(c.get("s", "b", t0), None, "브랜치가 바뀌면 다시 묻는다");
-        assert_eq!(c.get("s", "a", t0 + TTL), None);
-        c.put("n", "a", None, t0, |_| true);
-        assert_eq!(c.get("n", "a", t0), Some(None), "PR 없음도 담는다");
+        let slot = |branch, now| c.slot("s", branch, false, now, |_| true);
+        let first = slot("a", t0);
+        first.set((t0, Some(chip(1)))).unwrap();
+        assert_eq!(slot("a", t0 + TTL / 2).get(), Some(&(t0, Some(chip(1)))));
+        let expired = slot("a", t0 + TTL);
+        assert!(expired.get().is_none());
+        expired.set((t0 + TTL, None)).unwrap();
+        assert_eq!(
+            slot("a", t0 + TTL).get(),
+            Some(&(t0 + TTL, None)),
+            "PR 없음도 담는다"
+        );
+        assert!(
+            slot("b", t0 + TTL).get().is_none(),
+            "브랜치가 바뀌면 다시 묻는다"
+        );
     }
 
     #[test]
-    fn put_drops_expired_and_removed_sessions() {
+    fn refresh_survives_late_completion() {
+        let c = PrCache::default();
+        let now = Instant::now();
+        let slot = |refresh| c.slot("s", "a", refresh, now, |_| true);
+        let old = slot(false);
+        slot(true).set((now, Some(chip(2)))).unwrap();
+        old.set((now, Some(chip(1)))).unwrap();
+        assert_eq!(slot(false).get(), Some(&(now, Some(chip(2)))));
+    }
+
+    #[test]
+    fn drops_expired_and_removed_sessions() {
         let c = PrCache::default();
         let t0 = Instant::now();
-        c.put("old", "a", None, t0, |_| true);
-        c.put("gone", "a", None, t0 + TTL, |_| true);
-        c.put("s", "a", None, t0 + TTL, |k| k != "gone");
-        assert_eq!(c.len(), 1);
+        c.slot("old", "a", false, t0, |_| true)
+            .set((t0, None))
+            .unwrap();
+        c.slot("gone", "a", false, t0, |_| true);
+        c.slot("s", "a", false, t0 + TTL, |k| k != "gone");
+        assert_eq!(c.entries.lock().unwrap().len(), 1);
     }
 }

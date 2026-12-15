@@ -96,6 +96,7 @@ pub struct TeamLaunch {
 /// [`Launcher::launch_with_team`] 결과.
 #[derive(Debug, Clone)]
 pub struct Launched {
+    pub timing: LaunchTiming,
     pub session: Session,
     /// 팀 안내를 실행 인자로 넘겼는지. 배치 파일이면 허브에서 안내를 따로 보낸다.
     pub brief_in_args: bool,
@@ -274,12 +275,14 @@ impl Launcher {
     ) -> Result<Launched, LaunchError> {
         let (session, t, brief_in_args) = self.launch_inner(req, team)?;
         let launched = Launched {
+            timing: t,
             session,
             brief_in_args,
         };
         if !timing_log() {
             return Ok(launched);
         }
+        let t = &launched.timing;
         tracing::info!(
             session = %launched.session.id,
             location = t.location,
@@ -903,7 +906,7 @@ pub fn timing_log() -> bool {
 
 /// 세션 시작 단계별 시간(ms). 로그에는 이 숫자와 위치 종류만 남긴다.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub(crate) struct LaunchTiming {
+pub struct LaunchTiming {
     pub location: &'static str,
     /// claude 찾기(PATH, npm 심 풀기).
     pub path_ms: u64,

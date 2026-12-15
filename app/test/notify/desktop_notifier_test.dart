@@ -246,6 +246,17 @@ void main() {
     expect(shell.toasts.single.key, 'aaaa1111');
   });
 
+  test('앞에 있는 앱의 권한 팝업과 윈도우 알림이 겹치지 않는다', () async {
+    shell.foreground = true;
+    c.setFilter(const ProjectFilter('p2'));
+    notifier.start();
+    await upsert(s('aaaa1111', status: Status.needsPermission));
+    expect(shell.toasts, isEmpty);
+    shell.foreground = false;
+    await upsert(s('bbbb2222', status: Status.needsPermission));
+    expect(shell.toasts.single.key, 'bbbb2222');
+  });
+
   test('다른 프로젝트로 걸러 보고 있으면 알린다', () async {
     shell.foreground = true;
     c.setFilter(const ProjectFilter('p2'));
