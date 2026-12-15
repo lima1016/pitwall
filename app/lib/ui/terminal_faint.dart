@@ -15,6 +15,34 @@ import 'package:xterm2/xterm.dart';
 class FaintTerminal extends Terminal {
   FaintTerminal({super.maxLines, super.windowsPtyMode, super.reflowEnabled});
 
+  // 출력 해석 중 커서 위치 질의 등에 답하는 바이트는 키 입력과 구분한다.
+  bool _reading = false;
+  bool get replying => _reading;
+
+  int _column = 0, _row = 0;
+
+  // 전체 화면을 다시 그리는 중의 커서는 입력칸이 아니다. 스크롤백과 무관한 화면 행을 기억한다.
+  (int, int) get imeCell {
+    if (cursorVisibleMode && !synchronizedUpdateMode) {
+      return (buffer.cursorX, buffer.cursorY);
+    }
+    return (_column.clamp(0, viewWidth - 1), _row.clamp(0, viewHeight - 1));
+  }
+
+  @override
+  void write(String data) {
+    if (cursorVisibleMode && !synchronizedUpdateMode) {
+      _column = buffer.cursorX;
+      _row = buffer.cursorY;
+    }
+    _reading = true;
+    try {
+      super.write(data);
+    } finally {
+      _reading = false;
+    }
+  }
+
   /// 이 시간 안에 이어 오는 크기 변경은 끌기(분할선·창 크기)로 보고 마지막 것만 적용한다.
   /// 칸 수가 바뀔 때마다 스크롤백(최대 1만 줄)을 모두 고쳐 한 번에 수 ms~10 ms가 걸린다 (렉 개선 2026-12-08).
   static const resizeSettle = Duration(milliseconds: 80);

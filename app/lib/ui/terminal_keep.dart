@@ -119,7 +119,7 @@ class TerminalKeep {
       .._hidden = k.decoder
       ..onStale = () => _drop(tag);
     // 숨은 동안 키 입력은 없다. 터미널이 스스로 내는 응답(커서 위치 질의 등)은 그대로 보낸다.
-    k.terminal.onOutput = (data) => _hub.input(tag, data);
+    k.terminal.onOutput = (data) => _hub.reply(tag, data);
     k.terminal.onResize = null;
     _kept[tag] = k;
     _trim();
