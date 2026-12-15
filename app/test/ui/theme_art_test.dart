@@ -157,4 +157,39 @@ void main() {
       expect(tester.getBottomLeft(art).dy, tester.getBottomLeft(find.byType(ThemeArt)).dy);
     }
   });
+
+  for (final palette in [Palette.pit, Palette.pi, Palette.coni]) {
+    testWidgets('펫 배경은 창을 키우거나 배율을 바꿔도 전체 폭을 채운다 ${palette.art}', (tester) async {
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: themeFor(palette),
+          home: const Scaffold(body: ThemeArt(sidebarWidth: 240)),
+        ),
+      );
+      final art = find.byKey(const ValueKey('pet-scenery'));
+      for (final (size, dpr) in const [
+        (Size(1920, 1080), 1.0),
+        (Size(3840, 2160), 2.0),
+        (Size(3440, 1440), 1.25),
+        (Size(5120, 1440), 1.0),
+        (Size(1080, 1920), 1.5),
+      ]) {
+        tester.view.devicePixelRatio = dpr;
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+        final rect = tester.getRect(art);
+        expect(rect.left, closeTo(0, .01));
+        expect(rect.right, closeTo(size.width / dpr, .01));
+        expect(rect.bottom, closeTo(size.height / dpr, .01));
+        expect(rect.top, greaterThanOrEqualTo(0));
+        // 창에 들어가는 높이라면 원화 위아래가 잘리지 않아야 한다.
+        final fullHeight = size.width / dpr * 416 / 1254;
+        if (fullHeight <= size.height / dpr) {
+          expect(rect.height, greaterThanOrEqualTo(fullHeight - .01));
+        }
+        expect(tester.takeException(), isNull);
+      }
+    });
+  }
 }

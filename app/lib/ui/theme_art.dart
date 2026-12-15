@@ -11,7 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import '../theme/day_phase.dart';
 import '../theme/tokens.dart';
 
-// 펫과 서킷의 물리 픽셀 기준 확대 한도. 창 밖으로 잘리는 축도 이 한도를 넘지 않는다.
+// 서킷의 물리 픽셀 기준 확대 한도. 창 밖으로 잘리는 축도 이 한도를 넘지 않는다.
 const _maxScale = 1.25;
 const _circuitSize = Size(2172, 724);
 const _petSize = Size(1254, 416);
@@ -144,41 +144,38 @@ class _ThemeArtState extends State<ThemeArt> {
           builder: (context, box) {
             if (box.biggest.isEmpty) return const SizedBox.shrink();
             final dpr = MediaQuery.devicePixelRatioOf(context);
-            // 넓은 창에서는 캐릭터의 귀와 발이 잘리지 않도록 가로 확대를 제한한다.
-            final height = math.min(box.maxWidth * .49, box.maxHeight * .45);
-            final size = _sceneSize(Size(math.min(box.maxWidth, height * _petSize.aspectRatio), height), _petSize, dpr);
+            // 넓은 창은 원화 높이까지 확보하고 세로 창은 기존 하단 구도를 유지한다.
+            final height = (box.maxHeight * .45)
+                .clamp(box.maxWidth / _petSize.aspectRatio, box.maxWidth * .49)
+                .toDouble();
             return Stack(
               fit: StackFit.expand,
               children: [
                 ColoredBox(color: p.bg),
                 Positioned(
-                  left: (box.maxWidth - size.width) / 2,
+                  left: 0,
+                  right: 0,
                   bottom: 0,
-                  width: size.width,
-                  height: size.height,
-                  child: _blendSides(
-                    box.maxWidth,
-                    size.width,
-                    DecoratedBox(
-                      position: DecorationPosition.foreground,
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [p.bg, p.bg.withValues(alpha: .46), p.bg.withValues(alpha: .32)],
-                          stops: const [0, .32, 1],
-                        ),
+                  height: math.min(box.maxHeight, height + 2),
+                  child: DecoratedBox(
+                    position: DecorationPosition.foreground,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [p.bg, p.bg.withValues(alpha: .46), p.bg.withValues(alpha: .32)],
+                        stops: const [0, .32, 1],
                       ),
-                      child: Padding(
-                        padding: const EdgeInsets.only(top: 2),
-                        child: Image.asset(
-                          art,
-                          key: const ValueKey('pet-scenery'),
-                          fit: BoxFit.cover,
-                          alignment: const Alignment(.44, .18),
-                          cacheWidth: _coverWidth(size.width, size.height, dpr, _petSize),
-                          excludeFromSemantics: true,
-                        ),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Image.asset(
+                        art,
+                        key: const ValueKey('pet-scenery'),
+                        fit: BoxFit.cover,
+                        alignment: const Alignment(.44, 0),
+                        cacheWidth: _coverWidth(box.maxWidth, height, dpr, _petSize),
+                        excludeFromSemantics: true,
                       ),
                     ),
                   ),
