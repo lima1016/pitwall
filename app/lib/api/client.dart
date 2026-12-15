@@ -237,7 +237,13 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
 
   /// 새 owned 세션. 응답은 201 + Session. 못 읽으면 [FormatException].
   Future<Session> createSession(CreateSessionRequest req) async {
+    final recording = diag.current;
     final json = await _send('POST', '/api/sessions', req.toJson(), const Duration(seconds: 60));
+    if (recording != null && identical(recording, diag.current) && json is Map) {
+      for (final e in parseLaunchMs(json['launch_ms']).entries) {
+        recording.timeline.stage('launch.${e.key}', e.value * 1000);
+      }
+    }
     return Session.fromJson(json) ?? (throw const FormatException('session'));
   }
 

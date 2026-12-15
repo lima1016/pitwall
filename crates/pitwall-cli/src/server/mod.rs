@@ -986,6 +986,10 @@ mod tests {
         .await;
         assert_eq!(s, StatusCode::CREATED, "{body}");
         let v = parse(&body);
+
+        for stage in ["path", "git", "spawn", "total", "worktree"] {
+            assert!(v["launch_ms"][stage].is_u64(), "{stage}");
+        }
         assert_eq!(v["origin"]["kind"], "owned");
         assert_eq!(v["status"], "starting");
         assert_eq!(v["branch"], "feat/a");
