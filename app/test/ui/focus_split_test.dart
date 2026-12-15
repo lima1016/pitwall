@@ -560,6 +560,35 @@ void main() {
   });
 
   group('칸마다 탭 줄 (orca 방식)', () {
+    final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
+    testWidgets('macOS에서 다른 탭을 Control 클릭하면 탭 전환 없이 메뉴가 열린다', variant: mac, (tester) async {
+      final c = await pumpApp(tester, sessions: [owned('taga1111'), owned('tagb2222')]);
+      connectFakeSocket(c);
+      await open(tester, 'taga1111');
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft, platform: 'macos');
+      await tester.tap(tabOf('tagb2222'), kind: PointerDeviceKind.mouse);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft, platform: 'macos');
+      await tester.pumpAndSettle();
+      expect(find.text(ko.tabCopyPath), findsOneWidget);
+      expect(c.focused?.key, 'taga1111');
+    });
+
+    testWidgets('macOS에서 Cmd+9와 Cmd+1은 터미널 입력 없이 마지막과 첫 탭으로 이동한다', variant: mac, (tester) async {
+      final c = await pumpApp(tester, sessions: [owned('taga1111'), owned('tagb2222')]);
+      final sent = connectFakeSocket(c);
+      await open(tester, 'taga1111');
+      for (final (key, id) in [(LogicalKeyboardKey.digit9, 'tagb2222'), (LogicalKeyboardKey.digit1, 'taga1111')]) {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft, platform: 'macos');
+        await tester.sendKeyEvent(key, platform: 'macos');
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft, platform: 'macos');
+        await tester.pump();
+        await tester.pump();
+        expect(c.focused?.key, id);
+      }
+      expect(inputs(sent, 'taga1111'), isEmpty);
+      expect(inputs(sent, 'tagb2222'), isEmpty);
+    });
+
     testWidgets('나누면 칸마다 자기 탭 줄. 칸 머리줄·칸 닫기는 없다. 기존 터미널은 그대로', (tester) async {
       windows();
       final c = await pumpApp(tester, sessions: [owned('taga1111'), session('obsb2222'), owned('tagc3333')]);

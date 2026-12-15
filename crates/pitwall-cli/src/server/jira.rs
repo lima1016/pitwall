@@ -259,7 +259,7 @@ impl JiraNotify {
         if !settings.enabled || st.ws_clients.load(Ordering::SeqCst) == 0 {
             return 0;
         }
-        let sites = st.accounts.jira_sites().await;
+        let sites = st.accounts.jira_accounts();
         if sites.is_empty() {
             return 0;
         }
@@ -293,12 +293,12 @@ impl JiraNotify {
             })
         };
         let labels: HashMap<Uuid, Option<String>> =
-            sites.iter().map(|(a, _)| (a.id, label(a))).collect();
+            sites.iter().map(|a| (a.id, label(a))).collect();
         let joined = tokio::task::spawn_blocking(move || {
             let _permit = permit;
             let mut fresh = Vec::new();
             let mut asked = 0;
-            for (account, secret) in &sites {
+            for account in &sites {
                 let state = states.entry(account.id).or_default();
                 state.next_check_at = Some(next);
                 if state.skip > 0 {
@@ -310,8 +310,11 @@ impl JiraNotify {
                     site.last_checked = Some(now);
                     continue;
                 };
+                let Some(secret) = accounts.jira_notify_secret_blocking(account.id) else {
+                    continue;
+                };
                 asked += 1;
-                match check_once(http.as_ref(), account, secret, since) {
+                match check_once(http.as_ref(), account, &secret, since) {
                     Ok(found) => {
                         let mut new = site.filter_new(found.notices);
                         for n in &mut new {
@@ -733,15 +736,43 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rate_limited_site_skips_two_ticks() {
-        let f = fixture().await;
+    async fn jira_credentials_are_not_read_on_baseline_or_two_rate_limited_ticks() {
+        use pitwall_core::accounts::{SecretError, SecretStore};
+
+        #[derive(Default)]
+        struct Reads(AtomicUsize);
+        impl SecretStore for Reads {
+            fn get(&self, _: Uuid) -> Result<Option<Secret>, SecretError> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Ok(Some(Secret::new("t".into())))
+            }
+            fn set(&self, _: Uuid, _: &Secret) -> Result<(), SecretError> {
+                Ok(())
+            }
+            fn delete(&self, _: Uuid) -> Result<(), SecretError> {
+                Ok(())
+            }
+        }
+        let mut f = fixture().await;
+        let reads = Arc::new(Reads::default());
+        f.st.accounts = Arc::new(super::super::accounts::Accounts::for_tests_with_secrets(
+            reads.clone(),
+        ));
+        add_site(&f.st, "https://jira.corp");
         connect(&f);
         f.st.jira.tick(&f.st).await;
+        assert_eq!(reads.0.load(Ordering::SeqCst), 0, "기준 시각만 저장한다");
         *lock(&f.script.reply) = Err(CheckError::Other(429));
         assert_eq!(f.st.jira.tick(&f.st).await, 1);
         assert_eq!(f.st.jira.tick(&f.st).await, 0);
         assert_eq!(f.st.jira.tick(&f.st).await, 0);
+        assert_eq!(
+            reads.0.load(Ordering::SeqCst),
+            1,
+            "건너뛸 때 키체인을 읽지 않는다"
+        );
         assert_eq!(f.st.jira.tick(&f.st).await, 1);
+        assert_eq!(reads.0.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]

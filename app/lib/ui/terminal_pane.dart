@@ -9,7 +9,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, listEquals;
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart' show GestureBinding, PointerScrollEvent, PointerSignalEvent, kPrimaryButton;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -34,14 +34,19 @@ import 'terminal_links.dart';
 /// Ctrl+C는 넣지 않아 항상 PTY로 간다. 기본 단축키의 Ctrl+A(전체 선택)는 셸의 줄 처음 이동과 겹쳐 뺀다.
 /// Ctrl+V·Alt+V·Shift+Insert는 여기 두지 않고 [TerminalPane]이 먼저 받는다 (M6.6 이미지 붙여넣기).
 /// Ctrl+Insert(복사)·Shift+Insert(붙여넣기)는 Windows 터미널의 표준 키다(13장 2026-12-02).
-final Map<ShortcutActivator, Intent> terminalShortcuts = {
+Map<ShortcutActivator, Intent> get terminalShortcuts => isMac ? _macShortcuts : _commonShortcuts;
+
+final Map<ShortcutActivator, Intent> _commonShortcuts = {
   const SingleActivator(LogicalKeyboardKey.keyC, control: true, shift: true): CopySelectionTextIntent.copy,
   const SingleActivator(LogicalKeyboardKey.insert, control: true): CopySelectionTextIntent.copy,
   const SingleActivator(LogicalKeyboardKey.keyV, control: true, shift: true): const PasteTextIntent(
     SelectionChangedCause.keyboard,
   ),
-  // macOS 표준 복사 키. Cmd+V는 [TerminalPane]이 먼저 받는다.
-  if (Platform.isMacOS) const SingleActivator(LogicalKeyboardKey.keyC, meta: true): CopySelectionTextIntent.copy,
+};
+
+final Map<ShortcutActivator, Intent> _macShortcuts = {
+  ..._commonShortcuts,
+  const SingleActivator(LogicalKeyboardKey.keyC, meta: true): CopySelectionTextIntent.copy,
 };
 
 const _tabDigits = [
@@ -56,14 +61,15 @@ const _tabDigits = [
   LogicalKeyboardKey.digit9,
 ];
 
-/// 크게 보기 탭 키 Ctrl+1~9면 그 숫자, 아니면 0 (DESIGN.md 8장). Claude Code 기본 키와 겹치지 않는다.
+/// 크게 보기 탭 키 Ctrl+1~9(macOS는 Cmd도 지원)면 그 숫자, 아니면 0 (DESIGN.md 8장).
 /// 이 키는 터미널로 보내지 않는다(Ctrl+2는 NUL 같은 제어 문자가 된다).
 int tabShortcutDigit(KeyEvent e) {
   if (e is KeyUpEvent) return 0;
   final n = _tabDigits.indexOf(e.logicalKey) + 1;
   if (n == 0) return 0;
   final k = HardwareKeyboard.instance;
-  if (!k.isControlPressed || k.isShiftPressed || k.isAltPressed || k.isMetaPressed) return 0;
+  if (k.isShiftPressed || k.isAltPressed || k.isControlPressed == k.isMetaPressed) return 0;
+  if (k.isMetaPressed && !isMac) return 0;
   return n;
 }
 
@@ -73,7 +79,7 @@ const terminalScrollback = 10000;
 
 /// Claude Code의 "클립보드 이미지 붙여넣기" 키 (DESIGN.md M6.6). Windows는 Alt+V의 VT 표기,
 /// macOS는 Ctrl+V(`0x16`). xterm 패키지는 Alt+글자를 ESC + 대문자로 보내므로(= Alt+Shift+V) 직접 보낸다.
-final imagePasteKey = Platform.isMacOS ? '\x16' : '\x1bv';
+String get imagePasteKey => isMac ? '\x16' : '\x1bv';
 
 /// Shift+Enter로 보내는 줄바꿈 (Claude Code 공식 문서 interactive-mode "Multiline input", terminal-config).
 /// 제출하지 않고 줄을 바꾸는 키는 어느 터미널에서나 Ctrl+J(LF)다. xterm 패키지는 Shift+Enter를
@@ -755,7 +761,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   /// macOS 한글 입력기는 조합 표시([TextEditingValue.composing]) 없이 앞 글자를 바꿔 넣는다(가 → 간).
   /// 그래서 조합 중인지 알 수 없고, 키를 터미널만 받으면 입력기는 앞 글자를 계속 조합한다(가, Enter, ㄴ → 간).
-  static bool get _silentIme => defaultTargetPlatform == TargetPlatform.macOS;
+  static bool get _silentIme => isMac;
 
   static bool _isBareBackspace(KeyEvent event) {
     final kb = HardwareKeyboard.instance;
@@ -825,7 +831,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   /// macOS에서 Cmd만 누른 V.
   static bool _isMacPaste(HardwareKeyboard kb) =>
-      Platform.isMacOS && kb.isMetaPressed && !kb.isControlPressed && !kb.isAltPressed && !kb.isShiftPressed;
+      isMac && kb.isMetaPressed && !kb.isControlPressed && !kb.isAltPressed && !kb.isShiftPressed;
 
   /// Shift만 누른 Enter(숫자패드 Enter 포함). 키 반복도 같다.
   static bool _isShiftEnter(KeyEvent event, HardwareKeyboard kb) {
@@ -986,6 +992,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     while (i < n && a.codeUnitAt(i) == b.codeUnitAt(i)) {
       i++;
     }
+    // 이모지 두 글자가 UTF-16의 상위 코드 단위만 공유하면 문자 시작부터 다시 보낸다.
+    if (i > 0 && i < n && (a.codeUnitAt(i - 1) & 0xfc00) == 0xd800) return i - 1;
     return i;
   }
 
