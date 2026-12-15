@@ -15,6 +15,23 @@ import 'package:xterm2/xterm.dart';
 class FaintTerminal extends Terminal {
   FaintTerminal({super.maxLines, super.windowsPtyMode, super.reflowEnabled});
 
+  // 화면 지우기(ED 2)를 처리한 묶음이 끝날 때 한 번만 알린다.
+  // 동기화 출력은 여러 write에 걸칠 수 있어 화면 갱신 알림을 기다린다.
+  void Function()? onDisplayErased;
+
+  @override
+  void eraseDisplay() {
+    super.eraseDisplay();
+    if (!isUsingAltBuffer && buffer.scrollBack > 0 && onDisplayErased != null) {
+      addListener(_afterErase);
+    }
+  }
+
+  void _afterErase() {
+    removeListener(_afterErase);
+    onDisplayErased?.call();
+  }
+
   // xterm2는 휠 보고가 켜지면 스크롤 위젯을 바꾸고 누적 이동량을 줄 높이로 나눈다.
   // 기록이 있으면 기본 스크롤을 유지해 진행 중인 터치패드 동작과 글꼴 변경 뒤의 방향을 보존한다.
   @override

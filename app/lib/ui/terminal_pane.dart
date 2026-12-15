@@ -120,6 +120,28 @@ class _CtrlWheelPhysics extends ScrollPhysics {
       !HardwareKeyboard.instance.isControlPressed && super.shouldAcceptUserOffset(position);
 }
 
+class _HistoryScrollController extends ScrollController {
+  @override
+  ScrollPosition createScrollPosition(ScrollPhysics physics, ScrollContext context, ScrollPosition? oldPosition) =>
+      _HistoryPosition(physics: physics, context: context, oldPosition: oldPosition);
+
+  // xterm2는 화면을 지우고 300ms 동안 새 줄이 밀려나지 않으면 맨 아래로 내려간다.
+  // 레이아웃에서 밀려난 줄 수를 반영한 다음 현재 읽는 위치를 다시 알려 자동 이동을 취소한다.
+  void preserveHistory() {
+    if (!hasClients || !position.hasContentDimensions || position.extentAfter == 0) return;
+    final current = position as _HistoryPosition;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (hasClients && identical(position, current) && current.extentAfter > 0) current.reaffirm();
+    });
+  }
+}
+
+class _HistoryPosition extends ScrollPositionWithSingleContext {
+  _HistoryPosition({required super.physics, required super.context, super.oldPosition});
+
+  void reaffirm() => notifyListeners();
+}
+
 class TerminalPane extends StatefulWidget {
   const TerminalPane({
     super.key,
@@ -165,7 +187,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   late final _controller = TerminalController(suspendPointerInput: widget.readOnly);
 
   /// 터미널 스크롤(스크롤백). 입력하면 맨 아래로 내린다([_toBottom]).
-  final _scroll = ScrollController();
+  final _scroll = _HistoryScrollController();
 
   /// 드래그 중 스크롤해도 시작점이 밀리지 않게 하고, 끝 밖으로 끌면 저절로 스크롤한다 ([TerminalDragSelect]).
   late final _drag = TerminalDragSelect(
@@ -220,6 +242,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   /// 칸이 사라진다. 탭이 열려 있으면 구독째 [TerminalKeep]에 남기고, 아니면 뗀다.
   void _close(PtyHub hub, String tag) {
+    _terminal.onDisplayErased = null;
     final relay = _relay, unsubscribe = _unsubscribe;
     _relay = null;
     _unsubscribe = null;
@@ -247,6 +270,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void _useTerminal(FaintTerminal terminal, ByteConversionSink? decoder) {
     _clearLink(rebuild: false); // 밑줄은 지난 터미널 버퍼의 칸을 가리킨다.
     _hoverCell = null;
+    terminal.onDisplayErased = _scroll.preserveHistory;
     terminal.onOutput = (data) {
       if (widget.readOnly) return;
       if (data == '\x7f') diag.backspace(toPty: true);

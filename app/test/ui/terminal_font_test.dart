@@ -172,6 +172,39 @@ void main() {
     expect(inputs, containsAllInOrder([endsWith('M'), endsWith('m')]));
   });
 
+  testWidgets('대화 화면만 지워 상태를 다시 그려도 읽던 기록은 같은 위치에 남는다', (tester) async {
+    await pump(tester);
+    readOnly.value = false;
+    await tester.pump();
+    final terminal = view(tester).terminal;
+    final scroll = view(tester).scrollController!;
+    final render = tester.state<TerminalViewState>(find.byType(TerminalView)).renderTerminal;
+    terminal.write(List.generate(300, (i) => 'row-$i\r\n').join());
+    await tester.pumpAndSettle();
+    await wheel(tester, -700);
+    final index = (scroll.offset / render.lineHeight).floor() + 3;
+    final marker = terminal.buffer.lines[index].toString();
+    double height() => render.getOffset(CellOffset(0, index)).dy;
+    final before = height();
+
+    for (final start in ['', '\x1b[?2026h']) {
+      terminal.write('$start\x1b[2J\x1b[Hstatus');
+      await tester.pump();
+      if (start.isNotEmpty) terminal.write('\x1b[?2026l');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      expect(terminal.buffer.lines[index].toString(), marker);
+      expect(height(), before);
+    }
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    terminal.write('\x1b[2J\x1b[Hstatus');
+    await tester.pump();
+    terminal.write('next\r\n' * 100);
+    await tester.pumpAndSettle();
+    expect(scroll.position.extentAfter, 0);
+  });
+
   testWidgets('설정 값으로 그리고, 바꾸면 열린 터미널에 바로 반영되고 새 칸 수를 보낸다', (tester) async {
     final theme = (await pump(tester))!;
     expect(view(tester).textStyle.fontSize, 13);
