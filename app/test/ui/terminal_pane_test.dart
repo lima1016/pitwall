@@ -835,6 +835,53 @@ void main() {
           jsonDecode(l) as Map<String, dynamic>,
       ];
 
+      testWidgets('자동 커서 응답을 보내되 입력 대기와 동기화 표지만으로 프레임 지연을 만들지 않는다', (tester) async {
+        final hub = await pumpLive(tester);
+        void output(String s) => hub.handleOutput('t1', base64Encode(utf8.encode(s)));
+        output('\x1b[6n');
+        await tester.pump();
+        expect(sent.single, endsWith('R'));
+        final summary = diag.current!;
+        final count = summary.timeline.stageTimes['outputToFrame']?.first ?? 0;
+        output('\x1b[?2026h\x1b[?25l');
+        await tester.pump(const Duration(milliseconds: 160));
+        expect(summary.echoMs, isEmpty);
+        expect(summary.timeline.stageTimes['outputToFrame']?.first ?? 0, count);
+        output('abc\x1b[?25h\x1b[?2026l');
+        await tester.pump();
+        expect(summary.timeline.stageTimes['outputToFrame']!.first, count + 1);
+        await engine(tester, '한');
+        output('한');
+        await tester.pump();
+        expect(summary.echoMs, hasLength(1));
+      });
+
+      testWidgets('한글 조합 중 동기화가 만료돼도 커서가 숨은 동안에는 입력 위치를 유지한다', (tester) async {
+        final hub = await pumpLive(tester);
+        void output(String s) => hub.handleOutput('t1', base64Encode(utf8.encode(s)));
+        Object? caret() => tester.testTextInput.log.lastWhere((c) => c.method == 'TextInput.setCaretRect').arguments;
+        output('\x1b[8;3H');
+        await tester.pump();
+        await engine(tester, 'ㅎ', composing: 1);
+        final original = caret();
+        output('\x1b[?2026h\x1b[?25l');
+        await tester.pump(const Duration(milliseconds: 160));
+        output('\x1b[2;1Habc');
+        await tester.pump();
+        await engine(tester, '하', composing: 1);
+        expect(caret(), original);
+        expect(diag.current!.rowJump, 0);
+        output('\x1b[8;4H\x1b[?25h\x1b[?2026l');
+        await tester.pump();
+        expect(diag.current!.rowJump, 0);
+        expect(caret(), isNot(original));
+        output('\x1b[9;1H');
+        await tester.pump();
+        expect(diag.current!.rowJump, 1, reason: '실제로 줄이 바뀌면 기록한다');
+        await engine(tester, '한');
+        expect(sent, ['한']);
+      });
+
       testWidgets('포커스된 칸은 화면부터 남기고, 출력·보낸 크기·키 이름·확정 글자 수를 남긴다', (tester) async {
         final hub = await pumpLive(tester);
         hub.handleOutput('t1', base64Encode(utf8.encode('a\x08\x1b[K')));

@@ -16,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:xterm2/xterm.dart';
 
 import '../api/pty.dart';
+import '../api/pty_control.dart';
 import '../diag/diag_recorder.dart';
 import '../diag/terminal_trace.dart';
 import '../platform.dart';
@@ -38,8 +39,9 @@ Map<ShortcutActivator, Intent> get terminalShortcuts => isMac ? _macShortcuts : 
 final Map<ShortcutActivator, Intent> _commonShortcuts = {
   const SingleActivator(LogicalKeyboardKey.keyC, control: true, shift: true): CopySelectionTextIntent.copy,
   const SingleActivator(LogicalKeyboardKey.insert, control: true): CopySelectionTextIntent.copy,
-  const SingleActivator(LogicalKeyboardKey.keyV, control: true, shift: true):
-      const PasteTextIntent(SelectionChangedCause.keyboard),
+  const SingleActivator(LogicalKeyboardKey.keyV, control: true, shift: true): const PasteTextIntent(
+    SelectionChangedCause.keyboard,
+  ),
 };
 
 final Map<ShortcutActivator, Intent> _macShortcuts = {
@@ -105,7 +107,7 @@ class _TerminalSink implements Sink<String> {
 /// 세션 터미널 글꼴 크기를 내려 준다 (#338). 없으면 기본 크기로 그리고 Ctrl+휠도 하지 않는다.
 class TerminalFontScope extends InheritedNotifier<ThemeController> {
   const TerminalFontScope({super.key, required ThemeController theme, this.openSettings, required super.child})
-      : super(notifier: theme);
+    : super(notifier: theme);
 
   final ValueChanged<BuildContext>? openSettings;
 
@@ -124,6 +126,28 @@ class _CtrlWheelPhysics extends ScrollPhysics {
   @override
   bool shouldAcceptUserOffset(ScrollMetrics position) =>
       !HardwareKeyboard.instance.isControlPressed && super.shouldAcceptUserOffset(position);
+}
+
+class _HistoryScrollController extends ScrollController {
+  @override
+  ScrollPosition createScrollPosition(ScrollPhysics physics, ScrollContext context, ScrollPosition? oldPosition) =>
+      _HistoryPosition(physics: physics, context: context, oldPosition: oldPosition);
+
+  // xterm2는 화면을 지우고 300ms 동안 새 줄이 밀려나지 않으면 맨 아래로 내려간다.
+  // 레이아웃에서 밀려난 줄 수를 반영한 다음 현재 읽는 위치를 다시 알려 자동 이동을 취소한다.
+  void preserveHistory() {
+    if (!hasClients || !position.hasContentDimensions || position.extentAfter == 0) return;
+    final current = position as _HistoryPosition;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (hasClients && identical(position, current) && current.extentAfter > 0) current.reaffirm();
+    });
+  }
+}
+
+class _HistoryPosition extends ScrollPositionWithSingleContext {
+  _HistoryPosition({required super.physics, required super.context, super.oldPosition});
+
+  void reaffirm() => notifyListeners();
 }
 
 class TerminalPane extends StatefulWidget {
@@ -167,10 +191,11 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   late FaintTerminal _terminal;
   late ByteConversionSink _decoder;
   late GlobalKey<TerminalViewState> _viewKey;
-  final _controller = TerminalController();
+  // 종료·연결 끊김 뒤에도 마우스 보고 모드가 남는다. 이때 휠은 로컬 기록을 움직여야 한다.
+  late final _controller = TerminalController(suspendPointerInput: widget.readOnly);
 
   /// 터미널 스크롤(스크롤백). 입력하면 맨 아래로 내린다([_toBottom]).
-  final _scroll = ScrollController();
+  final _scroll = _HistoryScrollController();
 
   /// 드래그 중 스크롤해도 시작점이 밀리지 않게 하고, 끝 밖으로 끌면 저절로 스크롤한다 ([TerminalDragSelect]).
   late final _drag = TerminalDragSelect(
@@ -225,9 +250,11 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   /// 칸이 사라진다. 탭이 열려 있으면 구독째 [TerminalKeep]에 남기고, 아니면 뗀다.
   void _close(PtyHub hub, String tag) {
+    _terminal.onDisplayErased = null;
     final relay = _relay, unsubscribe = _unsubscribe;
     _relay = null;
     _unsubscribe = null;
+    _terminal.removeListener(_imeChanged);
     _terminal.cancelResize();
     if (relay == null || unsubscribe == null) return;
     final kept = KeptTerminal(terminal: _terminal, decoder: _decoder, relay: relay, unsubscribe: unsubscribe);
@@ -252,8 +279,13 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void _useTerminal(FaintTerminal terminal, ByteConversionSink? decoder) {
     _clearLink(rebuild: false); // 밑줄은 지난 터미널 버퍼의 칸을 가리킨다.
     _hoverCell = null;
+    terminal.onDisplayErased = _scroll.preserveHistory;
     terminal.onOutput = (data) {
       if (widget.readOnly) return;
+      if (terminal.replying) {
+        widget.hub.reply(widget.tag, data);
+        return;
+      }
       if (data == '\x7f') diag.backspace(toPty: true);
       widget.hub.input(widget.tag, data);
     };
@@ -275,6 +307,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       }
     };
     _terminal = terminal;
+    if (_composing != null) terminal.addListener(_imeChanged);
     _blank = decoder == null;
     _viewKey = GlobalKey<TerminalViewState>();
     _sizeTimer?.cancel(); // 모아 둔 크기는 지난 터미널(tag) 것이다.
@@ -284,9 +317,10 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     _replaying = false;
     _viewSize = null;
     // withCallback은 close 때 한 번만 내보내므로 쓰면 안 된다. 터미널 스트림은 닫히지 않는다.
-    _decoder = decoder ?? const Utf8Decoder(
-      allowMalformed: true,
-    ).startChunkedConversion(StringConversionSink.from(_TerminalSink(terminal)));
+    _decoder =
+        decoder ??
+        const Utf8Decoder(allowMalformed: true)
+            .startChunkedConversion(StringConversionSink.from(_TerminalSink(terminal)));
   }
 
   /// 진단 기록의 터미널 출력 기록과 그 안에서 이 칸의 번호 (DESIGN.md 7장 10).
@@ -326,7 +360,9 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     if (!diag.active || !_focus.hasFocus) return;
     diag.output(data, composing: _composing != null, pane: widget.tag, matchInput: false);
     final current = diag.current;
-    if (current != null && !_awaitingFrame) {
+    if (current != null && syncMarkerOnly(data)) {
+      current.syncMarkers++;
+    } else if (current != null && !_awaitingFrame) {
       _awaitingFrame = true;
       final start = diag.elapsed.inMilliseconds;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -391,6 +427,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     _trace?.mark(_tracePane, 'reset');
     // 세션을 열 때마다 오므로 빈 터미널은 다시 만들지 않는다(TerminalView를 통째로 새로 만들면 그 프레임이 무겁다).
     if (!_blank) {
+      _terminal.removeListener(_imeChanged);
       _terminal.cancelResize();
       setState(_newTerminal);
     }
@@ -474,6 +511,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       _focusSoon();
     }
     if (old.readOnly != widget.readOnly) {
+      _controller.setSuspendPointerInput(widget.readOnly);
       _syncInput();
       _focusSoon();
     }
@@ -495,6 +533,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     _focus.removeListener(_syncInput);
     _closeInput(rebuild: false);
     _focus.dispose();
+    _imeRevision.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -568,14 +607,22 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     _setComposing(null, rebuild: rebuild);
   }
 
-  /// 조합 글자를 xterm 렌더러에 넘긴다. TerminalView가 다시 빌드되면 지워지므로 빌드 뒤에도 다시 넣는다.
+  /// 조합 글자는 터미널 위에 따로 그려 중간 커서 이동의 영향을 받지 않게 한다.
   /// 조합이 시작·끝날 때만 다시 빌드한다(커서 모양, [_cursorType]). 조합 중 글자가 바뀔 때는 빌드하지 않는다.
   void _setComposing(String? text, {bool rebuild = true}) {
     final toggled = (text == null) != (_composing == null);
     if (toggled) _trace?.mark(_tracePane, text == null ? 'composing-end' : 'composing');
     _composing = text;
+    if (text == null) _lastComposition = null;
     if (toggled && rebuild && mounted) setState(() {});
-    _applyComposing();
+    if (toggled) {
+      if (text == null) {
+        _terminal.removeListener(_imeChanged);
+      } else {
+        _terminal.addListener(_imeChanged);
+      }
+    }
+    if (text != null) _imeChanged();
     if (text == null) {
       diag.composingEnd();
     } else if (diag.active) {
@@ -596,8 +643,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       if (!mounted || _composing == null) return;
       diag.composingFrame(
         cursorVisible: _terminal.cursorVisibleMode,
-        cursorRow: _terminal.buffer.absoluteCursorY,
-        cursorCol: _terminal.buffer.cursorX,
+        cursorRow: _terminal.imeCell.$2,
+        cursorCol: _terminal.imeCell.$1,
         cols: _terminal.viewWidth,
       );
     });
@@ -616,14 +663,36 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     });
   }
 
-  /// 조합 중에는 밑줄 커서. xterm2는 조합 중 커서를 늘 그리는데, 블록이면 칸 높이만 한 커서가
-  /// 조합 글자 배경 둘레로 삐져나와 네모 테두리처럼 보인다.
+  /// 조합 중에는 블록 커서가 조합 글자 배경 둘레로 삐져나오지 않게 밑줄을 쓴다.
   TerminalCursorType get _cursorType => _composing == null ? TerminalCursorType.block : TerminalCursorType.underline;
 
-  void _applyComposing() {
-    final view = _viewKey.currentState;
-    if (view == null || !view.mounted) return;
-    view.renderTerminal.composingText = _composing;
+  final _imeRevision = ValueNotifier<int>(0);
+  bool _imeRectScheduled = false;
+
+  (String, int, int, int)? _lastComposition;
+
+  void _imeChanged() {
+    final text = _composing;
+    if (text == null) return;
+    final (x, y) = _terminal.imeCell;
+    final next = (text, x, y, _terminal.buffer.lines.length);
+    if (next == _lastComposition) return;
+    _lastComposition = next;
+    _imeRevision.value++;
+    if (_imeRectScheduled) return;
+    _imeRectScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _imeRectScheduled = false;
+      if (mounted && _composing != null) _updateImeRect();
+    });
+  }
+
+  Rect _imeRect(TerminalViewState view) {
+    final rect = view.cursorRect;
+    final (x, y) = _terminal.imeCell;
+    final b = _terminal.buffer;
+    final cell = view.renderTerminal.cellSize;
+    return rect.shift(Offset((x - b.cursorX) * cell.width, (y - b.cursorY) * cell.height));
   }
 
   /// IME 후보창이 커서 근처에 뜨도록 위치를 알려 준다.
@@ -634,7 +703,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     final box = view.renderTerminal;
     if (!box.hasSize) return;
     c.setEditableSizeAndTransform(box.size, box.getTransformTo(null));
-    final caret = view.cursorRect;
+    final caret = _imeRect(view);
     c.setComposingRect(caret);
     c.setCaretRect(caret);
   }
@@ -762,11 +831,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   /// macOS에서 Cmd만 누른 V.
   static bool _isMacPaste(HardwareKeyboard kb) =>
-      isMac &&
-      kb.isMetaPressed &&
-      !kb.isControlPressed &&
-      !kb.isAltPressed &&
-      !kb.isShiftPressed;
+      isMac && kb.isMetaPressed && !kb.isControlPressed && !kb.isAltPressed && !kb.isShiftPressed;
 
   /// Shift만 누른 Enter(숫자패드 Enter 포함). 키 반복도 같다.
   static bool _isShiftEnter(KeyEvent event, HardwareKeyboard kb) {
@@ -899,7 +964,6 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
     if (isComposing) {
       _setComposing(composing.textInside(text));
-      _updateImeRect();
       return;
     }
     _setComposing(null);
@@ -1172,7 +1236,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
           WidgetsBinding.instance.addPostFrameCallback((_) {
             _afterLayoutScheduled = false;
             _reportSize();
-            if (_composing != null) _applyComposing();
+            if (_composing != null) _updateImeRect();
           });
         }
         return MouseRegion(
@@ -1199,44 +1263,104 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
               _hoverAt = e.position;
               _refreshLink();
             },
-            child: ScrollConfiguration(
-              behavior: _scrollBehavior(context),
-              child: TerminalView(
-                _terminal,
-                key: _viewKey,
-                controller: _controller,
-                scrollController: _scroll,
-                focusNode: _focus,
-                theme: p.terminal,
-                // 글자·선택 영역은 그대로 두고 기본 바탕만 비춘다.
-                backgroundOpacity: (fonts?.showArt ?? true) ? p.terminalOpacity : 1,
-                textStyle: TerminalStyle(
-                  fontSize: fontSize,
-                  height: fonts?.spacing.height ?? LineSpacing.normal.height,
-                  fontFamily: F.mono,
-                  fontFamilyFallback: [...F.monoFallback, 'Segoe UI Emoji'],
+            child: Stack(
+              fit: StackFit.passthrough,
+              children: [
+                RepaintBoundary(
+                  child: ScrollConfiguration(
+                    behavior: _scrollBehavior(context),
+                    child: TerminalView(
+                      _terminal,
+                      key: _viewKey,
+                      controller: _controller,
+                      scrollController: _scroll,
+                      focusNode: _focus,
+                      theme: p.terminal,
+                      // 글자·선택 영역은 그대로 두고 기본 바탕만 비춘다.
+                      backgroundOpacity: (fonts?.showArt ?? true) ? p.terminalOpacity : 1,
+                      textStyle: TerminalStyle(
+                        fontSize: fontSize,
+                        height: fonts?.spacing.height ?? LineSpacing.normal.height,
+                        fontFamily: F.mono,
+                        fontFamilyFallback: [...F.monoFallback, 'Segoe UI Emoji'],
+                      ),
+                      padding: const EdgeInsets.fromLTRB(S.s2, S.s1, S.s2, S.s2), // 위는 탭 줄 바로 아래라 4 (2026-12-05)
+                      readOnly: widget.readOnly,
+                      // 내장 텍스트 입력은 끈다. 글자 키는 키 이벤트의 character로, IME는 위 TextInputClient로 받는다.
+                      hardwareKeyboardOnly: true,
+                      onKeyEvent: _onKeyEvent,
+                      keyboardAppearance: p.brightness,
+                      cursorType: _cursorType,
+                      // 프로그램이 깜박임을 요청해도 깜박이지 않는다. 깜박일 때마다 터미널을 다시 그린다.
+                      cursorBlink: false,
+                      shortcuts: terminalShortcuts,
+                      onCopy: _copySelection,
+                      // Codex처럼 마우스를 잡는 프로그램에서도 왼쪽 드래그는 글자 고르기. 클릭은 프로그램에 보낸다.
+                      dragOverridesMouseReporting: true,
+                      mouseCursor: _linkCells == null ? SystemMouseCursors.text : SystemMouseCursors.click,
+                    ),
+                  ),
                 ),
-                padding: const EdgeInsets.fromLTRB(S.s2, S.s1, S.s2, S.s2), // 위는 탭 줄 바로 아래라 4 (2026-12-05)
-                readOnly: widget.readOnly,
-                // 내장 텍스트 입력은 끈다. 글자 키는 키 이벤트의 character로, IME는 위 TextInputClient로 받는다.
-                hardwareKeyboardOnly: true,
-                onKeyEvent: _onKeyEvent,
-                keyboardAppearance: p.brightness,
-                cursorType: _cursorType,
-                // 프로그램이 깜박임을 요청해도 깜박이지 않는다. 깜박일 때마다 터미널을 다시 그린다.
-                cursorBlink: false,
-                shortcuts: terminalShortcuts,
-                onCopy: _copySelection,
-                // Codex처럼 마우스를 잡는 프로그램에서도 왼쪽 드래그는 글자 고르기. 클릭·휠은 프로그램에 간다.
-                dragOverridesMouseReporting: true,
-                mouseCursor: _linkCells == null ? SystemMouseCursors.text : SystemMouseCursors.click,
-              ),
+                if (_composing != null)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: CustomPaint(
+                        painter: _ImePainter(
+                          repaint: Listenable.merge([_imeRevision, _scroll]),
+                          text: () => _composing,
+                          caret: () {
+                            final view = _viewKey.currentState;
+                            return view == null || !view.mounted ? null : _imeRect(view);
+                          },
+                          style: TextStyle(
+                            fontFamily: F.mono,
+                            fontFamilyFallback: F.monoFallback,
+                            fontSize: fontSize,
+                            height: fonts?.spacing.height ?? LineSpacing.normal.height,
+                            color: p.terminal.foreground,
+                            backgroundColor: p.terminal.background,
+                            decoration: TextDecoration.underline,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
         );
       },
     );
   }
+}
+
+class _ImePainter extends CustomPainter {
+  _ImePainter({required super.repaint, required this.text, required this.caret, required this.style});
+
+  final String? Function() text;
+  final Rect? Function() caret;
+  final TextStyle style;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final value = text();
+    if (value == null) return;
+    final rect = caret();
+    if (rect == null) return;
+    final line = TextPainter(
+      text: TextSpan(text: value, style: style),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final left = rect.left.clamp(0.0, (size.width - line.width - S.s2).clamp(0.0, size.width));
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+    line.paint(canvas, Offset(left, rect.top));
+    canvas.restore();
+    line.dispose();
+  }
+
+  @override
+  bool shouldRepaint(_ImePainter oldDelegate) => true;
 }
 
 /// 밑줄 친 경로의 한 줄 몫.
