@@ -1735,7 +1735,7 @@ class BoardController extends ChangeNotifier {
   /// 울리지 않는다. 그 밖의 모든 변화에는 이 컨트롤러와 함께 울린다.
   Listenable get shell => _shell;
 
-  // ---- 사이드바·새 세션·프로젝트 관리 (DESIGN.md M5.3). 모두 사용자가 누른 버튼에서만 부른다. ----
+  // ---- 사이드바·새 세션·프로젝트 관리. 모두 사용자가 누른 버튼에서만 부른다. ----
 
   /// 프로젝트마다 응답을 기다리는 한 번 누르기 시작 수. 기다리는 중에도 또 누르면 또 보낸다.
   final _quickStarting = <String, int>{};

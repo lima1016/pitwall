@@ -1,4 +1,4 @@
-// 터미널은 스트림이 닫히지 않아도(close 없이) 받은 출력을 바로 그려야 한다 (DESIGN.md 10장).
+// 터미널은 스트림이 닫히지 않아도(close 없이) 받은 출력을 바로 그려야 한다.
 
 import 'dart:convert';
 import 'dart:io' show Platform;
@@ -534,7 +534,7 @@ void main() {
     });
   });
 
-  group('글자는 한 번만 들어간다 (DESIGN.md 11장 "한글 IME")', () {
+  group('글자는 한 번만 들어간다', () {
     late List<String> sent;
 
     Future<PtyHub> pumpLive(WidgetTester tester) async {
