@@ -15,6 +15,90 @@ import 'package:xterm2/xterm.dart';
 class FaintTerminal extends Terminal {
   FaintTerminal({super.maxLines, super.windowsPtyMode, super.reflowEnabled});
 
+  // 출력 해석 중 커서 위치 질의 등에 답하는 바이트는 키 입력과 구분한다.
+  bool _reading = false;
+  bool get replying => _reading;
+
+  int _column = 0, _row = 0;
+
+  // 전체 화면을 다시 그리는 중의 커서는 입력칸이 아니다. 스크롤백과 무관한 화면 행을 기억한다.
+  (int, int) get imeCell {
+    if (cursorVisibleMode && !synchronizedUpdateMode) {
+      return (buffer.cursorX, buffer.cursorY);
+    }
+    return (_column.clamp(0, viewWidth - 1), _row.clamp(0, viewHeight - 1));
+  }
+
+  @override
+  void write(String data) {
+    if (cursorVisibleMode && !synchronizedUpdateMode) {
+      _column = buffer.cursorX;
+      _row = buffer.cursorY;
+    }
+    _reading = true;
+    try {
+      super.write(data);
+    } finally {
+      _reading = false;
+    }
+  }
+
+  // 화면 지우기(ED 2)를 처리한 묶음이 끝날 때 한 번만 알린다.
+  // 동기화 출력은 여러 write에 걸칠 수 있어 화면 갱신 알림을 기다린다.
+  void Function()? onDisplayErased;
+
+  @override
+  void eraseDisplay() {
+    super.eraseDisplay();
+    if (!isUsingAltBuffer && buffer.scrollBack > 0 && onDisplayErased != null) {
+      addListener(_afterErase);
+    }
+  }
+
+  void _afterErase() {
+    removeListener(_afterErase);
+    onDisplayErased?.call();
+  }
+
+  // xterm2는 휠 보고가 켜지면 스크롤 위젯을 바꾸고 누적 이동량을 줄 높이로 나눈다.
+  // 기록이 있으면 기본 스크롤을 유지해 진행 중인 터치패드 동작과 글꼴 변경 뒤의 방향을 보존한다.
+  @override
+  MouseMode get mouseMode {
+    final mode = super.mouseMode;
+    if (!_encodingMouse && mode.reportScroll && !isUsingAltBuffer && buffer.scrollBack > 0) {
+      return MouseMode.clickOnly;
+    }
+    return mode;
+  }
+
+  // 클릭·버튼 해제·이동을 인코딩할 때는 프로그램이 요청한 모드를 그대로 쓴다.
+  bool _encodingMouse = false;
+  @override
+  bool mouseInput(
+    TerminalMouseButton button,
+    TerminalMouseButtonState buttonState,
+    CellOffset position, {
+    bool motion = false,
+    TerminalMouseModifiers modifiers = TerminalMouseModifiers.none,
+    CellOffset? pixelPosition,
+  }) {
+    final wheel = button == TerminalMouseButton.wheelUp || button == TerminalMouseButton.wheelDown;
+    if (wheel && !isUsingAltBuffer && buffer.scrollBack > 0) return false;
+    _encodingMouse = true;
+    try {
+      return super.mouseInput(
+        button,
+        buttonState,
+        position,
+        motion: motion,
+        modifiers: modifiers,
+        pixelPosition: pixelPosition,
+      );
+    } finally {
+      _encodingMouse = false;
+    }
+  }
+
   /// 이 시간 안에 이어 오는 크기 변경은 끌기(분할선·창 크기)로 보고 마지막 것만 적용한다.
   /// 칸 수가 바뀔 때마다 스크롤백(최대 1만 줄)을 모두 고쳐 한 번에 수 ms~10 ms가 걸린다 (렉 개선 2026-12-08).
   static const resizeSettle = Duration(milliseconds: 80);

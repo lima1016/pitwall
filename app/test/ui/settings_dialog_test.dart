@@ -5,7 +5,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/services.dart' show LogicalKeyboardKey, MethodCall, StandardMethodCodec;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/agent.dart';
@@ -13,6 +13,7 @@ import 'package:pitwall_app/i18n/en.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/main.dart';
+import 'package:pitwall_app/notify/desktop_shell.dart';
 import 'package:pitwall_app/notify/notify_prefs.dart' show effectiveNotifyPrefs;
 import 'package:pitwall_app/pet/pet_controller.dart';
 import 'package:pitwall_app/pet/pet_menu.dart';
@@ -33,6 +34,26 @@ import 'focus_split_test.dart' show owned, connectFakeSocket;
 import 'language_test.dart' show expectClean, hangulTexts;
 
 void main() {
+  testWidgets('macOS 메뉴의 설정 요청은 설정 창을 한 번만 연다', (tester) async {
+    final chrome = WindowChrome();
+    addTearDown(chrome.dispose);
+    final c = FakeController();
+    addTearDown(c.dispose);
+    await tester.pumpWidget(PitwallApp(controller: c, theme: ThemeController(SettingsStore(null)), chrome: chrome));
+    for (var i = 0; i < 2; i++) {
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        WindowChrome.channelName,
+        const StandardMethodCodec().encodeMethodCall(const MethodCall('openSettings')),
+        null,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsDialog, skipOffstage: false), findsOneWidget);
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsDialog), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   late Directory dir;
   late File config;
   setUp(() {

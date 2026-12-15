@@ -986,6 +986,10 @@ mod tests {
         .await;
         assert_eq!(s, StatusCode::CREATED, "{body}");
         let v = parse(&body);
+
+        for stage in ["path", "git", "spawn", "total", "worktree"] {
+            assert!(v["launch_ms"][stage].is_u64(), "{stage}");
+        }
         assert_eq!(v["origin"]["kind"], "owned");
         assert_eq!(v["status"], "starting");
         assert_eq!(v["branch"], "feat/a");
@@ -1058,7 +1062,12 @@ mod tests {
             .id;
         let calls = || gh.0.load(std::sync::atomic::Ordering::SeqCst);
 
-        let (s, _, body) = send(&st, get(&format!("/api/sessions/{id}/pr"))).await;
+        // 처음 열리는 동안 같은 세션을 다시 열어도 조회는 한 번만 한다.
+        let url = format!("/api/sessions/{id}/pr");
+        let ((s, _, body), (_, _, second)) =
+            tokio::join!(send(&st, get(&url)), send(&st, get(&url)));
+        assert_eq!(body, second);
+        assert_eq!(calls(), 1, "동시 요청이 같은 조회를 기다린다");
         assert_eq!(s, StatusCode::OK, "{body}");
         let v = parse(&body);
         assert_eq!(v["pr"]["number"], 7);
