@@ -158,6 +158,89 @@ void main() {
     expect(find.byKey(const ValueKey('approval-popup')), findsOneWidget);
   });
 
+  testWidgets('권한 팝업 8건에서 Esc로 미루고 만료된 요청은 건너뛴다', (tester) async {
+    final a = owned('taga1111');
+    final c = await pumpApp(tester, sessions: [a], size: const Size(960, 600));
+    connectFakeSocket(c);
+    await open(tester, a.key);
+    final pending = [
+      for (var i = 0; i < 8; i++)
+        session('task000$i', status: Status.needsPermission,
+          pending: PermissionPending(requestId: 'r$i', toolName: 'Read', summary: 'item$i ' * 500)),
+    ];
+    Future<void> update() async {
+      c.board.replace(projects, [a, ...pending]);
+      c.debugSet(status: ConnectionStatus.open);
+      await tester.pump();
+    }
+    await update();
+    final popup = find.byKey(const ValueKey('approval-popup'));
+    expect(tester.getSize(popup).height, lessThan(400));
+    expect(find.text(ko.inboxWaiting(8)), findsWidgets);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(c.answers, isEmpty);
+    expect(find.textContaining('item1 '), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+    expect(c.answers, isEmpty);
+    await tester.pump(const Duration(seconds: 50));
+    for (final i in [1, 3]) {
+      pending[i] = session('task000$i', status: Status.needsPermission,
+        pending: const PermissionPending(requestId: null, toolName: 'Read', summary: 'expired'));
+    }
+    await update();
+    for (final i in [2, 4, 5, 6, 7, 0]) {
+      expect(find.textContaining('item$i '), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+      expect(c.answers.last, ('task000$i', Decision.allow, null));
+      pending[i] = session('task000$i');
+      await update();
+    }
+    expect(c.answers, hasLength(6));
+    expect(popup, findsNothing);
+  });
+
+  testWidgets('입력 도중 권한 팝업이 뜨면 잠시 숫자를 무시하고 Esc로 한 건도 닫는다', (tester) async {
+    final a = owned('taga1111');
+    final c = await pumpApp(tester, sessions: [a]);
+    connectFakeSocket(c);
+    await open(tester, a.key);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+    c.board.replace(projects, [a, session('task0001', status: Status.needsPermission, pending: answerable)]);
+    c.debugSet(status: ConnectionStatus.open);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
+    expect(c.answers, isEmpty);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('approval-popup')), findsNothing);
+    expect(c.answers, isEmpty);
+  });
+
+  testWidgets('권한 팝업의 거부 사유에 쓴 숫자는 허용이나 즉시 거부로 처리하지 않는다', (tester) async {
+    final a = owned('taga1111');
+    final c = await pumpApp(tester, sessions: [a]);
+    connectFakeSocket(c);
+    await open(tester, a.key);
+    c.board.replace(projects, [a, session('task0001', status: Status.needsPermission, pending: answerable)]);
+    c.debugSet(status: ConnectionStatus.open);
+    await tester.pump();
+    await tester.tap(find.text('2  ${ko.permDeny}'));
+    await tester.pump();
+    await tester.pump();
+    final field = find.descendant(of: find.byKey(const ValueKey('approval-popup')), matching: find.byType(TextField));
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
+    expect(c.answers, isEmpty);
+    await tester.enterText(field, '12');
+    await tester.tap(find.text(ko.permDenySubmit));
+    expect(c.answers, [('task0001', Decision.deny, '12')]);
+  });
+
   group('한 칸', () {
     testWidgets('지금 세션과 같은 프로젝트 세션이 그 칸 탭. 공용 탭 줄·위 머리줄은 없다. 누르면 바뀐다', (tester) async {
       final c = await pumpApp(tester, sessions: [

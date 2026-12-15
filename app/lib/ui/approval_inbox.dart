@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
@@ -74,9 +77,9 @@ class _RequestCard extends StatelessWidget {
     required this.controller,
     required this.session,
     required this.onClose,
-    this.popup = false,
+    this.onDefer,
   });
-  final bool popup;
+  final VoidCallback? onDefer;
   final BoardController controller;
   final Session session;
   final VoidCallback onClose;
@@ -123,7 +126,7 @@ class _RequestCard extends StatelessWidget {
           const SizedBox(height: 10),
           if (s.pending is PermissionPending)
             PermissionBlock(
-              popupShortcuts: popup,
+              onDefer: onDefer,
               session: s,
               busy: controller.isAnswering(s) || controller.status != ConnectionStatus.open,
               onAnswer: (decision, message) => controller.answerPermission(s, decision, message: message),
@@ -155,6 +158,45 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
   Set<String>? _seen;
   final _queue = <String>{};
   final _dismissed = <String>{};
+  Timer? _typing;
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addEarlyKeyEventHandler(_trackTyping);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeEarlyKeyEventHandler(_trackTyping);
+    _typing?.cancel();
+    super.dispose();
+  }
+
+  // 입력 내용은 저장하지 않는다. 연속 입력 중 튀어나온 팝업이 숫자를 응답으로 받지 않게 한다.
+  KeyEventResult _trackTyping(KeyEvent event) {
+    if (event is KeyUpEvent || event.synthesized) return KeyEventResult.ignored;
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isControlPressed || keyboard.isAltPressed || keyboard.isMetaPressed) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final digit =
+        key == LogicalKeyboardKey.digit1 ||
+        key == LogicalKeyboardKey.digit2 ||
+        key == LogicalKeyboardKey.numpad1 ||
+        key == LogicalKeyboardKey.numpad2;
+    if (!digit && key.keyLabel.length != 1 && key != LogicalKeyboardKey.backspace) return KeyEventResult.ignored;
+    final focus = FocusManager.instance.primaryFocus?.context;
+    final answering =
+        digit &&
+        !keyboard.isShiftPressed &&
+        _queue.isNotEmpty &&
+        focus?.findAncestorWidgetOfExactType<PermissionActions>()?.onDefer != null &&
+        focus?.findAncestorWidgetOfExactType<EditableText>() == null;
+    if (answering && _typing == null) return KeyEventResult.ignored;
+    _typing?.cancel();
+    _typing = Timer(const Duration(milliseconds: 400), () => _typing = null);
+    return answering ? KeyEventResult.handled : KeyEventResult.ignored;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -184,6 +226,14 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
         _dismissed.add(shown);
       }
     });
+    void defer() {
+      if (_queue.length < 2) return dismiss();
+      setState(() {
+        _queue.remove(shown);
+        _queue.add(shown!);
+      });
+    }
+
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -201,6 +251,7 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
                 child: SizedBox(
                   width: 350,
                   child: SingleChildScrollView(
+                    key: ValueKey(shown),
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
@@ -216,10 +267,14 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
                                 child: Text(_queue.length > 1 ? L.inboxWaiting(_queue.length) : L.approvalTitle),
                               ),
                             ),
+                            TextButton(
+                              onPressed: c.isAnswering(s) ? null : defer,
+                              child: Text('Esc  ${L.noticeLater}'),
+                            ),
                             PwIconButton(icon: Icons.close, tooltip: L.panelClose, onPressed: dismiss),
                           ],
                         ),
-                        _RequestCard(key: ValueKey(shown), popup: true, controller: c, session: s, onClose: dismiss),
+                        _RequestCard(key: ValueKey(shown), onDefer: defer, controller: c, session: s, onClose: dismiss),
                       ],
                     ),
                   ),

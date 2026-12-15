@@ -12,8 +12,8 @@ import 'common.dart';
 typedef AnswerCallback = void Function(Decision decision, String? message);
 
 class PermissionActions extends StatefulWidget {
-  const PermissionActions({super.key, required this.busy, required this.onAnswer, this.popupShortcuts = false});
-  final bool popupShortcuts;
+  const PermissionActions({super.key, required this.busy, required this.onAnswer, this.onDefer});
+  final VoidCallback? onDefer;
 
   /// 응답을 보내는 중. 모든 버튼을 막는다 (중복 클릭 방지).
   final bool busy;
@@ -35,7 +35,7 @@ class _PermissionActionsState extends State<PermissionActions> {
   void initState() {
     super.initState();
     // 요청마다 새로 만들어지는 팝업만 포커스를 받는다. 보드 갱신 때 다시 빼앗지 않는다.
-    if (widget.popupShortcuts) _keys.requestFocus();
+    if (widget.onDefer != null) _keys.requestFocus();
   }
 
   KeyEventResult _decide(FocusNode node, KeyEvent event) {
@@ -46,6 +46,10 @@ class _PermissionActionsState extends State<PermissionActions> {
         keyboard.isMetaPressed ||
         ModalRoute.of(context)?.isCurrent != true) {
       return KeyEventResult.ignored;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.escape) {
+      if (event is KeyDownEvent && !event.synthesized && !widget.busy) widget.onDefer?.call();
+      return KeyEventResult.handled;
     }
     final decision = switch (event.logicalKey) {
       LogicalKeyboardKey.digit1 || LogicalKeyboardKey.numpad1 => Decision.allow,
@@ -137,12 +141,12 @@ class _PermissionActionsState extends State<PermissionActions> {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         PwButton(
-          label: widget.popupShortcuts ? '1  ${L.permAllow}' : L.permAllow,
+          label: widget.onDefer != null ? '1  ${L.permAllow}' : L.permAllow,
           icon: Icons.check,
           onPressed: busy ? null : () => widget.onAnswer(Decision.allow, null),
         ),
         PwButton(
-          label: widget.popupShortcuts ? '2  ${L.permDeny}' : L.permDeny,
+          label: widget.onDefer != null ? '2  ${L.permDeny}' : L.permDeny,
           icon: Icons.close,
           kind: ButtonKind.danger,
           onPressed: busy ? null : () => setState(() => _denying = true),
@@ -150,7 +154,7 @@ class _PermissionActionsState extends State<PermissionActions> {
         sending,
       ],
     );
-    if (!widget.popupShortcuts) return buttons;
+    if (widget.onDefer == null) return buttons;
     return Focus(focusNode: _keys, onKeyEvent: _decide, child: buttons);
   }
 }
@@ -163,9 +167,9 @@ class PermissionBlock extends StatelessWidget {
     required this.session,
     required this.busy,
     required this.onAnswer,
-    this.popupShortcuts = false,
+    this.onDefer,
   });
-  final bool popupShortcuts;
+  final VoidCallback? onDefer;
   final Session session;
   final bool busy;
   final AnswerCallback onAnswer;
@@ -196,7 +200,7 @@ class PermissionBlock extends StatelessWidget {
         const SizedBox(height: S.s2),
         if (requestId != null)
           // 요청이 바뀌면 사유 입력 상태를 새로 시작한다.
-          PermissionActions(key: ValueKey(requestId), busy: busy, onAnswer: onAnswer, popupShortcuts: popupShortcuts)
+          PermissionActions(key: ValueKey(requestId), busy: busy, onAnswer: onAnswer, onDefer: onDefer)
         else
           AnswerHint(owned: session.isOwned),
       ],

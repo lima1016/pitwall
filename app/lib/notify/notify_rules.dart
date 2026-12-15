@@ -127,7 +127,11 @@ const _maxNames = 3;
 NotifyPlan planNotifications(List<NotifyEntry> entries, NotifyPrefs prefs, ScreenView view) {
   final allowed = entries.where((e) => prefs.allows(e.kind)).toList();
   if (allowed.isEmpty) return NotifyPlan.none;
-  final hidden = allowed.where((e) => !view.shows(e.session)).toList();
+  // 앱이 앞에 있으면 다른 칸의 요청도 승인 팝업에서 답할 수 있다.
+  final hidden = allowed.where((e) {
+    if (view.foreground && e.kind == NotifyKind.permission && e.session.answerableRequestId != null) return false;
+    return !view.shows(e.session);
+  }).toList();
   final ToastSpec? toast;
   if (hidden.isEmpty) {
     toast = null;
