@@ -1923,6 +1923,10 @@ class EnStrings extends Strings {
   @override
   final lineSpacing = 'Line spacing';
   @override
+  final terminalTransparency = 'Background transparency';
+  @override
+  final terminalArtOff = 'Enable background art in a style with artwork to adjust transparency.';
+  @override
   final spacingTight = 'Tight';
   @override
   final spacingNormal = 'Default';

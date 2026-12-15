@@ -419,6 +419,27 @@ void main() {
     int attaches(List<Map<String, Object?>> sent, String tag) =>
         sent.where((m) => m['type'] == 'pty.attach' && m['session_id'] == tag).length;
 
+    testWidgets('빠른 설정에서 배경 투명도만 조절하면 터미널을 다시 연결하지 않는다', (tester) async {
+      windows();
+      final theme = ThemeController(SettingsStore(null));
+      await theme.setPalette(PaletteChoice.forest);
+      final c = await pumpApp(tester, theme: theme, sessions: [owned('taga1111')]);
+      final sent = connectFakeSocket(c);
+      c.openSession(c.board.byKey('taga1111')!);
+      await tester.pump();
+      final terminal = find.byType(TerminalView);
+      final before = tester.state(terminal);
+      await tester.tap(find.byTooltip(ko.terminalSettings));
+      await tester.pumpAndSettle();
+      final slider = find.byKey(const ValueKey('terminal-transparency'));
+      await tester.ensureVisible(slider);
+      await tester.tap(slider);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TerminalView>(terminal).backgroundOpacity, .5);
+      expect(tester.state(terminal), same(before));
+      expect(attaches(sent, 'taga1111'), 1);
+    });
+
     testWidgets('열린 터미널에서 줄 간격을 바꿔도 연결과 화면은 유지한다', (tester) async {
       windows();
       final c = await pumpApp(tester, sessions: [owned('taga1111')]);
