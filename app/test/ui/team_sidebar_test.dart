@@ -2,6 +2,7 @@
 // 새 팀 창, 끌어 넣기(observed·끝난 세션은 거부), 팀원 메뉴 "팀에서 빼기", 팀 넣기 실패 알림.
 
 import 'package:flutter/gestures.dart' show kSecondaryMouseButton, PointerDeviceKind;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/client.dart' show ApiException;
@@ -130,6 +131,25 @@ final sessions = [
 ];
 
 void main() {
+  testWidgets('macOS에서 Control 클릭과 보조 클릭으로 팀과 세션 메뉴를 연다', (tester) async {
+    final c = await pumpApp(tester, sessions);
+    final before = (c.teamChannel, c.focusKey);
+    for (final target in [(teamHead, ko.teamDelete), (row('s3'), ko.sessionStop)]) {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.tap(target.$1, kind: PointerDeviceKind.mouse);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect((c.teamChannel, c.focusKey), before);
+      expect(find.text(target.$2), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await rightClick(tester, target.$1);
+      expect(find.text(target.$2), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   testWidgets('team_members_render_under_team_not_in_groups', (tester) async {
     await pumpApp(tester, sessions);
     expect(find.descendant(of: teamHead, matching: find.text('결제 개편')), findsOneWidget);
