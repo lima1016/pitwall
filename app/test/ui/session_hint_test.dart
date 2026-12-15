@@ -1,10 +1,10 @@
 // 세션 구별: 마지막 지시는 늘 보이게 두지 않고 툴팁에만 (DESIGN.md 2026-12-01 사용자 요청으로 바뀜).
-// 크게 보기 탭의 작업 중 세션은 보드 카드처럼 도는 고리.
+// 크게 보기 탭의 작업 중 세션은 보드 카드와 같은 정지 아이콘.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/types.dart';
-import 'package:pitwall_app/ui/common.dart' show RunSpinner;
+import 'package:pitwall_app/ui/common.dart' show RunSpinner, StatusPainter, StatusShape;
 import 'package:pitwall_app/ui/session_card.dart' show promptSnippet;
 
 import '../widget_test.dart' show pumpApp, session;
@@ -43,23 +43,34 @@ void main() {
     expect(tipAbove(tester, find.byKey(const ValueKey('focus-tab-obsb2222'))).message, contains('테스트 추가'));
   });
 
-  testWidgets('탭: 상태마다 다른 정지 아이콘 (작업 중 맥박), 도는 고리 없음', (tester) async {
+  testWidgets('탭: 상태마다 다른 정지 아이콘 (작업 중 파형), 도는 고리 없음', (tester) async {
     final c = await pumpApp(
       tester,
       sessions: [
         session('obsa1111'),
         session('obsb2222', status: Status.idle),
-        session('obsc3333', status: Status.needsInput, pending: const InputPending('?')),
+        session(
+          'obsc3333',
+          status: Status.needsInput,
+          pending: const InputPending('?'),
+        ),
       ],
     );
     c.openSession(c.board.byKey('obsa1111')!);
     await tester.pump();
     await tester.pump();
-    Finder icon(String key, IconData i) =>
-        find.descendant(of: find.byKey(ValueKey('focus-tab-status-$key')), matching: find.byIcon(i));
-    expect(icon('obsa1111', Icons.monitor_heart_outlined), findsOneWidget);
-    expect(icon('obsb2222', Icons.check_circle_outline_rounded), findsOneWidget);
-    expect(icon('obsc3333', Icons.question_answer_outlined), findsOneWidget);
+    Finder icon(String key, StatusShape shape) => find.descendant(
+      of: find.byKey(ValueKey('focus-tab-status-$key')),
+      matching: find.byWidgetPredicate(
+        (w) =>
+            w is CustomPaint &&
+            w.painter is StatusPainter &&
+            (w.painter as StatusPainter).shape == shape,
+      ),
+    );
+    expect(icon('obsa1111', StatusShape.wave), findsOneWidget);
+    expect(icon('obsb2222', StatusShape.check), findsOneWidget);
+    expect(icon('obsc3333', StatusShape.bubble), findsOneWidget);
     expect(find.byType(RunSpinner), findsNothing);
   });
 }
