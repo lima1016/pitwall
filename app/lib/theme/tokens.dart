@@ -210,10 +210,10 @@ class Palette extends ThemeExtension<Palette> {
 
   static const pi = Palette(
     brightness: Brightness.light,
-    bg: Color(0xFFFFF9DC),
-    panel: Color(0xFFFFF0A8),
-    surface: Color(0xFFFFFDF3),
-    surfaceHover: Color(0xFFFFE685),
+    bg: Color(0xFFFBF8EC),
+    panel: Color(0xFFF6F0DA),
+    surface: Color(0xFFFFFDF6),
+    surfaceHover: Color(0xFFEFE5C2),
     fg: Color(0xFF3E3010),
     fg2: Color(0xFF584724),
     muted: Color(0xFF705C26),
@@ -232,13 +232,13 @@ class Palette extends ThemeExtension<Palette> {
     ok: Color(0xFF216733),
     bad: Color(0xFFAB2744),
     badBg: Color(0x14AB2744),
-    surface2: Color(0xFFFFEFAD),
+    surface2: Color(0xFFF7F0D9),
     lineStrong: Color(0x483E3010),
     hotLine: Color(0x66B35800),
     okBg: Color(0x16216733),
     run: Color(0xFF765900),
     runBg: Color(0x18765900),
-    termBg: Color(0xFFFFFDF3),
+    termBg: Color(0xFFFFFDF6),
     ready: Color(0xFF245A9E),
     readyBg: Color(0x16245A9E),
     terminal: _piTerminal,
@@ -685,7 +685,7 @@ const _lightTerminal = TerminalTheme(
 );
 
 const _pitTerminal = _PetTerminal(Color(0xFFFDFAFF), Color(0xFF443B56), Color(0xFF673DB4), Color(0xFFE0D1FF));
-const _piTerminal = _PetTerminal(Color(0xFFFFFDF3), Color(0xFF514427), Color(0xFF765900), Color(0xFFFFE582));
+const _piTerminal = _PetTerminal(Color(0xFFFFFDF6), Color(0xFF514427), Color(0xFF765900), Color(0xFFF3E2A8));
 const _coniTerminal = _PetTerminal(Color(0xFFFFFCF6), Color(0xFF51403B), Color(0xFFA54010), Color(0xFFFFD9BD));
 
 class _PetTerminal extends TerminalTheme {
