@@ -537,6 +537,31 @@ void main() {
     expect(w.ofType('pty.attach').length, 1);
   });
 
+  test('pty.input_failed: 버린 입력을 화면을 새로 받을 때(reset)까지 기억한다', () {
+    var changes = 0;
+    final hub = PtyHub(onInputLost: () => changes++);
+    hub.connected(Wire().send);
+    hub.subscribe('tag-1', FakeView());
+    hub.noteSession(owned('claude-1', 'tag-1'));
+    expect(hub.inputLost('tag-1'), isFalse);
+
+    hub.handleInputFailed('tag-1');
+    hub.handleInputFailed('tag-1');
+    expect(hub.inputLost('tag-1'), isTrue);
+    expect(changes, 1, reason: '같은 터미널은 한 번만 알린다');
+
+    hub.handleOutput('claude-1', b64('x'));
+    expect(hub.inputLost('tag-1'), isTrue, reason: '살아 있는 프로세스의 출력으로는 지우지 않는다');
+    hub.handleOutput('claude-1', b64('screen'), reset: true);
+    expect(hub.inputLost('tag-1'), isFalse);
+    expect(changes, 2);
+
+    hub.handleInputFailed('claude-1');
+    expect(hub.inputLost('tag-1'), isTrue, reason: 'claude id로 와도 tag로 찾는다');
+    hub.connected(Wire().send);
+    expect(hub.inputLost('tag-1'), isFalse, reason: '다시 연결하면 지운다');
+  });
+
   group('detach (DESIGN.md M6.7 오래 켜 두기)', () {
     const wait = Duration(seconds: 5);
 

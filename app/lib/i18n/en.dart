@@ -252,6 +252,8 @@ class EnStrings extends Strings {
   @override
   final focusFinished = 'The session has ended. This is its last screen.';
   @override
+  final focusInputLost = "Input isn't reaching this session. End it and start fresh.";
+  @override
   final focusRestart = 'Start fresh';
   @override
   final answerInIde = 'Answer in your IDE terminal.';

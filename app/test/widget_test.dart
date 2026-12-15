@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
@@ -523,6 +524,23 @@ void main() {
       final term = tester.getRect(find.byType(TerminalView));
       expect(term.contains(card.topLeft) && term.contains(card.bottomRight), isTrue, reason: '터미널 안 오른쪽 위');
       expect(card.right, greaterThan(term.center.dx));
+    });
+
+    testWidgets('세션이 입력을 버리면 터미널 위에 알린다. 화면을 새로 받으면 지운다', (tester) async {
+      final c = await pumpApp(tester, sessions: [session('tag-l', tag: 'tag-l')]);
+      await tester.tap(find.text('feat/tag-l'));
+      await tester.pump();
+      final before = tester.getSize(find.byType(TerminalView));
+      expect(find.text(ko.focusInputLost), findsNothing);
+
+      c.pty.handleInputFailed('tag-l');
+      await tester.pump();
+      expect(find.text(ko.focusInputLost), findsOneWidget);
+      expect(tester.getSize(find.byType(TerminalView)), before, reason: '터미널 크기는 그대로');
+
+      c.pty.handleOutput('tag-l', base64Encode(utf8.encode('x')), reset: true);
+      await tester.pump(const Duration(milliseconds: 100)); // 출력 박자를 넘긴다
+      expect(find.text(ko.focusInputLost), findsNothing);
     });
 
     testWidgets('대화 ID가 없는 Codex 종료 화면에서 새로 시작하거나 이전 대화를 고른다', (tester) async {
