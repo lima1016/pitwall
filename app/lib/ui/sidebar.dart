@@ -742,7 +742,7 @@ class _SidebarState extends State<Sidebar> {
       width: Sidebar.width,
       decoration: BoxDecoration(
         color: p.sidebarFill,
-        border: p.hanji ? null : Border(right: BorderSide(color: p.line)),
+        border: p.petTheme ? null : Border(right: BorderSide(color: p.line)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -899,7 +899,7 @@ class _ViewRow extends StatelessWidget {
             semanticLabel: label,
             color: selected
                 ? Color.alphaBlend(
-                    p.hanji
+                    p.petTheme
                         ? p.navigation.withValues(alpha: .11)
                         : p.racing
                         ? p.brand.withValues(alpha: .12)
@@ -920,30 +920,16 @@ class _ViewRow extends StatelessWidget {
                     style: F.text(
                       size: 13,
                       weight: selected ? 590 : 400,
-                      color: selected ? (p.hanji ? p.navigation : p.fg) : p.fg2,
+                      color: selected ? (p.petTheme ? p.navigation : p.fg) : p.fg2,
                     ),
                   ),
                 ),
                 if (trailing case final t?) ...[const SizedBox(width: 6), t],
-                if (selected && p.hanji)
-                  Transform.rotate(
-                    angle: .42,
-                    child: Container(
-                      width: 7,
-                      height: 11,
-                      decoration: BoxDecoration(
-                        color: p.navigation,
-                        borderRadius: const BorderRadius.only(
-                          topLeft: Radius.circular(8),
-                          bottomRight: Radius.circular(8),
-                        ),
-                      ),
-                    ),
-                  ),
+                if (selected && p.petTheme) Icon(Icons.pets, size: 13, color: p.navigation),
               ],
             ),
           ),
-          if (selected && !p.hanji)
+          if (selected && !p.petTheme)
             Positioned(
               left: 0,
               top: 6,
@@ -1123,7 +1109,7 @@ class _ProjectRowState extends State<_ProjectRow> {
     final hasActions = widget.menu != null;
     final active = hasActions && _active;
     final rowBg = Color.alphaBlend(
-      widget.selected ? (p.hanji ? p.navigation.withValues(alpha: .11) : p.sidebarSelection) : p.fillHover,
+      widget.selected ? (p.petTheme ? p.navigation.withValues(alpha: .11) : p.sidebarSelection) : p.fillHover,
       p.panel,
     );
     final bg = widget.selected || _hover ? rowBg : const Color(0x00000000);

@@ -1,6 +1,6 @@
 // 테마 바탕 층. 창 맨 아래 층에 그려서 사이드바 경계에 잘리지 않는다.
 // 이 층이 사이드바 바탕(panel)도 칠하므로, 바탕 층이 있는 테마에서는 사이드바 틀이 바탕을 칠하지 않는다.
-// - 무궁화: 한지와 꽃잎, 사이드바를 펼치면 왼쪽 아래에 무궁화 원화.
+// - 펫: 캐릭터별 서킷 풍경을 아래에 맞춰 그린다.
 // - 숲: 창 아래 전체 산·숲 + 시간대 하늘(낮은 위가 밝게, 밤은 별, 라이트 밤은 위가 어둡게).
 //   움직이지 않는 그림이다. 시간대가 바뀔 때(하루 네 번)와 창 크기가 바뀔 때만 다시 그린다.
 
@@ -10,11 +10,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/day_phase.dart';
 import '../theme/tokens.dart';
-import 'petal_breeze.dart';
 
 // 물리 픽셀 기준 확대 한도. 창 밖으로 잘리는 축도 이 한도를 넘지 않는다.
 const _maxScale = 1.25;
 const _circuitSize = Size(2172, 724);
+const _petSize = Size(2172, 724);
 const _lakeSize = Size(2400, 705);
 
 Size _sceneSize(Size bounds, Size source, double dpr) {
@@ -58,14 +58,13 @@ int? _coverWidth(double width, double height, double dpr, Size source) {
 const sceneryFade = Duration(milliseconds: 1400);
 
 class ThemeArt extends StatefulWidget {
-  const ThemeArt({super.key, required this.sidebarWidth, this.collapsed = false, this.petals = true, this.clock});
+  const ThemeArt({super.key, required this.sidebarWidth, this.collapsed = false, this.clock});
 
   /// 사이드바 폭(접혔으면 띠 폭). 이 폭만큼 panel 색 띠를 칠한다.
   final double sidebarWidth;
 
-  /// 사이드바가 접혔다. 무궁화 그림은 펼쳤을 때만 그린다.
+  /// 사이드바가 접혔다.
   final bool collapsed;
-  final bool petals;
 
   /// 숲 풍경의 시간대. 없으면 PC 시계를 보는 시계를 스스로 만든다.
   final DayClock? clock;
@@ -93,66 +92,56 @@ class _ThemeArtState extends State<ThemeArt> {
     final art = p.art;
     if (art == null) return const SizedBox.shrink();
     return IgnorePointer(
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          RepaintBoundary(
-            child: LayoutBuilder(
-              builder: (_, box) {
-                final k = math.min(
-                  math.min(widget.sidebarWidth / 240, box.maxHeight / 780),
-                  471 * _maxScale / (354 * MediaQuery.devicePixelRatioOf(context)),
-                );
-                return Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    if (!widget.collapsed) _panel(p),
-                    if (!widget.collapsed)
-                      Positioned(
-                        left: 0,
-                        bottom: 0,
-                        width: widget.sidebarWidth,
-                        height: box.maxHeight * .55,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [p.bg.withValues(alpha: 0), p.bg, p.bg],
-                              stops: const [0, .54, 1],
-                            ),
-                          ),
+      child: RepaintBoundary(
+        child: LayoutBuilder(
+          builder: (context, box) {
+            if (box.biggest.isEmpty) return const SizedBox.shrink();
+            final dpr = MediaQuery.devicePixelRatioOf(context);
+            // 넓은 창에서는 캐릭터의 귀와 발이 잘리지 않도록 가로 확대를 제한한다.
+            final height = math.min(box.maxWidth * .49, box.maxHeight * .45);
+            final size = _sceneSize(
+              Size(math.min(box.maxWidth, height * _petSize.aspectRatio), height),
+              _petSize,
+              dpr,
+            );
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                ColoredBox(color: p.bg),
+                Positioned(
+                  left: (box.maxWidth - size.width) / 2,
+                  bottom: 0,
+                  width: size.width,
+                  height: size.height,
+                  child: _blendSides(
+                    box.maxWidth,
+                    size.width,
+                    DecoratedBox(
+                      position: DecorationPosition.foreground,
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [p.bg, p.bg.withValues(alpha: .64), p.bg.withValues(alpha: .4)],
+                          stops: const [0, .36, 1],
                         ),
                       ),
-                    CustomPaint(key: const ValueKey('mugunghwa-paper'), painter: _HanjiPainter(p)),
-                    if (!widget.collapsed)
-                      Positioned(
-                        left: -40 * k,
-                        bottom: -95 * k,
-                        width: 354 * k,
-                        height: 548 * k,
-                        child: Transform.rotate(
-                          angle: 26 * math.pi / 180,
-                          child: Image.asset(
-                            art,
-                            key: const ValueKey('mugunghwa-art'),
-                            gaplessPlayback: true,
-                            cacheWidth: themeDecodeWidth(354 * k, MediaQuery.devicePixelRatioOf(context), 471),
-                            fit: BoxFit.contain,
-                            color: p.petalInk.withValues(alpha: p.brightness == Brightness.dark ? .28 : .32),
-                            colorBlendMode: BlendMode.srcIn,
-                            filterQuality: FilterQuality.medium,
-                            excludeFromSemantics: true,
-                          ),
-                        ),
+                      child: Image.asset(
+                        art,
+                        key: const ValueKey('pet-scenery'),
+                        fit: BoxFit.cover,
+                        alignment: const Alignment(.44, .18),
+                        cacheWidth: _coverWidth(size.width, size.height, dpr, _petSize),
+                        excludeFromSemantics: true,
                       ),
-                  ],
-                );
-              },
-            ),
-          ),
-          if (widget.petals && !MediaQuery.disableAnimationsOf(context)) const RepaintBoundary(child: PetalBreeze()),
-        ],
+                    ),
+                  ),
+                ),
+                if (!widget.collapsed) _panel(p),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -430,44 +419,4 @@ class ForestScenePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(ForestScenePainter old) => old.phase != phase || old.dark != dark;
-}
-
-/// 색 번짐과 종이 섬유는 창 크기나 색상이 바뀔 때만 다시 그린다.
-class _HanjiPainter extends CustomPainter {
-  const _HanjiPainter(this.palette);
-  final Palette palette;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.isEmpty) return;
-    final dark = palette.brightness == Brightness.dark;
-    final bounds = Offset.zero & size;
-    final paint = Paint();
-    void wash(double x, double y, Color color) {
-      paint.shader = RadialGradient(
-        colors: [color, color.withValues(alpha: 0)],
-      ).createShader(Rect.fromCircle(center: Offset(size.width * x, size.height * y), radius: size.shortestSide * .68));
-      canvas.drawRect(bounds, paint);
-    }
-
-    wash(.05, .93, dark ? const Color(0x18BC7568) : const Color(0x19966454));
-    wash(.86, 1.18, dark ? const Color(0x1DAA9C86) : const Color(0x24374E46));
-    final random = math.Random(83);
-    final fibers = Path();
-    final count = (size.width * size.height / 320).round().clamp(0, 6000);
-    for (var i = 0; i < count; i++) {
-      fibers.moveTo(random.nextDouble() * size.width, random.nextDouble() * size.height);
-      fibers.relativeLineTo(random.nextDouble() * 7 - 3, random.nextDouble() * 4 - 2);
-    }
-    canvas.drawPath(
-      fibers,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = .5
-        ..color = palette.fg.withValues(alpha: .035),
-    );
-  }
-
-  @override
-  bool shouldRepaint(_HanjiPainter old) => palette != old.palette;
 }

@@ -765,9 +765,7 @@ class KoStrings extends Strings {
   @override
   final paletteBasic = '기본';
   @override
-  final paletteMugunghwa = '무궁화';
-  @override
-  final mugunghwaPetals = '흩날리는 꽃잎';
+  final palettePit = '피트';
   @override
   final paletteForest = '숲';
   @override

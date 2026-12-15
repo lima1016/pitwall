@@ -382,8 +382,7 @@ abstract class Strings {
   String get terminalFontSmaller;
   String get terminalFontLarger;
   String get paletteBasic;
-  String get paletteMugunghwa;
-  String get mugunghwaPetals;
+  String get palettePit;
   String get paletteForest;
   String get paletteGrandPrix;
   String get raceSystem;

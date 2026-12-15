@@ -17,6 +17,7 @@ import '../settings/app_settings.dart';
 import '../state/board_controller.dart';
 import '../state/notices.dart';
 import '../theme/day_phase.dart';
+import '../theme/palettes.dart';
 import '../theme/tokens.dart';
 import '../update/installer.dart';
 import '../update/release.dart' show macInstallCommand;
@@ -122,14 +123,14 @@ class _SettingsDialogState extends State<SettingsDialog> {
     final t = widget.theme;
     _initialTerminal = (t.terminalFontSize, t.spacing);
     final general = (t.confirmExit, t.restoreTabs, widget.language?.choice);
-    final appearance = (t.choice, t.palette, t.showArt, t.petals);
+    final appearance = (t.choice, t.palette, t.showArt);
     final performance = t.performance;
     final notifications = _store.loadNotifyOverrides();
     final prefs = _notifyPrefs;
     _overrides = {...notifications};
     _changed = {
       SettingsSection.general: () => general != (t.confirmExit, t.restoreTabs, widget.language?.choice),
-      SettingsSection.appearance: () => appearance != (t.choice, t.palette, t.showArt, t.petals),
+      SettingsSection.appearance: () => appearance != (t.choice, t.palette, t.showArt),
       SettingsSection.performance: () => performance != t.performance,
       SettingsSection.notify: () => !mapEquals(notifications, _overrides),
     };
@@ -137,7 +138,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
       SettingsSection.general: () => !t.confirmExit || !t.restoreTabs ||
           (widget.language?.choice ?? LanguageChoice.system) != LanguageChoice.system,
       SettingsSection.appearance: () => t.choice != ThemeChoice.system || t.palette != PaletteChoice.basic ||
-          !t.showArt || !t.petals,
+          !t.showArt,
       SettingsSection.performance: () => t.performance != PerformanceMode.balanced,
       SettingsSection.notify: () => _overrides.isNotEmpty,
     };
@@ -151,7 +152,6 @@ class _SettingsDialogState extends State<SettingsDialog> {
         t.setChoice(appearance.$1);
         t.setPalette(appearance.$2);
         t.setArt(appearance.$3);
-        t.setPetals(appearance.$4);
       },
       SettingsSection.performance: () => t.setPerformance(performance),
       SettingsSection.notify: () {
@@ -206,8 +206,9 @@ class _SettingsDialogState extends State<SettingsDialog> {
         L.paletteLabel,
         L.paletteBasic,
         L.paletteForest,
-        L.paletteMugunghwa,
-        L.mugunghwaPetals,
+        L.palettePit,
+        L.petNori,
+        L.petBunny,
         L.paletteGrandPrix,
         L.backgroundArt,
         L.themeDark,
@@ -515,7 +516,6 @@ class _SettingsDialogState extends State<SettingsDialog> {
         theme.setChoice(ThemeChoice.system);
         theme.setPalette(PaletteChoice.basic);
         theme.setArt(true);
-        theme.setPetals(true);
       default:
         break;
     }
