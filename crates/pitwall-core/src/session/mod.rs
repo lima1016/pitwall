@@ -85,6 +85,9 @@ pub struct Session {
     /// 늦게 온 도구 이벤트를 무시하기 시작한 시각(권한 요청·Stop). 서버 안에서만 쓴다 (state.rs `LATE_TOOL_EVENT`).
     #[serde(skip)]
     pub late_guard_at: Option<Timestamp>,
+    /// 터미널이 살아 있는 동안 대화 종료 직후의 새 시작만 같은 탭에 연결한다.
+    #[serde(skip)]
+    pub(super) codex_conversation_ended: bool,
 }
 
 impl Session {
@@ -108,6 +111,7 @@ impl Session {
             started_at: now,
             updated_at: now,
             late_guard_at: None,
+            codex_conversation_ended: false,
         }
     }
 }

@@ -1178,7 +1178,7 @@ async fn codex_tag_by_pid(st: &AppState, headers: &HeaderMap, body: &Bytes) -> O
     } else {
         serde_json::from_slice(body).ok()?
     };
-    if let Some(tag) = st.board.owned_tag(&head.session_id) {
+    if let Some(tag) = st.board.live_owned_tag(&head.session_id) {
         return Some(tag);
     }
     let cwd = head.cwd?;
