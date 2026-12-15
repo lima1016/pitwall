@@ -9,6 +9,8 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/main.dart' show themeFor;
+import 'package:pitwall_app/settings/app_settings.dart' show PaletteChoice;
+import 'package:pitwall_app/theme/palettes.dart';
 import 'package:pitwall_app/theme/tokens.dart';
 
 void main() {
@@ -74,9 +76,9 @@ void main() {
       expect(p.sidebarSelection, isNot(p.fillHover));
     }
     expect(d.terminal.background, const Color(0xFF282A36));
-    expect(d.terminal.magenta, const Color(0xFFFF79C6));
+    expect(d.terminal.magenta, const Color(0xFFDA97BE));
     expect(l.terminal.background, const Color(0xFFFFFFFF));
-    expect(l.terminal.blue, const Color(0xFF1D4ED8));
+    expect(l.terminal.blue, const Color(0xFF405C9B));
   });
 
   test('준비됨(starting)과 작업 중(working)은 다른 색이다', () {
@@ -98,6 +100,31 @@ void main() {
     final x = lum(a), y = lum(b);
     return (math.max(x, y) + 0.05) / (math.min(x, y) + 0.05);
   }
+
+  test('터미널 본문은 과도한 명암을 줄이고 풍경 위에서도 본문과 강조색을 읽을 수 있다', () {
+    final palettes = <Palette>{};
+    for (final choice in PaletteChoice.values) {
+      final (light, dark) = palettesOf(choice);
+      palettes.addAll([light, dark]);
+    }
+    for (final p in palettes) {
+      final t = p.terminal;
+      final dark = p.brightness == Brightness.dark;
+      final art = dark ? const Color(0xffffffff) : const Color(0xff000000);
+      final bg = Color.alphaBlend(t.background.withValues(alpha: p.terminalOpacity), art);
+      expect(contrast(t.foreground, t.background), inInclusiveRange(8, 13));
+      expect(contrast(t.foreground, bg), greaterThanOrEqualTo(7));
+      expect(contrast(t.foreground, Color.alphaBlend(t.selection, bg)), greaterThanOrEqualTo(4.5));
+      // 어두운 테마의 ANSI 검정은 반전 글자와 배경에도 쓰므로 유지한다.
+      for (final color in [
+        if (!dark) t.black, t.red, t.green, t.yellow, t.blue, t.magenta, t.cyan, t.white,
+        t.brightBlack, t.brightRed, t.brightGreen, t.brightYellow, t.brightBlue,
+        t.brightMagenta, t.brightCyan, t.brightWhite,
+      ]) {
+        expect(contrast(color, bg), greaterThanOrEqualTo(4.5), reason: '$color / $bg');
+      }
+    }
+  });
 
   test('기본 테마의 보조 글자와 상태 색은 패널·카드·배경 위에서 대비가 4.5 이상이다', () {
     for (final p in [Palette.dark, Palette.light]) {
