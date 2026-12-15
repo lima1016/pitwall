@@ -2,7 +2,7 @@
 // 서버가 attach 때 그려 둔 화면(지난 줄 + 지금 화면)을 먼저 보내고 실시간 출력을 이어 보낸다. 출력은 해석하지 않고 그대로 그린다.
 // 입력 내용은 로그에 남기지 않는다.
 //
-// 텍스트 입력(IME, 유니코드)은 xterm 내장을 쓰지 않고 여기서 직접 붙인다 (DESIGN.md 11장, 13장).
+// 텍스트 입력(IME, 유니코드)은 xterm 내장을 쓰지 않고 여기서 직접 붙인다 (DESIGN.md 13장).
 // xterm 4.0.0은 TextInputConfiguration에 viewId를 넣지 않아 Windows 엔진이 setClient를 거절한다.
 
 import 'dart:async';

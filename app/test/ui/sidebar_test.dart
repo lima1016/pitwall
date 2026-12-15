@@ -570,7 +570,7 @@ void main() {
       expect(find.text(ko.addEmptyTitle), findsOneWidget);
     });
 
-    // 폴더 선택 창 (DESIGN.md M5.3 → 2026-12-01). 실제 Win32 창 대신 가짜를 끼운다.
+    // 폴더 선택 창. 실제 Win32 창 대신 가짜를 끼운다.
     late List<String?> picks;
     late int pickCalls;
     Object? pickError;
