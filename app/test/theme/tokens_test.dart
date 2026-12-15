@@ -74,9 +74,9 @@ void main() {
       expect(p.sidebarSelection, isNot(p.fillHover));
     }
     expect(d.terminal.background, const Color(0xFF282A36));
-    expect(d.terminal.magenta, const Color(0xFFFF79C6));
+    expect(d.terminal.magenta, const Color(0xFFDA97BE));
     expect(l.terminal.background, const Color(0xFFFFFFFF));
-    expect(l.terminal.blue, const Color(0xFF1D4ED8));
+    expect(l.terminal.blue, const Color(0xFF405C9B));
   });
 
   test('준비됨(starting)과 작업 중(working)은 다른 색이다', () {
@@ -99,6 +99,29 @@ void main() {
     return (math.max(x, y) + 0.05) / (math.min(x, y) + 0.05);
   }
 
+  test('터미널 본문은 과도한 명암을 줄이고 풍경 위에서도 본문과 강조색을 읽을 수 있다', () {
+    for (final p in [
+      Palette.dark, Palette.light, Palette.grandPrixDark, Palette.grandPrixLight,
+      Palette.forestDark, Palette.forestLight, Palette.mugunghwaDark, Palette.mugunghwaLight,
+    ]) {
+      final t = p.terminal;
+      final dark = p.brightness == Brightness.dark;
+      final art = dark ? const Color(0xffffffff) : const Color(0xff000000);
+      final bg = Color.alphaBlend(t.background.withValues(alpha: p.terminalOpacity), art);
+      expect(contrast(t.foreground, t.background), inInclusiveRange(8, 13));
+      expect(contrast(t.foreground, bg), greaterThanOrEqualTo(7));
+      expect(contrast(t.foreground, Color.alphaBlend(t.selection, bg)), greaterThanOrEqualTo(4.5));
+      // 어두운 테마의 ANSI 검정은 반전 글자와 배경에도 쓰므로 유지한다.
+      for (final color in [
+        if (!dark) t.black, t.red, t.green, t.yellow, t.blue, t.magenta, t.cyan, t.white,
+        t.brightBlack, t.brightRed, t.brightGreen, t.brightYellow, t.brightBlue,
+        t.brightMagenta, t.brightCyan, t.brightWhite,
+      ]) {
+        expect(contrast(color, bg), greaterThanOrEqualTo(4.5), reason: '$color / $bg');
+      }
+    }
+  });
+
   test('기본 테마의 보조 글자와 상태 색은 패널·카드·배경 위에서 대비가 4.5 이상이다', () {
     for (final p in [Palette.dark, Palette.light]) {
       for (final bg in [p.panel, p.surface, p.bg]) {
@@ -117,12 +140,12 @@ void main() {
       expect(l.brightness, Brightness.light);
       expect(d.bg, const Color(0xFF222222));
       expect(d.fg, const Color(0xFFE8E4DD));
-      expect(d.terminal.red, const Color(0xFFE05A4E));
-      expect(d.terminal.brightWhite, const Color(0xFFF0F1F7));
+      expect(d.terminal.red, const Color(0xFFE78E85));
+      expect(d.terminal.brightWhite, const Color(0xFFDDDCE7));
       expect(l.bg, const Color(0xFFF6F1E6));
       expect(l.fg, const Color(0xFF393632));
-      expect(l.terminal.blue, const Color(0xFF2C71B0));
-      expect(l.terminal.red, const Color(0xFFCE3224));
+      expect(l.terminal.blue, const Color(0xFF375D89));
+      expect(l.terminal.red, const Color(0xFFA54139));
     });
 
     test('글자와 상태 색은 배경·사이드바·카드 위에서 4.5:1 이상', () {

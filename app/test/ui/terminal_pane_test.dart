@@ -91,12 +91,12 @@ void main() {
     final hub = PtyHub();
     for (final (p, opacity) in [
       (Palette.dark, 1.0),
-      (Palette.forestDark, .82),
-      (Palette.forestLight, .86),
-      (Palette.grandPrixDark, .80),
-      (Palette.grandPrixLight, .86),
-      (Palette.mugunghwaDark, .72),
-      (Palette.mugunghwaLight, .78),
+      (Palette.forestDark, .91),
+      (Palette.forestLight, .92),
+      (Palette.grandPrixDark, .90),
+      (Palette.grandPrixLight, .92),
+      (Palette.mugunghwaDark, .90),
+      (Palette.mugunghwaLight, .91),
     ]) {
       await tester.pumpWidget(MaterialApp(
         theme: ThemeData(extensions: [p]),
