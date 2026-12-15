@@ -4,13 +4,16 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/types.dart';
+import 'package:pitwall_app/api/team_types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/pet/pet_controller.dart';
 import 'package:pitwall_app/pet/pet_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart' show ConnectionStatus;
+import 'package:pitwall_app/ui/permission_actions.dart';
 
 import '../pet/pet_widget_test.dart' show MemoryStore;
 import '../widget_test.dart' show FakeController, projects, pumpApp, session;
+import 'team_channel_test.dart' show waiting;
 
 Session request(String id) => session(
   id,
@@ -44,12 +47,72 @@ Future<void> arrive(WidgetTester tester, FakeController c, List<Session> session
 
 void main() {
   group('펫 말풍선', () {
+    testWidgets('단일 터미널에서 새 권한은 펫에서만 답하고 만료되면 사라진다', (tester) async {
+      final c = await pumpApp(
+        tester,
+        sessions: [session('solo', tag: 'owned')],
+        pet: (c) => PetController(board: c, store: MemoryStore(const PetSettings())),
+      );
+      c.openSession(c.board.sessions.single);
+      await settle(tester);
+      void update(Session s) {
+        c.board.replace(projects, [s]);
+        c.debugSet(status: ConnectionStatus.open);
+      }
+      update(session('solo', tag: 'owned', status: Status.needsPermission, pending: request('solo').pending));
+      await settle(tester);
+      expect(find.descendant(of: petApproval, matching: find.text('run-solo')), findsOneWidget);
+      expect(find.byType(PermissionActions), findsOneWidget);
+      expect(popup, findsNothing);
+      expect(c.answers, isEmpty);
+      update(session('solo', tag: 'owned'));
+      await settle(tester);
+      expect(petApproval, findsNothing);
+      expect(c.answers, isEmpty);
+    });
+
+    testWidgets('이미 대기 중인 세션을 열어도 펫에 한 번만 표시한다', (tester) async {
+      final c = await pumpApp(
+        tester,
+        sessions: [request('solo')],
+        pet: (c) => PetController(board: c, store: MemoryStore(const PetSettings())),
+      );
+      await settle(tester);
+      expect(petApproval, findsNothing);
+      c.openSession(c.board.sessions.single);
+      await settle(tester);
+      expect(find.descendant(of: petApproval, matching: find.text('run-solo')), findsOneWidget);
+      expect(find.byType(PermissionActions), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester);
+      expect(petApproval, findsNothing);
+      expect(find.byType(PermissionActions), findsNothing);
+      expect(c.answers, isEmpty);
+      await tester.tap(find.byKey(const ValueKey('topbar-inbox')));
+      await settle(tester);
+      expect(find.descendant(of: inbox, matching: find.text('run-solo')), findsOneWidget);
+    });
+
+    testWidgets('팀 채널도 펫에서만 권한에 답한다', (tester) async {
+      final c = await pumpApp(
+        tester,
+        sessions: [waiting('solo', Status.needsPermission, request('solo').pending)],
+        pet: (c) => PetController(board: c, store: MemoryStore(const PetSettings())),
+      );
+      c.teams.apply(TeamUpserted(Team(id: 't1', projectId: 'p1', name: '앱', paused: false)));
+      c.openTeamChannel('t1');
+      await settle(tester);
+      expect(find.descendant(of: petApproval, matching: find.text('run-solo')), findsOneWidget);
+      expect(find.byType(PermissionActions), findsOneWidget);
+    });
+
     testWidgets('펫이 켜져 있으면 팝업 대신 펫 머리 위 말풍선에 요청이 뜨고 1로 허용한다', (tester) async {
       final c = await pumpWithPet(tester);
       await arrive(tester, c, [request('perm1111')]);
       expect(popup, findsNothing);
       expect(petApproval, findsOneWidget);
       expect(find.descendant(of: petApproval, matching: find.text('run-perm1111')), findsOneWidget);
+      expect(find.byType(PermissionActions), findsOneWidget);
       expect(find.byKey(const ValueKey('pet-bubble-view')), findsNothing, reason: '요약 말풍선과 같이 뜨지 않는다');
       expect(tester.getRect(petApproval).bottom, lessThanOrEqualTo(tester.getRect(petFigure).top));
       await tester.sendKeyEvent(LogicalKeyboardKey.digit1);

@@ -18,6 +18,7 @@ import 'terminal_pane.dart';
 import '../state/team_state.dart';
 import '../theme/tokens.dart';
 import 'agent_logo.dart';
+import 'approval_inbox.dart' show ApprovalPopupHost;
 import 'common.dart';
 import 'dialog_kit.dart' show InlineError, PwDialog, PwPressable;
 import 'live_session.dart';
@@ -227,15 +228,17 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
                   style: F.code(color: p.fg),
                 ),
               ],
-              const SizedBox(height: S.s2),
-              if (requestId != null)
-                PermissionActions(
-                  key: ValueKey(requestId),
-                  busy: c.isAnswering(s),
-                  onAnswer: (d, m) => c.answerPermission(s, d, message: m),
-                )
-              else
-                _TerminalButton(onPressed: () => _terminal(s)),
+              if (!ApprovalPopupHost.handles(context, requestId)) ...[
+                const SizedBox(height: S.s2),
+                if (requestId != null)
+                  PermissionActions(
+                    key: ValueKey(requestId),
+                    busy: c.isAnswering(s),
+                    onAnswer: (d, m) => c.answerPermission(s, d, message: m),
+                  )
+                else
+                  _TerminalButton(onPressed: () => _terminal(s)),
+              ],
             ],
           ),
         );

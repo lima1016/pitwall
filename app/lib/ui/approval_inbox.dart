@@ -219,8 +219,12 @@ class ApprovalPopupHost extends StatefulWidget {
   final BoardController controller;
   final Widget child;
 
-  static bool handles(BuildContext context, String? id) =>
-      id != null && (context.dependOnInheritedWidgetOfExactType<_PopupRequests>()?.ids.contains(id) ?? false);
+  // 미룬 요청도 터미널에 다시 뜨지 않게 한다. 승인함에서는 계속 답할 수 있다.
+  static bool handles(BuildContext context, String? id, {bool split = false}) {
+    if (id == null) return false;
+    final popup = context.dependOnInheritedWidgetOfExactType<_PopupRequests>();
+    return popup != null && (split || popup.toPet) && popup.ids.contains(id);
+  }
 
   @override
   State<ApprovalPopupHost> createState() => _ApprovalPopupHostState();
@@ -281,16 +285,20 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
     _seen = requests.keys.toSet();
     final split = c.split;
     final panes = split != null && split.isSplit ? split.visibleKeys : const <String>[];
-    bool inline(Session s) =>
+    final pet = PetScope.maybeOf(context);
+    final toPet = pet != null && pet.hostsApproval;
+    bool visibleInline(Session s) =>
         (panes.isEmpty && s.key == c.focused?.key) || (c.teamChannel != null && s.team == c.teamChannel);
 
     _dismissed.retainAll(requests.keys);
-    _queue.removeWhere((id) => requests[id] == null || inline(requests[id]!));
-    // 칸에 이미 떠 있던 요청도 분할하면 한곳에 모은다. 새 요청은 기존 순서를 유지하며 뒤에 붙인다.
+    _queue.removeWhere((id) => requests[id] == null || (!toPet && visibleInline(requests[id]!)));
+    // 이미 대기하던 요청도 해당 세션이나 팀을 열면 펫에서 답할 수 있게 한다.
     bool? enabled;
     for (final MapEntry(key: id, value: s) in requests.entries) {
-      if (_queue.contains(id) || _dismissed.contains(id) || inline(s)) continue;
-      if (panes.contains(s.key) || (previous != null && !previous.contains(id))) {
+      if (_queue.contains(id) || _dismissed.contains(id)) continue;
+      final visible = visibleInline(s);
+      if (visible && !toPet) continue;
+      if (visible || panes.contains(s.key) || (previous != null && !previous.contains(id))) {
         if (enabled ??= readNotifyPrefsFromEnvironment().needsPermission) _queue.add(id);
       }
     }
@@ -301,8 +309,6 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
         _typing == null &&
         FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<EditableText>() == null;
     // 펫과 대기 말풍선을 켰으면 펫 말풍선에 그린다(빌드 중에는 다른 위젯을 바꾸지 않게 다음 프레임에 넘긴다).
-    final pet = PetScope.maybeOf(context);
-    final toPet = pet != null && pet.hostsApproval;
     if (pet != _pet) {
       final old = _pet;
       if (old != null) WidgetsBinding.instance.addPostFrameCallback((_) => old.releaseApproval(this));
@@ -321,7 +327,11 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
     return Stack(
       fit: StackFit.expand,
       children: [
-        _PopupRequests(ids: {..._queue, ..._dismissed}, child: widget.child),
+        _PopupRequests(
+          ids: {..._queue, ..._dismissed},
+          toPet: toPet,
+          child: widget.child,
+        ),
         // 펫이 없으면 오른쪽 위: 오른쪽 아래는 OS 알림 자리다.
         if (!toPet && s != null && shown != null)
           Align(
@@ -410,7 +420,7 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
                 icon: Icons.open_in_new,
                 tooltip: L.jiraSessionOpen,
                 onPressed: () {
-                  _dismiss(id);
+                  if (_pet?.hostsApproval != true) _dismiss(id);
                   c.openSession(s);
                 },
               ),
@@ -424,7 +434,10 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
               onDefer: () => _defer(id),
               session: s,
               busy: c.isAnswering(s) || c.status != ConnectionStatus.open,
-              onAnswer: (decision, message) => c.answerPermission(s, decision, message: message),
+              onAnswer: (decision, message) {
+                c.noteAnswered(s);
+                c.answerPermission(s, decision, message: message);
+              },
             )
           else ...[
             Text(L.status(s.status), style: F.text(size: 13, color: p.hot)),
@@ -456,10 +469,11 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
 }
 
 class _PopupRequests extends InheritedWidget {
-  const _PopupRequests({required this.ids, required super.child});
+  const _PopupRequests({required this.ids, required this.toPet, required super.child});
   final Set<String> ids;
+  final bool toPet;
 
   @override
   bool updateShouldNotify(_PopupRequests oldWidget) =>
-      ids.length != oldWidget.ids.length || !ids.containsAll(oldWidget.ids);
+      toPet != oldWidget.toPet || ids.length != oldWidget.ids.length || !ids.containsAll(oldWidget.ids);
 }

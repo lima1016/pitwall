@@ -10,6 +10,7 @@ import '../state/board_controller.dart';
 import '../state/status_groups.dart';
 import '../theme/tokens.dart';
 import 'agent_logo.dart';
+import 'approval_inbox.dart' show ApprovalPopupHost;
 import 'common.dart';
 import 'context_chip.dart';
 import 'live_session.dart';
@@ -438,12 +439,14 @@ class _AskBox extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           CommandBlock(pending.summary.isEmpty ? pending.toolName : pending.summary),
-          const SizedBox(height: S.s2),
-          if (requestId != null)
-            // 요청이 바뀌면 사유 입력 상태를 새로 시작한다.
-            PermissionActions(key: ValueKey(requestId), busy: answering, onAnswer: onAnswer)
-          else
-            AnswerHint(owned: session.isOwned),
+          if (!ApprovalPopupHost.handles(context, requestId)) ...[
+            const SizedBox(height: S.s2),
+            if (requestId != null)
+              // 요청이 바뀌면 사유 입력 상태를 새로 시작한다.
+              PermissionActions(key: ValueKey(requestId), busy: answering, onAnswer: onAnswer)
+            else
+              AnswerHint(owned: session.isOwned),
+          ],
         ],
       ),
     );
