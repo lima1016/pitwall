@@ -197,7 +197,11 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   late ByteConversionSink _decoder;
   late GlobalKey<TerminalViewState> _viewKey;
   // 종료·연결 끊김 뒤에도 마우스 보고 모드가 남는다. 이때 휠은 로컬 기록을 움직여야 한다.
-  late final _controller = TerminalController(suspendPointerInput: widget.readOnly);
+  late final _controller = TerminalController(suspendPointerInput: widget.readOnly, pointerInputs: _pointerInputs);
+
+  PointerInputs get _pointerInputs => widget.agent == Agent.codex
+      ? const PointerInputs({PointerInput.tap, PointerInput.scroll, PointerInput.drag})
+      : const PointerInputs({PointerInput.tap, PointerInput.scroll});
 
   /// 터미널 스크롤(스크롤백). 입력하면 맨 아래로 내린다([_toBottom]).
   final _scroll = _HistoryScrollController();
@@ -510,6 +514,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   @override
   void didUpdateWidget(TerminalPane old) {
     super.didUpdateWidget(old);
+    if (old.agent != widget.agent) _controller.setPointerInputs(_pointerInputs);
     if (old.tag != widget.tag || old.hub != widget.hub) {
       _close(old.hub, old.tag);
       _open();
@@ -1204,6 +1209,24 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     if (cell != null) unawaited(_openFirst(_candidatesAt(cell)));
   }
 
+  void _startDrag(PointerDownEvent e) {
+    if (widget.agent == Agent.codex && !widget.readOnly && e.buttons == kPrimaryButton) {
+      // Shift를 먼저 놓아도 누름 없이 이동만 Codex에 전송되지 않게 한다.
+      if (HardwareKeyboard.instance.isShiftPressed) {
+        _controller.setSuspendPointerInput(true);
+      } else if (_terminal.mouseMode != MouseMode.none) {
+        // Codex가 대화를 선택하는 동안에는 로컬 선택과 자동 스크롤을 시작하지 않는다.
+        return;
+      }
+    }
+    _drag.down(e);
+  }
+
+  void _endDrag() {
+    _drag.reset();
+    if (!widget.readOnly && _controller.suspendedPointerInputs) _controller.setSuspendPointerInput(false);
+  }
+
   // 감싼 스크롤 동작은 바깥 설정이 바뀔 때만 새로 만든다. 빌드마다 새로 만들면 ScrollConfiguration이
   // 바뀐 것으로 알려 Scrollable이 스크롤 위치 객체를 매번 다시 만든다.
   ScrollBehavior? _scrollOuter;
@@ -1258,14 +1281,14 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
             onPointerDown: (e) {
               _downAt = e.buttons == kPrimaryButton ? e.position : null;
               if (!widget.readOnly && e.buttons == kPrimaryButton) _takeFocus();
-              _drag.down(e);
+              _startDrag(e);
             },
             onPointerMove: _drag.move,
             onPointerUp: (e) {
-              _drag.reset();
+              _endDrag();
               _onPointerUp(e);
             },
-            onPointerCancel: (_) => _drag.reset(),
+            onPointerCancel: (_) => _endDrag(),
             onPointerSignal: (e) => _onWheel(e, fonts),
             onPointerHover: (e) {
               _hoverAt = e.position;
@@ -1303,8 +1326,9 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
                       cursorBlink: false,
                       shortcuts: terminalShortcuts,
                       onCopy: _copySelection,
-                      // Codex처럼 마우스를 잡는 프로그램에서도 왼쪽 드래그는 글자 고르기. 클릭은 프로그램에 보낸다.
-                      dragOverridesMouseReporting: true,
+                      // 마우스 추적 중인 Codex가 대화 선택과 자동 스크롤을 맡는다. Shift는 터미널에서 선택한다.
+                      dragOverridesMouseReporting: widget.agent != Agent.codex,
+                      shiftOverridesMouseReporting: widget.agent == Agent.codex,
                       mouseCursor: _linkCells == null ? SystemMouseCursors.text : SystemMouseCursors.click,
                     ),
                   ),
