@@ -472,7 +472,7 @@ impl Launcher {
             .spawn_with_context(
                 tag,
                 spec,
-                Box::new(move |success| {
+                Box::new(move |success, code| {
                     // 바로 실패했으면 그사이 codex가 바뀌었을 수 있다. 다음 세션에서 다시 물어본다.
                     if let Some(known) = codex_context
                         && !success
@@ -480,8 +480,8 @@ impl Launcher {
                     {
                         *known.lock().unwrap_or_else(|e| e.into_inner()) = None;
                     }
-                    if exit_gate.exited(success) {
-                        report_exit(&board, &shutting_down, tag, success);
+                    if exit_gate.exited((success, code)) {
+                        report_exit(&board, &shutting_down, tag, (success, code));
                     }
                 }),
                 on_context,
@@ -505,9 +505,9 @@ impl Launcher {
 
 /// owned 프로세스가 끝났음을 보드에 알린다. 서버가 끝내서 끝난 세션은 서버가 그냥 죽었을 때처럼 상태를 두어
 /// 다음 실행의 [이어서 하기]에 끊긴 세션으로 나오게 한다(`failed`면 기록이 지워질 수 있다).
-fn report_exit(board: &Board, shutting_down: &AtomicBool, tag: Uuid, success: bool) {
+fn report_exit(board: &Board, shutting_down: &AtomicBool, tag: Uuid, (success, code): (bool, i64)) {
     if !shutting_down.load(Ordering::SeqCst) {
-        board.process_exited(tag, success, Timestamp::now());
+        board.process_exited_with_code(tag, success, Some(code), Timestamp::now());
     }
 }
 
@@ -520,12 +520,12 @@ enum GateState {
     #[default]
     Waiting,
     Registered,
-    Exited(bool),
+    Exited((bool, i64)),
 }
 
 impl ExitGate {
     /// 프로세스가 끝났다. 이미 등록했으면 true(지금 알린다), 아니면 등록 때까지 미룬다.
-    fn exited(&self, success: bool) -> bool {
+    fn exited(&self, success: (bool, i64)) -> bool {
         let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
         match *g {
             GateState::Registered => true,
@@ -537,7 +537,7 @@ impl ExitGate {
     }
 
     /// 보드에 등록했다. 그 전에 끝났으면 그 결과(지금 알린다).
-    fn registered(&self) -> Option<bool> {
+    fn registered(&self) -> Option<(bool, i64)> {
         let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
         match std::mem::replace(&mut *g, GateState::Registered) {
             GateState::Exited(success) => Some(success),
@@ -1137,6 +1137,7 @@ mod tests {
         // 입력이 셸까지 닿아야 종료 코드 7로 끝나고 실패로 표시된다.
         f.launcher.input(&s.id, b"exit 7\r").unwrap();
         wait_status(&f, tag, Status::Failed);
+        assert_eq!(board.sessions(None)[0].exit_code, Some(7));
     }
 
     #[test]
@@ -1727,12 +1728,12 @@ mod tests {
     #[test]
     fn exit_before_registration_is_reported_once_after() {
         let gate = ExitGate::default();
-        assert!(!gate.exited(true), "등록 전에는 미뤄 둔다");
-        assert_eq!(gate.registered(), Some(true));
+        assert!(!gate.exited((true, 0)), "등록 전에는 미뤄 둔다");
+        assert_eq!(gate.registered(), Some((true, 0)));
 
         let gate = ExitGate::default();
         assert_eq!(gate.registered(), None);
-        assert!(gate.exited(false), "등록 뒤에는 바로 알린다");
+        assert!(gate.exited((false, -1)), "등록 뒤에는 바로 알린다");
     }
 
     #[test]

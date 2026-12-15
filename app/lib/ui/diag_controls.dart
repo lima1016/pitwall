@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../api/types.dart' show Status;
 import '../api/runtime.dart' show RuntimeOk, readRuntimeFile, runtimeFile;
 import '../diag/diag_recorder.dart';
 import '../i18n/strings.dart';
@@ -45,8 +46,9 @@ class DiagUnlock {
 }
 
 /// 설정 [개발자] 탭을 여는 누름 수. 앱 전체에서 하나.
+const diagFilesEnabled = bool.fromEnvironment('PITWALL_DIAG_FILES');
 final diagUnlock = DiagUnlock();
-final _markCount = ValueNotifier<int>(0);
+ValueNotifier<int> get _markCount => diag.markCount;
 
 void _markIssue([Incident type = Incident.manual]) {
   final timeline = diag.current?.timeline;
@@ -126,6 +128,7 @@ void startDiag(BuildContext context, [BoardController? controller]) {
     return _procSample(pid);
   };
   diag.procWindow = _procWindow;
+  if (!diagFilesEnabled) diag.traceTerminal = false;
   diag.start(
     DiagEnv(
       appVersion: appVersion,
@@ -134,6 +137,11 @@ void startDiag(BuildContext context, [BoardController? controller]) {
       dpr: MediaQuery.devicePixelRatioOf(context),
     ),
   );
+  if (controller != null) {
+    for (final session in controller.board.sessions) {
+      diag.current?.timeline.sessionChange(0, session, initial: true);
+    }
+  }
   unawaited(_runnerDiag('diagMessagesStart'));
   unawaited(_runnerDiag('diagRingStart', {'pid': pid}));
 }
@@ -220,7 +228,7 @@ class _DiagPillState extends State<DiagPill> {
     if (s == null) return;
     unawaited(_runnerDiag('diagRingStop'));
     DiagRecorder.attachWinMessages(s, await _runnerDiag('diagMessagesStop'));
-    await saveTerminalTrace(s);
+    if (diagFilesEnabled) await saveTerminalTrace(s);
     if (host.mounted) unawaited(showDiagSummary(host, s));
   }
 
@@ -305,7 +313,7 @@ Future<void> showDiagSummary(BuildContext context, DiagSummary summary) {
                   : Process.start('explorer.exe', ['/select,$path']),
             ),
           ),
-        PwButton(
+        if (diagFilesEnabled) PwButton(
           key: const ValueKey('diag-copy'),
           label: L.diagCopy,
           onPressed: () => Clipboard.setData(ClipboardData(text: text)),
@@ -314,9 +322,13 @@ Future<void> showDiagSummary(BuildContext context, DiagSummary summary) {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          ReportActions(summary: summary),
+          _SessionHistory(summary.timeline, expanded: true),
           const SizedBox(height: 12),
-          SelectableText(text, style: F.code(size: 12, color: context.pal.fg)),
+          if (diagFilesEnabled) ReportActions(summary: summary)
+          else Text(incidentSummary(summary), style: F.code(size: 12, color: context.pal.fg)),
+          const SizedBox(height: 12),
+          if (diagFilesEnabled) SelectableText(text, style: F.code(size: 12, color: context.pal.fg))
+          else Text(text, style: F.code(size: 12, color: context.pal.fg)),
         ],
       ),
     ),

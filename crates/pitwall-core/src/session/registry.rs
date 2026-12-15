@@ -577,7 +577,7 @@ impl Board {
                     {
                         if !s.status.is_terminal() && tag.is_none_or(|t| t == owner) {
                             s.codex_conversation_ended = true;
-                            tracing::info!(tag = %owner, "Codex conversation ended");
+                            inner.dirty.insert(id.clone());
                         }
                         return None;
                     }
@@ -1142,6 +1142,16 @@ impl Board {
 
     /// owned 프로세스가 끝났다.
     pub fn process_exited(&self, tag: Uuid, success: bool, now: Timestamp) {
+        self.process_exited_with_code(tag, success, None, now);
+    }
+
+    pub(crate) fn process_exited_with_code(
+        &self,
+        tag: Uuid,
+        success: bool,
+        code: Option<i64>,
+        now: Timestamp,
+    ) {
         let mut inner = self.lock();
         let Some(key) = inner
             .sessions
@@ -1151,6 +1161,9 @@ impl Board {
         else {
             return;
         };
+        if let Some(s) = inner.sessions.get_mut(&key) {
+            s.exit_code = code;
+        }
         let event = SessionEvent::ProcessExited { success };
         let gone = Self::apply_event(&mut inner, &key, &event, now);
         inner.dirty.insert(key.clone());

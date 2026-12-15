@@ -709,6 +709,7 @@ class DiagRecorder extends ChangeNotifier {
     _stages.putIfAbsent(pane, () => {})[stage] = elapsed.inMicroseconds;
   }
 
+  final markCount = ValueNotifier<int>(0);
   DiagSummary? get current => _s;
   bool detailed = false;
   int _build = 0, _raster = 0;
@@ -724,14 +725,15 @@ class DiagRecorder extends ChangeNotifier {
 
   DateTime? _startedAt;
   DiagSummary? _s;
-  String? _lastKey;
+  // 중복 여부만 비교하고 입력 원문은 보관하지 않는다.
+  int? _lastKey;
   DateTime? _lastKeyAt;
   int? _composingRow;
 
   /// 세션 시작: 응답을 기다리는 것(토큰 → 기록), 응답 받은 tag → 기록(첫 hook까지), 응답 전에 온 첫 출력.
   final _launchOpen = <int, DiagLaunch>{};
-  final _launchByTag = <String, DiagLaunch>{};
-  final _launchEarlyOut = <String, int>{};
+  final _launchByTag = <int, DiagLaunch>{};
+  final _launchEarlyOut = <int, int>{};
   int _launchNext = 0;
   static const _launchKeepTags = 32;
   bool _composingJumped = false;
@@ -1196,7 +1198,7 @@ class DiagRecorder extends ChangeNotifier {
     s.commits++;
     s.chars += fresh.runes.length;
     final at = _lastKeyAt;
-    if (at != null && fresh == _lastKey && _clock().difference(at) <= _doubleSendWindow) {
+    if (at != null && Object.hash(s, fresh) == _lastKey && _clock().difference(at) <= _doubleSendWindow) {
       s.doubleSend++;
       note(Incident.duplicate);
     }
@@ -1205,7 +1207,7 @@ class DiagRecorder extends ChangeNotifier {
   /// 키 이벤트 경로로 PTY에 간 글자 하나.
   void keyText(String char) {
     if (_s == null) return;
-    _lastKey = char;
+    _lastKey = Object.hash(_s, char);
     _lastKeyAt = _clock();
   }
 
@@ -1263,10 +1265,10 @@ class DiagRecorder extends ChangeNotifier {
     if (tag == null) {
       l.failed = true;
     } else {
-      final early = _launchEarlyOut.remove(tag);
+      final early = _launchEarlyOut.remove(Object.hash(_s, tag));
       if (early != null) l.outMs = (early - l.atMs).clamp(0, 1 << 31);
       if (_launchByTag.length >= _launchKeepTags) _launchByTag.remove(_launchByTag.keys.first);
-      _launchByTag[tag] = l;
+      _launchByTag[Object.hash(_s, tag)] = l;
     }
     if (_launchOpen.isEmpty) _launchEarlyOut.clear();
   }
@@ -1276,18 +1278,18 @@ class DiagRecorder extends ChangeNotifier {
 
   /// [tag] 터미널에 출력이 왔다. 시작 중인 세션의 첫 출력만 남긴다.
   void launchOutput(String tag) {
-    final l = _launchByTag[tag];
+    final l = _launchByTag[Object.hash(_s, tag)];
     final now = elapsed.inMilliseconds;
     if (l != null) {
       l.outMs ??= now - l.atMs;
     } else if (_launchOpen.isNotEmpty && _launchEarlyOut.length < _launchKeepTags) {
-      _launchEarlyOut.putIfAbsent(tag, () => now);
+      _launchEarlyOut.putIfAbsent(Object.hash(_s, tag), () => now);
     }
   }
 
   /// [tag] 세션의 첫 hook(세션 id가 claude id로 바뀜). 그 뒤로는 그 세션을 보지 않는다.
   void launchHook(String tag) {
-    final l = _launchByTag.remove(tag);
+    final l = _launchByTag.remove(Object.hash(_s, tag));
     if (l == null) return;
     l.hookMs = elapsed.inMilliseconds - l.atMs;
   }

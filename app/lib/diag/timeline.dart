@@ -1,5 +1,7 @@
 import 'dart:collection';
 
+import '../api/types.dart' show Agent, Session, Status;
+
 import '../i18n/strings.dart';
 
 enum InputStage { key, ime, paste }
@@ -90,7 +92,47 @@ class Mark extends Moment {
 }
 
 // 원본 이벤트나 경로를 받지 않는다. 시간은 기록 시작 기준 밀리초.
+class SessionMoment {
+  const SessionMoment(this.at, this.number, this.agent, this.status, this.code, this.signal);
+  final int at, number;
+  final Agent agent;
+  final Status status;
+  final int? code;
+  final bool signal;
+
+  String get label => [
+    '${agent == Agent.codex ? 'Codex' : 'Claude'} #$number',
+    if (signal) L.diagConversation,
+    if (status == Status.stopped) L.diagStopRequested else if (code == -1) L.diagWaitFailed else L.status(status),
+    if (code != null && code! >= 0) '${L.diagExitCode} $code',
+  ].join(' · ');
+}
+
 class Timeline {
+  final sessionEvents = Queue<SessionMoment>();
+  final _tabs = <int, SessionMoment>{};
+  int _next = 0;
+
+  // 실제 탭 키는 저장하지 않는다. 기록마다 순번을 새로 붙인다.
+  void sessionChange(int at, Session s, {bool initial = false}) {
+    if (!s.isOwned) return;
+    final key = Object.hash(this, s.key);
+    final prev = _tabs[key];
+    if (prev == null && initial && s.status.isFinished) return;
+    if (prev != null && prev.status == s.status && prev.code == s.exitCode && prev.signal == s.conversationEnded) {
+      return;
+    }
+    final e = SessionMoment(at, prev?.number ?? ++_next, s.agent, s.status, s.exitCode, s.conversationEnded);
+    _tabs.remove(key);
+    _tabs[key] = e;
+    if (_tabs.length > 256) _tabs.remove(_tabs.keys.first);
+    sessionEvents.add(e);
+    if (sessionEvents.length > 100) sessionEvents.removeFirst();
+    if (s.status == Status.failed && prev?.status != Status.failed) {
+      mark(at, Incident.session);
+    }
+  }
+
   final events = Queue<Moment>();
   final marks = Queue<Mark>();
   final counts = <String, int>{};
@@ -124,7 +166,9 @@ class Timeline {
     _last[kind] = m;
     events.add(m);
     for (final mark in marks) {
-      if (at >= mark.at && at - mark.at <= 15000 && mark.context.length < 512) mark.context.add(m);
+      if (at >= mark.at && at - mark.at <= 15000 && mark.context.length < 512) {
+        mark.context.add(m);
+      }
     }
     if (events.length > 2048) {
       events.removeFirst();

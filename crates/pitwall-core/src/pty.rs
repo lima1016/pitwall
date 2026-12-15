@@ -315,7 +315,7 @@ impl PtyManager {
     /// 프로세스를 띄운다. `SESSION_TAG_ENV=<tag>`를 넣고 부모 Claude 세션 표시([`PARENT_SESSION_ENV`])는 뺀다.
     /// 그 밖의 환경은 서버 것을 물려준다.
     pub fn spawn(&self, tag: Uuid, spec: SpawnSpec, on_exit: ExitCallback) -> Result<(), PtyError> {
-        self.spawn_with_context(tag, spec, on_exit, None)
+        self.spawn_with_context(tag, spec, Box::new(move |ok, _| on_exit(ok)), None)
     }
 
     /// [`spawn`](Self::spawn)과 같고, `on_context`가 있으면 제목의 컨텍스트 사용률을 알린다 (DESIGN.md 4.8).
@@ -323,7 +323,7 @@ impl PtyManager {
         &self,
         tag: Uuid,
         spec: SpawnSpec,
-        on_exit: ExitCallback,
+        on_exit: Box<dyn FnOnce(bool, i64) + Send>,
         on_context: Option<ContextCallback>,
     ) -> Result<(), PtyError> {
         let spawn_err = |e: &dyn std::fmt::Display| PtyError::Spawn(e.to_string());
@@ -376,20 +376,14 @@ impl PtyManager {
         let shared = self.shared.clone();
         std::thread::spawn(move || pump_output(reader, &out, on_context));
         std::thread::spawn(move || {
-            let success = match child.wait() {
-                Ok(status) => {
-                    tracing::info!(%tag, exit_code = status.exit_code(), "PTY process exited");
-                    status.success()
-                }
-                Err(error) => {
-                    tracing::warn!(%tag, os_error = ?error.raw_os_error(), "PTY wait failed");
-                    false
-                }
+            let (success, code) = match child.wait() {
+                Ok(status) => (status.success(), i64::from(status.exit_code())),
+                Err(_) => (false, -1),
             };
             pty.close();
             drop(pty);
             shared.note_exited(tag);
-            on_exit(success);
+            on_exit(success, code);
         });
         Ok(())
     }
