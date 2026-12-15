@@ -13,7 +13,6 @@ import '../../platform.dart';
 import '../../state/jira_workspace.dart';
 import '../../theme/tokens.dart';
 import '../common.dart';
-import '../jira_view.dart' show jiraBlue;
 import 'jira_common.dart';
 
 class _Mention {
@@ -133,7 +132,7 @@ class MentionTextController extends TextEditingController {
     var at = 0;
     for (final m in sorted) {
       if (m.start > at) spans.add(TextSpan(text: text.substring(at, m.start)));
-      spans.add(TextSpan(text: text.substring(m.start, m.end), style: const TextStyle(color: jiraBlue, fontWeight: FontWeight.w600)));
+      spans.add(TextSpan(text: text.substring(m.start, m.end), style: TextStyle(color: context.pal.jiraAccent, fontWeight: FontWeight.w600)));
       at = m.end;
     }
     if (at < text.length) spans.add(TextSpan(text: text.substring(at)));

@@ -783,9 +783,7 @@ class KoStrings extends Strings {
   @override
   final paletteBasic = '기본';
   @override
-  final paletteMugunghwa = '무궁화';
-  @override
-  final mugunghwaPetals = '흩날리는 꽃잎';
+  final palettePit = '피트';
   @override
   final paletteForest = '숲';
   @override
@@ -1260,6 +1258,12 @@ class KoStrings extends Strings {
   final petList = '펫';
   @override
   final petBuiltinName = '피트 (기본)';
+  @override
+  final petNori = '파이';
+  @override
+  final petBunny = '코니';
+  @override
+  final petClassic = '클래식 피트';
   @override
   final petInUse = '사용 중';
   @override

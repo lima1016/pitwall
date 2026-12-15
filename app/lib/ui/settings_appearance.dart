@@ -2,72 +2,62 @@ part of 'settings_dialog.dart';
 
 extension _Appearance on _SettingsDialogState {
   Widget _art(PaletteChoice choice, {bool header = false, bool fade = false}) {
-    if (choice == PaletteChoice.basic) return const SizedBox.shrink();
+    if (choice == PaletteChoice.basic || (header && choice.isPet)) return const SizedBox.shrink();
     final p = context.pal;
     final light = p.brightness == Brightness.light;
     final phase = _clock.phase.name;
-    final flower = choice == PaletteChoice.mugunghwa;
     final asset = switch (choice) {
-      PaletteChoice.forest => 'lake/$phase-${light ? 'light' : 'dark'}.webp',
-      PaletteChoice.grandPrix => 'circuit/$phase.webp',
-      _ => 'mugunghwa.png',
+      PaletteChoice.forest => 'assets/theme/lake/$phase-${light ? 'light' : 'dark'}.webp',
+      PaletteChoice.grandPrix => 'assets/theme/circuit/$phase.webp',
+      _ => palettesOf(choice).$1.art!,
     };
     final image = Image.asset(
-      'assets/theme/$asset',
+      asset,
       excludeFromSemantics: true,
-      cacheWidth: flower
-          ? 320
-          : header || fade
-          ? 960
-          : 640,
-      fit: flower && !header ? BoxFit.contain : BoxFit.cover,
-      alignment: flower && !fade && !header
-          ? Alignment.centerRight
-          : choice == PaletteChoice.grandPrix
+      cacheWidth: header || fade ? 960 : 640,
+      fit: BoxFit.cover,
+      alignment: choice == PaletteChoice.grandPrix
           ? const Alignment(.65, .58)
           : choice == PaletteChoice.forest
           ? const Alignment(-.45, .55)
-          : Alignment.center,
-      color: flower ? p.fg.withValues(alpha: .5) : null,
-      colorBlendMode: flower ? BlendMode.srcIn : null,
+          : const Alignment(.44, .25),
     );
+    if (choice.isPet && fade) return Opacity(opacity: .16, child: image);
     if (!fade && !header) return image;
     if (choice == PaletteChoice.grandPrix && light) {
       // 밝은 패널 위에서는 제목과 조작부를 비우고 서킷 윤곽만 남긴다.
       return ShaderMask(
         key: const ValueKey('settings-circuit-light'),
         blendMode: BlendMode.dstIn,
-        shaderCallback: (rect) => (header
-            ? const LinearGradient(
-                colors: [Color(0x00ffffff), Color(0x00ffffff), Color(0x33ffffff), Color(0x00ffffff)],
-                stops: [0, .36, .7, 1],
-              )
-            : const LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Color(0x00ffffff), Color(0x18ffffff), Color(0x6Bffffff), Color(0x00ffffff)],
-                stops: [.04, .32, .73, .96],
-              )).createShader(rect),
+        shaderCallback: (rect) =>
+            (header
+                    ? const LinearGradient(
+                        colors: [Color(0x00ffffff), Color(0x00ffffff), Color(0x33ffffff), Color(0x00ffffff)],
+                        stops: [0, .36, .7, 1],
+                      )
+                    : const LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Color(0x00ffffff), Color(0x18ffffff), Color(0x6Bffffff), Color(0x00ffffff)],
+                        stops: [.04, .32, .73, .96],
+                      ))
+                .createShader(rect),
         child: ShaderMask(
           blendMode: BlendMode.dstIn,
-          shaderCallback: (rect) => (header
-              ? const LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Color(0x00ffffff), Color(0xffffffff), Color(0xffffffff), Color(0x00ffffff)],
-                  stops: [.04, .24, .52, .96],
-                )
-              : const LinearGradient(
-                  colors: [Color(0xffffffff), Color(0x00ffffff)],
-                  stops: [.62, .98],
-                )).createShader(rect),
+          shaderCallback: (rect) =>
+              (header
+                      ? const LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Color(0x00ffffff), Color(0xffffffff), Color(0xffffffff), Color(0x00ffffff)],
+                          stops: [.04, .24, .52, .96],
+                        )
+                      : const LinearGradient(colors: [Color(0xffffffff), Color(0x00ffffff)], stops: [.62, .98]))
+                  .createShader(rect),
           // 반 픽셀에 걸린 마스크 경계에 원본 사진이 한 줄 남지 않도록 투명한 여백을 둔다.
           child: Padding(
             padding: EdgeInsets.fromLTRB(header ? 2 : 0, 2, 2, 2),
-            child: ColorFiltered(
-              colorFilter: const ColorFilter.mode(Color(0x88758292), BlendMode.saturation),
-              child: image,
-            ),
+            child: ColorFiltered(colorFilter: const ColorFilter.mode(Color(0x88758292), BlendMode.saturation), child: image),
           ),
         ),
       );
@@ -78,10 +68,7 @@ extension _Appearance on _SettingsDialogState {
       blendMode: BlendMode.dstIn,
       shaderCallback: (rect) =>
           (header
-                  ? const LinearGradient(
-                      colors: [clear, clear, Color(0x88ffffff), clear, clear],
-                      stops: [0, .31, .62, .86, 1],
-                    )
+                  ? const LinearGradient(colors: [clear, clear, Color(0x88ffffff), clear, clear], stops: [0, .31, .62, .86, 1])
                   : const LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
@@ -101,31 +88,21 @@ extension _Appearance on _SettingsDialogState {
       key: const ValueKey('settings-group-appearance'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _SettingRow(
-          first: true,
-          title: L.themeLabel,
-          hint: L.settingsThemeHint,
-          control: Segmented<ThemeChoice>(
-            keyPrefix: 'theme',
-            semanticPrefix: L.themeLabel,
-            value: theme.choice,
-            onChanged: theme.setChoice,
-            options: [
-              SegmentOption(ThemeChoice.system, L.themeSystem, id: 'system'),
-              SegmentOption(ThemeChoice.light, L.themeLight, id: 'light'),
-              SegmentOption(ThemeChoice.dark, L.themeDark, id: 'dark'),
-            ],
-          ),
-        ),
-        if (theme.palette == PaletteChoice.mugunghwa && theme.showArt)
+        if (!theme.palette.isPet)
           _SettingRow(
-            icon: Icons.air,
-            title: L.mugunghwaPetals,
-            control: SettingsSwitch(
-              key: ValueKey('petals-switch'),
-              label: L.mugunghwaPetals,
-              on: theme.petals,
-              change: theme.setPetals,
+            first: true,
+            title: L.themeLabel,
+            hint: L.settingsThemeHint,
+            control: Segmented<ThemeChoice>(
+              keyPrefix: 'theme',
+              semanticPrefix: L.themeLabel,
+              value: theme.choice,
+              onChanged: theme.setChoice,
+              options: [
+                SegmentOption(ThemeChoice.system, L.themeSystem, id: 'system'),
+                SegmentOption(ThemeChoice.light, L.themeLight, id: 'light'),
+                SegmentOption(ThemeChoice.dark, L.themeDark, id: 'dark'),
+              ],
             ),
           ),
         const SizedBox(height: 10),
@@ -133,7 +110,11 @@ extension _Appearance on _SettingsDialogState {
         const SizedBox(height: 12),
         LayoutBuilder(
           builder: (context, box) {
-            final columns = box.maxWidth < 330 ? 1 : 2;
+            final columns = box.maxWidth < 330
+                ? 1
+                : box.maxWidth < 480
+                ? 2
+                : 3;
             final width = (box.maxWidth - 12 * (columns - 1)) / columns;
             final h = (MediaQuery.sizeOf(context).height * .22 - 28).clamp(75.0, 151.0);
             return Wrap(
@@ -146,12 +127,7 @@ extension _Appearance on _SettingsDialogState {
         const SizedBox(height: 18),
         _SettingRow(
           title: L.backgroundArt,
-          control: SettingsSwitch(
-            key: ValueKey('art-switch'),
-            label: L.backgroundArt,
-            on: theme.showArt,
-            change: theme.setArt,
-          ),
+          control: SettingsSwitch(key: ValueKey('art-switch'), label: L.backgroundArt, on: theme.showArt, change: theme.setArt),
         ),
       ],
     );
@@ -161,10 +137,16 @@ extension _Appearance on _SettingsDialogState {
     final p = context.pal;
     final selected = choice == widget.theme.palette;
     final circuitLight = widget.theme.showArt && choice == PaletteChoice.grandPrix && light;
-    final label = [L.paletteBasic, L.paletteMugunghwa, L.paletteForest, L.paletteGrandPrix][choice.index];
-    final tone = (light
-        ? [Palette.light, Palette.mugunghwaLight, Palette.forestLight, Palette.grandPrixLight]
-        : [Palette.dark, Palette.mugunghwaDark, Palette.forestDark, Palette.grandPrixDark])[choice.index];
+    final label = switch (choice) {
+      PaletteChoice.basic => L.paletteBasic,
+      PaletteChoice.forest => L.paletteForest,
+      PaletteChoice.grandPrix => L.paletteGrandPrix,
+      PaletteChoice.pit => L.palettePit,
+      PaletteChoice.pi => L.petNori,
+      PaletteChoice.coni => L.petBunny,
+    };
+    final (day, night) = palettesOf(choice);
+    final tone = light ? day : night;
     Widget bar(double width, Color color) => Container(
       width: width,
       height: 4,
@@ -208,10 +190,7 @@ extension _Appearance on _SettingsDialogState {
                           ),
                           child: DecoratedBox(
                             decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                colors: [p.panel, p.panel.withValues(alpha: 0)],
-                                stops: const [.08, .55],
-                              ),
+                              gradient: LinearGradient(colors: [p.panel, p.panel.withValues(alpha: 0)], stops: const [.08, .55]),
                             ),
                           ),
                         ),
@@ -268,23 +247,24 @@ extension _Appearance on _SettingsDialogState {
                             ),
                           ),
                         ),
-                      Positioned(
-                        left: width * .29,
-                        top: height * .12,
-                        child: Container(
-                          width: width * .32,
-                          padding: const EdgeInsets.all(9),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(6),
-                            color: tone.panel.withValues(alpha: .85),
-                            border: Border.all(color: tone.line),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [bar(38, tone.brand), bar(86, tone.muted), bar(58, tone.muted)],
+                      if (!choice.isPet || !widget.theme.showArt)
+                        Positioned(
+                          left: width * .29,
+                          top: height * .12,
+                          child: Container(
+                            width: width * .32,
+                            padding: const EdgeInsets.all(9),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(6),
+                              color: tone.panel.withValues(alpha: .85),
+                              border: Border.all(color: tone.line),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [bar(38, tone.brand), bar(86, tone.muted), bar(58, tone.muted)],
+                            ),
                           ),
                         ),
-                      ),
                     ],
                   ),
                 ),

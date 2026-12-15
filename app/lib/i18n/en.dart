@@ -795,9 +795,7 @@ class EnStrings extends Strings {
   @override
   final paletteBasic = 'Default';
   @override
-  final paletteMugunghwa = 'Mugunghwa';
-  @override
-  final mugunghwaPetals = 'Drifting petals';
+  final palettePit = 'Pit';
   @override
   final paletteForest = 'Forest';
   @override
@@ -1286,6 +1284,12 @@ class EnStrings extends Strings {
   final petList = 'Pets';
   @override
   final petBuiltinName = 'Pit (default)';
+  @override
+  final petNori = 'Pi';
+  @override
+  final petBunny = 'Coni';
+  @override
+  final petClassic = 'Classic Pit';
   @override
   final petInUse = 'In use';
   @override

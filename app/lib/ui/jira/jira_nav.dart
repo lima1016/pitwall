@@ -12,7 +12,6 @@ import '../../state/jira_workspace.dart';
 import '../../theme/tokens.dart';
 import '../common.dart';
 import '../dialog_kit.dart';
-import '../jira_view.dart' show jiraBlue;
 import 'jira_common.dart';
 import 'jira_team.dart' show teamBoardName;
 
@@ -57,7 +56,7 @@ class JiraNavPane extends StatelessWidget {
       on: ws.nav == JiraNavMine(m),
       onTap: () => ws.selectNav(JiraNavMine(m)),
     );
-    // 바탕은 사이드바 틀(무궁화 테마면 ThemeArt 층)이 칠한다. 여기서 칠하면 그림이 가려진다.
+    // 바탕은 사이드바 틀이 칠한다. 여기서 칠하면 그림이 가려진다.
     final items = <Widget>[
       ...header,
       _SitePicker(ws: ws),
@@ -285,22 +284,26 @@ class _NavItem extends StatelessWidget {
         onPressed: onTap,
         selected: on,
         semanticLabel: label,
-        color: on ? (p.racing ? p.accent : jiraBlue).withValues(alpha: 0.14) : const Color(0x00000000),
+        color: on ? (p.racing ? p.accent : p.jiraAccent).withValues(alpha: 0.14) : const Color(0x00000000),
         radius: R.sm,
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
         child: Row(
           children: [
-            if (icon != null) ...[Icon(icon, size: 13, color: iconColor ?? p.muted), const SizedBox(width: 7)],
+            if (icon != null) ...[
+              Icon(icon, size: 13, color: on && p.petTheme ? p.accent : iconColor ?? p.muted),
+              const SizedBox(width: 7),
+            ],
             Expanded(
               child: Text(
                 label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: F.text(size: 12.5, color: faint ? p.faint : (on ? p.fg : p.fg2)),
+                style: F.text(size: 12.5, color: faint ? p.faint : (on ? (p.petTheme ? p.accent : p.fg) : p.fg2)),
               ),
             ),
+            if (on && p.petTheme) ...[Icon(Icons.pets, size: 12, color: p.accent), const SizedBox(width: 5)],
             if (dot) ...[
-              Container(width: 7, height: 7, decoration: const BoxDecoration(color: jiraBlue, shape: BoxShape.circle)),
+              Container(width: 7, height: 7, decoration: BoxDecoration(color: p.jiraAccent, shape: BoxShape.circle)),
               const SizedBox(width: 6),
             ],
             if (count != null) Text('$count', style: F.text(size: 11.5, color: p.faint)),
