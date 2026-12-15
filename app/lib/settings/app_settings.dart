@@ -183,6 +183,19 @@ class SettingsStore
 
   bool get confirmExit => _read()?['confirm_exit'] != false;
   bool get restoreTabs => _read()?['restore_tabs'] != false;
+  int? get terminalTransparency => switch (_read()?['terminal_transparency']) {
+    final int v when v >= 0 && v <= 100 => v,
+    _ => null,
+  };
+
+  Future<void> saveTerminalTransparency(int? percent) => _updateAll(
+    (old) => {
+      for (final e in (old ?? const <String, Object?>{}).entries)
+        if (e.key != 'terminal_transparency') e.key: e.value,
+      'terminal_transparency': ?percent,
+    },
+  );
+
   bool get showArt => _read()?['background_art'] != false;
   LineSpacing get spacing {
     final name = _read()?['line_spacing'];
@@ -561,6 +574,7 @@ class ThemeController extends ChangeNotifier {
       _palette = _store.loadPalette(),
       _terminalFontSize = _store.loadTerminalFontSize(),
       _spacing = _store.spacing,
+      _terminalTransparency = _store.terminalTransparency,
       _performance = _store.performance,
       _showArt = _store.showArt,
       _restoreTabs = _store.restoreTabs,
@@ -583,6 +597,28 @@ class ThemeController extends ChangeNotifier {
     _restoreTabs = v;
     notifyListeners();
     await _store._save('restore_tabs', v);
+  }
+
+  int? _terminalTransparency;
+  int? get terminalTransparency => _terminalTransparency;
+
+  double terminalOpacity(double themeOpacity) {
+    if (!showArt || themeOpacity == 1) return 1;
+    final percent = _terminalTransparency;
+    return percent == null ? themeOpacity : (100 - percent) / 100;
+  }
+
+  // 드래그 중에는 화면만 갱신하고 손을 놓을 때 한 번 저장한다.
+  void previewTransparency(int? percent) {
+    final next = percent?.clamp(0, 100);
+    if (next == _terminalTransparency) return;
+    _terminalTransparency = next;
+    notifyListeners();
+  }
+
+  Future<void> setTerminalTransparency(int? percent) {
+    previewTransparency(percent);
+    return _store.saveTerminalTransparency(_terminalTransparency);
   }
 
   LineSpacing _spacing;

@@ -603,6 +603,32 @@ void main() {
     expect(theme.palette, PaletteChoice.basic);
   });
 
+  testWidgets('터미널 배경 투명도는 미리보기와 기본값 복원, 취소에 반영된다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    await theme.setPalette(PaletteChoice.grandPrix);
+    await theme.setTerminalTransparency(23);
+    await pumpApp(tester, theme: theme);
+    await openSettings(tester);
+    await section(tester, SettingsSection.terminal);
+    final slider = find.byKey(const ValueKey('terminal-transparency'));
+    await tester.ensureVisible(slider);
+    await tester.tap(slider);
+    await tester.pumpAndSettle();
+    expect(theme.terminalTransparency, 50);
+    final preview = find.byKey(const ValueKey('terminal-preview-background'));
+    expect(tester.widget<ColoredBox>(preview).color.a, .5);
+    await tester.tap(find.byKey(const ValueKey('terminal-reset')));
+    await tester.pumpAndSettle();
+    expect(theme.terminalTransparency, isNull);
+    await tester.tap(find.byKey(const ValueKey('terminal-undo')));
+    await tester.pumpAndSettle();
+    expect(theme.terminalTransparency, 23);
+    await theme.setArt(false);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Slider>(slider).onChanged, isNull);
+    expect(tester.widget<ColoredBox>(preview).color.a, 1);
+  });
+
   testWidgets('터미널 기본값 복원과 변경 취소는 크기와 줄 간격을 함께 바꾼다', (tester) async {
     final theme = ThemeController(SettingsStore(null));
     await theme.setTerminalFontSize(17);
