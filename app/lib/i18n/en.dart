@@ -1269,9 +1269,9 @@ class EnStrings extends Strings {
   @override
   final petBuiltinName = 'Pit (default)';
   @override
-  final petNori = 'Nori';
+  final petNori = 'Pi';
   @override
-  final petBunny = 'Bunny';
+  final petBunny = 'Coni';
   @override
   final petClassic = 'Classic Pit';
   @override
