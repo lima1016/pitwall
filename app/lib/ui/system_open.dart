@@ -18,6 +18,9 @@ Future<void> openCodexSettings() async {
 
 void exploreFolder(String path) => _shellOpen('explore', path);
 
+/// http·https 주소를 기본 브라우저로 연다(Windows). 거르는 일은 부르는 쪽이 한다.
+void openWebLink(String url) => _shellOpen('open', url);
+
 void _shellOpen(String verb, String path) {
   final heap = Win32Heap();
   try {

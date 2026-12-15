@@ -1119,7 +1119,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     );
     return [
       for (final f in found)
-        if (terminalAbsolutePath(f.path, widget.workspace) case final path?)
+        if (terminalUrlOf(f.path) ?? terminalAbsolutePath(f.path, widget.workspace) case final path?)
           (
             path,
             [
@@ -1150,8 +1150,9 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     if (!force && cell == _hoverCell) return;
     _hoverCell = cell;
     for (final (path, cells) in _candidatesAt(cell)) {
-      final type = _paths.known(path);
-      if (type == null) {
+      final isUrl = terminalUrlOf(path) != null;
+      final type = isUrl ? null : _paths.known(path);
+      if (!isUrl && type == null) {
         unawaited(
           _paths.lookup(path).then((_) {
             if (mounted && _hoverCell == cell) _refreshLink(force: true);
@@ -1160,7 +1161,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
         if (!listEquals(cells, _linkCells)) _clearLink();
         return;
       }
-      if (terminalPathOf(path, type) == null) continue;
+      if (!isUrl && terminalPathOf(path, type!) == null) continue;
       if (listEquals(cells, _linkCells)) return;
       _clearLink(rebuild: false);
       for (final q in cells) {
@@ -1191,9 +1192,13 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     }
   }
 
-  /// 후보 가운데 처음으로 있는 경로를 연다.
+  /// 후보 가운데 처음으로 있는 경로를 연다. 주소는 기본 브라우저로.
   Future<void> _openFirst(List<(String, List<_LinkCells>)> found) async {
     for (final (path, _) in found) {
+      if (terminalUrlOf(path) case final url?) {
+        urlLauncher(url);
+        return;
+      }
       if (terminalPathOf(path, await _paths.lookup(path)) case final target?) {
         explorerLauncher(explorerArgs(target));
         return;
