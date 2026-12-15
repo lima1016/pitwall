@@ -1,5 +1,5 @@
 // 크게 보기 정보 줄 오른쪽 끝의 PR·CI 칩 (DESIGN.md M6.5-3). 읽기만.
-// 세션을 열 때와 ↻ 때만 묻는다(타이머 없음). PR이 없거나 실패하면 아무것도 그리지 않는다.
+// 세션을 열거나 우클릭 메뉴에서 다시 확인할 때만 묻는다. PR이 없거나 실패하면 아무것도 그리지 않는다.
 // `#번호`는 PR, 알약은 체크 화면(합쳐짐·닫힘은 PR)을 브라우저로 연다. 다시 묻지 않는다.
 
 import 'package:material_ui/material_ui.dart';
@@ -7,7 +7,9 @@ import 'package:material_ui/material_ui.dart';
 import '../api/pr_types.dart';
 import '../i18n/strings.dart';
 import '../theme/tokens.dart';
+import 'context_menu.dart';
 import 'jira_view.dart' show openInBrowser;
+import 'new_session_dialog.dart' show pwMenuItemStyle;
 
 typedef PrLoader = Future<PrChip?> Function(String sessionId, {bool refresh});
 
@@ -36,6 +38,7 @@ class _PrChipViewState extends State<PrChipView> {
     super.didUpdateWidget(old);
     if (old.sessionId != widget.sessionId) {
       _chip = null;
+      _busy = false;
       _fetch(refresh: false);
     }
   }
@@ -70,46 +73,54 @@ class _PrChipViewState extends State<PrChipView> {
       (_, null) => (null, p.muted, p.surface2, c.url),
     };
     final dot = c.ci != null && c.state != PrState.merged && c.state != PrState.closed;
-    return Row(
+    return ContextMenuRegion(
       key: const ValueKey('pr-chip'),
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        _Link(
-          key: const ValueKey('pr-chip-number'),
-          tooltip: c.title,
-          onTap: () => openInBrowser(c.url),
-          child: Text('#${c.number}', style: F.code(size: 11, color: p.fg2)),
-        ),
-        if (label != null) ...[
-          const SizedBox(width: S.s2),
-          _Link(
-            key: const ValueKey('pr-chip-pill'),
-            onTap: () => openInBrowser(target),
-            child: Container(
-              height: 18,
-              padding: const EdgeInsets.symmetric(horizontal: 7),
-              decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(9)),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (dot) ...[
-                    Container(width: 6, height: 6, decoration: BoxDecoration(color: fg, shape: BoxShape.circle)),
-                    const SizedBox(width: 5),
-                  ],
-                  Text(label, style: F.text(size: 10.5, weight: 600, color: fg)),
-                ],
-              ),
-            ),
-          ),
-        ],
-        const SizedBox(width: S.s1),
-        _Link(
-          key: const ValueKey('pr-chip-refresh'),
-          tooltip: L.prRefresh,
-          onTap: _busy ? null : () => _fetch(refresh: true),
-          child: Icon(Icons.refresh, size: 14, color: _busy ? p.lineStrong : p.faint),
+      minWidth: 140,
+      menuChildren: [
+        MenuItemButton(
+          style: pwMenuItemStyle(context),
+          leadingIcon: const Icon(Icons.refresh, size: 16),
+          onPressed: _busy ? null : () => _fetch(refresh: true),
+          child: Text(L.prRefresh),
         ),
       ],
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _Link(
+            key: const ValueKey('pr-chip-number'),
+            tooltip: c.title,
+            onTap: () => openInBrowser(c.url),
+            child: Text('PR #${c.number}', style: F.code(size: 11, color: p.fg2)),
+          ),
+          if (label != null) ...[
+            const SizedBox(width: S.s2),
+            _Link(
+              key: const ValueKey('pr-chip-pill'),
+              onTap: () => openInBrowser(target),
+              child: Container(
+                height: 18,
+                padding: const EdgeInsets.symmetric(horizontal: 7),
+                decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(9)),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (dot) ...[
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(color: fg, shape: BoxShape.circle),
+                      ),
+                      const SizedBox(width: 5),
+                    ],
+                    Text(label, style: F.text(size: 10.5, weight: 600, color: fg)),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }
@@ -117,13 +128,13 @@ class _PrChipViewState extends State<PrChipView> {
 class _Link extends StatelessWidget {
   const _Link({super.key, required this.child, required this.onTap, this.tooltip});
   final Widget child;
-  final VoidCallback? onTap;
+  final VoidCallback onTap;
   final String? tooltip;
 
   @override
   Widget build(BuildContext context) {
     Widget w = MouseRegion(
-      cursor: onTap == null ? SystemMouseCursors.basic : SystemMouseCursors.click,
+      cursor: SystemMouseCursors.click,
       child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: onTap, child: child),
     );
     final t = tooltip;

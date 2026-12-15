@@ -32,8 +32,7 @@ import 'agent_logo.dart';
 import 'session_card.dart' show promptSnippet;
 import 'session_rename_dialog.dart';
 import 'slop_draggable.dart';
-import 'settings_dialog.dart' show TerminalSettingsPanel;
-import 'terminal_pane.dart' show tabShortcutDigit, TerminalFontScope;
+import 'terminal_pane.dart' show tabShortcutDigit;
 import 'title_bar.dart' show WindowDragArea;
 import 'top_bar.dart' show WindowStripScope, WindowStripTrailing;
 
@@ -92,9 +91,6 @@ class _FocusScreenState extends State<FocusScreen> {
       widget.controller.content.addListener(_sync);
     }
     _bind();
-    if (!_canType) {
-      _settingsOpen = false;
-    }
   }
 
   @override
@@ -155,18 +151,6 @@ class _FocusScreenState extends State<FocusScreen> {
     if (!liveTerminal) _focusSink.requestFocus();
   }
 
-  bool get _canType => widget.session.isOwned && !widget.session.status.isFinished && c.status == ConnectionStatus.open;
-  bool _settingsOpen = false;
-
-  void _showSettings() {
-    setState(() => _settingsOpen = true);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _settingsOpen && _canType) c.pty.focus(widget.session.key);
-    });
-  }
-
-  void _closeSettings() => setState(() => _settingsOpen = false);
-
   // ---- 화면 ----
 
   @override
@@ -174,7 +158,6 @@ class _FocusScreenState extends State<FocusScreen> {
     final current = widget.session;
     // 한 칸이면 탭 줄이 창 맨 위 줄을 겸한다(빈 곳을 끌면 창 이동, 창 버튼도 이 줄). 셸은 창 버튼 줄을 두지 않는다
     // (board_view `mainOwnsTopRow`, 2026-12-05). 창 버튼은 오른쪽 패널이 펴져 있으면 패널 위, 아니면 탭 줄 끝.
-    final terminal = context.dependOnInheritedWidgetOfExactType<TerminalFontScope>();
     final scope = WindowStripScope.maybeOf(context);
     final topRow = scope != null && !_layout.isSplit;
     // 나눈 화면은 오른쪽 위 칸 탭 줄이 창 줄을 겸한다(창 버튼 줄 따로 없음, 2026-12-05).
@@ -195,19 +178,7 @@ class _FocusScreenState extends State<FocusScreen> {
           // 아래 세션 정보 줄. 활성 칸의 활성 탭 세션.
           Padding(
             padding: EdgeInsets.only(right: _bodyInset),
-            child: FocusFooter(
-              session: current,
-              controller: c,
-              onSettings: terminal == null ? null : () {
-                if (!_canType) {
-                  terminal.openSettings?.call(context);
-                } else if (_settingsOpen) {
-                  _closeSettings();
-                } else {
-                  _showSettings();
-                }
-              },
-            ),
+            child: FocusFooter(session: current, controller: c),
           ),
         ],
       );
@@ -219,44 +190,18 @@ class _FocusScreenState extends State<FocusScreen> {
       // 오른쪽 worktree 패널.
       child: LayoutBuilder(
         builder: (context, box) {
-          final theme = _settingsOpen ? TerminalFontScope.maybeOf(context) : null;
-          final wide = box.maxWidth >= (theme == null ? rightPanelAutoMin : 720);
-          final opened = theme != null || _panelOpen(wide);
-          final preview = context.dependOnInheritedWidgetOfExactType<TerminalFontScope>()?.openSettings;
-          // 조절 버튼을 눌러도 글자 입력과 한글 조합은 터미널이 계속 받는다.
-          final panel = theme != null
-              ? ExcludeFocus(
-                  child: TerminalSettingsPanel(
-                    theme: theme,
-                    bottom: !wide,
-                    close: _closeSettings,
-                    preview: preview == null
-                        ? null
-                        : () {
-                            _closeSettings();
-                            preview(context);
-                          },
-                  ),
-                )
-              : RightPanel(
-                  controller: c,
-                  projectId: current.projectId,
-                  session: current,
-                  onCollapse: () => _setPanel(false),
-                  showCollapse: wide,
-                );
+          final wide = box.maxWidth >= rightPanelAutoMin;
+          final opened = _panelOpen(wide);
+          final panel = RightPanel(
+            controller: c,
+            projectId: current.projectId,
+            session: current,
+            onCollapse: () => _setPanel(false),
+            showCollapse: wide,
+          );
           final rail = RightPanelRail(opened: opened, onExpand: () => _setPanel(!opened));
           // 칸들은 _root의 LayoutBuilder 안에서 나중에 만들어진다: 아래 값은 이번 빌드 끝까지 그대로 둔다.
           _bodyInset = 0;
-          if (theme != null && !wide) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(child: main(trailing())),
-                ConstrainedBox(constraints: BoxConstraints(maxHeight: box.maxHeight * .44), child: panel),
-              ],
-            );
-          }
           if (opened && wide) {
             final p = context.pal;
             return Row(

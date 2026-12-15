@@ -455,7 +455,20 @@ void main() {
     int attaches(List<Map<String, Object?>> sent, String tag) =>
         sent.where((m) => m['type'] == 'pty.attach' && m['session_id'] == tag).length;
 
-    testWidgets('빠른 설정에서 배경 투명도만 조절하면 터미널을 다시 연결하지 않는다', (tester) async {
+    Future<void> terminalSettings(WidgetTester tester) async {
+      expect(find.byKey(const ValueKey('terminal-settings-footer')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('topbar-settings')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('settings-nav-terminal')));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> closeSettings(WidgetTester tester) async {
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('설정에서 배경 투명도만 조절하면 터미널을 다시 연결하지 않는다', (tester) async {
       windows();
       final theme = ThemeController(SettingsStore(null));
       await theme.setPalette(PaletteChoice.forest);
@@ -465,8 +478,7 @@ void main() {
       await tester.pump();
       final terminal = find.byType(TerminalView);
       final before = tester.state(terminal);
-      await tester.tap(find.byTooltip(ko.terminalSettings));
-      await tester.pumpAndSettle();
+      await terminalSettings(tester);
       final slider = find.byKey(const ValueKey('terminal-transparency'));
       await tester.ensureVisible(slider);
       await tester.tap(slider);
@@ -483,20 +495,21 @@ void main() {
       c.openSession(c.board.byKey('taga1111')!);
       await tester.pump();
       final before = tester.state(find.byType(TerminalView));
-      expect(find.descendant(of: find.byKey(const ValueKey('focus-footer')), matching: find.byTooltip(ko.terminalSettings)), findsOneWidget);
-      await tester.tap(find.byTooltip(ko.terminalSettings));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('spacing-wide')));
+      await terminalSettings(tester);
+      final wide = find.byKey(const ValueKey('spacing-wide'));
+      await tester.ensureVisible(wide);
+      await tester.tap(wide);
       await tester.pump();
+      expect(find.byKey(const ValueKey('terminal-reset')), findsOneWidget);
+      await closeSettings(tester);
       await typeKey(tester, LogicalKeyboardKey.keyJ, 'j');
       expect(inputs(sent, 'taga1111'), ['j']);
-      expect(find.byKey(const ValueKey('terminal-reset')), findsOneWidget);
       expect(tester.widget<TerminalView>(find.byType(TerminalView)).textStyle.height, 1.5);
       expect(tester.state(find.byType(TerminalView)), same(before));
       expect(attaches(sent, 'taga1111'), 1);
     });
 
-    testWidgets('좁은 창의 아래 설정을 닫아도 연결과 키 입력을 유지한다', (tester) async {
+    testWidgets('좁은 창에서 설정을 닫아도 연결과 키 입력을 유지한다', (tester) async {
       windows();
       final c = await pumpApp(tester, size: const Size(680, 500), sessions: [owned('taga1111')]);
       final sent = connectFakeSocket(c);
@@ -504,34 +517,28 @@ void main() {
       await tester.pumpAndSettle();
       final view = find.byType(TerminalView);
       final before = tester.state(view);
-      await tester.tap(find.byTooltip(ko.terminalSettings));
-      await tester.pumpAndSettle();
-      final close = find.byKey(const ValueKey('terminal-settings-close'));
-      expect(tester.getBottomLeft(view).dy, lessThan(tester.getCenter(close).dy));
       await typeKey(tester, LogicalKeyboardKey.keyJ, 'j');
-      await tester.tap(close);
-      await tester.pumpAndSettle();
+      await terminalSettings(tester);
+      expect(find.byKey(const ValueKey('terminal-preview-input')), findsOneWidget);
+      await closeSettings(tester);
       await typeKey(tester, LogicalKeyboardKey.keyK, 'k');
       expect(inputs(sent, 'taga1111'), ['j', 'k']);
       expect(tester.state(view), same(before));
       expect(attaches(sent, 'taga1111'), 1);
     });
 
-    testWidgets('실제 터미널에서 입력한 뒤 설정 미리보기로 전환한다', (tester) async {
+    testWidgets('실제 터미널에서 입력한 뒤 설정 미리보기로 전환해도 재연결하지 않는다', (tester) async {
       windows();
       final c = await pumpApp(tester, sessions: [owned('taga1111')]);
       final sent = connectFakeSocket(c);
       c.openSession(c.board.byKey('taga1111')!);
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip(ko.terminalSettings));
-      await tester.pumpAndSettle();
+      await typeKey(tester, LogicalKeyboardKey.keyK, 'k');
+      await terminalSettings(tester);
       await tester.tap(find.byKey(const ValueKey('terminal-font-up')));
       await tester.pumpAndSettle();
-      await typeKey(tester, LogicalKeyboardKey.keyK, 'k');
+      await tester.enterText(find.byKey(const ValueKey('terminal-preview-input')), '미리보기');
       expect(inputs(sent, 'taga1111'), ['k']);
-      await tester.tap(find.byKey(const ValueKey('open-terminal-preview')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('settings-nav-mark-terminal')), findsOneWidget);
       expect(attaches(sent, 'taga1111'), 1);
     });
 

@@ -282,12 +282,8 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(find.byType(SettingsDialog), findsNothing);
-    final shortcut = find.byWidgetPredicate((w) => w.key.toString().contains('terminal-settings-'));
-    await tester.tap(shortcut.first);
-    await tester.pumpAndSettle();
-    expect(nav, findsNothing);
-    await tester.tap(find.byKey(const ValueKey('open-terminal-preview')));
-    await tester.pumpAndSettle();
+    await openSettings(tester);
+    await section(tester, SettingsSection.terminal);
     expect(nav, findsOneWidget);
     expect(tester.widget<TextField>(input).controller!.text, isEmpty);
   });
