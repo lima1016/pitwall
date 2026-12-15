@@ -1,6 +1,5 @@
 // 앱 설정 (DESIGN.md 7.2). `%APPDATA%\pitwall\app_settings.json` 한 파일.
 // 필드: `theme`(앱이 읽고 쓴다), `palette`(PaletteChoice의 색 묶음과 바탕 그림, 앱이 읽고 쓴다), `server_exe`(사용자가 직접 넣고 앱은 읽기만 한다),
-// `mugunghwa_petals`(무궁화 꽃잎 효과, 기본 켜짐),
 // `sidebar_expanded`(사이드바 트리에서 펼친 프로젝트 id 배열, 앱이 읽고 쓴다),
 // `sidebar_collapsed`(bool, 기본 false, 사이드바 전체 접기, 앱이 읽고 쓴다),
 // `project_order`(사이드바 프로젝트 순서, 앱이 읽고 쓴다),
@@ -52,17 +51,22 @@ enum ThemeChoice {
   }
 }
 
-/// 색 묶음(스타일). 밝기(ThemeChoice)와 따로 고른다: 묶음마다 라이트·다크 한 쌍이 있다.
+/// 색 묶음(스타일). 밝기(ThemeChoice)와 따로 고른다: 펫 테마는 고유 밝기를 쓴다.
 enum PaletteChoice {
   basic('basic'),
-  mugunghwa('mugunghwa'),
   forest('forest'),
-  grandPrix('grandPrix');
+  grandPrix('grandPrix'),
+  pit('pit'),
+  pi('pi'),
+  coni('coni');
+
+  bool get isPet => this == pit || this == pi || this == coni;
 
   const PaletteChoice(this.wire);
   final String wire;
 
   static PaletteChoice parse(Object? v) {
+    if (v == 'mugunghwa') return pit;
     for (final c in values) {
       if (c.wire == v) return c;
     }
@@ -170,9 +174,6 @@ class SettingsStore
 
   /// 없거나 깨졌거나 모르는 값이면 시스템.
   ThemeChoice loadTheme() => ThemeChoice.parse(_read()?['theme']);
-
-  bool loadPetals() => _read()?['mugunghwa_petals'] != false;
-  Future<void> savePetals(bool value) => _save('mugunghwa_petals', value);
 
   /// `palette`. 없거나 깨졌거나 모르는 값이면 기본.
   PaletteChoice loadPalette() => PaletteChoice.parse(_read()?['palette']);
@@ -558,7 +559,6 @@ class ThemeController extends ChangeNotifier {
   ThemeController(this._store)
     : _choice = _store.loadTheme(),
       _palette = _store.loadPalette(),
-      _petals = _store.loadPetals(),
       _terminalFontSize = _store.loadTerminalFontSize(),
       _spacing = _store.spacing,
       _performance = _store.performance,
@@ -616,16 +616,6 @@ class ThemeController extends ChangeNotifier {
   final SettingsStore _store;
   ThemeChoice _choice;
   ThemeChoice get choice => _choice;
-  bool _petals;
-  bool get petals => _petals;
-
-  Future<void> setPetals(bool value) async {
-    if (value == _petals) return;
-    _petals = value;
-    notifyListeners();
-    await _store.savePetals(value);
-  }
-
   PaletteChoice _palette;
   PaletteChoice get palette => _palette;
 

@@ -10,7 +10,6 @@ import '../../state/jira_team.dart';
 import '../../theme/tokens.dart';
 import '../common.dart';
 import '../dialog_kit.dart';
-import '../jira_view.dart' show jiraBlue;
 import 'jira_common.dart';
 import 'jira_filters.dart' show categoryLabel;
 
@@ -71,7 +70,7 @@ class JiraTeamPane extends StatelessWidget {
           padding: jiraHeadPadding,
           child: JiraHeadLine(
             children: [
-              const Icon(Icons.groups_outlined, size: 16, color: jiraBlue),
+              Icon(Icons.groups_outlined, size: 16, color: p.jiraAccent),
               const SizedBox(width: 6),
               // 제목·범위를 한 칸에 묶는다. 따로 Flexible·Expanded면 폭을 반씩 나눠 ↻가 가운데로 간다.
               Expanded(
@@ -394,7 +393,7 @@ class _Avatar extends StatelessWidget {
       width: size,
       height: size,
       alignment: Alignment.center,
-      decoration: BoxDecoration(color: jiraBlue.withValues(alpha: 0.18), shape: BoxShape.circle),
+      decoration: BoxDecoration(color: p.jiraAccent.withValues(alpha: 0.18), shape: BoxShape.circle),
       child: Text(user.initial, style: F.text(size: size * 0.46, weight: 620, color: p.fg)),
     );
   }
@@ -461,7 +460,7 @@ class _People extends StatelessWidget {
               onPressed: () => onTap(x),
               selected: x.user.id == selected,
               semanticLabel: x.user.name,
-              color: x.user.id == selected ? jiraBlue.withValues(alpha: 0.14) : const Color(0x00000000),
+              color: x.user.id == selected ? p.jiraAccent.withValues(alpha: 0.14) : const Color(0x00000000),
               radius: 0,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               child: Row(
@@ -500,7 +499,7 @@ class _People extends StatelessWidget {
     JiraAttentionReason.flagged => (L.jiraTagFlagged, p.badBg, p.bad),
     JiraAttentionReason.stalledStatus => (L.jiraTagStalledStatus, p.badBg, p.bad),
     JiraAttentionReason.overdue => (L.jiraTagOverdue(d), p.hotBg, p.hot),
-    JiraAttentionReason.unassigned => (L.jiraQuickUnassigned, jiraBlue.withValues(alpha: 0.14), jiraBlue),
+    JiraAttentionReason.unassigned => (L.jiraQuickUnassigned, p.jiraAccent.withValues(alpha: 0.14), p.jiraAccent),
     JiraAttentionReason.stale => (L.jiraTagStale(d), p.fill, p.fg2),
   };
 }
@@ -663,7 +662,7 @@ class _JiraPersonPaneState extends State<JiraPersonPane> {
             children: [
               SizedBox(
                 width: 70,
-                child: Text(i.key, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.code(size: 11, color: jiraBlue)),
+                child: Text(i.key, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.code(size: 11, color: p.jiraAccent)),
               ),
               Expanded(
                 child: Text(i.summary, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 12.5, color: p.fg2)),
@@ -744,7 +743,7 @@ class _JiraPersonPaneState extends State<JiraPersonPane> {
                   TextButton(
                     key: const ValueKey('jira-person-show-done'),
                     onPressed: () => setState(() => _showDone = true),
-                    child: Text(L.jiraShowMore, style: F.text(size: 11.5, color: jiraBlue)),
+                    child: Text(L.jiraShowMore, style: F.text(size: 11.5, color: p.jiraAccent)),
                   ),
               ],
             ),

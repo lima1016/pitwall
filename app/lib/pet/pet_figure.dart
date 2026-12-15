@@ -26,6 +26,15 @@ import '../ui/frame_cost.dart';
 import 'pet_affine.dart';
 import 'pet_anim.dart';
 import 'pet_mood.dart';
+import 'pet_settings.dart';
+
+Widget crewPicture(BuiltinPet pet, PetMood mood, double size) => Image.asset(
+  'assets/pets/${pet.name}-${mood.name}.png',
+  width: size,
+  height: size,
+  gaplessPlayback: true,
+  errorBuilder: (_, _, _) => builtinPetPicture(size),
+);
 
 const builtinPetAsset = 'assets/pets/default.svg';
 
@@ -232,7 +241,8 @@ bool peteDetailMoving(double seconds) {
 }
 
 class PetFigure extends StatefulWidget {
-  const PetFigure({super.key, required this.mood, required this.art, required this.size, this.builtin = false});
+  const PetFigure({super.key, required this.mood, required this.art, required this.size, this.builtin = false, this.crew});
+  final BuiltinPet? crew;
   final bool builtin;
   final PetMood mood;
 
@@ -527,9 +537,10 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final p = context.pal;
     final size = widget.size;
-    _ensureBaked((_layered, widget.art, size, MediaQuery.devicePixelRatioOf(context)));
+    final crew = widget.crew;
+    if (crew == null) _ensureBaked((_layered, widget.art, size, MediaQuery.devicePixelRatioOf(context)));
     // 굽는 동안은 바로 전에 구운 그림을 그대로 그린다(그 그림의 층 구성으로). 구운 것이 없으면 지금 그림을 SvgPicture로.
-    final shown = _shown;
+    final shown = crew == null ? _shown : null;
     final baked = shown == null ? null : _cache[shown];
     final art = baked != null ? shown!.$2 : widget.art;
     final layered = baked != null ? shown!.$1 : _layered;
@@ -554,7 +565,9 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
           ),
     ];
     // 구운 정지 그림은 프레임마다 불투명도를 넣어 RawImage로 그린다(아래 builder).
-    final Widget? still = layered || imaged ? null : petPicture(art?.svg, size);
+    final Widget? still = crew != null
+        ? crewPicture(crew, widget.mood, size)
+        : layered || imaged ? null : petPicture(art?.svg, size);
     final waiting = widget.mood == PetMood.waiting;
     return SizedBox.square(
       dimension: size,

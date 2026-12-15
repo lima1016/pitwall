@@ -382,8 +382,7 @@ abstract class Strings {
   String get terminalFontSmaller;
   String get terminalFontLarger;
   String get paletteBasic;
-  String get paletteMugunghwa;
-  String get mugunghwaPetals;
+  String get palettePit;
   String get paletteForest;
   String get paletteGrandPrix;
   String get raceSystem;
@@ -628,6 +627,9 @@ abstract class Strings {
   String get petBubbleHint;
   String get petList;
   String get petBuiltinName;
+  String get petNori;
+  String get petBunny;
+  String get petClassic;
   String get petInUse;
   String get petUse;
   String get petImport;

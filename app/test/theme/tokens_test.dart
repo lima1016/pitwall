@@ -9,6 +9,8 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/main.dart' show themeFor;
+import 'package:pitwall_app/settings/app_settings.dart' show PaletteChoice;
+import 'package:pitwall_app/theme/palettes.dart';
 import 'package:pitwall_app/theme/tokens.dart';
 
 void main() {
@@ -100,10 +102,12 @@ void main() {
   }
 
   test('터미널 본문은 과도한 명암을 줄이고 풍경 위에서도 본문과 강조색을 읽을 수 있다', () {
-    for (final p in [
-      Palette.dark, Palette.light, Palette.grandPrixDark, Palette.grandPrixLight,
-      Palette.forestDark, Palette.forestLight, Palette.mugunghwaDark, Palette.mugunghwaLight,
-    ]) {
+    final palettes = <Palette>{};
+    for (final choice in PaletteChoice.values) {
+      final (light, dark) = palettesOf(choice);
+      palettes.addAll([light, dark]);
+    }
+    for (final p in palettes) {
       final t = p.terminal;
       final dark = p.brightness == Brightness.dark;
       final art = dark ? const Color(0xffffffff) : const Color(0xff000000);
@@ -133,23 +137,9 @@ void main() {
     }
   });
 
-  group('무궁화 테마 (색은 dancheong.nvim)', () {
-    test('한지와 먹 바탕에 단청의 터미널 색을 유지한다', () {
-      const d = Palette.mugunghwaDark, l = Palette.mugunghwaLight;
-      expect(d.brightness, Brightness.dark);
-      expect(l.brightness, Brightness.light);
-      expect(d.bg, const Color(0xFF222222));
-      expect(d.fg, const Color(0xFFE8E4DD));
-      expect(d.terminal.red, const Color(0xFFE78E85));
-      expect(d.terminal.brightWhite, const Color(0xFFDDDCE7));
-      expect(l.bg, const Color(0xFFF6F1E6));
-      expect(l.fg, const Color(0xFF393632));
-      expect(l.terminal.blue, const Color(0xFF375D89));
-      expect(l.terminal.red, const Color(0xFFA54139));
-    });
-
+  group('펫 테마', () {
     test('글자와 상태 색은 배경·사이드바·카드 위에서 4.5:1 이상', () {
-      for (final p in [Palette.mugunghwaDark, Palette.mugunghwaLight]) {
+      for (final p in [Palette.pit, Palette.pi, Palette.coni]) {
         for (final (name, c) in [
           ('fg', p.fg), ('muted', p.muted), ('brand', p.brand), ('ready', p.ready), ('입력 대기', p.question),
           ('hot', p.hot), ('ok', p.ok), ('bad', p.bad),
@@ -163,7 +153,7 @@ void main() {
     });
 
     test('작업 중·준비됨·완료는 서로 다른 색, 목업 단계 토큰 규칙도 같다', () {
-      for (final p in [Palette.mugunghwaDark, Palette.mugunghwaLight]) {
+      for (final p in [Palette.pit, Palette.pi, Palette.coni]) {
         expect(p.run, p.accent);
         expect(p.question, isNot(p.hot));
         expect(p.ready, isNot(p.run));
@@ -174,13 +164,12 @@ void main() {
       }
     });
 
-    test('무궁화만 바탕 그림이 있다', () {
+    test('세 펫은 각자 다른 색과 배경 그림을 쓴다', () {
+      final pets = [Palette.pit, Palette.pi, Palette.coni];
+      expect(pets.map((p) => p.art).whereType<String>().toSet(), hasLength(3));
+      expect(pets.map((p) => p.brand).toSet(), hasLength(3));
       expect(Palette.dark.art, isNull);
       expect(Palette.light.art, isNull);
-      expect(Palette.forestDark.art, isNull);
-      expect(Palette.forestLight.art, isNull);
-      expect(Palette.mugunghwaDark.art, 'assets/theme/mugunghwa.png');
-      expect(Palette.mugunghwaLight.art, 'assets/theme/mugunghwa.png');
     });
   });
 
@@ -191,8 +180,8 @@ void main() {
       for (final p in [Palette.dark, Palette.light]) {
         expect(p.look, same(Look.basic));
       }
-      for (final p in [Palette.mugunghwaDark, Palette.mugunghwaLight]) {
-        expect(p.look, same(Look.mugunghwa));
+      for (final p in [Palette.pit, Palette.pi, Palette.coni]) {
+        expect(p.look, same(Look.pet));
       }
       for (final p in [Palette.forestDark, Palette.forestLight]) {
         expect(p.look, same(Look.forest));
@@ -200,24 +189,24 @@ void main() {
     });
 
     test('숲은 더 둥글고 버튼은 알약, 글꼴은 고운돋움, 풍경을 그린다. 나머지는 지금 모양 그대로', () {
+      expect(Look.pet.md, greaterThan(Look.basic.md));
       expect(Look.forest.md, greaterThan(Look.basic.md));
       expect(Look.forest.button, R.pill);
       expect(Look.forest.family, 'Gowun Dodum');
       expect(Look.forest.scenery, isTrue);
-      for (final l in [Look.basic, Look.mugunghwa]) {
-        expect(l.scenery, isFalse);
-        expect(l.family, isNull);
-        expect((l.xs, l.sm, l.md, l.lg, l.button), (4.0, 6.0, 8.0, 12.0, 6.0));
-      }
+      const l = Look.basic;
+      expect(l.scenery, isFalse);
+      expect(l.family, isNull);
+      expect((l.xs, l.sm, l.md, l.lg, l.button), (4.0, 6.0, 8.0, 12.0, 6.0));
     });
 
     test('바탕 층이 있으면 사이드바·접힌 띠·오른쪽 패널·가운데가 바탕을 칠하지 않는다', () {
       for (final p in [Palette.dark, Palette.light]) {
         expect((p.sidebarFill, p.panelFill, p.mainFill), (p.panel, p.panel, p.bg));
       }
-      // 한지와 꽃잎은 가운데까지 이어진다.
-      for (final p in [Palette.mugunghwaDark, Palette.mugunghwaLight]) {
-        expect((p.sidebarFill, p.panelFill, p.mainFill), (null, p.panel, null));
+      // 펫 풍경은 가운데에 비치고 양쪽 패널은 자체 바탕을 쓴다.
+      for (final p in [Palette.pit, Palette.pi, Palette.coni]) {
+        expect((p.sidebarFill, p.panelFill, p.mainFill), (p.panel, p.panel, null));
       }
       // 숲 풍경은 창 전체에 깔린다(Jira 화면 포함).
       for (final p in [Palette.forestDark, Palette.forestLight]) {
@@ -225,9 +214,9 @@ void main() {
       }
     });
 
-    test('로고: 기본 터미널, 무궁화 다섯 꽃잎, 숲 나무', () {
+    test('로고: 기본 터미널, 펫 발바닥, 숲 나무', () {
       expect(Look.basic.mark, BrandMarkStyle.terminal);
-      expect(Look.mugunghwa.mark, BrandMarkStyle.flower);
+      expect(Look.pet.mark, BrandMarkStyle.paw);
       expect(Look.forest.mark, BrandMarkStyle.tree);
     });
 

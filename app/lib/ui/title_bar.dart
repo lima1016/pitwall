@@ -3,7 +3,6 @@
 // 빈 곳(로고, 버튼 사이 여백)을 끌면 창이 움직이고 두 번 누르면 최대화/복원. 맨 위 4px는 위쪽 크기 조절.
 // 창 명령은 `WindowChrome`(런너 채널) 하나로만 보낸다. 실제 창 동작은 수동으로 확인한다.
 
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
@@ -63,7 +62,7 @@ class WindowDragArea extends StatelessWidget {
 }
 
 /// 로고. 모양은 테마 묶음([Look.mark])이 정한다.
-/// 기본: 둥근 `fg` 사각 안 프롬프트 `>`·체커기(`panel`)와 `hot` 커서 (앱 아이콘과 같은 모양). 무궁화: 다섯 꽃잎. 숲: 둥근 `accent` 안 전나무.
+/// 기본: 둥근 `fg` 사각 안 프롬프트 `>`·체커기(`panel`)와 `hot` 커서 (앱 아이콘과 같은 모양). 펫: 발바닥. 숲: 둥근 `accent` 안 전나무.
 class BrandMark extends StatelessWidget {
   const BrandMark({super.key, this.size = 20});
   final double size;
@@ -88,8 +87,8 @@ class _MarkPainter extends CustomPainter {
     switch (p.look.mark) {
       case BrandMarkStyle.terminal:
         _terminal(canvas, size);
-      case BrandMarkStyle.flower:
-        _flower(canvas, size);
+      case BrandMarkStyle.paw:
+        _paw(canvas, size);
       case BrandMarkStyle.racing:
         canvas.scale(size.width / 44);
         canvas.translate(0, 6);
@@ -158,28 +157,20 @@ class _MarkPainter extends CustomPainter {
     }
   }
 
-  void _flower(Canvas canvas, Size size) {
-    canvas.save();
-    canvas.translate(size.width / 2, size.height / 2);
-    canvas.scale(size.width / 40);
-    final petal = Path()
-      ..moveTo(0, -2)
-      ..cubicTo(-2, -5, -12, -11, -7, -17)
-      ..quadraticBezierTo(-3, -20, 0, -17)
-      ..quadraticBezierTo(4, -20, 7, -17)
-      ..cubicTo(11, -11, 2, -5, 0, -2)
-      ..lineTo(0, -9);
-    final pen = Paint()
-      ..color = p.navigation
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.2
-      ..strokeJoin = StrokeJoin.round;
-    for (var i = 0; i < 5; i++) {
-      canvas.drawPath(petal, pen);
-      canvas.rotate(2 * math.pi / 5);
+  void _paw(Canvas canvas, Size size) {
+    canvas.scale(size.width / 32);
+    final ink = Paint()..color = p.brand;
+    for (final toe in const [Offset(5, 13), Offset(12, 7), Offset(20, 7), Offset(27, 13)]) {
+      canvas.drawOval(Rect.fromCenter(center: toe, width: 6, height: 8), ink);
     }
-    canvas.drawCircle(Offset.zero, 3, Paint()..color = p.navigation);
-    canvas.restore();
+    canvas.drawPath(
+      Path()
+        ..moveTo(16, 13)
+        ..cubicTo(9, 13, 1, 30, 11, 28)
+        ..quadraticBezierTo(16, 26, 21, 28)
+        ..cubicTo(31, 30, 23, 13, 16, 13),
+      ink,
+    );
   }
 
   /// 숲 테마의 호수 위로 겹치는 두 능선.

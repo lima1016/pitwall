@@ -317,33 +317,29 @@ void main() {
     expect(theme.terminalFontSize, terminalFontMax);
   });
 
-  testWidgets('일반: 스타일 [기본] [무궁화]를 누르면 색과 바탕 그림이 바로 바뀐다', (tester) async {
+  testWidgets('펫 스타일은 고유 색과 그림을 쓰고 기본으로 돌아오면 밝기 선택을 복원한다', (tester) async {
     final theme = ThemeController(SettingsStore(null));
-    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
-    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+    await theme.setChoice(ThemeChoice.dark);
     await pumpApp(tester, theme: theme);
-    expect(find.byKey(const ValueKey('mugunghwa-art')), findsNothing);
     await openSettings(tester);
     await section(tester, SettingsSection.appearance);
-    await tester.tap(find.byKey(const ValueKey('palette-mugunghwa')));
-    await tester.pumpAndSettle();
-    expect(theme.palette, PaletteChoice.mugunghwa);
-    final off = find.byKey(const ValueKey('petals-switch'));
-    expect(off, findsOneWidget);
-    await tester.tap(off);
-    await tester.pumpAndSettle();
-    expect(theme.petals, isFalse);
-    expect(find.byKey(const ValueKey('hanji-petal-0')), findsNothing);
-    expect(paletteOf(tester), same(Palette.mugunghwaDark));
-    expect(find.byKey(const ValueKey('mugunghwa-art')), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('theme-light')));
-    await tester.pumpAndSettle();
-    expect(paletteOf(tester), same(Palette.mugunghwaLight));
-    await tester.tap(find.byKey(const ValueKey('palette-basic')));
-    await tester.pumpAndSettle();
-    expect(paletteOf(tester), same(Palette.light));
-    expect(off, findsNothing);
-    expect(find.byKey(const ValueKey('mugunghwa-art')), findsNothing);
+    expect(find.byKey(const ValueKey('palette-mugunghwa')), findsNothing);
+    for (final (choice, palette) in [
+      (PaletteChoice.pit, Palette.pit),
+      (PaletteChoice.pi, Palette.pi),
+      (PaletteChoice.coni, Palette.coni),
+      (PaletteChoice.basic, Palette.dark),
+    ]) {
+      final card = find.byKey(ValueKey('palette-${choice.name}'));
+      await tester.ensureVisible(card);
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+      expect(theme.palette, choice);
+      expect(theme.choice, ThemeChoice.dark);
+      expect(paletteOf(tester), same(palette));
+      expect(find.byKey(const ValueKey('theme-light')), choice == PaletteChoice.basic ? findsOneWidget : findsNothing);
+      expect(find.byKey(const ValueKey('pet-scenery')), choice == PaletteChoice.basic ? findsNothing : findsOneWidget);
+    }
   });
 
   testWidgets('일반: 스타일 [숲]을 누르면 색·모양이 바로 바뀌고, [기본]으로 돌아오면 모양도 돌아온다', (tester) async {
@@ -362,7 +358,7 @@ void main() {
     expect(paletteOf(tester), same(Palette.grandPrixDark));
     await tester.tap(find.byKey(const ValueKey('palette-forest')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('mugunghwa-art')), findsNothing);
+    expect(find.byKey(const ValueKey('pet-scenery')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('theme-light')));
     await tester.pumpAndSettle();
     expect(paletteOf(tester), same(Palette.forestLight));

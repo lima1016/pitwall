@@ -183,6 +183,9 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - **`session-hooks.json`**: 서버 시작 때 쓴다. `{"hooks": {<각 이벤트>: [{"hooks":[{"type":"command","command":"\"<hook exe>\" hook <이벤트> --session"}]}]}, "statusLine": {"type":"command","command":"\"<hook exe>\" statusline","padding":0}}`.
 - **앱 쪽 파일** (`%APPDATA%\pitwall\`, macOS `~/Library/Application Support/pitwall/`): `app_settings.json`은 화면 설정만(토큰·포트 없음, 모르는 필드 보존). 깨졌으면 저장할 때 `app_settings.json.bad` 하나로 남기고 기본값에서 시작. 예외 `server_exe`는 사용자가 넣고 앱은 읽기만(7.2). 그 밖 `pets/`, `logs/app.log`(1MB), `logs/update.log`·`uninstall.log`(256KB), 각 `.1` 하나. 앱은 `config.toml`의 `[notifications]`만 읽는다.
 
+- `app_settings.json`의 `palette` 값 `pit`·`pi`·`coni`는 밝기 설정 `theme`를 바꾸지 않고 각 펫의 고정 색상을 쓴다. 기존 `mugunghwa`는 `pit`로 읽는다.
+- `app_settings.json`의 `pet.selected`는 기본 랙돌이면 `null`, 다른 내장 펫이면 `@nori`·`@bunny`·`@classic`, 가져온 펫이면 등록된 영숫자 id다. 알 수 없는 값은 기본으로 돌아간다.
+
 ---
 
 ## 6. API
