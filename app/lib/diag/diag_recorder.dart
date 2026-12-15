@@ -13,6 +13,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
 
+import '../api/pty_control.dart';
 import '../ui/frame_cost.dart';
 import 'isolate_beat.dart';
 import 'keyboard_layout.dart';
@@ -394,6 +395,8 @@ class DiagSummary {
   /// 서버 연결이 다시 열린 횟수(보던 터미널이 있을 때만). [terminalResets] 중 이 때문인 것을 가른다.
   int reconnects = 0;
   int stalls = 0;
+  int backgroundStalls = 0, backgroundMaxMs = 0;
+  int syncMarkers = 0;
   int? maxStallMs;
   int frames = 0;
   int slowFrames = 0;
@@ -544,7 +547,8 @@ class DiagSummary {
       'echo ${_echo()} (n ${echoMs.length})',
       'output clear $clears (composing $clearsComposing) · sync $syncs (composing $syncsComposing) · terminal-reset $terminalResets (reconnect $reconnects)',
       'size-mismatch $sizeMismatch',
-      'frames $frames · slow(${refreshHz > 0 ? '${refreshHz.round()}Hz' : '>16ms'}) $slowFrames · max $max · stall max $stall (>100ms $stalls)',
+      'frames $frames · slow(${refreshHz > 0 ? '${refreshHz.round()}Hz' : '>16ms'}) $slowFrames · max $max · stall max $stall (>100ms $stalls)'
+          '${backgroundStalls == 0 ? '' : ' · background $backgroundStalls (max ${backgroundMaxMs}ms)'}',
       'memory $mem',
       'raster ${_raster()} · build ${_build()} · fps ${_fps()} · beats $beats · heavy ${_heavy()}'
           '${spikes.isEmpty ? '' : ' · spikes ${spikes.join(' ')}'}',
@@ -622,6 +626,7 @@ class DiagRecorder extends ChangeNotifier {
     void Function(TimingsCallback)? addTimings,
     void Function(TimingsCallback)? removeTimings,
     int Function()? rss,
+    bool Function()? windowActive,
     String Function()? keyboard,
     int Function()? displays,
     double Function()? viewDpr,
@@ -644,11 +649,13 @@ class DiagRecorder extends ChangeNotifier {
        _viewSize = viewSize ?? _firstViewSize,
        _addTimings = addTimings ?? ((c) => SchedulerBinding.instance.addTimingsCallback(c)),
        _removeTimings = removeTimings ?? ((c) => SchedulerBinding.instance.removeTimingsCallback(c)),
+       _windowActive = windowActive ?? (() => WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed),
        _rss = rss ?? (() => ProcessInfo.currentRss);
 
   final DateTime Function() _clock;
   final void Function(TimingsCallback) _addTimings;
   final void Function(TimingsCallback) _removeTimings;
+  final bool Function() _windowActive;
   final int Function() _rss;
 
   /// 논리 코어 수. CPU %는 PC 전체 대비라, 코어 하나를 다 쓰면 100/코어 수 %다.
@@ -700,6 +707,7 @@ class DiagRecorder extends ChangeNotifier {
   Timer? _stallTimer;
   DateTime? _lastTick;
   double? _dpr;
+  final _waitingContent = <Object, DateTime>{};
   final _pending = <Object, DateTime>{};
   final _warned = <Object>{};
   final _stages = <Object, Map<InputStage, int>>{};
@@ -782,6 +790,7 @@ class DiagRecorder extends ChangeNotifier {
     _launchEarlyOut.clear();
     _composingJumped = false;
     _composingOut = false;
+    _waitingContent.clear();
     _pending.clear();
     _stages.clear();
     _warned.clear();
@@ -1115,6 +1124,10 @@ class DiagRecorder extends ChangeNotifier {
     final rss = _rssMb();
     if (lag > _stallOver) {
       s.stalls++;
+      if (!_windowActive()) {
+        s.backgroundStalls++;
+        if (lag > s.backgroundMaxMs) s.backgroundMaxMs = lag;
+      }
       note(Incident.stall, lag);
       final before = _win.rssMb;
       final stall = DiagStall._(
@@ -1149,6 +1162,7 @@ class DiagRecorder extends ChangeNotifier {
     final s = _s;
     if (s == null) return null;
     _expireInputs(_clock());
+    _waitingContent.clear();
     _pending.clear();
     _stages.clear();
     _warned.clear();
@@ -1346,6 +1360,7 @@ class DiagRecorder extends ChangeNotifier {
         if (us >= 0 && us <= 2000000) _s!.timeline.stage('${e.key.name}ToSend', us);
       }
     }
+    _waitingContent.remove(pane);
     _pending.putIfAbsent(pane, _clock);
   }
 
@@ -1353,14 +1368,24 @@ class DiagRecorder extends ChangeNotifier {
   void output(Uint8List data, {required bool composing, Object pane = 0, bool matchInput = true}) {
     final s = _s;
     if (s == null) return;
-    if (matchInput) arrived(pane);
+    if (matchInput) arrived(pane, data);
     _scanOutput(s, data, composing);
   }
 
-  void arrived(Object pane) {
+  void arrived(Object pane, [Uint8List? bytes]) {
     final s = _s;
     if (s == null) return;
     final at = _pending.remove(pane);
+    final start = _waitingContent.remove(pane) ?? at;
+    if (start != null) {
+      if (bytes != null && syncMarkerOnly(bytes)) {
+        if (_waitingContent.length >= 128) _waitingContent.remove(_waitingContent.keys.first);
+        _waitingContent[pane] = start;
+      } else {
+        final us = _clock().difference(start).inMicroseconds;
+        if (us >= 0) s.timeline.stage('sendToNonMarker', us);
+      }
+    }
     if (at != null) {
       _warned.remove(pane);
       final d = _clock().difference(at).inMilliseconds.clamp(0, 1 << 40);

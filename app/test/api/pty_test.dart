@@ -854,6 +854,37 @@ void main() {
       expect(b.writes, ['ABC']);
     });
 
+    test('늦은 응답도 동기화 시작과 첫 본문까지는 출력 박자를 기다리지 않는다', () async {
+      var now = DateTime(2026);
+      final hub = PtyHub(outputInterval: tick, windowActive: () => true, clock: () => now);
+      hub.connected(Wire().send);
+      final view = FakeView();
+      hub.subscribe('t1', view);
+      hub.input('t1', 'a');
+      now = now.add(const Duration(milliseconds: 1300));
+      hub.handleOutput('t1', b64('\x1b[?2026h'));
+      expect(view.writes, hasLength(1));
+      hub.handleOutput('t1', b64('a\x1b[?2026l'));
+      expect(view.writes, hasLength(2));
+      hub.handleOutput('t1', b64('more'));
+      expect(view.writes, hasLength(2));
+      await wait();
+      expect(view.text, endsWith('more'));
+    });
+
+    test('터미널 자동 응답은 대기 중인 출력을 비우거나 입력 우선 처리를 켜지 않는다', () async {
+      final hub = PtyHub(outputInterval: tick, windowActive: () => true);
+      hub.connected(Wire().send);
+      final view = FakeView();
+      hub.subscribe('t1', view);
+      hub.handleOutput('t1', b64('a'));
+      expect(hub.reply('t1', 'reply'), isTrue);
+      hub.handleOutput('t1', b64('b'));
+      expect(view.writes, isEmpty);
+      await wait();
+      expect(view.text, 'ab');
+    });
+
     test('키를 누른 터미널의 출력은 바로 넘기고, 모아 둔 것도 그때 먼저 넘긴다', () async {
       final hub = PtyHub(outputInterval: tick, windowActive: () => true);
       hub.connected(Wire().send);
