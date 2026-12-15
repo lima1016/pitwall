@@ -48,6 +48,48 @@ Future<List<int>> pixels(WidgetTester tester) async {
 }
 
 void main() {
+  // 움직임과 무관하게 양쪽 눈 안에만 나타나는 집중 표시를 원화 좌표에서 확인한다.
+  for (final (pet, left, right, gleam) in [
+    (BuiltinPet.pit, const Offset(287, 255), const Offset(414, 221), const Color(0xff6bfaff)),
+    (BuiltinPet.nori, const Offset(258, 284), const Offset(411, 234), const Color(0xffffc770)),
+    (BuiltinPet.bunny, const Offset(311, 244), const Offset(447, 201), const Color(0xffffdfb0)),
+  ]) {
+    testWidgets('${pet.name} 작업 시작 후 양쪽 눈에 집중 표시가 나타난다', (tester) async {
+      await showPet(tester, pet, PetMood.working);
+      final active = painter(tester);
+      final source = active.image;
+      expect((source.width, source.height), (627, 627));
+      Future<List<int>> highlights() async {
+        final recorder = ui.PictureRecorder();
+        active.paint(Canvas(recorder), const Size.square(627));
+        final picture = recorder.endRecording();
+        return (await tester.runAsync(() async {
+          final image = await picture.toImage(627, 627);
+          try {
+            final data = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+            int count(Offset eye) {
+              var n = 0;
+              for (var y = eye.dy.toInt() - 10; y < eye.dy + 54; y++) {
+                for (var x = eye.dx.toInt() - 48; x < eye.dx + 48; x++) {
+                  if (data.getUint32((627 * y + x) * 4) == ((gleam.toARGB32() << 8 | 255) & 0xffffffff)) n++;
+                }
+              }
+              return n;
+            }
+
+            return [count(left), count(right)];
+          } finally {
+            image.dispose();
+            picture.dispose();
+          }
+        }))!;
+      }
+
+      expect(await highlights(), everyElement(lessThan(10)));
+      await tester.pump(const Duration(milliseconds: 145));
+      expect(await highlights(), everyElement(greaterThan(25)));
+    });
+  }
   for (final pet in [BuiltinPet.pit, BuiltinPet.nori, BuiltinPet.bunny]) {
     testWidgets('${pet.name} 작업 시작 때만 눈빛이 바뀌고 작업이 이어지면 유지된다', (tester) async {
       await showPet(tester, pet, PetMood.working);

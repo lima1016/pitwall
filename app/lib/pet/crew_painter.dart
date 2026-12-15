@@ -85,6 +85,11 @@ class _Frame {
     final elapsed = working ? seconds + 1.22 : seconds;
     final t = mood == PetMood.done ? min(seconds / 1.1, 1.0) * 1.84 : elapsed % 6;
     final p = t * pi / 3;
+    if (pit || mood == PetMood.done || (bunny && working)) {
+      c.translate(313, 313);
+      c.scale(.94);
+      c.translate(-313, -313);
+    }
     if (working && bunny) {
       runBunny(t, p);
       return;
@@ -101,7 +106,7 @@ class _Frame {
     final look = watch ? _pulse(t - 3.8, 1.14) : _pulse(t - 3.65 + .25 * pet.index, 1.24);
     if (mood == PetMood.done) {
       final leap = _pulse(t - .82, .49), rebound = _pulse(t - 1.52, .21);
-      rotate(const Offset(275, 437), -.091 * leap + .027 * rebound + .025 * sin(4 * q), dy: -51 * leap - 10 * rebound);
+      rotate(const Offset(310, 470), -.091 * leap + .027 * rebound + .025 * sin(4 * q), dy: -34 * leap - 10 * rebound);
     }
     if (working && pit) {
       speed(seconds);
@@ -110,16 +115,24 @@ class _Frame {
         k * (2.9 * sin(8 * p) + 1.2 * sin(14 * p)),
       );
     }
-    if (idle && pit) dot(353, 278, 35, 36, 0xff76586b);
-    if (watch) dot(129, 341, 47, 41, 0xff624a57);
+    if (idle && pit) dot(146, 409, 38, 35, 0xff76586b);
+    if (watch) dot(150, 378, 41, 42, 0xff624a57);
     joint(
       r.tail,
       watch
           ? .18 * sin(2 * p) + .06 * sin(3 * p)
           : (pet == BuiltinPet.nori ? .255 : .14) * sin((idle ? 2 : 6) * q) + .05 * sin(4 * q),
     );
+    if (pet == BuiltinPet.nori && !idle) {
+      if (mood == PetMood.done) {
+        dot(116, 414, 36, 42, 0xffe98c32);
+      } else {
+        dot(176, 458, 29, 36, 0xffe98c32);
+      }
+    }
     if (r.head == null) ears(t, q, look);
     layer(r.body);
+    if (pet == BuiltinPet.nori && working) dot(426, 390, 30, 25, 0xffdf7d26);
     if (r.head != null) {
       final (tilt, drop) = switch (mood) {
         PetMood.working => (
@@ -155,17 +168,25 @@ class _Frame {
   void ears(double t, double q, double look) {
     if (r.ear == null) return;
     if (pet == BuiltinPet.pit) {
-      c.save();
-      rotate(const Offset(134, 145), .6);
-      dot(134, 145, 23, 53, 0xff8c6979);
-      c.restore();
-      c.save();
-      rotate(const Offset(289, 78), .37);
-      dot(289, 78, 48, 14, 0xff8c6979);
-      c.restore();
+      dot(147, 152, 26, 38, 0xff8c6979);
+      dot(315, 76, 39, 23, 0xff8c6979);
       joint(r.ear, .19 * _pulse(t - .94, .155) - .057 * _pulse(t - 1.145, .16) + .084 * _pulse(t - 1.34, .13));
       joint(r.other, -.165 * _pulse(t - 4.58, .20) + .04 * _pulse(t - 4.84, .18));
       return;
+    }
+    // 늘어진 귀가 흔들려도 뺨과 맞닿는 쪽은 털로 이어진다.
+    switch (mood) {
+      case PetMood.waiting:
+        dot(191, 290, 30, 72, 0xfff4d1c6);
+        dot(437, 250, 23, 63, 0xfff4d1c6);
+      case PetMood.idle:
+        dot(179, 329, 32, 77, 0xfff4d1c6);
+        dot(429, 290, 30, 78, 0xfff4d1c6);
+      case PetMood.done:
+        dot(164, 263, 25, 58, 0xfff4d1c6);
+        dot(462, 292, 23, 64, 0xfff4d1c6);
+      case PetMood.working:
+        break;
     }
     final flick = _pulse(t - 1.46, .24) - .35 * _pulse(t - 1.78, .29);
     joint(r.ear, .061 * sin(3 * q) + .135 * flick + .05 * look);
@@ -201,44 +222,27 @@ class _Frame {
   void runBunny(double t, double q) {
     final wave = k * sin(4 * q), raise = .5 + .5 * wave;
     final push = k * _pulse((t + 2.82) % 3 - .77, .39);
-    rotate(const Offset(312, 584), k * .026 * sin(4 * q - .4), dy: -9 * push);
-    dot(308, 429, 70, 49, 0xffd45b0d);
-    dot(251, 461, 31, 24, 0xffbd520e);
-    dot(211, 481, 37, 43, 0xffeed9ce);
-    dot(368, 393, 23, 27, 0xfff38116);
+    rotate(const Offset(339, 564), k * .026 * sin(4 * q - .4), dy: -9 * push);
+    dot(310, 363, 48, 34, 0xffdb6b12);
+    dot(443, 350, 24, 29, 0xffdb6b12);
     layer(r.body);
-    c.drawOval(
-      const Rect.fromLTWH(174, 441, 62, 74),
-      Paint()
-        ..shader = ui.Gradient.radial(
-          const Offset(206, 485),
-          44,
-          const [Color(0xfffff6f1), Color(0xffdcb4a1)],
-          null,
-          TileMode.clamp,
-          null,
-          const Offset(197, 463),
-          2,
-        ),
-    );
-    joint(r.fist, -.048 + k * .075 * sin(4 * q + .8) - .055 * push);
     c.save();
     rotate(r.neck, .012 * sin(4 * q - .6), dy: -1.6 * wave);
-    dot(223, 202, 28, 24, 0xfffff1ec);
-    dot(303, 166, 31, 26, 0xfffff1ec);
+    dot(235, 290, 44, 73, 0xffffefe7);
+    dot(216, 222, 26, 51, 0xffef7814);
+    dot(283, 404, 22, 26, 0xffb14a0b);
+    dot(493, 236, 27, 69, 0xffffefe7);
+    dot(502, 316, 30, 37, 0xffefb6a2);
     joint(r.ear, .08 * sin(4 * q - .96) + .07 * push);
     joint(r.other, -.056 * sin(4 * q - 1.3) - .07 * push);
-    dot(233, 317, 45, 70, 0xffffece5);
-    dot(200, 261, 22, 43, 0xffd96114);
     layer(r.head);
     _eyes(c, r.eyes!, pet, k, 0);
     c.restore();
-    c.save();
-    rotate(const Offset(285, 420), .09 * wave + .045 * push);
-    dot(242, 427, 31, 27, 0xff492f28);
-    layer(r.hand);
-    joint(r.flag, -.264 - .365 * wave - .06 * sin(8 * q - .6));
-    c.restore();
+    joint(r.fist, -.048 + k * .075 * sin(4 * q + .8) - .055 * push);
+    // 깃발이 왼쪽 귀에서 떨어질 때 귀 안쪽과 손목을 이어 준다.
+    dot(206, 286, 32, 66, 0xffffe6df);
+    dot(256, 363, 30, 31, 0xffffe6df);
+    joint(r.flag, .04 - .18 * wave - .035 * sin(8 * q - .6));
     layer(r.mark, x: 10 * raise, y: 3 - 9 * raise, opacity: k * (.46 + .54 * raise));
   }
 }

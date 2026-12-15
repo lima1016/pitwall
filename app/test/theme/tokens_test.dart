@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' show Brightness, Color;
 
+import 'package:flutter/painting.dart' show HSLColor;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/types.dart';
@@ -161,6 +162,13 @@ void main() {
         expect(p.surface2, isNot(p.surface));
         expect(p.lineStrong.a, greaterThan(p.line.a));
         expect(p.hotLine.a, greaterThan(p.hotBg.a));
+      }
+    });
+
+    test('파이의 바탕·강조색·터미널 선택은 노란 계열이다', () {
+      const pi = Palette.pi;
+      for (final color in [pi.bg, pi.panel, pi.brand, pi.accent, pi.terminal.selection]) {
+        expect(HSLColor.fromColor(color).hue, inInclusiveRange(40, 60));
       }
     });
 

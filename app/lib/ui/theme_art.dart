@@ -14,7 +14,7 @@ import '../theme/tokens.dart';
 // 물리 픽셀 기준 확대 한도. 창 밖으로 잘리는 축도 이 한도를 넘지 않는다.
 const _maxScale = 1.25;
 const _circuitSize = Size(2172, 724);
-const _petSize = Size(2172, 724);
+const _petSize = Size(1254, 416);
 const _lakeSize = Size(2400, 705);
 
 Size _sceneSize(Size bounds, Size source, double dpr) {
@@ -165,17 +165,20 @@ class _ThemeArtState extends State<ThemeArt> {
                         gradient: LinearGradient(
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
-                          colors: [p.bg, p.bg.withValues(alpha: .64), p.bg.withValues(alpha: .4)],
-                          stops: const [0, .36, 1],
+                          colors: [p.bg, p.bg.withValues(alpha: .46), p.bg.withValues(alpha: .32)],
+                          stops: const [0, .32, 1],
                         ),
                       ),
-                      child: Image.asset(
-                        art,
-                        key: const ValueKey('pet-scenery'),
-                        fit: BoxFit.cover,
-                        alignment: const Alignment(.44, .18),
-                        cacheWidth: _coverWidth(size.width, size.height, dpr, _petSize),
-                        excludeFromSemantics: true,
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Image.asset(
+                          art,
+                          key: const ValueKey('pet-scenery'),
+                          fit: BoxFit.cover,
+                          alignment: const Alignment(.44, .18),
+                          cacheWidth: _coverWidth(size.width, size.height, dpr, _petSize),
+                          excludeFromSemantics: true,
+                        ),
                       ),
                     ),
                   ),

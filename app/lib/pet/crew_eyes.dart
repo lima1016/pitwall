@@ -41,7 +41,8 @@ void _cover(Canvas c, Path cover, BuiltinPet pet, double alpha) {
   c.saveLayer(bounds, Paint()..color = const Color(0xffffffff).withValues(alpha: alpha));
   c.drawRect(bounds, Paint()..shader = _lids[pet]);
   c.drawRect(
-    bounds,
+    // 회전한 눈꺼풀 가장자리에 얇은 사각 테두리가 남지 않게 바깥까지 지운다.
+    bounds.inflate(8),
     Paint()
       ..shader = _fade
       ..blendMode = BlendMode.dstIn,
