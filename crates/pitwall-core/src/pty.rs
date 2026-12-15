@@ -1753,37 +1753,37 @@ mod tests {
         (tag, pty)
     }
 
-    /// 받은 입력을 모으는 writer.
-    struct Recorder(Arc<Mutex<Vec<u8>>>);
-
-    impl Write for Recorder {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            lock(&self.0).extend_from_slice(buf);
-            Ok(buf.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    /// 정해진 조각을 차례로 읽게 하는 reader.
-    struct Reads(VecDeque<&'static [u8]>);
-
-    impl Read for Reads {
-        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-            let Some(c) = self.0.pop_front() else {
-                return Ok(0);
-            };
-            buf[..c.len()].copy_from_slice(c);
-            Ok(c.len())
-        }
-    }
-
     /// 새 ConPTY(`conpty.dll`)의 시작 질의가 여러 읽기로 나뉘어 와도 서버가 한 번 답하고 떼어 낸다.
     /// 그 뒤 프로그램이 묻는 커서 위치는 화면·클라이언트로 그대로 간다 (DESIGN.md 4.5).
     #[cfg(windows)]
     #[test]
     fn split_startup_queries_are_answered_once_and_later_ones_kept() {
+        /// 받은 입력을 모으는 writer.
+        struct Recorder(Arc<Mutex<Vec<u8>>>);
+
+        impl Write for Recorder {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                lock(&self.0).extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        /// 정해진 조각을 차례로 읽게 하는 reader.
+        struct Reads(VecDeque<&'static [u8]>);
+
+        impl Read for Reads {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let Some(c) = self.0.pop_front() else {
+                    return Ok(0);
+                };
+                buf[..c.len()].copy_from_slice(c);
+                Ok(c.len())
+            }
+        }
+
         let m = PtyManager::default();
         let (_, pty) = fake_pty(
             &m,
