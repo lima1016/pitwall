@@ -54,6 +54,44 @@ bool selected(WidgetTester tester, Finder row) =>
     tester.getSemantics(row).flagsCollection.isSelected == Tristate.isTrue;
 
 void main() {
+  for (final choice in [PaletteChoice.pit, PaletteChoice.pi, PaletteChoice.coni]) {
+    testWidgets('${choice.name} 발자국과 강조색이 Jira에도 이어지고 배경을 끄면 발자국이 사라진다', (tester) async {
+      final theme = ThemeController(SettingsStore(null));
+      await theme.setPalette(choice);
+      await pumpWithJira(tester, theme: theme);
+      final trail = find.byKey(const ValueKey('sidebar-paw-trail'));
+      for (final row in [sessionsRow, dashboardRow, jiraRow]) {
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+        expect(trail, findsOneWidget);
+        expect(tester.getRect(find.byType(Sidebar)).contains(tester.getCenter(trail)), isTrue);
+      }
+      final mine = find.byKey(const ValueKey('jira-nav-mine-assigned'));
+      await tester.tap(mine);
+      await tester.pumpAndSettle();
+      final accent = tester.element(mine).pal.accent;
+      expect(find.descendant(of: mine, matching: find.byIcon(Icons.pets)), findsOneWidget);
+      expect(tester.widget<Text>(find.text('PW-1').first).style!.color, accent);
+      await tester.tap(find.byKey(const ValueKey('jira-row-PW-1')));
+      await tester.pumpAndSettle();
+      final detail = find.byKey(const ValueKey('jira-detail-pane'));
+      final scene = find.byKey(const ValueKey('pet-scenery'));
+      expect(detail, findsOneWidget);
+      expect(scene, findsOneWidget);
+      expect(tester.getRect(scene).right, lessThanOrEqualTo(tester.getRect(detail).left));
+      await theme.setArt(false);
+      await tester.pumpAndSettle();
+      expect(trail, findsNothing);
+      expect(find.byKey(const ValueKey('pet-scenery')), findsNothing);
+      await theme.setPalette(PaletteChoice.basic);
+      await theme.setArt(true);
+      await tester.pumpAndSettle();
+      expect(trail, findsNothing);
+      expect(tester.widget<Text>(find.text('PW-1').first).style!.color, jiraBlue);
+      expectClean(tester);
+    });
+  }
+
   for (final choice in [ThemeChoice.light, ThemeChoice.dark]) {
     testWidgets('그랑프리 ${choice.name}에서 사이드바 전체 높이에 반투명 바탕과 구분선을 유지한다', (tester) async {
       final theme = ThemeController(SettingsStore(null));

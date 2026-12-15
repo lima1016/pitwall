@@ -9,7 +9,13 @@ import '../../notify/desktop_shell.dart' show WindowChrome;
 import '../../theme/tokens.dart';
 import '../common.dart' show RunSpinner;
 import '../jira_view.dart' show jiraBlue;
+import '../terminal_pane.dart' show TerminalFontScope;
+import '../theme_art.dart';
 import '../title_bar.dart' show WindowDragArea;
+
+extension JiraPalette on Palette {
+  Color get jiraAccent => petTheme ? accent : jiraBlue;
+}
 
 /// Jira 화면 맨 위 줄의 창 버튼 높이. 크게 보기 탭 줄과 같다.
 const jiraTopRowHeight = 36.0;
@@ -54,6 +60,22 @@ class JiraPaneFrame extends InheritedWidget {
       side != old.side || windowRow != old.windowRow || chrome != old.chrome || trailing != old.trailing;
 }
 
+/// 상세 칸을 제외한 본문 크기로 펫 풍경을 그린다. 너비가 바뀌어도 본문 상태는 유지한다.
+class JiraBody extends StatelessWidget {
+  const JiraBody({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.expand,
+    children: [
+      if (context.pal.petTheme && (TerminalFontScope.maybeOf(context)?.showArt ?? true))
+        const ThemeArt(sidebarWidth: 0),
+      child,
+    ],
+  );
+}
+
 /// 가운데 칸(목록·내 할 일·팀·알림)의 머리 줄 | 본문. [JiraPaneFrame] 안이면 머리 줄이 오른쪽 칸 위까지 가고,
 /// 창 맨 위 줄이면 창 버튼이 그 끝에 붙는다. [divider]면 머리 줄 아래 선(폭 끝까지).
 class JiraPaneLayout extends StatelessWidget {
@@ -86,7 +108,7 @@ class JiraPaneLayout extends StatelessWidget {
         Expanded(
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [Expanded(child: body), ?side],
+            children: [Expanded(child: JiraBody(child: body)), ?side],
           ),
         ),
       ],
@@ -106,7 +128,7 @@ class JiraStatusPill extends StatelessWidget {
     final p = context.pal;
     final (bg, fg) = switch (status.category) {
       JiraStatusCategory.todo => (p.fillHover, p.fg2),
-      JiraStatusCategory.inProgress => (jiraBlue.withValues(alpha: 0.14), jiraBlue),
+      JiraStatusCategory.inProgress => (p.jiraAccent.withValues(alpha: 0.14), p.jiraAccent),
       JiraStatusCategory.done => (p.okBg, p.ok),
     };
     final pill = Container(
@@ -321,7 +343,7 @@ class JiraPopupRow extends StatelessWidget {
                 height: 13,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: c ? jiraBlue : const Color(0x00000000),
+                  color: c ? p.jiraAccent : const Color(0x00000000),
                   borderRadius: BorderRadius.circular(3),
                   border: c ? null : Border.all(color: p.lineStrong),
                 ),
@@ -389,15 +411,15 @@ String jiraFirstPrompt(JiraIssueDetail d) {
 
 final _cmdSpecial = RegExp(r'["%^&|<>!()\s]+');
 
-/// Jira 표시: 파란 둥근 마름모 (로고가 아니다, spec 2026-12-02-jira-easy §2 비목표). 가운데는 뚫려 있다.
+/// Jira 표시: 둥근 마름모 (로고가 아니다, spec 2026-12-02-jira-easy §2 비목표). 가운데는 뚫려 있다.
 class JiraMark extends StatelessWidget {
-  const JiraMark({super.key, this.size = 14, this.color = jiraBlue});
+  const JiraMark({super.key, this.size = 14, this.color});
   final double size;
-  final Color color;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) =>
-      SizedBox(width: size, height: size, child: CustomPaint(painter: _MarkPainter(color)));
+      SizedBox(width: size, height: size, child: CustomPaint(painter: _MarkPainter(color ?? context.pal.jiraAccent)));
 }
 
 class _MarkPainter extends CustomPainter {
@@ -426,14 +448,14 @@ class _MarkPainter extends CustomPainter {
   bool shouldRepaint(_MarkPainter old) => old.color != color;
 }
 
-/// 안 읽었지만 새것이 아닌 알림: 키 앞 6px 파란 점 (새 알림은 왼쪽 파란 줄).
+/// 안 읽었지만 새것이 아닌 알림: 키 앞 6px 점 (새 알림은 왼쪽 줄).
 class JiraUnreadDot extends StatelessWidget {
   const JiraUnreadDot({super.key});
 
   @override
-  Widget build(BuildContext context) => const SizedBox(
+  Widget build(BuildContext context) => SizedBox(
     width: 6,
     height: 6,
-    child: DecoratedBox(decoration: BoxDecoration(color: jiraBlue, shape: BoxShape.circle)),
+    child: DecoratedBox(decoration: BoxDecoration(color: context.pal.jiraAccent, shape: BoxShape.circle)),
   );
 }

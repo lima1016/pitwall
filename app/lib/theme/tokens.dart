@@ -75,8 +75,8 @@ class Palette extends ThemeExtension<Palette> {
   /// 모양·글꼴·풍경. 한 묶음의 라이트·다크는 같은 값을 쓴다.
   final Look look;
 
-  /// 펫과 숲은 바탕 그림을 그대로 보이고 서킷은 접힌 띠와 같은 반투명 패널을 쓴다.
-  Color? get sidebarFill => art != null ? null : panelFill;
+  /// 숲은 바탕 그림을 그대로 보이고 서킷은 접힌 띠와 같은 반투명 패널을 쓴다.
+  Color? get sidebarFill => panelFill;
 
   /// 접힌 띠·오른쪽 패널 바탕. 서킷은 글자 뒤에 반투명 패널을 둔다.
   Color? get panelFill => racing ? panel.withValues(alpha: .91) : look.scenery ? null : panel;

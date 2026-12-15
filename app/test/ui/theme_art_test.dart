@@ -17,7 +17,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: themeFor(palette),
-          home: Scaffold(body: ThemeArt(sidebarWidth: 56, collapsed: true, clock: clock)),
+          home: Scaffold(body: ThemeArt(sidebarWidth: 56, clock: clock)),
         ),
       );
       for (final (size, dpr) in const [
@@ -56,7 +56,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: themeFor(palette),
-          home: Scaffold(body: ThemeArt(sidebarWidth: 56, collapsed: true, clock: clock)),
+          home: Scaffold(body: ThemeArt(sidebarWidth: 56, clock: clock)),
         ),
       );
       for (final size in const [Size(640, 1080), Size(1360, 860), Size(1920, 620)]) {

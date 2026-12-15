@@ -290,6 +290,7 @@ class PitwallApp extends StatelessWidget {
                               onExpand: toggle,
                             )
                           : Sidebar(
+                              showArt: theme.showArt,
                               controller: controller,
                               tree: tree,
                               onNavigate: overlay ? toggle : null,
@@ -337,10 +338,10 @@ class PitwallApp extends StatelessWidget {
                       fit: StackFit.expand,
                       children: [
                         // 바탕 층: 펫·숲·서킷 풍경.
-                        if (theme.showArt)
+                        // Jira는 상세 패널이 열려도 펫이 가려지지 않도록 본문에서 그린다.
+                        if (theme.showArt && !(jira != null && context.pal.petTheme))
                           ThemeArt(
                             sidebarWidth: collapsed || overlay ? SidebarRail.width : Sidebar.width,
-                            collapsed: collapsed || overlay,
                             clock: dayClock,
                           ),
                         row,

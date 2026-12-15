@@ -13,7 +13,6 @@ import '../../state/jira_workspace.dart';
 import '../../theme/tokens.dart';
 import '../common.dart';
 import '../dialog_kit.dart';
-import '../jira_view.dart' show jiraBlue;
 import 'jira_common.dart';
 import 'jira_list.dart' show jiraNavTitle;
 
@@ -53,15 +52,15 @@ class JiraQuickChips extends StatelessWidget {
       height: 26,
       padding: const EdgeInsets.symmetric(horizontal: 10),
       decoration: BoxDecoration(
-        color: on ? jiraBlue.withValues(alpha: 0.14) : p.surface2,
+        color: on ? p.jiraAccent.withValues(alpha: 0.14) : p.surface2,
         borderRadius: BorderRadius.circular(13),
-        border: Border.all(color: on ? jiraBlue : p.lineStrong),
+        border: Border.all(color: on ? p.jiraAccent : p.lineStrong),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (icon != null) ...[Icon(icon, size: 12, color: on ? jiraBlue : p.faint), const SizedBox(width: 4)],
-          if (on && icon == null) ...[const Icon(Icons.check, size: 12, color: jiraBlue), const SizedBox(width: 4)],
+          if (icon != null) ...[Icon(icon, size: 12, color: on ? p.jiraAccent : p.faint), const SizedBox(width: 4)],
+          if (on && icon == null) ...[Icon(Icons.check, size: 12, color: p.jiraAccent), const SizedBox(width: 4)],
           Flexible(
             child: Text(
               label,
@@ -276,14 +275,14 @@ class JiraFilterButton extends StatelessWidget {
               height: 26,
               padding: const EdgeInsets.symmetric(horizontal: 8),
               decoration: BoxDecoration(
-                color: n > 0 ? jiraBlue.withValues(alpha: 0.14) : p.surface2,
+                color: n > 0 ? p.jiraAccent.withValues(alpha: 0.14) : p.surface2,
                 borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: n > 0 ? jiraBlue : p.lineStrong),
+                border: Border.all(color: n > 0 ? p.jiraAccent : p.lineStrong),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.filter_list, size: 13, color: n > 0 ? jiraBlue : p.muted),
+                  Icon(Icons.filter_list, size: 13, color: n > 0 ? p.jiraAccent : p.muted),
                   const SizedBox(width: 4),
                   Text(L.jiraFilter, style: F.text(size: 12, color: n > 0 ? p.fg : p.fg2)),
                   if (n > 0) ...[
@@ -291,7 +290,7 @@ class JiraFilterButton extends StatelessWidget {
                     Container(
                       key: const ValueKey('jira-filter-count'),
                       padding: const EdgeInsets.symmetric(horizontal: 5),
-                      decoration: BoxDecoration(color: jiraBlue, borderRadius: BorderRadius.circular(8)),
+                      decoration: BoxDecoration(color: p.jiraAccent, borderRadius: BorderRadius.circular(8)),
                       child: Text('$n', style: F.text(size: 10.5, weight: 700, color: const Color(0xFFFFFFFF))),
                     ),
                   ],
@@ -421,7 +420,7 @@ class _FilterPanelState extends State<_FilterPanel> {
                       leading: Icon(
                         ws.nav == JiraNavView(v) ? Icons.star : Icons.star_border,
                         size: 13,
-                        color: ws.nav == JiraNavView(v) ? jiraBlue : p.faint,
+                        color: ws.nav == JiraNavView(v) ? p.jiraAccent : p.faint,
                       ),
                       trailing: _ViewMenu(view: v, onRename: () => _startRename(v), onDelete: () => ws.deleteView(v)),
                       onTap: () {
@@ -454,7 +453,7 @@ class _FilterPanelState extends State<_FilterPanel> {
               onTap: _startSave,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-                child: Text(full ? L.jiraViewsFull : L.jiraSaveView, style: F.text(size: 12.5, weight: 510, color: _canSave ? jiraBlue : p.faint)),
+                child: Text(full ? L.jiraViewsFull : L.jiraSaveView, style: F.text(size: 12.5, weight: 510, color: _canSave ? p.jiraAccent : p.faint)),
               ),
             ),
           ),
@@ -531,7 +530,7 @@ class _CondRow extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.right,
-                  style: F.text(size: 12, weight: v == null ? 400 : 600, color: v == null ? p.faint : jiraBlue),
+                  style: F.text(size: 12, weight: v == null ? 400 : 600, color: v == null ? p.faint : p.jiraAccent),
                 ),
               ),
               Icon(Icons.chevron_right, size: 14, color: p.faint),
@@ -619,7 +618,7 @@ class _ActiveChip extends StatelessWidget {
           height: 24,
           constraints: const BoxConstraints(maxWidth: 260),
           padding: const EdgeInsets.only(left: 10, right: 6),
-          decoration: BoxDecoration(color: jiraBlue.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(12)),
+          decoration: BoxDecoration(color: p.jiraAccent.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(12)),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [

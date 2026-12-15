@@ -304,7 +304,8 @@ class _JiraViewState extends State<JiraView> {
 
   /// 머리 줄이 없는 화면(사이트 없음·알림만)에서도 창을 끌고 창 버튼을 누를 수 있게 맨 위에 창 줄을 둔다.
   static Widget _windowRowAbove(WindowStripScope? scope, Widget? trailing, Widget child) {
-    if (scope == null) return child;
+    final body = JiraBody(child: child);
+    if (scope == null) return body;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -316,7 +317,7 @@ class _JiraViewState extends State<JiraView> {
             child: Row(children: [const Spacer(), ?trailing]),
           ),
         ),
-        Expanded(child: child),
+        Expanded(child: body),
       ],
     );
   }
@@ -471,7 +472,7 @@ class _NoticeRow extends StatelessWidget {
             padding: EdgeInsets.all(dense ? 8 : 10),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(8),
-              border: Border(left: BorderSide(color: fresh ? jiraBlue : const Color(0x00000000), width: 3)),
+              border: Border(left: BorderSide(color: fresh ? p.jiraAccent : const Color(0x00000000), width: 3)),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -482,7 +483,7 @@ class _NoticeRow extends StatelessWidget {
                       JiraUnreadDot(key: ValueKey('jira-notice-dot-${notice.key}')),
                       const SizedBox(width: 6),
                     ],
-                    Text(notice.issueKey, style: F.code(size: 12, color: jiraBlue)),
+                    Text(notice.issueKey, style: F.code(size: 12, color: p.jiraAccent)),
                     const SizedBox(width: S.s2),
                     Expanded(
                       child: Text(

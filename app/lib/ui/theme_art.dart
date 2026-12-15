@@ -1,5 +1,5 @@
 // 테마 바탕 층. 창 맨 아래 층에 그려서 사이드바 경계에 잘리지 않는다.
-// 이 층이 사이드바 바탕(panel)도 칠하므로, 바탕 층이 있는 테마에서는 사이드바 틀이 바탕을 칠하지 않는다.
+// 숲은 이 층에서 사이드바 바탕도 칠한다.
 // - 펫: 캐릭터별 서킷 풍경을 아래에 맞춰 그린다.
 // - 숲: 창 아래 전체 산·숲 + 시간대 하늘(낮은 위가 밝게, 밤은 별, 라이트 밤은 위가 어둡게).
 //   움직이지 않는 그림이다. 시간대가 바뀔 때(하루 네 번)와 창 크기가 바뀔 때만 다시 그린다.
@@ -58,13 +58,10 @@ int? _coverWidth(double width, double height, double dpr, Size source) {
 const sceneryFade = Duration(milliseconds: 1400);
 
 class ThemeArt extends StatefulWidget {
-  const ThemeArt({super.key, required this.sidebarWidth, this.collapsed = false, this.clock});
+  const ThemeArt({super.key, required this.sidebarWidth, this.clock});
 
   /// 사이드바 폭(접혔으면 띠 폭). 이 폭만큼 panel 색 띠를 칠한다.
   final double sidebarWidth;
-
-  /// 사이드바가 접혔다.
-  final bool collapsed;
 
   /// 숲 풍경의 시간대. 없으면 PC 시계를 보는 시계를 스스로 만든다.
   final DayClock? clock;
@@ -137,7 +134,6 @@ class _ThemeArtState extends State<ThemeArt> {
                     ),
                   ),
                 ),
-                if (!widget.collapsed) _panel(p),
               ],
             );
           },

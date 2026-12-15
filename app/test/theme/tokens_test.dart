@@ -177,9 +177,9 @@ void main() {
       for (final p in [Palette.dark, Palette.light]) {
         expect((p.sidebarFill, p.panelFill, p.mainFill), (p.panel, p.panel, p.bg));
       }
-      // 펫 풍경은 가운데까지 이어진다.
+      // 펫 풍경은 가운데에 비치고 양쪽 패널은 자체 바탕을 쓴다.
       for (final p in [Palette.pit, Palette.pi, Palette.coni]) {
-        expect((p.sidebarFill, p.panelFill, p.mainFill), (null, p.panel, null));
+        expect((p.sidebarFill, p.panelFill, p.mainFill), (p.panel, p.panel, null));
       }
       // 숲 풍경은 창 전체에 깔린다(Jira 화면 포함).
       for (final p in [Palette.forestDark, Palette.forestLight]) {
