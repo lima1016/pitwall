@@ -1796,6 +1796,96 @@ mod tests {
         st.launcher.stop("claude-1").unwrap();
     }
 
+    /// 버린 입력은 보낸 연결에 `pty.input_failed`로 알린다 (DESIGN.md 6.2). 보드에 없는 id는 지금처럼 무시한다.
+    #[tokio::test]
+    async fn websocket_reports_input_the_pty_did_not_take() {
+        use futures_util::StreamExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (st, port) = serve_on_random_port(dir.path()).await;
+        let (_, project_id) = repo_project(&st, dir.path());
+        let launcher = st.launcher.clone();
+        let session = tokio::task::spawn_blocking(move || {
+            launcher.launch(&pitwall_core::launch::LaunchRequest {
+                project_id,
+                location: pitwall_core::launch::Location::MainFolder,
+                branch: None,
+                base: None,
+                worktree: None,
+                prompt: None,
+                resume: false,
+                team: None,
+                member: None,
+                codex_reviewer: None,
+                agent: Default::default(),
+            })
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        let id = session.id.clone();
+        let mut ws = connect_ws(port).await;
+        read_snapshot(&mut ws).await;
+        st.launcher.stop(&id).unwrap();
+
+        // 프로세스가 끝나 입력이 닫힐 때까지 입력을 다시 보낸다.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        'outer: loop {
+            ws_send(
+                &mut ws,
+                json!({"type": "pty.input", "session_id": id, "data": "x"}),
+            )
+            .await;
+            let tick = tokio::time::Instant::now() + Duration::from_millis(200);
+            loop {
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "pty.input_failed never came"
+                );
+                let Ok(msg) = tokio::time::timeout_at(tick, ws.next()).await else {
+                    continue 'outer;
+                };
+                let msg = msg.unwrap().unwrap();
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(msg.to_text().unwrap_or(""))
+                else {
+                    continue;
+                };
+                if v["type"] == "pty.input_failed" {
+                    assert_eq!(v["session_id"], id.as_str());
+                    break 'outer;
+                }
+            }
+        }
+
+        // 보드에 없는 id는 알리지 않는다: 다음 메시지는 보드 이벤트다.
+        ws_send(
+            &mut ws,
+            json!({"type": "pty.input", "session_id": "nope", "data": "x"}),
+        )
+        .await;
+        st.board.handle_hook(
+            pitwall_core::hooks::HookKind::Stop,
+            &pitwall_core::hooks::HookPayload {
+                session_id: "s-other".into(),
+                cwd: Some(dir.path().to_owned()),
+                ..Default::default()
+            },
+            jiff::Timestamp::now(),
+        );
+        st.board.flush();
+        loop {
+            let msg = tokio::time::timeout(Duration::from_secs(5), ws.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let v: serde_json::Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+            assert_ne!(v["session_id"], "nope", "{v}");
+            if v["type"] == "session.upserted" && v["session"]["id"] == "s-other" {
+                break;
+            }
+        }
+    }
+
     /// 오래 켜 두기 (DESIGN.md M6.7): detach 뒤에는 그 터미널 출력이 오지 않고,
     /// 다시 attach하면 그 사이 출력까지 그려 둔 화면으로 온다.
     #[tokio::test]

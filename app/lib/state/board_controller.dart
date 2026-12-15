@@ -100,6 +100,7 @@ class BoardController extends ChangeNotifier {
   /// owned 세션 터미널 입출력. 보드와 같은 `/ws` 연결을 쓴다.
   late final pty = PtyHub(
     outputInterval: PtyHub.paced,
+    onInputLost: _notify,
     onFrame: Beat.onSlowFrame,
     onPressure: (high) {
       _outputFull = high;
@@ -919,6 +920,9 @@ class BoardController extends ChangeNotifier {
         switch (e) {
           case PtyOutputEvent(:final sessionId, :final reset, :final sizes):
             if (decoded.bytes case final bytes?) pty.handleOutputBytes(sessionId, bytes, reset: reset, sizes: sizes);
+            return;
+          case PtyInputFailed(:final sessionId):
+            pty.handleInputFailed(sessionId);
             return;
           case MemoryChanged(:final projectId):
             memory.bump(projectId);

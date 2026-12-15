@@ -330,6 +330,9 @@ sealed class BoardEvent {
         return id == null || data == null
             ? null
             : PtyOutputEvent(id, data, reset: reset, sizes: SizeMark.parseList(m['sizes']));
+      case 'pty.input_failed':
+        final id = _as<String>(m['session_id']);
+        return id == null ? null : PtyInputFailed(id);
       case 'memory.changed':
         final project = _as<String>(m['project_id']);
         return project == null ? null : MemoryChanged(project, _as<String>(m['path']) ?? '');      case 'jira.notice':
@@ -393,6 +396,12 @@ class JiraUnreadEvent extends BoardEvent {
   final int count;
   final int seq;
   final List<JiraSiteStatus> sites;
+}
+
+/// 서버가 이 연결이 보낸 `pty.input`을 버렸다 (DESIGN.md 6.2). `sessionId`는 보낸 값 그대로(tag).
+class PtyInputFailed extends BoardEvent {
+  const PtyInputFailed(this.sessionId);
+  final String sessionId;
 }
 
 /// 서버 → 클라이언트 터미널 출력. `sessionId`는 보낼 때의 현재 id, `data`는 base64.

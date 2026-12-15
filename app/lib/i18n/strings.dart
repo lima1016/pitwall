@@ -86,6 +86,7 @@ abstract class Strings {
   String get focusObserved;
   String get focusDisconnected;
   String get focusFinished;
+  String get focusInputLost;
   String get focusRestart;
   String get answerInIde;
   String get answerInTerminal;

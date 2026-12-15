@@ -877,6 +877,8 @@ class FocusView extends StatelessWidget {
         if (finished)
           if (controller.resumeError(s.id) case final err?) notice(Icons.error_outline, err, p.bad),
         if (!connected) notice(Icons.wifi_off, L.focusDisconnected, p.hot),
+        if (connected && !finished && controller.pty.inputLost(owned.tag))
+          notice(Icons.keyboard_outlined, L.focusInputLost, p.bad),
       ];
       final terminal = Container(
         clipBehavior: Clip.antiAlias,

@@ -260,6 +260,7 @@ class _Entry {
 class PtyHub {
   PtyHub({
     this.onPressure,
+    this.onInputLost,
     this.onFrame,
     this.outputInterval = Duration.zero,
     this.backgroundOutputInterval = const Duration(milliseconds: 250),
@@ -299,6 +300,25 @@ class PtyHub {
 
   final void Function(bool)? onPressure;
   final void Function(void Function())? onFrame;
+
+  /// [inputLost]가 바뀌었다.
+  final VoidCallback? onInputLost;
+
+  /// 서버가 친 글을 버린 터미널(tag). 화면을 새로 받을 때(`reset`)나 다시 연결할 때까지 남는다.
+  final _inputLost = <String>{};
+
+  /// 서버가 이 터미널에 친 글을 버렸다(`pty.input_failed`, DESIGN.md 6.2).
+  bool inputLost(String tag) => _inputLost.contains(tag);
+
+  /// `pty.input_failed`. [sessionId]는 보낸 값(tag)이지만 id로 와도 찾는다.
+  void handleInputFailed(String sessionId) {
+    final tag = _entries.containsKey(sessionId) ? sessionId : _idToTag[sessionId] ?? sessionId;
+    if (_inputLost.add(tag)) onInputLost?.call();
+  }
+
+  void _forgetInputLost(String tag) {
+    if (_inputLost.remove(tag)) onInputLost?.call();
+  }
   int _queuedBytes = 0;
   bool _pressured = false;
 
@@ -452,6 +472,10 @@ class PtyHub {
     }
     // 진단: 이 reset이 세션 바꾸기가 아니라 다시 연결 때문인 것을 가른다.
     if (resetViews) diag.ptyReconnect();
+    if (_inputLost.isNotEmpty) {
+      _inputLost.clear();
+      onInputLost?.call();
+    }
   }
 
   void disconnected() {
@@ -518,7 +542,10 @@ class PtyHub {
     final tag = _entries.containsKey(sessionId) ? sessionId : _idToTag[sessionId];
     if (tag != null) {
       if (diag.active && !reset && bytes.isNotEmpty) diag.arrived(tag, bytes);
-      if (reset) _clear(tag);
+      if (reset) {
+        _clear(tag);
+        _forgetInputLost(tag);
+      }
       _append(tag, bytes);
       return;
     }
@@ -654,6 +681,7 @@ class PtyHub {
       if (idle == null || now.difference(idle) < detachAfter) continue;
       _entries.remove(tag);
       _typedAt.remove(tag);
+      _forgetInputLost(tag);
       if (entry.attached && (_send?.call({'type': 'pty.detach', 'session_id': tag}) ?? false)) {
         _detached.add(tag);
         // 다시 열지 않는 세션의 tag가 끝없이 쌓이지 않게 오래된 것부터 잊는다.

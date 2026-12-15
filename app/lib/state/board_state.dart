@@ -164,6 +164,7 @@ class BoardState {
         return removed;
       case IgnoredEvent() ||
           PtyOutputEvent() ||
+          PtyInputFailed() ||
           MemoryChanged() ||
           JiraNoticeEvent() ||
           JiraUnreadEvent() ||

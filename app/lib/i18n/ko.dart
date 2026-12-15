@@ -265,6 +265,8 @@ class KoStrings extends Strings {
   @override
   final focusFinished = '세션이 끝났습니다. 마지막 화면입니다.';
   @override
+  final focusInputLost = '입력이 세션에 전달되지 않습니다. 세션을 끝내고 새로 시작하세요.';
+  @override
   final focusRestart = '새로 시작';
   @override
   final answerInIde = 'IDE 터미널에서 답하세요.';

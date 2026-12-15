@@ -721,14 +721,14 @@ fn start_writer(mut writer: Box<dyn Write + Send>) -> InputQueue {
                 start.duration_since(at).as_micros() as u64,
                 Ordering::Relaxed,
             );
-            let ok = writer
-                .write_all(&data)
-                .and_then(|()| writer.flush())
-                .is_ok();
+            let result = writer.write_all(&data).and_then(|()| writer.flush());
+            let ok = result.is_ok();
             WRITE_US.fetch_add(start.elapsed().as_micros() as u64, Ordering::Relaxed);
             WRITES.fetch_add(1, Ordering::Relaxed);
-            if !ok {
+            if let Err(e) = result {
                 WRITE_ERRORS.fetch_add(1, Ordering::Relaxed);
+                // 이 PTY 입력은 여기서 닫힌다. 왜 실패했는지만 남긴다(내용은 남기지 않는다).
+                tracing::info!(kind = ?e.kind(), "pty input write failed, input closed: {e}");
             }
             written.fetch_sub(data.len(), Ordering::SeqCst);
             if !ok {
@@ -1350,6 +1350,39 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(writer_metrics().0 > initial);
+    }
+
+    /// 늘 실패하는 writer (깨진 입력 파이프).
+    struct BrokenWriter;
+
+    impl Write for BrokenWriter {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// 쓰기가 한 번 실패하면 그 PTY 입력은 닫힌다: 프로세스가 살아 있어도 다음 입력은 `Exited`다 (DESIGN.md 4.5).
+    /// 그래야 서버가 버린 입력을 앱에 알릴 수 있다.
+    #[test]
+    fn failed_write_closes_input() {
+        let m = PtyManager::default();
+        let (tag, pty) = fake_pty(
+            &m,
+            Box::new(SlowCloseMaster {
+                entered: mpsc::channel().0,
+                release: Mutex::new(mpsc::channel().1),
+            }),
+        );
+        *lock(&pty.input) = Some(start_writer(Box::new(BrokenWriter)));
+        m.write(tag, b"first").unwrap();
+        let start = Instant::now();
+        while !matches!(m.write(tag, b"x"), Err(PtyError::Exited)) {
+            assert!(start.elapsed() < WAIT, "실패한 뒤 입력은 닫혀야 한다");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// `parent`의 자식 중 `name` 프로세스 id (PowerShell CIM 조회).
