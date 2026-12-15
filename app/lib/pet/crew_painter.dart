@@ -123,13 +123,8 @@ class _Frame {
           ? .18 * sin(2 * p) + .06 * sin(3 * p)
           : (pet == BuiltinPet.nori ? .255 : .14) * sin((idle ? 2 : 6) * q) + .05 * sin(4 * q),
     );
-    if (pet == BuiltinPet.nori && !idle) {
-      if (mood == PetMood.done) {
-        dot(116, 414, 36, 42, 0xffe98c32);
-      } else {
-        dot(176, 458, 29, 36, 0xffe98c32);
-      }
-    }
+    if (pet == BuiltinPet.nori && waiting) dot(176, 458, 29, 36, 0xffe98c32);
+    if (pet == BuiltinPet.nori && mood == PetMood.done) dot(116, 414, 36, 42, 0xffe98c32);
     if (r.head == null) ears(t, q, look);
     layer(r.body);
     if (pet == BuiltinPet.nori && working) dot(426, 390, 30, 25, 0xffdf7d26);
@@ -218,31 +213,14 @@ class _Frame {
     c.restore();
   }
 
-  // 코니는 깃대를 쥔 손과 팔을 함께 회전한다. 관절 뒤의 빈 곳은 원화 색으로 채운다.
+  // 깃발과 귀가 원화에서 겹쳐 있어 함께 움직이고 강조 표시만 따로 그린다.
   void runBunny(double t, double q) {
     final wave = k * sin(4 * q), raise = .5 + .5 * wave;
     final push = k * _pulse((t + 2.82) % 3 - .77, .39);
     rotate(const Offset(339, 564), k * .026 * sin(4 * q - .4), dy: -9 * push);
-    dot(310, 363, 48, 34, 0xffdb6b12);
-    dot(443, 350, 24, 29, 0xffdb6b12);
+    rotate(const Offset(339, 564), .032 * wave, dy: -5 * raise);
     layer(r.body);
-    c.save();
-    rotate(r.neck, .012 * sin(4 * q - .6), dy: -1.6 * wave);
-    dot(235, 290, 44, 73, 0xffffefe7);
-    dot(216, 222, 26, 51, 0xffef7814);
-    dot(283, 404, 22, 26, 0xffb14a0b);
-    dot(493, 236, 27, 69, 0xffffefe7);
-    dot(502, 316, 30, 37, 0xffefb6a2);
-    joint(r.ear, .08 * sin(4 * q - .96) + .07 * push);
-    joint(r.other, -.056 * sin(4 * q - 1.3) - .07 * push);
-    layer(r.head);
     _eyes(c, r.eyes!, pet, k, 0);
-    c.restore();
-    joint(r.fist, -.048 + k * .075 * sin(4 * q + .8) - .055 * push);
-    // 깃발이 왼쪽 귀에서 떨어질 때 귀 안쪽과 손목을 이어 준다.
-    dot(206, 286, 32, 66, 0xffffe6df);
-    dot(256, 363, 30, 31, 0xffffe6df);
-    joint(r.flag, .04 - .18 * wave - .035 * sin(8 * q - .6));
     layer(r.mark, x: 10 * raise, y: 3 - 9 * raise, opacity: k * (.46 + .54 * raise));
   }
 }

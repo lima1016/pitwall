@@ -35,7 +35,6 @@ class _Rig {
     this.tail,
     this.flag,
     String? paw,
-    String? raised,
   }) : mark = mark == null ? null : _path(mark) {
     Path cut(String? shape, List<Path?> holes) {
       var mask = _path(shape ?? 'M0 0H627V627H0Z');
@@ -47,15 +46,13 @@ class _Rig {
 
     final holes = [ear?.mask, other?.mask, tail?.mask, flag?.mask, this.mark];
     body = cut(back, holes);
-    head = top == null ? null : cut(top, [...holes, if (raised != null) _path(raised)]);
+    head = top == null ? null : cut(top, holes);
     hand = paw == null ? null : cut(paw, [flag?.mask]);
-    fist = raised == null ? null : (pivot: const Offset(441, 355), mask: _path(raised));
   }
   final _Eyes? eyes;
   final Offset neck;
   final Path? mark;
   final _Joint? ear, other, tail, flag;
-  late final _Joint? fist;
   late final Path body;
   late final Path? head, hand;
 }
@@ -64,8 +61,8 @@ final _rigs = <(BuiltinPet, PetMood), _Rig>{
   (BuiltinPet.pit, PetMood.working): _Rig(
     neck: const Offset(320, 350),
     eyes: (287, 255, 414, 221, 1.24, 1.04, -.26),
-    top: 'M0 0H570V320L446 319Q381 375 251 360L173 340L154 319H0Z',
-    back: 'M0 315L144 314L222 345L415 328L452 394H627V627H0Z',
+    top: 'M0 0H570V335L447 335Q375 372 251 360L203 348L173 332L154 319H0Z',
+    back: 'M0 315L144 314L222 345L255 353L397 342L421 352L452 394H627V627H0Z',
   ),
   (BuiltinPet.pit, PetMood.waiting): _Rig(
     neck: const Offset(294, 346),
@@ -120,21 +117,8 @@ final _rigs = <(BuiltinPet, PetMood), _Rig>{
     mark: 'M421 138L505 14H626V201H443Z',
   ),
   (BuiltinPet.bunny, PetMood.working): _Rig(
-    neck: const Offset(352, 338),
     eyes: (311, 244, 447, 201, 1.29, 1.12, -.31),
-    top: 'M119 229L203 0H602V401L494 375L444 327Q374 362 279 349L248 399L173 456L84 417Z',
-    back: 'M125 432L264 411L280 321L434 311L461 358L488 373L444 404L542 520V627H118Z',
-    ear: (pivot: const Offset(243, 314), mask: _path('M108 248L226 250L257 345L241 424L131 452Z')),
-    other: (
-      pivot: const Offset(507, 213),
-      mask: _path('M488 143L603 170V399L481 388L497 284L512 265Q504 185 488 143Z'),
-    ),
     mark: 'M474 23H605V150L512 146L479 106Z',
-    flag: (
-      pivot: const Offset(256, 362),
-      mask: _path('M0 146H182L255 327Q291 327 285 377L316 430L287 435L265 392Q221 391 228 342L217 316L173 324L0 440Z'),
-    ),
-    raised: 'M432 337L465 301Q493 252 534 286L543 344L487 389L447 400Z',
   ),
   (BuiltinPet.bunny, PetMood.waiting): _Rig(
     neck: const Offset(320, 357),

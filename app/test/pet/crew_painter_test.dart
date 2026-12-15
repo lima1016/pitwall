@@ -48,6 +48,41 @@ Future<List<int>> pixels(WidgetTester tester) async {
 }
 
 void main() {
+  // 시안과 같은 24fps 시계에서 볼 아래, 꼬리, 깃발 뒤쪽을 확인한다.
+  for (final (pet, frame, x, y) in [
+    (BuiltinPet.pit, 16, 310, 228),
+    (BuiltinPet.nori, 32, 120, 311),
+    (BuiltinPet.bunny, 32, 113, 248),
+  ]) {
+    testWidgets('${pet.name} 작업 중 볼과 꼬리의 원화를 보존하고 깃발 잔상을 남기지 않는다', (tester) async {
+      await showPet(tester, pet, PetMood.working);
+      final clock = ValueNotifier(frame / 24);
+      addTearDown(clock.dispose);
+      final active = CrewPainter(pet: pet, mood: PetMood.working, image: painter(tester).image, clock: clock, start: 0);
+      final recorder = ui.PictureRecorder();
+      active.paint(Canvas(recorder)..translate(16, 16), const Size.square(416));
+      final picture = recorder.endRecording();
+      await tester.runAsync(() async {
+        final image = await picture.toImage(448, 448);
+        try {
+          final data = (await image.toByteData(format: ui.ImageByteFormat.rawStraightRgba))!;
+          final offset = (y * image.width + x) * 4;
+          switch (pet) {
+            case BuiltinPet.pit:
+              expect(data.getUint8(offset + 3), greaterThan(220));
+            case BuiltinPet.nori:
+              expect(data.getUint8(offset + 2), greaterThan(70));
+            case BuiltinPet.bunny:
+              expect(data.getUint8(offset + 3), lessThan(40));
+          }
+        } finally {
+          image.dispose();
+          picture.dispose();
+        }
+      });
+    });
+  }
+
   // 움직임과 무관하게 양쪽 눈 안에만 나타나는 집중 표시를 원화 좌표에서 확인한다.
   for (final (pet, left, right, gleam) in [
     (BuiltinPet.pit, const Offset(287, 255), const Offset(414, 221), const Color(0xff6bfaff)),
