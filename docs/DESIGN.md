@@ -31,7 +31,7 @@ pitwall이 띄운 claude ◀──── PTY ────▶ 서버 ──REST +
 - `crates/pitwall-hook`: `hook`·`statusline` 클라이언트(`runtime.json` 읽기, 서버 확인, 루프백 HTTP)와 작은 실행 파일 `pitwall-hook.exe`(약 1 MB). `pitwall`도 같은 코드를 쓴다.
 - `app/`: 유일한 UI 클라이언트, API만 쓴다(`app/lib/api/`, 업데이트 `app/lib/update/`). 서버는 정적 파일을 내주지 않는다.
 - git은 `git` 명령 실행(`git2` 안 씀). 시간 제한 30초(`worktree add` 120초), 넘으면 죽이고 실패. 모든 git에 `-c core.fsmonitor=false`(2.36 미만 git은 실패하는 `false`를 한 번 더 띄움), 읽기 전용은 `--no-optional-locks`도.
-- 런너 채널(Dart ↔ Windows 런너 C++, macOS 런너 Swift `MainFlutterWindow.swift`): `pitwall/desktop`(`setTitle`, `notify`, `processImageName`, `processMemory`, `dashboardSample`(앱 CPU·GPU를 0.1% 단위로 반환, 미지원은 -1), Windows만 `dashboardPoll`(비동기 측정 결과), macOS만 `pickFolder`·`pickFile`), `pitwall/window`(`drag`, `filesDropped {paths, x, y}` 등, macOS는 끌기·놓기 없음). 플러그인 대신 이 채널을 쓴다.
+- 런너 채널(Dart ↔ Windows 런너 C++, macOS 런너 Swift `MainFlutterWindow.swift`): `pitwall/desktop`(`setTitle`, `notify`, `processImageName`, `processMemory`, `dashboardSample`(앱 CPU·GPU를 0.1% 단위로 반환, 미지원은 -1), Windows만 `dashboardPoll`(비동기 측정 결과), macOS만 `pickFolder`·`pickFile`), `pitwall/window`(`drag`, `filesDropped {paths, x, y}` 등, macOS는 끌기·놓기 없이 메뉴에서 앱으로 `openSettings` 전달). 플러그인 대신 이 채널을 쓴다.
 - 프로젝트 worktree 목록은 캐시하고(세션 기록도 이것을 씀), 어디에도 안 맞는 `cwd`가 오면 다시 읽는다: `POST /api/sessions`·worktree 정리는 그 프로젝트만, hook은 `cwd`의 `.git` 파일(`gitdir: <저장소>/worktrees/…`)이 가리키는 프로젝트만(정규화해 비교, `--separate-git-dir`은 프로젝트의 `.git` 파일과 비교), `.git`이 폴더거나 없으면 안 읽고, 알 수 없으면 모든 프로젝트를 30초에 한 번까지. git은 보드 잠금 밖에서 부른다.
 
 ### 3.3 Claude Code 기록 폴더
@@ -371,7 +371,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 ---
 
 ## 8. 화면 (UI)
-- 앱 단축키는 Claude Code 기본 키와 겹치지 않는 것만: 크게 보기 활성 칸 탭 Ctrl+1~8(n번째)·Ctrl+9(마지막), Jira 데이터 목록 ↑/↓(메뉴를 고르면 목록이 키를 받고, 멈춘 뒤 상세를 받는다). 나머지 키는 터미널로, 세션 목록은 클릭.
+- 앱 단축키는 Claude Code 기본 키와 겹치지 않는 것만: 크게 보기 활성 칸 탭 Ctrl+1~8(n번째)·Ctrl+9(마지막, macOS는 두 동작 모두 Cmd도 지원), Jira 데이터 목록 ↑/↓(메뉴를 고르면 목록이 키를 받고, 멈춘 뒤 상세를 받는다). 나머지 키는 터미널로, 세션 목록은 클릭.
 - UI 문구는 짧게: 설명 없이, 기다리거나 실패할 때만 한 줄.
 - 권한은 사용자가 [허용]을 눌렀을 때만 보낸다. 자동 포커스·자동 허용 없음. 알림·펫·인박스에는 응답 버튼이 없다.
 - 지우기·중지는 확인을 거친다.

@@ -54,14 +54,15 @@ const _tabDigits = [
   LogicalKeyboardKey.digit9,
 ];
 
-/// 크게 보기 탭 키 Ctrl+1~9면 그 숫자, 아니면 0 (DESIGN.md 8장). Claude Code 기본 키와 겹치지 않는다.
+/// 크게 보기 탭 키 Ctrl+1~9(macOS는 Cmd도 지원)면 그 숫자, 아니면 0 (DESIGN.md 8장).
 /// 이 키는 터미널로 보내지 않는다(Ctrl+2는 NUL 같은 제어 문자가 된다).
 int tabShortcutDigit(KeyEvent e) {
   if (e is KeyUpEvent) return 0;
   final n = _tabDigits.indexOf(e.logicalKey) + 1;
   if (n == 0) return 0;
   final k = HardwareKeyboard.instance;
-  if (!k.isControlPressed || k.isShiftPressed || k.isAltPressed || k.isMetaPressed) return 0;
+  if (k.isShiftPressed || k.isAltPressed || k.isControlPressed == k.isMetaPressed) return 0;
+  if (k.isMetaPressed && !isMac) return 0;
   return n;
 }
 
