@@ -38,6 +38,7 @@ flutter:
     # 테마별 정적 프로필 (팀원 0~11, 나 = me)
     - assets/faces/
     - assets/team.svg
+    - macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_64.png
     - assets/pets/
   # 글꼴 (SIL OFL, 라이선스는 같은 폴더의 *-OFL.txt).
   # Pitwall Sans = Pretendard 1.3.9를 KS X 1001 한글 2350자 + 라틴·기호 + 앱 문구 글자로 줄인 것(pyftsubset).

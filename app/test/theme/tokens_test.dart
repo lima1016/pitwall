@@ -222,8 +222,10 @@ void main() {
       }
     });
 
-    test('로고: 기본 터미널, 펫 발바닥, 숲 나무', () {
-      expect(Look.basic.mark, BrandMarkStyle.terminal);
+    test('로고: 기본과 파노라마는 앱 아이콘, 펫 발바닥, 숲 나무', () {
+      for (final p in [Palette.dark, Palette.light, Palette.midnight, Palette.aurora, Palette.sunset]) {
+        expect(p.look.mark, BrandMarkStyle.appIcon);
+      }
       expect(Look.pet.mark, BrandMarkStyle.paw);
       expect(Look.forest.mark, BrandMarkStyle.tree);
     });

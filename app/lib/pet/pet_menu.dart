@@ -133,12 +133,9 @@ class _PetSettingsPaneState extends State<PetSettingsPane> {
                     BuiltinPet.pit => L.petBuiltinName,
                     BuiltinPet.nori => L.petNori,
                     BuiltinPet.bunny => L.petBunny,
-                    BuiltinPet.classic => L.petClassic,
                   },
                   selected: s.builtin == option,
-                  thumb: option == BuiltinPet.classic
-                      ? builtinPetPicture(_thumbSize)
-                      : crewPicture(option, PetMood.working, _thumbSize),
+                  thumb: crewPicture(option, PetMood.working, _thumbSize),
                   onSelect: () => pet.select(option.id),
                 ),
               ],

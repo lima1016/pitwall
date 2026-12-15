@@ -226,8 +226,8 @@ class _PetLayerState extends State<PetLayer> implements PetPointerHandler {
       opacity: 1 - s.fade,
       child: PetFigure(
         key: const ValueKey('pet-figure'), mood: pet.mood, art: pet.artFor(pet.mood),
-        size: size, builtin: s.builtin == BuiltinPet.classic,
-        crew: s.builtin == BuiltinPet.classic ? null : s.builtin,
+        size: size,
+        crew: s.builtin,
       ),
     );
     final figure = Tooltip(

@@ -776,8 +776,8 @@ extension PaletteContext on BuildContext {
   Palette get pal => Theme.of(this).extension<Palette>() ?? Palette.dark;
 }
 
-/// 로고 모양: 기본 터미널, 펫 발바닥, 숲 나무.
-enum BrandMarkStyle { terminal, paw, tree, racing }
+/// 로고 모양: 기본과 파노라마는 앱 아이콘, 펫은 발바닥, 숲은 나무, 그랑프리는 레이싱 마크.
+enum BrandMarkStyle { appIcon, paw, tree, racing }
 
 /// 테마 묶음마다 다른 모양과 글꼴. 색은 [Palette]에 있다.
 @immutable
@@ -790,7 +790,7 @@ class Look {
     required this.button,
     this.family,
     this.scenery = false,
-    this.mark = BrandMarkStyle.terminal,
+    this.mark = BrandMarkStyle.appIcon,
   });
 
   /// 모서리: 작은 칩 → 버튼·입력칸 → 카드 → 큰 상자.

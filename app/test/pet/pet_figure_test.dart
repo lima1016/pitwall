@@ -34,7 +34,6 @@ Future<void> pumpFigure(
   PetArt? art,
   double size = 96,
   bool reduce = false,
-  bool builtin = false,
   bool visible = true,
 }) async {
   // 테스트 공통 설정은 플랫폼 "애니메이션 줄이기"를 켜 둔다(flutter_test_config.dart). 켜져 있으면
@@ -47,7 +46,7 @@ Future<void> pumpFigure(
         data: MediaQueryData(disableAnimations: reduce),
         child: TickerMode(
           enabled: visible,
-          child: Center(child: PetFigure(mood: mood, art: art, size: size, builtin: builtin)),
+          child: Center(child: PetFigure(mood: mood, art: art, size: size)),
         ),
       ),
     ),
@@ -58,12 +57,12 @@ void setLife(WidgetTester tester, AppLifecycleState s) => tester.binding.handleA
 
 void main() {
   for (final mood in [PetMood.idle, PetMood.waiting]) {
-    testWidgets('기본 펫 ${mood.name}의 재킷과 발을 그릴 때 기존 움직임을 유지한다', (tester) async {
-      final path = mood == PetMood.idle ? 'assets/pets/default.svg' : 'assets/pets/default-waiting.svg';
+    testWidgets('가져온 SVG ${mood.name}의 재킷과 발을 그릴 때 기존 움직임을 유지한다', (tester) async {
+      final path = mood == PetMood.idle ? 'test/pet/fixtures/default.svg' : 'test/pet/fixtures/default-waiting.svg';
       final svg = File(path).readAsStringSync();
       expect(svg, contains('fill="url(#jacket)"'));
       final art = buildPetArt(svg);
-      await pumpFigure(tester, mood: mood, art: art, builtin: true);
+      await pumpFigure(tester, mood: mood, art: art);
       await tester.pump();
       final layers = find.byWidgetPredicate((w) => w is Transform && w.key.toString().contains('pet-layer-'));
       expect(layers, findsWidgets);
@@ -73,14 +72,6 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
-
-  test('내장 펫은 호흡만 느리게 그리고 눈과 귀가 움직일 때 매 박자 그린다', () {
-    expect(peteDetailMoving(1), isFalse);
-    expect(peteDetailMoving(2.34), isTrue);
-    expect(peteDetailMoving(3.13), isTrue);
-    expect(peteDetailMoving(6.25), isTrue);
-    expect(peteDetailMoving(9.34), isTrue);
-  });
 
   group('상태 움직임 값', () {
     test('idle도 눈에 보이게 숨쉰다: 위아래 크기의 3%, 0.95~1.0배, 불투명도 0.9', () {
@@ -279,13 +270,6 @@ void main() {
       expectBaked(tester, custom);
     });
 
-    testWidgets('내장 펫', (tester) async {
-      await pumpFigure(tester);
-      final builtin = find.byKey(const ValueKey('pet-builtin'));
-      await waitBaked(tester, builtin);
-      expectBaked(tester, builtin);
-    });
-
     testWidgets('상태별 그림이 바뀌면 굽는 동안 전 비트맵을 그리고, 이미 구운 그림으로 돌아가면 다시 굽지 않는다', (tester) async {
       final a = buildPetArt('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><rect width="4" height="4"/></svg>');
       final b = buildPetArt('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><circle cx="2" cy="2" r="2"/></svg>');
@@ -360,18 +344,6 @@ void main() {
       }
       return frames;
     }
-
-    testWidgets('기본 펫은 호흡만 천천히 그리고 깜빡일 때와 작업·대기 상태는 부드럽게 그린다', (tester) async {
-      final art = buildPetArt(animatedPetSvg);
-      await pumpFigure(tester, art: art, builtin: true);
-      await tester.pump();
-      expect(await framesOver(tester, const Duration(seconds: 2)), inInclusiveRange(21, 26));
-      expect(await framesOver(tester, const Duration(milliseconds: 500)), inInclusiveRange(9, 13));
-      for (final mood in [PetMood.working, PetMood.waiting]) {
-        await pumpFigure(tester, art: art, mood: mood, builtin: true);
-        expect(await framesOver(tester, const Duration(seconds: 1)), inInclusiveRange(21, 26));
-      }
-    });
 
     testWidgets('움직이는 SVG는 1초에 24장 안팎만 그린다 (60장이 아니라)', (tester) async {
       await pumpFigure(tester, art: buildPetArt(animatedPetSvg), mood: PetMood.working);
