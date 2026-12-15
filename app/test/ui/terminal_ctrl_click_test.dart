@@ -15,14 +15,19 @@ import 'package:xterm2/xterm.dart';
 
 void main() {
   final launched = <List<String>>[];
+  final opened = <String>[];
   late void Function(List<String>) savedLauncher;
+  late void Function(String) savedUrlLauncher;
   late Future<FileSystemEntityType> Function(String) savedType;
   final looked = <String>[];
 
   setUp(() {
     launched.clear();
+    opened.clear();
     looked.clear();
     savedLauncher = explorerLauncher;
+    savedUrlLauncher = urlLauncher;
+    urlLauncher = opened.add;
     savedType = terminalPathType;
     explorerLauncher = launched.add;
     terminalPathType = (p) async {
@@ -37,6 +42,7 @@ void main() {
 
   tearDown(() {
     explorerLauncher = savedLauncher;
+    urlLauncher = savedUrlLauncher;
     terminalPathType = savedType;
   });
 
@@ -175,5 +181,34 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     expect(looked, [r'C:\work\app\src\main.dart', r'C:\work\app\see'], reason: '경로마다 한 번, 잠깐 기억해 둔다');
     expect(launched, hasLength(1));
+  });
+
+  testWidgets('Ctrl+클릭한 http·https 주소는 브라우저로 열고 디스크는 보지 않는다', (tester) async {
+    await pump(tester, 'see https://claude.ai/artifact/1B1A:8080 ok');
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: cell(tester, 0));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await mouse.moveTo(cell(tester, 10));
+    await tester.pump();
+    final range = underlines(tester).single.range!;
+    expect((range.begin.x, range.end.x), (4, 'see https://claude.ai/artifact/1B1A:8080'.length));
+    await tester.tapAt(cell(tester, 10));
+    await tester.pump();
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    expect(opened, ['https://claude.ai/artifact/1B1A:8080']);
+    expect(launched, isEmpty);
+    expect(looked, isEmpty);
+  });
+
+  testWidgets('Ctrl 없는 누르기, http·https가 아닌 주소는 열지 않는다', (tester) async {
+    await pump(tester, 'see https://claude.ai/x and file:///C:/a.txt');
+    await tester.tapAt(cell(tester, 10));
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.tapAt(cell(tester, 35));
+    await tester.pump();
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    expect(opened, isEmpty);
   });
 }

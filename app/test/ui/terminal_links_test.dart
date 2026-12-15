@@ -80,6 +80,52 @@ void main() {
     });
   });
 
+  group('웹 주소', () {
+    String? url(String line, int index) {
+      final c = pathCandidateAt(line, index);
+      return c == null ? null : terminalUrlOf(c.path);
+    }
+
+    test('http·https 주소를 찾고 끝의 문장 부호를 뗀다', () {
+      const line = '링크: https://claude.ai/artifact/1B1AfhPc5NHnJy9QmnKQ4c 입니다';
+      expect(url(line, 10), 'https://claude.ai/artifact/1B1AfhPc5NHnJy9QmnKQ4c');
+      expect(url('see http://example.com/a?b=1&c=2#x.', 6), 'http://example.com/a?b=1&c=2#x');
+      expect(url('[PR](https://github.com/o/r/pull/464)', 8), 'https://github.com/o/r/pull/464');
+      expect(url('HTTPS://Example.com/', 2), 'HTTPS://Example.com/');
+    });
+
+    test('포트는 줄 번호로 떼지 않는다', () {
+      expect(url('open http://127.0.0.1:8080', 8), 'http://127.0.0.1:8080');
+      expect(url('http://localhost:3000/a:12', 3), 'http://localhost:3000/a:12');
+    });
+
+    test('붙은 한글은 주소가 아니다', () {
+      expect(url('https://claude.ai/x입니다', 3), 'https://claude.ai/x');
+    });
+
+    test('http·https만, 호스트가 있어야 하고 경로는 주소가 아니다', () {
+      expect(terminalUrlOf('file:///C:/a.txt'), isNull);
+      expect(terminalUrlOf('javascript:alert(1)'), isNull);
+      expect(terminalUrlOf('ftp://example.com'), isNull);
+      expect(terminalUrlOf('https://'), isNull);
+      expect(terminalUrlOf(r'C:\git\app'), isNull);
+      expect(terminalUrlOf('src/https://x'), isNull);
+      expect(terminalUrlOf('https://${'a' * 2100}.com'), isNull, reason: '너무 긴 주소');
+    });
+
+    test('여러 줄로 나뉜 주소를 잇는다', () {
+      final rows = ['  https://claude.ai/artifact/', '  1B1AfhPc5NHnJy9QmnKQ4c'];
+      final found = pathCandidatesAt(
+        row: 1,
+        index: 4,
+        cols: 30,
+        rowText: (r) => r < 0 || r >= rows.length ? null : rows[r],
+        isWrapped: (_) => false,
+      );
+      expect(terminalUrlOf(found.first.path), 'https://claude.ai/artifact/1B1AfhPc5NHnJy9QmnKQ4c');
+    });
+  });
+
   group('resolveTerminalPath', () {
     FileSystemEntityType Function(String) fs(Map<String, FileSystemEntityType> known) =>
         (p) => known[p] ?? FileSystemEntityType.notFound;
