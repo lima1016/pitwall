@@ -23,6 +23,7 @@ import '../state/split_layout.dart';
 import '../theme/tokens.dart';
 import 'board_view.dart' show FocusView;
 import 'common.dart';
+import 'context_menu.dart';
 import 'dashboard.dart' show ResumeChip;
 import 'focus_footer.dart';
 import 'new_session_dialog.dart' show pwMenuItemStyle, pwMenuStyle, showNewSessionDialog;
@@ -114,7 +115,7 @@ class _FocusScreenState extends State<FocusScreen> {
     return true;
   }
 
-  /// Ctrl+1~8은 활성 칸 n번째 탭, Ctrl+9는 마지막 탭 (DESIGN.md 8장). 터미널은 이 키를 보내지 않는다.
+  /// Ctrl+1~8은 활성 칸 n번째 탭, Ctrl+9는 마지막 탭. macOS는 Cmd도 지원한다 (DESIGN.md 8장).
   /// 포커스가 터미널에 있어도 받도록 [HardwareKeyboard]에서 받는다. 창·메뉴가 위에 있으면 두지 않는다.
   bool _onTabKey(KeyEvent e) {
     if (e is! KeyDownEvent) return false;
@@ -963,7 +964,6 @@ class _Tab extends StatefulWidget {
 
 class _TabState extends State<_Tab> {
   bool _hover = false;
-  final _menu = MenuController();
 
   /// 이름 바꾸기 창을 띄우고 저장하면 서버에 보낸다. 화면은 `session.updated`로 바뀐다.
   Future<void> _rename(BoardController c) async {
@@ -1113,16 +1113,13 @@ class _TabState extends State<_Tab> {
       ),
     );
     // 가운데(휠) 버튼 = ×, 오른쪽 버튼 = 메뉴. 왼쪽 버튼 누르기는 그대로 그 세션 보기.
-    return MenuAnchor(
-      controller: _menu,
-      style: pwMenuStyle(context),
+    return ContextMenuRegion(
       menuChildren: _menuItems(context),
       child: MouseRegion(
         onEnter: (_) => setState(() => _hover = true),
         onExit: (_) => setState(() => _hover = false),
         child: GestureDetector(
           onTertiaryTapUp: (_) => widget.onClose(),
-          onSecondaryTapUp: (d) => _menu.open(position: d.localPosition),
           child: tab,
         ),
       ),

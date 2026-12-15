@@ -87,7 +87,7 @@ void main() {
     });
   }
 
-  testWidgets('숲·그랑프리·무궁화에서 터미널 바탕을 비추고 글자와 선택 색은 그대로 둔다', (tester) async {
+  testWidgets('숲·그랑프리·펫에서 터미널 바탕을 비추고 글자와 선택 색은 그대로 둔다', (tester) async {
     final hub = PtyHub();
     for (final (p, opacity) in [
       (Palette.dark, 1.0),
@@ -95,8 +95,9 @@ void main() {
       (Palette.forestLight, .86),
       (Palette.grandPrixDark, .80),
       (Palette.grandPrixLight, .86),
-      (Palette.mugunghwaDark, .72),
-      (Palette.mugunghwaLight, .78),
+      (Palette.pit, .90),
+      (Palette.pi, .90),
+      (Palette.coni, .90),
     ]) {
       await tester.pumpWidget(MaterialApp(
         theme: ThemeData(extensions: [p]),
@@ -370,6 +371,16 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    testWidgets('macOS Cmd+V로 여러 줄과 이미지를 한 번씩 붙인다', (tester) async {
+      await pumpLive(tester);
+      clipboard = '첫 줄\n둘째 줄';
+      await press(tester, LogicalKeyboardKey.metaLeft);
+      clipboard = null;
+      await press(tester, LogicalKeyboardKey.metaLeft);
+      expect(sent, ['\x1b[200~첫 줄\n둘째 줄\x1b[201~', '\x16']);
+      expect(terminalShortcuts[const SingleActivator(LogicalKeyboardKey.keyC, meta: true)], CopySelectionTextIntent.copy);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
     testWidgets('Alt+V는 클립보드를 읽지 않고 ESC v를 보낸다', (tester) async {
       await pumpLive(tester);
       clipboard = 'should not be pasted';
@@ -563,6 +574,21 @@ void main() {
       return pos;
     }
 
+    testWidgets('macOS 트랙패드로 지난 출력을 스크롤해도 터미널 입력은 보내지 않는다', (tester) async {
+      final hub = await pumpLive(tester);
+      final pos = await scrolledUp(tester, hub);
+      final center = tester.getCenter(find.byType(TerminalView));
+      final pad = await tester.createGesture(kind: PointerDeviceKind.trackpad);
+      await pad.panZoomStart(center);
+      await pad.panZoomUpdate(center, pan: const Offset(0, -40));
+      await pad.panZoomUpdate(center, pan: const Offset(0, -120));
+      await pad.panZoomEnd();
+      await tester.pumpAndSettle();
+      expect(pos.pixels, greaterThan(0));
+      expect(pos.pixels, lessThan(pos.maxScrollExtent));
+      expect(sent, isEmpty);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
     testWidgets('위로 올린 채 글자를 치면 맨 아래(입력칸)로 내려간다. 조합을 시작해도', (tester) async {
       final hub = await pumpLive(tester);
       var pos = await scrolledUp(tester, hub);
@@ -654,6 +680,13 @@ void main() {
         await tester.sendKeyEvent(key, platform: 'macos');
         await tester.pump();
       }
+
+      testWidgets('입력기가 이모지를 교체하면 온전한 문자로 바꾼다', (tester) async {
+        await pumpLive(tester);
+        await engine(tester, '한😀');
+        await engine(tester, '한😁');
+        expect(sent.join(), '한😀\x7f😁');
+      }, variant: mac);
 
       testWidgets('입력기가 자모만 지우면 바뀐 글자를 보낸다', (tester) async {
         await pumpLive(tester);
@@ -802,6 +835,53 @@ void main() {
         for (final l in const LineSplitter().convert(diag.stop()!.trace!.toJsonl()))
           jsonDecode(l) as Map<String, dynamic>,
       ];
+
+      testWidgets('자동 커서 응답을 보내되 입력 대기와 동기화 표지만으로 프레임 지연을 만들지 않는다', (tester) async {
+        final hub = await pumpLive(tester);
+        void output(String s) => hub.handleOutput('t1', base64Encode(utf8.encode(s)));
+        output('\x1b[6n');
+        await tester.pump();
+        expect(sent.single, endsWith('R'));
+        final summary = diag.current!;
+        final count = summary.timeline.stageTimes['outputToFrame']?.first ?? 0;
+        output('\x1b[?2026h\x1b[?25l');
+        await tester.pump(const Duration(milliseconds: 160));
+        expect(summary.echoMs, isEmpty);
+        expect(summary.timeline.stageTimes['outputToFrame']?.first ?? 0, count);
+        output('abc\x1b[?25h\x1b[?2026l');
+        await tester.pump();
+        expect(summary.timeline.stageTimes['outputToFrame']!.first, count + 1);
+        await engine(tester, '한');
+        output('한');
+        await tester.pump();
+        expect(summary.echoMs, hasLength(1));
+      });
+
+      testWidgets('한글 조합 중 동기화가 만료돼도 커서가 숨은 동안에는 입력 위치를 유지한다', (tester) async {
+        final hub = await pumpLive(tester);
+        void output(String s) => hub.handleOutput('t1', base64Encode(utf8.encode(s)));
+        Object? caret() => tester.testTextInput.log.lastWhere((c) => c.method == 'TextInput.setCaretRect').arguments;
+        output('\x1b[8;3H');
+        await tester.pump();
+        await engine(tester, 'ㅎ', composing: 1);
+        final original = caret();
+        output('\x1b[?2026h\x1b[?25l');
+        await tester.pump(const Duration(milliseconds: 160));
+        output('\x1b[2;1Habc');
+        await tester.pump();
+        await engine(tester, '하', composing: 1);
+        expect(caret(), original);
+        expect(diag.current!.rowJump, 0);
+        output('\x1b[8;4H\x1b[?25h\x1b[?2026l');
+        await tester.pump();
+        expect(diag.current!.rowJump, 0);
+        expect(caret(), isNot(original));
+        output('\x1b[9;1H');
+        await tester.pump();
+        expect(diag.current!.rowJump, 1, reason: '실제로 줄이 바뀌면 기록한다');
+        await engine(tester, '한');
+        expect(sent, ['한']);
+      });
 
       testWidgets('포커스된 칸은 화면부터 남기고, 출력·보낸 크기·키 이름·확정 글자 수를 남긴다', (tester) async {
         final hub = await pumpLive(tester);

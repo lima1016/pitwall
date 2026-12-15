@@ -124,6 +124,8 @@ class Session {
     this.group,
     this.team,
     this.agent = Agent.claude,
+    this.exitCode,
+    this.conversationEnded = false,
   });
 
   final String id;
@@ -137,6 +139,8 @@ class Session {
   final String? branch;
   final Origin origin;
   final Status status;
+  final int? exitCode;
+  final bool conversationEnded;
   final String? currentActivity;
   final String? lastPrompt;
   final PendingRequest? pending;
@@ -169,6 +173,11 @@ class Session {
       branch: _as<String>(m['branch']),
       origin: Origin.parse(m['origin']),
       status: Status.parse(m['status']),
+      exitCode: switch (m['exit_code']) {
+        final int code when code >= -1 && code <= 0xffffffff => code,
+        _ => null,
+      },
+      conversationEnded: m['conversation_ended'] == true,
       currentActivity: _as<String>(m['current_activity']),
       lastPrompt: _as<String>(m['last_prompt']),
       pending: PendingRequest.parse(m['pending']),

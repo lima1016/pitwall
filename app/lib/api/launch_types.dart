@@ -6,6 +6,13 @@ import 'agent.dart';
 
 T? _as<T>(Object? v) => v is T ? v : null;
 
+/// 새 세션을 만들 때 받은 단계별 시간. 이전 서버는 보내지 않는다.
+Map<String, int> parseLaunchMs(Object? data) => {
+  if (data is Map)
+    for (final name in const ['path', 'git', 'worktree', 'spawn', 'total'])
+      if (data[name] case final int ms when ms >= 0 && ms <= 0x7fffffff) name: ms,
+};
+
 /// `GET /api/discover` 항목: 프로젝트로 추가할 수 있는 git 저장소 후보.
 class DiscoverCandidate {
   const DiscoverCandidate({required this.path, required this.name});

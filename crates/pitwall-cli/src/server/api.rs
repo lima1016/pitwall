@@ -676,6 +676,13 @@ fn launch_error(e: LaunchError) -> Response {
     error(status, e)
 }
 
+#[derive(Serialize)]
+struct CreatedSession {
+    #[serde(flatten)]
+    session: pitwall_core::session::Session,
+    launch_ms: serde_json::Value,
+}
+
 /// owned 세션 생성 (DESIGN.md 4.6). 실패하면 세션을 만들지 않는다.
 /// 첫 지시는 로그에 남기지 않는다.
 pub async fn create_session(
@@ -697,15 +704,25 @@ pub async fn create_session(
     let result = blocking(move || launcher.launch_with_team(&body, t.as_ref())).await;
     st.git_cache.clear(); // 새 worktree를 만들었을 수 있다 (#199).
     let result = result.map(|r| {
-        r.map(|launched| match &team {
-            Some(team) => super::team::join_launched(&st, team, launched),
-            None => launched.session,
+        r.map(|launched| {
+            let t = &launched.timing;
+            let mut launch_ms = serde_json::json!({
+                "path": t.path_ms, "git": t.git_ms, "spawn": t.spawn_ms, "total": t.total_ms,
+            });
+            if let Some(ms) = t.worktree_add_ms {
+                launch_ms["worktree"] = ms.into();
+            }
+            let session = match &team {
+                Some(team) => super::team::join_launched(&st, team, launched),
+                None => launched.session,
+            };
+            CreatedSession { session, launch_ms }
         })
     });
     match result {
-        Some(Ok(session)) => {
-            tracing::info!(session = %session.id, "owned session started");
-            (StatusCode::CREATED, Json(session)).into_response()
+        Some(Ok(created)) => {
+            tracing::info!(session = %created.session.id, "owned session started");
+            (StatusCode::CREATED, Json(created)).into_response()
         }
         Some(Err(e)) => launch_error(e),
         None => internal(),
@@ -1178,7 +1195,7 @@ async fn codex_tag_by_pid(st: &AppState, headers: &HeaderMap, body: &Bytes) -> O
     } else {
         serde_json::from_slice(body).ok()?
     };
-    if let Some(tag) = st.board.owned_tag(&head.session_id) {
+    if let Some(tag) = st.board.live_owned_tag(&head.session_id) {
         return Some(tag);
     }
     let cwd = head.cwd?;

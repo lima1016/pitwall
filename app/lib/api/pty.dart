@@ -25,6 +25,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 
 import '../diag/diag_recorder.dart';
+import 'pty_control.dart';
 import 'types.dart';
 
 /// 터미널 하나를 그리는 쪽.
@@ -243,6 +244,7 @@ class _Feed {
 }
 
 class _Entry {
+  bool waitingForOutput = false;
   final views = <PtyView, _Feed>{};
 
   /// 이 연결에서 받은 출력. 화면을 다시 열 때 다시 그린다.
@@ -350,9 +352,13 @@ class PtyHub {
     }
   }
 
-  bool _typing(String tag) {
+  bool _typing(String tag, _Entry entry) {
     final at = _typedAt[tag];
-    return at != null && _clock().difference(at) < typingWindow;
+    if (at == null) return false;
+    final since = _clock().difference(at);
+    if (since < typingWindow) return true;
+    // 미응답 판정(2초) 전까지 늦은 첫 응답에 출력 묶음만큼 더 기다리지 않게 한다.
+    return entry.waitingForOutput && since < const Duration(seconds: 2) && _active;
   }
 
   void _hold(_Feed feed) {
@@ -535,7 +541,7 @@ class PtyHub {
     _sweep();
     final tag = _entries.containsKey(sessionId) ? sessionId : _idToTag[sessionId];
     if (tag != null) {
-      if (diag.active && !reset && bytes.isNotEmpty) diag.arrived(tag);
+      if (diag.active && !reset && bytes.isNotEmpty) diag.arrived(tag, bytes);
       if (reset) {
         _clear(tag);
         _forgetInputLost(tag);
@@ -575,7 +581,7 @@ class PtyHub {
       view,
       sliceBytes,
       _defer,
-      urgent: () => outputInterval == Duration.zero || _typing(tag),
+      urgent: () => outputInterval == Duration.zero || _typing(tag, entry),
       onHold: _hold,
       account: _account,
     );
@@ -597,6 +603,9 @@ class PtyHub {
     };
   }
 
+  /// 터미널이 출력 해석 중 보내는 응답. 입력 우선 처리와 응답 시간 측정에서 제외한다.
+  bool reply(String tag, String data) => _send?.call({'type': 'pty.input', 'session_id': tag, 'data': data}) ?? false;
+
   /// 키 입력. 연결이 없으면 보내지 못하고 false.
   bool input(String tag, String data) {
     _typedAt[tag] = _clock();
@@ -604,7 +613,8 @@ class PtyHub {
     for (final f in [...?_entries[tag]?.views.values]) {
       if (_heldFeeds.remove(f)) f.release();
     }
-    final sent = _send?.call({'type': 'pty.input', 'session_id': tag, 'data': data}) ?? false;
+    final sent = reply(tag, data);
+    _entries[tag]?.waitingForOutput = sent;
     if (diag.active) {
       if (sent) {
         diag.inputSent(pane: tag);
@@ -693,6 +703,7 @@ class PtyHub {
   void _clear(String tag) {
     final entry = _entries[tag];
     if (entry == null) return;
+    entry.waitingForOutput = false;
     entry.chunks.clear();
     entry.size = 0;
     for (final feed in entry.views.values.toList()) {
@@ -722,11 +733,12 @@ class PtyHub {
     if (entry.views.isEmpty) return;
     if (entry.views.length == 1) {
       entry.views.values.first.add(bytes);
-      return;
+    } else {
+      for (final feed in entry.views.values.toList()) {
+        feed.add(bytes);
+      }
     }
-    for (final feed in entry.views.values.toList()) {
-      feed.add(bytes);
-    }
+    if (entry.waitingForOutput && !syncMarkerOnly(bytes)) entry.waitingForOutput = false;
   }
 
   /// 보관 중인 조각 수(크기 표시 포함, 테스트).

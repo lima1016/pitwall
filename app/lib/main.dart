@@ -21,6 +21,7 @@ import 'state/jira_screen.dart' show JiraScreen;
 import 'state/notices.dart';
 import 'state/sidebar_tree.dart';
 import 'theme/day_phase.dart';
+import 'theme/palettes.dart';
 import 'theme/tokens.dart';
 import 'ui/theme_art.dart';
 import 'ui/beat.dart';
@@ -142,14 +143,6 @@ void openProjectPanels(BuildContext context, BoardController controller, String 
     }
   }
 }
-
-/// 테마 묶음의 (라이트, 다크) 팔레트.
-(Palette, Palette) palettesOf(PaletteChoice c) => switch (c) {
-  PaletteChoice.basic => (Palette.light, Palette.dark),
-  PaletteChoice.mugunghwa => (Palette.mugunghwaLight, Palette.mugunghwaDark),
-  PaletteChoice.forest => (Palette.forestLight, Palette.forestDark),
-  PaletteChoice.grandPrix => (Palette.grandPrixLight, Palette.grandPrixDark),
-};
 
 /// 모양·글꼴 묶음을 바꾼다. 모서리([R])·제목 글꼴([F.title])은 빌드할 때 [Look.current]를 읽으므로,
 /// 바뀌면 다음 프레임에 화면 전체를 다시 빌드한다(테마를 바꿀 때만, 드물다). 상태는 그대로 남는다.
@@ -273,6 +266,9 @@ class PitwallApp extends StatelessWidget {
         Widget body = ListenableBuilder(
           listenable: Listenable.merge([controller.shell, ?tree]),
           builder: (context, _) {
+            chrome?.onOpenSettings = () {
+              if (context.mounted && ModalRoute.isCurrentOf(context) == true) openSettings(context);
+            };
             // 사이드바·가운데·창 버튼 줄·펫은 각자 RepaintBoundary 안에 둔다: 한쪽이 움직여도(펫 프레임,
             // 인박스 시간 글자) 다른 쪽 글자를 다시 칠하지 않는다 (DESIGN.md 13장 2026-12-01 "앱 성능 2차").
             // Jira 화면이 열려 있는 동안만 Jira 화면 상태를 두고 사이드바(Jira 메뉴)와 가운데에 같이 준다
@@ -297,6 +293,7 @@ class PitwallApp extends StatelessWidget {
                               onExpand: toggle,
                             )
                           : Sidebar(
+                              showArt: theme.showArt,
                               controller: controller,
                               tree: tree,
                               onNavigate: overlay ? toggle : null,
@@ -343,13 +340,12 @@ class PitwallApp extends StatelessWidget {
                     return Stack(
                       fit: StackFit.expand,
                       children: [
-                        // 바탕 층: 무궁화 그림(펼쳤을 때만), 숲 풍경(창 전체).
-                        if (theme.showArt)
+                        // 바탕 층: 펫·숲·서킷 풍경.
+                        // Jira는 상세 패널이 열려도 펫이 가려지지 않도록 본문에서 그린다.
+                        if (theme.showArt && !(jira != null && context.pal.petTheme))
                           ThemeArt(
                             sidebarWidth: collapsed || overlay ? SidebarRail.width : Sidebar.width,
-                            collapsed: collapsed || overlay,
                             clock: dayClock,
-                            petals: theme.petals,
                           ),
                         row,
                         if (overlay)
@@ -414,7 +410,7 @@ class PitwallApp extends StatelessWidget {
           debugShowCheckedModeBanner: false,
           theme: themeFor(light),
           darkTheme: themeFor(dark),
-          themeMode: theme.choice.mode,
+          themeMode: theme.palette.isPet ? ThemeMode.light : theme.choice.mode,
           // 테마 전환은 즉시 바꾼다 (보간된 중간 색은 의미가 없다).
           themeAnimationDuration: Duration.zero,
           // 알림 목록은 Navigator 위에 둔다: 설정 창 같은 대화상자에서도 같은 목록에 넣는다 (#273).

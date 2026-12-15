@@ -808,7 +808,8 @@ class FocusView extends StatelessWidget {
       ),
     );
 
-    final permission = s.pending is PermissionPending
+    final inPopup = compact && ApprovalPopupHost.handles(context, s.answerableRequestId);
+    final permission = s.pending is PermissionPending && !inPopup
         ? Container(
             margin: const EdgeInsets.only(bottom: S.s2),
             padding: const EdgeInsets.all(S.s3),
@@ -882,7 +883,7 @@ class FocusView extends StatelessWidget {
       final terminal = Container(
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
-          color: p.hanji || p.look.scenery || p.racing ? null : p.terminal.background,
+          color: p.petTheme || p.look.scenery || p.racing ? null : p.terminal.background,
           borderRadius: compact ? BorderRadius.circular(R.sm) : null,
         ),
         child: TerminalPane(

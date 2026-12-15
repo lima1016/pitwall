@@ -12,16 +12,22 @@ import 'package:xterm2/xterm.dart';
 
 void main() {
   late List<Map<String, Object?>> sent;
+  late ValueNotifier<bool> readOnly;
 
   Future<ThemeController?> pump(WidgetTester tester, {bool scoped = true}) async {
     sent = [];
+    readOnly = ValueNotifier(true);
+    addTearDown(readOnly.dispose);
     final hub = PtyHub()
       ..connected((msg) {
         sent.add(msg);
         return true;
       });
     final theme = scoped ? ThemeController(SettingsStore(null)) : null;
-    Widget pane = TerminalPane(hub: hub, tag: 't1', readOnly: true);
+    Widget pane = ValueListenableBuilder<bool>(
+      valueListenable: readOnly,
+      builder: (_, locked, _) => TerminalPane(hub: hub, tag: 't1', readOnly: locked),
+    );
     if (theme != null) pane = TerminalFontScope(theme: theme, child: pane);
     await tester.pumpWidget(
       MaterialApp(
@@ -47,6 +53,157 @@ void main() {
     await tester.sendEventToBinding(pointer.scroll(Offset(0, dy)));
     await tester.pumpAndSettle(); // 휠 스크롤은 애니메이션으로 움직인다.
   }
+
+  testWidgets('일반 화면에 기록이 있으면 연결 여부와 관계없이 휠로 올리고 내린다', (tester) async {
+    await pump(tester);
+    final terminal = view(tester).terminal;
+    final lines = 'line\r\n' * 200;
+    terminal.write('\x1b[?1003h\x1b[?1006h$lines');
+    await tester.pumpAndSettle();
+
+    for (final locked in [true, false, true]) {
+      readOnly.value = locked;
+      await tester.pumpAndSettle();
+      final pos = view(tester).scrollController!.position;
+      pos.jumpTo(pos.maxScrollExtent);
+      sent.clear();
+      await wheel(tester, -120);
+      final top = pos.pixels;
+      expect(top, lessThan(pos.maxScrollExtent));
+      await wheel(tester, 120);
+      expect(pos.pixels, greaterThan(top));
+      expect(sent.where((m) => m['type'] == 'pty.input'), isEmpty);
+    }
+  });
+
+  testWidgets('기록이 없는 화면과 대체 화면에서는 연결 중에만 프로그램에 휠을 보낸다', (tester) async {
+    await pump(tester);
+    final terminal = view(tester).terminal;
+    for (final screen in ['', '\x1b[?1049h']) {
+      terminal.write('$screen\x1b[?1003h\x1b[?1006h');
+      for (final locked in [false, true]) {
+        readOnly.value = locked;
+        await tester.pumpAndSettle();
+        sent.clear();
+        await wheel(tester, -120);
+        expect(sent.any((m) => m['type'] == 'pty.input'), !locked);
+      }
+    }
+  });
+
+  testWidgets('대화 중 휠을 올리다가 마우스 보고가 켜지고 출력이 계속돼도 이전 기록을 읽는다', (tester) async {
+    await pump(tester);
+    readOnly.value = false;
+    await tester.pump();
+    final terminal = view(tester).terminal;
+    final scroll = view(tester).scrollController!;
+    terminal.write('line\r\n' * 200);
+    await tester.pumpAndSettle();
+    await wheel(tester, -120);
+    var top = scroll.offset;
+    expect(top, lessThan(scroll.position.maxScrollExtent));
+
+    for (final mode in ['\x1b[?1003h\x1b[?1006h', '', '\x1b[?1003l']) {
+      terminal.write('$mode새 답변\r\n');
+      await tester.pumpAndSettle();
+      expect(scroll.offset, top);
+      sent.clear();
+      await wheel(tester, -120);
+      expect(scroll.offset, lessThan(top));
+      expect(sent.where((m) => m['type'] == 'pty.input'), isEmpty);
+      top = scroll.offset;
+    }
+  });
+
+  testWidgets('터치패드로 올리는 도중 마우스 보고가 켜지고 꺼져도 계속 움직인다', (tester) async {
+    await pump(tester);
+    readOnly.value = false;
+    await tester.pump();
+    final terminal = view(tester).terminal;
+    terminal.write('line\r\n' * 200);
+    await tester.pumpAndSettle();
+    final scroll = view(tester).scrollController!;
+    final at = tester.getCenter(find.byType(TerminalView));
+    final gesture = await tester.createGesture(kind: PointerDeviceKind.trackpad);
+    await gesture.panZoomStart(at);
+    for (var i = 1; i <= 10; i++) {
+      final before = scroll.offset;
+      if (i == 5) terminal.write('\x1b[?1003h\x1b[?1006h');
+      if (i == 8) terminal.write('\x1b[?1003l');
+      terminal.write('output\r\n');
+      await gesture.panZoomUpdate(at, pan: Offset(0, i * 30.0));
+      await tester.pump(const Duration(milliseconds: 16));
+      if (i > 2) expect(scroll.offset, lessThan(before));
+    }
+    await gesture.panZoomEnd();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('긴 기록을 올리다 글자를 키워도 다음 휠 방향이 뒤집히지 않는다', (tester) async {
+    await pump(tester);
+    readOnly.value = false;
+    await tester.pump();
+    final terminal = view(tester).terminal;
+    terminal.write('\x1b[?1003h\x1b[?1006h');
+    terminal.write('line\r\n' * 500);
+    await tester.pumpAndSettle();
+    final scroll = view(tester).scrollController!;
+    await wheel(tester, -4320);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await wheel(tester, -120);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    final top = scroll.offset;
+    await wheel(tester, -120);
+    expect(scroll.offset, lessThan(top));
+  });
+
+  testWidgets('기록이 있어도 프로그램에 마우스 누름과 해제를 모두 보낸다', (tester) async {
+    await pump(tester);
+    readOnly.value = false;
+    await tester.pump();
+    final terminal = view(tester).terminal;
+    terminal.write('\x1b[?1003h\x1b[?1006h');
+    terminal.write('line\r\n' * 200);
+    await tester.pumpAndSettle();
+    sent.clear();
+    await tester.tap(find.byType(TerminalView), kind: PointerDeviceKind.mouse);
+    await tester.pumpAndSettle();
+    final inputs = sent.where((m) => m['type'] == 'pty.input').map((m) => m['data']);
+    expect(inputs, containsAllInOrder([endsWith('M'), endsWith('m')]));
+  });
+
+  testWidgets('대화 화면만 지워 상태를 다시 그려도 읽던 기록은 같은 위치에 남는다', (tester) async {
+    await pump(tester);
+    readOnly.value = false;
+    await tester.pump();
+    final terminal = view(tester).terminal;
+    final scroll = view(tester).scrollController!;
+    final render = tester.state<TerminalViewState>(find.byType(TerminalView)).renderTerminal;
+    terminal.write(List.generate(300, (i) => 'row-$i\r\n').join());
+    await tester.pumpAndSettle();
+    await wheel(tester, -700);
+    final index = (scroll.offset / render.lineHeight).floor() + 3;
+    final marker = terminal.buffer.lines[index].toString();
+    double height() => render.getOffset(CellOffset(0, index)).dy;
+    final before = height();
+
+    for (final start in ['', '\x1b[?2026h']) {
+      terminal.write('$start\x1b[2J\x1b[Hstatus');
+      await tester.pump();
+      if (start.isNotEmpty) terminal.write('\x1b[?2026l');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      expect(terminal.buffer.lines[index].toString(), marker);
+      expect(height(), before);
+    }
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    terminal.write('\x1b[2J\x1b[Hstatus');
+    await tester.pump();
+    terminal.write('next\r\n' * 100);
+    await tester.pumpAndSettle();
+    expect(scroll.position.extentAfter, 0);
+  });
 
   testWidgets('설정 값으로 그리고, 바꾸면 열린 터미널에 바로 반영되고 새 칸 수를 보낸다', (tester) async {
     final theme = (await pump(tester))!;

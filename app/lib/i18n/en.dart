@@ -75,6 +75,24 @@ class EnStrings extends Strings {
   @override
   String get diagEventLaunch => 'Session started';
   @override
+  String get diagMemory => 'Memory only · Closing the summary discards the recording';
+  @override
+  String get diagSessions => 'Session diagnostics';
+  @override
+  String get diagSessionHelp => 'Tracks status changes in launched sessions. Marks 30 seconds before and up to 15 seconds after a failure.';
+  @override
+  String get diagWaitFailed => 'Could not verify exit';
+  @override
+  String get diagStopRequested => 'Stop requested';
+  @override
+  String get diagConversation => 'Conversation end signal';
+  @override
+  String get diagExitCode => 'Exit code';
+  @override
+  String get diagMore => 'Display test tools';
+  @override
+  String get diagDetails => 'Performance details';
+  @override
   String get diagEventExit => 'Session ended';
   @override
   String get diagEventObserved => 'External session';
@@ -779,9 +797,7 @@ class EnStrings extends Strings {
   @override
   final paletteBasic = 'Default';
   @override
-  final paletteMugunghwa = 'Mugunghwa';
-  @override
-  final mugunghwaPetals = 'Drifting petals';
+  final palettePit = 'Pit';
   @override
   final paletteForest = 'Forest';
   @override
@@ -1270,6 +1286,12 @@ class EnStrings extends Strings {
   final petList = 'Pets';
   @override
   final petBuiltinName = 'Pit (default)';
+  @override
+  final petNori = 'Pi';
+  @override
+  final petBunny = 'Coni';
+  @override
+  final petClassic = 'Classic Pit';
   @override
   final petInUse = 'In use';
   @override

@@ -1,5 +1,5 @@
-// Jira 왼쪽 메뉴는 바탕을 칠하지 않는다: 사이드바 틀(또는 무궁화 테마의 ThemeArt 층)이 칠한다.
-// 메뉴가 panel을 칠하면 무궁화 그림이 Jira 화면에서만 가려진다 (2026-12-08 사용자 보고).
+// Jira 왼쪽 메뉴는 바탕을 칠하지 않는다: 사이드바 틀이 칠한다.
+// 메뉴가 panel을 칠하면 펫 그림이 Jira 화면에서만 가려진다 (2026-12-08 사용자 보고).
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';

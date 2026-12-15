@@ -128,11 +128,15 @@ impl Accounts {
 
     /// 테스트 빌드 기본값: 임시 파일, 메모리 저장, `gh` 없음, 외부 요청 없음(늘 unreachable).
     pub fn for_tests() -> Self {
+        Self::for_tests_with_secrets(Arc::new(pitwall_core::accounts::MemorySecrets::default()))
+    }
+
+    pub(super) fn for_tests_with_secrets(secrets: Arc<dyn SecretStore>) -> Self {
         Accounts::new(
             AccountStore::new(
                 std::env::temp_dir().join(format!("pitwall-test-accounts-{}.json", Uuid::new_v4())),
             ),
-            Arc::new(pitwall_core::accounts::MemorySecrets::default()),
+            secrets,
             Arc::new(NoGh),
             Arc::new(|_, _| Err(CheckError::Unreachable)),
         )
@@ -185,21 +189,12 @@ impl Accounts {
         *lock(&self.generation).entry(id).or_default() += 1;
     }
 
-    /// 확인된 Jira 계정과 토큰 (Jira 알림 폴러용). 토큰을 못 읽는 계정은 뺀다.
-    pub(crate) async fn jira_sites(&self) -> Vec<(Account, Secret)> {
-        let list: Vec<Account> = lock(&self.list)
-            .iter()
-            .filter(|a| a.provider == Provider::Jira && a.login.is_some())
-            .cloned()
-            .collect();
-        let mut out = Vec::new();
-        for a in list {
-            let id = a.id;
-            if let Ok(Some(secret)) = self.blocking_secrets(move |s| s.get(id)).await {
-                out.push((a, secret));
-            }
+    /// 알림 조회 직전에만 읽는다. 자격 증명 저장소는 블로킹 작업 안에서 호출한다.
+    pub(super) fn jira_notify_secret_blocking(&self, id: Uuid) -> Option<Secret> {
+        if !self.contains(id) {
+            return None;
         }
-        out
+        self.secrets.get(id).ok().flatten()
     }
 
     /// 확인된 Jira 계정 목록(토큰은 읽지 않는다). Jira 작업 공간 `/api/jira/sites`용.

@@ -10,7 +10,7 @@ import '../../i18n/strings.dart';
 import '../../state/jira_workspace.dart';
 import '../../theme/tokens.dart';
 import '../common.dart';
-import '../jira_view.dart' show jiraBlue, openInBrowser;
+import '../jira_view.dart' show openInBrowser;
 import 'jira_comment_box.dart';
 import 'jira_common.dart';
 import 'jira_session_chip.dart';
@@ -66,7 +66,7 @@ class JiraDetailPane extends StatelessWidget {
               children: [
                 JiraTypeSquare(type: d.row.issueType),
                 const SizedBox(width: 6),
-                Text(d.row.key, style: F.code(size: 11.5, color: jiraBlue)),
+                Text(d.row.key, style: F.code(size: 11.5, color: p.jiraAccent)),
                 const SizedBox(width: 6),
                 // 남는 폭은 종류 글자가 다 가진다. Flexible + Spacer면 폭을 반씩 나눠 아이콘이 가운데로 밀린다.
                 Expanded(
@@ -122,7 +122,7 @@ class JiraDetailPane extends StatelessWidget {
                     padding: const EdgeInsets.only(bottom: 8),
                     child: InkWell(
                       onTap: () => openInBrowser(url),
-                      child: Text(L.jiraOlderComments(older), style: F.text(size: 12, color: jiraBlue)),
+                      child: Text(L.jiraOlderComments(older), style: F.text(size: 12, color: p.jiraAccent)),
                     ),
                   ),
                 if (d.comments.isEmpty)
@@ -243,7 +243,7 @@ class _StatusRow extends StatelessWidget {
                 if (err.kind == JiraErrorKind.needsScreen)
                   InkWell(
                     onTap: () => openInBrowser(url),
-                    child: Text(L.jiraOpenBrowser, style: F.text(size: 11.5, color: jiraBlue)),
+                    child: Text(L.jiraOpenBrowser, style: F.text(size: 11.5, color: p.jiraAccent)),
                   ),
               ],
             ),
@@ -312,7 +312,7 @@ class _Props extends StatelessWidget {
             Text.rich(
               TextSpan(
                 children: [
-                  TextSpan(text: epic.key, style: F.code(size: 11.5, color: jiraBlue)),
+                  TextSpan(text: epic.key, style: F.code(size: 11.5, color: p.jiraAccent)),
                   TextSpan(text: ' ${epic.summary}', style: F.text(size: 12.5, color: p.fg)),
                 ],
               ),
@@ -616,8 +616,8 @@ class _CommentItem extends StatelessWidget {
               height: 7,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: highlight ? jiraBlue : p.surface,
-                border: Border.all(color: highlight ? jiraBlue : p.faint),
+                color: highlight ? p.jiraAccent : p.surface,
+                border: Border.all(color: highlight ? p.jiraAccent : p.faint),
               ),
             ),
           ),
@@ -643,7 +643,7 @@ class _CommentItem extends StatelessWidget {
                     width: double.infinity,
                     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
                     decoration: BoxDecoration(
-                      color: jiraBlue.withValues(alpha: 0.10),
+                      color: p.jiraAccent.withValues(alpha: 0.10),
                       borderRadius: BorderRadius.circular(5),
                     ),
                     child: text,

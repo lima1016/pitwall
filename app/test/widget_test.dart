@@ -465,6 +465,30 @@ void main() {
     expect(find.text('feat/aaaa1111'), findsOneWidget);
   });
 
+  testWidgets('macOS 2배율 작은 창에서 종료를 취소하면 세션과 권한 요청이 남는다', (tester) async {
+    final sup = FakeSupervisor()..set(LaunchPhase.ready);
+    addTearDown(sup.dispose);
+    final c = await pumpApp(
+      tester,
+      supervisor: sup,
+      size: const Size(1800, 1200),
+      sessions: [session('mac1', tag: 'mac1', status: Status.needsPermission, pending: answerable)],
+    );
+    tester.view.devicePixelRatio = 2;
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('window-close')), findsNothing);
+    final pending = tester.binding.handleRequestAppExit();
+    await tester.pumpAndSettle();
+    expect(find.text(ko.exitTitle(1)), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(await pending, AppExitResponse.cancel);
+    expect(sup.choices, [ExitChoice.cancel]);
+    expect(c.stops, isEmpty);
+    expect(c.answers, isEmpty);
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   testWidgets('좁은 창과 긴 값에서도 넘치지 않는다', (tester) async {
     final long = 'x' * 300;
     await pumpApp(

@@ -383,8 +383,7 @@ abstract class Strings {
   String get terminalFontSmaller;
   String get terminalFontLarger;
   String get paletteBasic;
-  String get paletteMugunghwa;
-  String get mugunghwaPetals;
+  String get palettePit;
   String get paletteForest;
   String get paletteGrandPrix;
   String get raceSystem;
@@ -629,6 +628,9 @@ abstract class Strings {
   String get petBubbleHint;
   String get petList;
   String get petBuiltinName;
+  String get petNori;
+  String get petBunny;
+  String get petClassic;
   String get petInUse;
   String get petUse;
   String get petImport;
@@ -1032,6 +1034,15 @@ abstract class Strings {
   String get diagEventFocus;
   String get diagEventResize;
   String get diagEventLaunch;
+  String get diagMemory;
+  String get diagSessions;
+  String get diagSessionHelp;
+  String get diagWaitFailed;
+  String get diagStopRequested;
+  String get diagConversation;
+  String get diagExitCode;
+  String get diagMore;
+  String get diagDetails;
   String get diagEventExit;
   String get diagEventObserved;
   String get diagEventOutput;

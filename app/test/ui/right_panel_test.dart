@@ -17,7 +17,7 @@ import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart' show RightPanelTab;
 import 'package:pitwall_app/state/board_state.dart' show ProjectFilter;
-import 'package:pitwall_app/theme/tokens.dart' show Palette;
+import 'package:pitwall_app/theme/tokens.dart' show Palette, PaletteContext;
 import 'package:pitwall_app/ui/common.dart' show HoverSurface, PwButton, RunSpinner;
 import 'package:pitwall_app/ui/focus_screen.dart' show SplitPaneView;
 import 'package:pitwall_app/ui/right_panel.dart' show openInExplorer;
@@ -113,6 +113,21 @@ Future<void> hover(WidgetTester tester, Finder f) async {
 Finder mentionIn(Finder f) => find.descendant(of: f, matching: find.byIcon(Icons.alternate_email));
 
 void main() {
+  for (final choice in [ThemeChoice.light, ThemeChoice.dark]) {
+    testWidgets('그랑프리 ${choice.name}에서 보드 오른쪽 패널 끝까지 바탕과 구분선을 유지한다', (tester) async {
+      final theme = ThemeController(SettingsStore(null));
+      await theme.setPalette(PaletteChoice.grandPrix);
+      await theme.setChoice(choice);
+      await pumpApp(tester, size: const Size(1400, 900), theme: theme, sessions: [session('work1111')]);
+      await tester.pumpAndSettle();
+      final p = tester.element(panel).pal;
+      final box = tester.widget<Container>(panel).decoration! as BoxDecoration;
+      expect(box.color, p.panelFill);
+      expect(box.border, Border(left: BorderSide(color: p.line)));
+      expect(tester.getBottomRight(panel).dy, 900);
+    });
+  }
+
   group('worktree 패널', () {
     testWidgets('숨은 탭은 TickerMode가 꺼져 있다 (안 보이는 탭의 고리·타이머가 창을 다시 그리지 않게)', (tester) async {
       await pumpWithGit(tester, sessions: [session('obsa1111')]);
