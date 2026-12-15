@@ -808,7 +808,8 @@ class FocusView extends StatelessWidget {
       ),
     );
 
-    final permission = s.pending is PermissionPending
+    final inPopup = compact && ApprovalPopupHost.handles(context, s.answerableRequestId);
+    final permission = s.pending is PermissionPending && !inPopup
         ? Container(
             margin: const EdgeInsets.only(bottom: S.s2),
             padding: const EdgeInsets.all(S.s3),
