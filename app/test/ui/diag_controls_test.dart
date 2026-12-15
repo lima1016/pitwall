@@ -1,6 +1,9 @@
 // 진단 기록: 설정 버전 글자를 10번 눌러야 시작 버튼이 보이고, 기록 중에는 위 줄에 [끝내기], 끝내면 요약.
 
 import 'dart:async';
+
+import 'package:pitwall_app/api/types.dart' show Session;
+
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -17,6 +20,34 @@ import 'package:pitwall_app/ui/diag_controls.dart';
 import '../widget_test.dart' show pumpApp;
 
 void main() {
+  test('세션 진단은 익명 순번으로 구분하고 같은 실패를 한 번만 표시한다', () {
+    final t = Timeline();
+    Session event(String tag, String status, [int? code]) => Session.fromJson({
+      'id': 'private-id',
+      'workspace': 'private-path',
+      'last_prompt': 'private-input',
+      'origin': {'kind': 'owned', 'tag': tag},
+      'agent': 'codex',
+      'status': status,
+      'exit_code': code,
+    })!;
+    t.sessionChange(10, event('private-tag', 'working'));
+    t.sessionChange(11, event('private-tag', 'failed', 7));
+    t.sessionChange(12, event('private-tag', 'failed', 7));
+    t.sessionChange(13, event('private-other', 'failed', -1));
+    t.sessionChange(14, event('private-stop', 'stopped', 1));
+    expect(t.marks.length, 2);
+    expect(t.sessionEvents.map((e) => e.number), [1, 1, 2, 3]);
+    expect(t.sessionEvents.map((e) => e.label).join(), isNot(contains('private')));
+    expect(t.sessionEvents.elementAt(1).label, contains('7'));
+    expect(t.sessionEvents.elementAt(2).label, contains(ko.diagWaitFailed));
+    expect(t.sessionEvents.last.label, contains(ko.diagStopRequested));
+    for (var i = 0; i < 200; i++) {
+      t.sessionChange(20 + i, event('private-$i', 'working'));
+    }
+    expect(t.sessionEvents.length, 100);
+  });
+
   group('DiagUnlock', () {
     final t0 = DateTime(2026, 12, 5);
 
@@ -41,16 +72,19 @@ void main() {
     });
   });
 
-  testWidgets('버전 10번 → 업데이트 아래 [개발자] 탭 → 진단 기록 시작·끝내기 → 요약과 [복사]', (tester) async {
+  testWidgets('버전 10번 → 업데이트 아래 [개발자] 탭 → 진단 기록 시작·끝내기 → 익명 요약과 내보내기 제한', (tester) async {
     addTearDown(() {
       diagUnlock.unlocked = false;
       diag
-        ..procSample = null // 시작이 런너 표본을 연결한다: 다음 테스트로 새지 않게.
+        ..procSample =
+            null // 시작이 런너 표본을 연결한다: 다음 테스트로 새지 않게.
         ..procWindow = null;
     });
     String? copied;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-      if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String;
+      if (call.method == 'Clipboard.setData') {
+        copied = (call.arguments as Map)['text'] as String;
+      }
       return null;
     });
     addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
@@ -94,6 +128,11 @@ void main() {
     expect(find.byKey(devNav), findsOneWidget);
     expect(find.text(const KoStrings().settingsDeveloperDesc), findsOneWidget, reason: '열리면 개발자 탭으로 간다');
 
+    if (!diagFilesEnabled) {
+      expect(find.byKey(const ValueKey('diag-trace')), findsNothing);
+      expect(find.byKey(const ValueKey('diag-launch-timing')), findsNothing);
+    }
+    expect(find.byKey(const ValueKey('diag-notice-test')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('diag-start')));
     await settle();
     expect(diag.active, isTrue);
@@ -130,18 +169,40 @@ void main() {
     await tester.tap(find.byKey(devNav));
     await settle();
 
+    diag.current!.timeline.sessionChange(
+      20,
+      Session.fromJson({
+        'id': 'private-id',
+        'origin': {'kind': 'owned', 'tag': 'private-tag'},
+        'agent': 'codex',
+        'status': 'failed',
+        'exit_code': 17,
+        'last_prompt': 'private-input',
+        'workspace': 'private-workspace',
+      })!,
+    );
     await tester.tap(find.byKey(const ValueKey('settings-diag-stop')));
     await settle();
     expect(diag.active, isFalse);
     expect(find.text(const KoStrings().diagSummaryTitle), findsOneWidget);
     expect(find.textContaining('ime commits 0'), findsOneWidget);
+    expect(find.textContaining('${ko.diagExitCode} 17'), findsOneWidget);
+    expect(find.textContaining('private-'), findsNothing);
     // 시작하면 바로 CPU·메모리 첫 표본을 잰다.
-    expect(runner, containsAllInOrder(['diagSample', 'diagMessagesStart', 'diagRingStart', 'diagRingStop', 'diagMessagesStop']));
+    expect(
+      runner,
+      containsAllInOrder(['diagSample', 'diagMessagesStart', 'diagRingStart', 'diagRingStop', 'diagMessagesStop']),
+    );
     expect(find.textContaining('win32 slow 1 · 2380ms WM_NCLBUTTONDOWN win @00:05'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('diag-copy')));
-    await tester.pump();
-    expect(copied, startsWith('pitwall diag '));
-    expect(copied, contains('memory '));
+    if (diagFilesEnabled) {
+      await tester.tap(find.byKey(const ValueKey('diag-copy')));
+      await tester.pump();
+      expect(copied, startsWith('pitwall diag '));
+    } else {
+      expect(find.byKey(const ValueKey('diag-copy')), findsNothing);
+      expect(find.byType(ReportActions), findsNothing);
+      expect(copied, isNull);
+    }
   });
 
   testWidgets('개발자 탭은 10번 누르기 전에는 없다', (tester) async {
@@ -155,7 +216,12 @@ void main() {
 
   testWidgets('[움직임] 버튼이 박자를 끄고 켠다 (같은 작업을 켜고·끄고 재서 비교)', (tester) async {
     addTearDown(() => Beat.off = false);
-    await tester.pumpWidget(MaterialApp(theme: themeFor(Palette.dark), home: const Material(child: BeatSwitch())));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: themeFor(Palette.dark),
+        home: const Material(child: BeatSwitch()),
+      ),
+    );
     const ko = KoStrings();
     expect(find.text(ko.settingsOn), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('diag-beat')));
@@ -170,15 +236,21 @@ void main() {
     const ko = KoStrings();
     var server = false;
     final sent = <bool>[];
-    Future<void> pump(LaunchTimingSwitch w) =>
-        tester.pumpWidget(MaterialApp(theme: themeFor(Palette.dark), home: Material(child: w)));
-    await pump(LaunchTimingSwitch(
-      load: () async => server,
-      set: (on) async {
-        sent.add(on);
-        return server = on;
-      },
-    ));
+    Future<void> pump(LaunchTimingSwitch w) => tester.pumpWidget(
+      MaterialApp(
+        theme: themeFor(Palette.dark),
+        home: Material(child: w),
+      ),
+    );
+    await pump(
+      LaunchTimingSwitch(
+        load: () async => server,
+        set: (on) async {
+          sent.add(on);
+          return server = on;
+        },
+      ),
+    );
     await tester.pump();
     expect(find.text(ko.settingsOff), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('diag-launch-timing')));
@@ -190,7 +262,9 @@ void main() {
     expect(sent, [true, false]);
     expect(find.text(ko.settingsOff), findsOneWidget);
 
-    await pump(LaunchTimingSwitch(key: const ValueKey('fail'), load: () async => throw StateError('x'), set: (on) async => on));
+    await pump(
+      LaunchTimingSwitch(key: const ValueKey('fail'), load: () async => throw StateError('x'), set: (on) async => on),
+    );
     await tester.pump();
     expect(find.text(ko.diagUnknown), findsOneWidget);
     expect(find.text(ko.settingsOff), findsNothing);
@@ -201,7 +275,12 @@ void main() {
       diag.stop();
       diag.traceTerminal = false;
     });
-    await tester.pumpWidget(MaterialApp(theme: themeFor(Palette.dark), home: const Material(child: TraceSwitch())));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: themeFor(Palette.dark),
+        home: const Material(child: TraceSwitch()),
+      ),
+    );
     const ko = KoStrings();
     expect(find.text(ko.settingsOff), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('diag-trace')));
@@ -314,7 +393,12 @@ void main() {
       ..trace = TerminalTrace(header: const {})
       ..tracePath = r'C:\x\diag\terminal.jsonl'
       ..traceNote = r'terminal trace: C:\x\diag\terminal.jsonl (1KB)';
-    await tester.pumpWidget(MaterialApp(theme: themeFor(Palette.dark), home: const Material(child: SizedBox())));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: themeFor(Palette.dark),
+        home: const Material(child: SizedBox()),
+      ),
+    );
     final context = tester.element(find.byType(SizedBox));
 
     unawaited(showDiagSummary(context, plain));

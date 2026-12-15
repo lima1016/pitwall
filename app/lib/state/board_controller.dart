@@ -1282,6 +1282,12 @@ class BoardController extends ChangeNotifier {
     if (ownedEnded) _scheduleResumableReload();
     if (e is SessionUpserted) {
       if (diag.active) {
+        if (prevStatus != e.session.status || before?.exitCode != e.session.exitCode ||
+            before?.conversationEnded != e.session.conversationEnded) {
+          final timeline = diag.current!.timeline;
+          timeline.sessionChange(diag.elapsed.inMilliseconds, e.session, initial: _batching);
+          diag.markCount.value = timeline.marks.length + timeline.expiredMarks;
+        }
         if (prevStatus == null) diag.note(e.session.isOwned ? Incident.launch : Incident.observed);
         if (e.session.status.isFinished && !(prevStatus?.isFinished ?? false)) diag.note(Incident.exit);
       }

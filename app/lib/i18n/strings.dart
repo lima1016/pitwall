@@ -1031,6 +1031,15 @@ abstract class Strings {
   String get diagEventFocus;
   String get diagEventResize;
   String get diagEventLaunch;
+  String get diagMemory;
+  String get diagSessions;
+  String get diagSessionHelp;
+  String get diagWaitFailed;
+  String get diagStopRequested;
+  String get diagConversation;
+  String get diagExitCode;
+  String get diagMore;
+  String get diagDetails;
   String get diagEventExit;
   String get diagEventObserved;
   String get diagEventOutput;
