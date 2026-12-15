@@ -4,6 +4,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/launch_types.dart';
 
 void main() {
+  test('세션 시작 시간은 허용한 단계의 음이 아닌 정수만 읽는다', () {
+    expect(parseLaunchMs(null), isEmpty);
+    expect(parseLaunchMs({'path': 0, 'git': 51, 'worktree': null, 'spawn': -1, 'total': 'x', 'extra': 8}),
+        {'path': 0, 'git': 51});
+  });
   test('discover: 목록이 아니면 빈 목록, 경로 없는 항목은 건너뛰고 이름이 없으면 마지막 조각', () {
     expect(parseDiscover(null), isEmpty);
     expect(parseDiscover({'x': 1}), isEmpty);

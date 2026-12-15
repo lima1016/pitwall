@@ -15,6 +15,34 @@ import 'package:xterm2/xterm.dart';
 class FaintTerminal extends Terminal {
   FaintTerminal({super.maxLines, super.windowsPtyMode, super.reflowEnabled});
 
+  // 출력 해석 중 커서 위치 질의 등에 답하는 바이트는 키 입력과 구분한다.
+  bool _reading = false;
+  bool get replying => _reading;
+
+  int _column = 0, _row = 0;
+
+  // 전체 화면을 다시 그리는 중의 커서는 입력칸이 아니다. 스크롤백과 무관한 화면 행을 기억한다.
+  (int, int) get imeCell {
+    if (cursorVisibleMode && !synchronizedUpdateMode) {
+      return (buffer.cursorX, buffer.cursorY);
+    }
+    return (_column.clamp(0, viewWidth - 1), _row.clamp(0, viewHeight - 1));
+  }
+
+  @override
+  void write(String data) {
+    if (cursorVisibleMode && !synchronizedUpdateMode) {
+      _column = buffer.cursorX;
+      _row = buffer.cursorY;
+    }
+    _reading = true;
+    try {
+      super.write(data);
+    } finally {
+      _reading = false;
+    }
+  }
+
   // 화면 지우기(ED 2)를 처리한 묶음이 끝날 때 한 번만 알린다.
   // 동기화 출력은 여러 write에 걸칠 수 있어 화면 갱신 알림을 기다린다.
   void Function()? onDisplayErased;
