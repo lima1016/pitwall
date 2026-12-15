@@ -1125,6 +1125,21 @@ mod tests {
     }
 
     #[test]
+    fn codex_terminal_accepts_input_after_session_end_until_process_exit() {
+        let f = fixture(shell());
+        let mut r = req(&f, Location::MainFolder);
+        r.agent = crate::agent::Agent::Codex;
+        let s = f.launcher.launch(&r).unwrap();
+        let tag = s.origin.tag().unwrap();
+        let board = f.launcher.board();
+        board.handle_tag_only(crate::hooks::HookKind::SessionEnd, tag, Timestamp::now());
+        assert!(!board.sessions(None)[0].status.is_terminal());
+        // 입력이 셸까지 닿아야 종료 코드 7로 끝나고 실패로 표시된다.
+        f.launcher.input(&s.id, b"exit 7\r").unwrap();
+        wait_status(&f, tag, Status::Failed);
+    }
+
+    #[test]
     fn codex_session_is_registered_as_codex() {
         let f = fixture(shell());
         let mut r = req(&f, Location::MainFolder);

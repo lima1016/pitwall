@@ -74,7 +74,7 @@ M6.3·M6.9가 쓰는 위치:
 | `PermissionRequest` | `tool_name`, `tool_input` | `needs_permission`, 대기(4.4). `AskUserQuestion`이면 `needs_input`(첫 질문), 대기 없음 |
 | `Stop` | `last_assistant_message`, `background_tasks` | `idle`. `background_tasks`가 있으면 `current_activity` = `background: N task(s)`. 사용자 중단(Esc)에는 오지 않아 다음 hook까지 그대로 |
 | `StopFailure` | (없음) | API 오류로 끝난 차례. `Stop`과 같이 `idle` |
-| `SessionEnd` | `reason` | `ended` |
+| `SessionEnd` | `reason` | `ended`. 단, pitwall이 띄운 Codex는 대화 종료와 터미널 종료가 다를 수 있어 이 이벤트를 무시하고 프로세스 종료 결과나 명시적인 중지 요청으로 판정한다. |
 
 - 공통 필드 `agent_id`?: 하위 에이전트 안에서 난 이벤트에만 있다(메인은 없음, [hooks](https://code.claude.com/docs/en/hooks)). 권한 대기를 누가 걸었는지 가리는 데만 쓴다(4.4).
 - `transcript_path`는 읽지 않는다. 모르는 필드는 허용. `cwd`가 프로젝트나 그 worktree 아래면 그 프로젝트, 아니면 미분류(정규화 후 비교).

@@ -376,7 +376,16 @@ impl PtyManager {
         let shared = self.shared.clone();
         std::thread::spawn(move || pump_output(reader, &out, on_context));
         std::thread::spawn(move || {
-            let success = child.wait().map(|s| s.success()).unwrap_or(false);
+            let success = match child.wait() {
+                Ok(status) => {
+                    tracing::info!(%tag, exit_code = status.exit_code(), "PTY process exited");
+                    status.success()
+                }
+                Err(error) => {
+                    tracing::warn!(%tag, os_error = ?error.raw_os_error(), "PTY wait failed");
+                    false
+                }
+            };
             pty.close();
             drop(pty);
             shared.note_exited(tag);

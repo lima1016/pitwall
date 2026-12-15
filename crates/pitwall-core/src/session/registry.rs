@@ -555,6 +555,21 @@ impl Board {
             if tag.is_some() && kind != HookKind::SessionStart && inner.released.contains(&id) {
                 return None;
             }
+            // Codex의 대화가 끝나도 터미널은 살아 있을 수 있다. 첫 종료 신호로 탭을 잘못 묶지도 않는다.
+            if kind == HookKind::SessionEnd
+                && let Some(session) = inner.sessions.get(&id).or_else(|| {
+                    let tag = tag?;
+                    inner
+                        .sessions
+                        .values()
+                        .find(|s| s.origin.tag() == Some(tag))
+                })
+                && session.agent == Agent::Codex
+                && let Some(tag) = session.origin.tag()
+            {
+                tracing::info!(%tag, "ignored owned Codex SessionEnd");
+                return None;
+            }
             let mut inner = inner;
             if resuming
                 && let Some(tag) = tag
@@ -2086,6 +2101,88 @@ mod tests {
         assert_eq!(list.len(), 1, "{list:?}");
         assert_eq!(list[0].id, "forked");
         assert_eq!(list[0].agent, Agent::Codex);
+    }
+
+    #[test]
+    fn early_codex_end_does_not_claim_an_unbound_tab() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        b.register_owned_as(
+            tag,
+            dir.path().to_owned(),
+            None,
+            Agent::Codex,
+            Timestamp::now(),
+        );
+        let old = payload("old", dir.path());
+        assert_eq!(
+            b.handle_hook_agent(
+                HookKind::SessionEnd,
+                &old,
+                None,
+                Agent::Codex,
+                Timestamp::now()
+            ),
+            None
+        );
+        assert_eq!(b.session_id_for_tag(tag), Some(tag.to_string()));
+        tagged_start(&b, "main", dir.path(), tag, "startup");
+        assert_eq!(b.session_id_for_tag(tag).as_deref(), Some("main"));
+        b.handle_hook_agent(
+            HookKind::SessionEnd,
+            &old,
+            None,
+            Agent::Codex,
+            Timestamp::now(),
+        );
+        assert_eq!(session(&b, "old").status, Status::Ended);
+        b.stop("main", Timestamp::now()).unwrap();
+        assert_eq!(session(&b, "main").status, Status::Stopped);
+    }
+
+    #[test]
+    fn owned_codex_waits_for_process_exit() {
+        for (idle, success) in [(false, false), (true, true)] {
+            let dir = tempfile::tempdir().unwrap();
+            let b = board(dir.path());
+            let tag = Uuid::new_v4();
+            b.register_owned_as(
+                tag,
+                dir.path().to_owned(),
+                None,
+                Agent::Codex,
+                Timestamp::now(),
+            );
+            tagged_start(&b, "main", dir.path(), tag, "startup");
+            tagged(&b, HookKind::UserPromptSubmit, "main", dir.path(), tag);
+            if idle {
+                tagged(&b, HookKind::Stop, "main", dir.path(), tag);
+            }
+            let expected = if idle { Status::Idle } else { Status::Working };
+            assert_eq!(session(&b, "main").status, expected);
+            b.handle_hook_agent(
+                HookKind::SessionEnd,
+                &payload("main", dir.path()),
+                None,
+                Agent::Codex,
+                Timestamp::now(),
+            );
+            assert_eq!(session(&b, "main").status, expected);
+            b.handle_tag_only(HookKind::SessionEnd, tag, Timestamp::now());
+            assert_eq!(session(&b, "main").status, expected);
+            tagged(&b, HookKind::UserPromptSubmit, "main", dir.path(), tag);
+            assert_eq!(session(&b, "main").status, Status::Working);
+            b.process_exited(tag, success, Timestamp::now());
+            assert_eq!(
+                session(&b, "main").status,
+                if success {
+                    Status::Ended
+                } else {
+                    Status::Failed
+                }
+            );
+        }
     }
 
     #[test]
