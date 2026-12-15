@@ -50,7 +50,7 @@ void main() {
       final clock = DayClock.fixed(DayPhase.dusk);
       addTearDown(clock.dispose);
       addTearDown(tester.view.reset);
-      final source = palette.racing ? const Size(2172, 724) : const Size(2400, 705);
+      final source = palette.racing ? const Size(2172, 724) : const Size(1536, 334);
       await tester.pumpWidget(
         MaterialApp(
           theme: themeFor(palette),
@@ -68,7 +68,7 @@ void main() {
         tester.view.devicePixelRatio = dpr;
         tester.view.physicalSize = size;
         await tester.pumpAndSettle();
-        final image = find.byType(Image);
+        final image = palette.racing ? find.byType(Image) : find.byKey(const ValueKey('lake-dusk-dark'));
         final widget = tester.widget<Image>(image);
         expect(widget.fit, BoxFit.cover);
         final rect = tester.getRect(image);

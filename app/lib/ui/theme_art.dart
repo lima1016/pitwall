@@ -15,7 +15,7 @@ import '../theme/tokens.dart';
 const _maxScale = 1.25;
 const _circuitSize = Size(2172, 724);
 const _petSize = Size(1254, 416);
-const _lakeSize = Size(2400, 705);
+const _lakeSize = Size(1536, 334);
 
 Size _sceneSize(Size bounds, Size source, double dpr) {
   final limit = source * (_maxScale / dpr);
@@ -43,7 +43,7 @@ int? themeDecodeWidth(double width, double dpr, int source) {
   return pixels >= source ? null : pixels;
 }
 
-/// 호수 원본은 2400×705다. 두 축 모두 화면보다 작아지지 않게 하고
+/// 호수 원본은 1536×334다. 두 축 모두 화면보다 작아지지 않게 하고
 /// 창 크기를 조절할 때마다 캐시가 늘지 않도록 256픽셀 단위로 올린다.
 int? lakeDecodeWidth(double width, double height, double dpr) => _coverWidth(width, height, dpr, _lakeSize);
 
@@ -302,6 +302,60 @@ class _ThemeArtState extends State<ThemeArt> {
     );
   }
 
+  Widget _sky(SkyLook sky, double width, double height, double dpr) {
+    final dusk = sky.phase == DayPhase.dusk;
+    final opacity = sky.dark ? (dusk ? .76 : .32) : (dusk ? .56 : .8);
+    final ink = Colors.white.withValues(alpha: opacity);
+    return ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (rect) => LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          ink.withValues(alpha: opacity * .31),
+          ink.withValues(alpha: opacity * .44),
+          ink,
+          ink,
+          Colors.transparent,
+        ],
+        stops: const [0, .2, .48, .78, 1],
+      ).createShader(rect),
+      child: Image.asset(
+        sky.skyAsset,
+        key: const ValueKey('forest-sky'),
+        cacheWidth: _coverWidth(width, height, dpr, Size(1536, dusk ? 648 : 508)),
+        fit: BoxFit.cover,
+        alignment: Alignment(sky.phase == DayPhase.dawn ? -.68 : .12, 0),
+        excludeFromSemantics: true,
+      ),
+    );
+  }
+
+  Widget _lake(SkyLook sky, Size size, double dpr) {
+    final ink = sky.dark && sky.phase != DayPhase.night ? const Color(0xBEFFFFFF) : Colors.white;
+    return ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (rect) => LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Colors.transparent, ink],
+        stops: const [0, .28],
+      ).createShader(rect),
+      child: Image.asset(
+        sky.asset,
+        key: ValueKey('lake-${sky.id}'),
+        cacheWidth: lakeDecodeWidth(size.width, size.height, dpr),
+        gaplessPlayback: true,
+        width: size.width,
+        height: size.height,
+        fit: BoxFit.cover,
+        alignment: const Alignment(0, .55),
+        filterQuality: FilterQuality.medium,
+        excludeFromSemantics: true,
+      ),
+    );
+  }
+
   Widget _forest(Palette p) {
     final dark = p.brightness == Brightness.dark;
     return RepaintBoundary(
@@ -326,41 +380,38 @@ class _ThemeArtState extends State<ThemeArt> {
                         if (box.biggest.isEmpty) return const SizedBox.shrink();
                         final dpr = MediaQuery.devicePixelRatioOf(context);
                         final size = _sceneSize(
-                          Size(box.maxWidth, math.min(box.maxHeight * .46, box.maxWidth * .34)),
+                          Size(box.maxWidth, math.min(box.maxHeight * .48, box.maxWidth * .26)),
                           _lakeSize,
                           dpr,
                         );
+                        // 산등성이 위에서 하늘과 호수 그림을 겹쳐 경계를 감춘다.
+                        final skyHeight = box.maxHeight - size.height * .65;
                         return CustomPaint(
                           isComplex: true,
                           painter: ForestScenePainter(sky),
-                          child: Align(
-                            alignment: Alignment.bottomCenter,
-                            child: _blendSides(
-                              box.maxWidth,
-                              size.width,
-                              // 넓은 창에서는 원화 상단의 투명한 부분도 잘리므로 하늘과 다시 잇는다.
-                              ShaderMask(
-                                blendMode: BlendMode.dstIn,
-                                shaderCallback: (rect) => const LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [Colors.transparent, Colors.white],
-                                  stops: [0, .22],
-                                ).createShader(rect),
-                                child: Image.asset(
-                                  sky.asset,
-                                  key: ValueKey('lake-${sky.id}'),
-                                  cacheWidth: lakeDecodeWidth(size.width, size.height, dpr),
-                                  gaplessPlayback: true,
-                                  width: size.width,
-                                  height: size.height,
-                                  fit: BoxFit.cover,
-                                  alignment: const Alignment(.32, -.4),
-                                  filterQuality: FilterQuality.medium,
-                                  excludeFromSemantics: true,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              if (sky.phase != DayPhase.night)
+                                Positioned(
+                                  top: 0,
+                                  left: 0,
+                                  right: 0,
+                                  height: skyHeight,
+                                  child: _sky(sky, box.maxWidth, skyHeight, dpr),
                                 ),
+                              Align(
+                                alignment: Alignment.bottomCenter,
+                                child: _blendSides(box.maxWidth, size.width, _lake(sky, size, dpr)),
                               ),
-                            ),
+                              Positioned(
+                                left: 0,
+                                bottom: 0,
+                                width: widget.sidebarWidth + 48,
+                                height: 76,
+                                child: CustomPaint(painter: _ForestFooter(p.panel)),
+                              ),
+                            ],
                           ),
                         );
                       },
@@ -376,7 +427,35 @@ class _ThemeArtState extends State<ThemeArt> {
   }
 }
 
-/// 위쪽 하늘은 창 크기에 맞춰 그리고, 아래 풍경만 시간대별 그림으로 불러온다.
+// 풍경의 밝기와 관계없이 하단 상태와 설정 버튼을 읽을 수 있도록 모서리만 감싼다.
+class _ForestFooter extends CustomPainter {
+  const _ForestFooter(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    canvas.scale(size.width, size.height);
+    const bounds = Rect.fromLTWH(0, 0, 1, 1);
+    canvas.drawRect(
+      bounds,
+      Paint()
+        ..shader = RadialGradient(
+          center: Alignment.bottomLeft,
+          radius: 1,
+          colors: [color, color.withValues(alpha: .9), color.withValues(alpha: 0)],
+          stops: const [0, .76, 1],
+        ).createShader(bounds),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_ForestFooter old) => color != old.color;
+}
+
+String lakeAsset(DayPhase phase) => 'assets/theme/lake/${phase.name}.webp';
+
+/// 하늘과 호수 원화는 시간대별로 공유하고 밝기에 따라 색과 농도를 조절한다.
 @immutable
 class SkyLook {
   const SkyLook._(this.phase, this.dark, this.lift, this.glow, this.stars);
@@ -387,13 +466,21 @@ class SkyLook {
   final int stars;
 
   String get id => '${phase.name}-${dark ? 'dark' : 'light'}';
-  String get asset => 'assets/theme/lake/$id.webp';
+  String get asset => lakeAsset(phase);
+  String get skyAsset => 'assets/theme/lake/${phase.name}-sky.webp';
+
+  Color get horizon => switch (phase) {
+    DayPhase.dawn => Color(dark ? 0xff785366 : 0xffffd6bc),
+    DayPhase.day => Color(dark ? 0xff385f80 : 0xffb8e0f8),
+    DayPhase.dusk => Color(dark ? 0xff713d42 : 0xffffbb85),
+    DayPhase.night => Color(dark ? 0xff081b30 : 0xff637c9c),
+  };
 
   static SkyLook of(DayPhase phase, {required bool dark}) => switch (phase) {
     DayPhase.dawn => SkyLook._(phase, dark, const Color(0x0EEAA0A5), const Color(0xFFF8B493), 0),
     DayPhase.day => SkyLook._(phase, dark, Color(dark ? 0x0EB8E5DA : 0x60FFFFFF), const Color(0xFF8FDACC), 0),
     DayPhase.dusk => SkyLook._(phase, dark, const Color(0x11844665), const Color(0xFFFFA46D), 70),
-    DayPhase.night => SkyLook._(phase, dark, dark ? null : const Color(0x152E3B48), const Color(0xFF78DCCE), 275),
+    DayPhase.night => SkyLook._(phase, dark, dark ? null : const Color(0x152E3B48), const Color(0xFF74A0F0), 170),
   };
 
   // 같은 시간대에는 창을 다시 그려도 별이 움직이지 않는다.
@@ -415,6 +502,20 @@ class ForestScenePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
     final bounds = Offset.zero & size;
+    canvas.drawRect(
+      bounds,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            sky.horizon.withValues(alpha: 0),
+            sky.horizon.withValues(alpha: .22),
+            sky.horizon.withValues(alpha: .96),
+          ],
+          stops: const [.05, .3, .65],
+        ).createShader(bounds),
+    );
     if (sky.lift case final tint?) {
       canvas.drawRect(
         bounds,

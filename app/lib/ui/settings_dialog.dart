@@ -29,7 +29,7 @@ import 'common.dart';
 import 'codex_review_settings.dart';
 import 'diag_controls.dart';
 import 'hooks_connect.dart';
-import 'theme_art.dart' show PanoramaArt;
+import 'theme_art.dart' show PanoramaArt, lakeAsset;
 import 'update_dialog.dart';
 import 'whats_new.dart';
 

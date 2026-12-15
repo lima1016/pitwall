@@ -21,7 +21,7 @@ extension _Appearance on _SettingsDialogState {
     final light = p.brightness == Brightness.light;
     final phase = _clock.phase.name;
     final asset = switch (choice) {
-      PaletteChoice.forest => 'assets/theme/lake/$phase-${light ? 'light' : 'dark'}.webp',
+      PaletteChoice.forest => lakeAsset(_clock.phase),
       PaletteChoice.grandPrix => 'assets/theme/circuit/$phase.webp',
       _ => palettesOf(choice).$1.art!,
     };
