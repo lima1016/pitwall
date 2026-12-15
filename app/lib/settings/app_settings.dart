@@ -51,15 +51,20 @@ enum ThemeChoice {
   }
 }
 
-/// 색 묶음(스타일). 밝기(ThemeChoice)와 따로 고른다: 펫 테마는 고유 밝기를 쓴다.
+/// 색 묶음(스타일). 밝기(ThemeChoice)와 따로 고른다: 펫과 파노라마는 고유 밝기를 쓴다.
 enum PaletteChoice {
   basic('basic'),
   forest('forest'),
   grandPrix('grandPrix'),
+  midnight('midnight'),
+  aurora('aurora'),
+  sunset('sunset'),
   pit('pit'),
   pi('pi'),
   coni('coni');
 
+  bool get isPanorama => this == midnight || this == aurora || this == sunset;
+  bool get fixed => isPet || isPanorama;
   bool get isPet => this == pit || this == pi || this == coni;
 
   const PaletteChoice(this.wire);
@@ -73,6 +78,10 @@ enum PaletteChoice {
     return basic;
   }
 }
+
+typedef StyleSelection = ({PaletteChoice current, PaletteChoice pet, PaletteChoice panorama});
+
+const defaultStyles = (current: PaletteChoice.basic, pet: PaletteChoice.pit, panorama: PaletteChoice.midnight);
 
 /// 화면 언어 설정. `system`은 Windows UI 언어를 따른다.
 enum LanguageChoice {
@@ -176,6 +185,25 @@ class SettingsStore
   ThemeChoice loadTheme() => ThemeChoice.parse(_read()?['theme']);
 
   /// `palette`. 없거나 깨졌거나 모르는 값이면 기본.
+  StyleSelection _loadStyles() {
+    final data = _read();
+    final current = PaletteChoice.parse(data?['palette']);
+    final pet = current.isPet ? current : PaletteChoice.parse(data?['last_pet_palette']);
+    final panorama = current.isPanorama ? current : PaletteChoice.parse(data?['last_panorama_palette']);
+    return (
+      current: current,
+      pet: pet.isPet ? pet : defaultStyles.pet,
+      panorama: panorama.isPanorama ? panorama : defaultStyles.panorama,
+    );
+  }
+
+  Future<void> _saveStyles(StyleSelection styles) => _updateAll((old) => {
+    ...?old,
+    'palette': styles.current.wire,
+    'last_pet_palette': styles.pet.wire,
+    'last_panorama_palette': styles.panorama.wire,
+  });
+
   PaletteChoice loadPalette() => PaletteChoice.parse(_read()?['palette']);
 
   /// `palette`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
@@ -571,7 +599,7 @@ enum PerformanceMode {
 class ThemeController extends ChangeNotifier {
   ThemeController(this._store)
     : _choice = _store.loadTheme(),
-      _palette = _store.loadPalette(),
+      _styles = _store._loadStyles(),
       _terminalFontSize = _store.loadTerminalFontSize(),
       _spacing = _store.spacing,
       _terminalTransparency = _store.terminalTransparency,
@@ -652,14 +680,23 @@ class ThemeController extends ChangeNotifier {
   final SettingsStore _store;
   ThemeChoice _choice;
   ThemeChoice get choice => _choice;
-  PaletteChoice _palette;
-  PaletteChoice get palette => _palette;
+  StyleSelection _styles;
+  StyleSelection get styles => _styles;
+  PaletteChoice get palette => _styles.current;
+  PaletteChoice get petStyle => _styles.pet;
+  PaletteChoice get panoramaStyle => _styles.panorama;
 
-  Future<void> setPalette(PaletteChoice c) async {
-    if (c == _palette) return;
-    _palette = c;
+  Future<void> setPalette(PaletteChoice c) => setStyles((
+    current: c,
+    pet: c.isPet ? c : petStyle,
+    panorama: c.isPanorama ? c : panoramaStyle,
+  ));
+
+  Future<void> setStyles(StyleSelection next) async {
+    if (next == _styles) return;
+    _styles = next;
     notifyListeners();
-    await _store.savePalette(c);
+    await _store._saveStyles(next);
   }
 
   Future<void> setChoice(ThemeChoice c) async {

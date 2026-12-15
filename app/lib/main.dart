@@ -410,7 +410,9 @@ class PitwallApp extends StatelessWidget {
           debugShowCheckedModeBanner: false,
           theme: themeFor(light),
           darkTheme: themeFor(dark),
-          themeMode: theme.palette.isPet ? ThemeMode.light : theme.choice.mode,
+          themeMode: theme.palette.fixed
+                ? (light.brightness == Brightness.dark ? ThemeMode.dark : ThemeMode.light)
+                : theme.choice.mode,
           // 테마 전환은 즉시 바꾼다 (보간된 중간 색은 의미가 없다).
           themeAnimationDuration: Duration.zero,
           // 알림 목록은 Navigator 위에 둔다: 설정 창 같은 대화상자에서도 같은 목록에 넣는다 (#273).

@@ -9,6 +9,9 @@ import 'package:xterm2/xterm.dart' show TerminalTheme;
 
 import '../api/types.dart';
 
+// 원본 그림의 위에서 아래 순서다.
+enum Panorama { aurora, sunset, midnight }
+
 @immutable
 class Palette extends ThemeExtension<Palette> {
   const Palette({
@@ -45,6 +48,7 @@ class Palette extends ThemeExtension<Palette> {
     required this.termBg,
     required this.ready,
     required this.readyBg,
+    this.panorama,
     this.art,
     this.look = Look.basic,
   });
@@ -69,6 +73,8 @@ class Palette extends ThemeExtension<Palette> {
   // 준비됨(`starting`, 첫 지시를 기다림). 작업 중(`run`)과 구별되는 색과 pill 바탕.
   final Color ready, readyBg;
 
+  final Panorama? panorama;
+
   /// 창 아래에 깔리는 펫 테마 원화. 없으면 그리지 않는다.
   final String? art;
 
@@ -79,10 +85,16 @@ class Palette extends ThemeExtension<Palette> {
   Color? get sidebarFill => panelFill;
 
   /// 접힌 띠·오른쪽 패널 바탕. 서킷은 글자 뒤에 반투명 패널을 둔다.
-  Color? get panelFill => racing ? panel.withValues(alpha: .91) : look.scenery ? null : panel;
+  Color? get panelFill => panorama != null
+      ? panel.withValues(alpha: .8)
+      : racing
+      ? panel.withValues(alpha: .91)
+      : look.scenery
+      ? null
+      : panel;
 
-  /// 가운데 화면(Jira 화면 등) 바탕. 펫·숲·서킷은 배경이 보이게 비운다.
-  Color? get mainFill => petTheme || racing || look.scenery ? null : bg;
+  /// 가운데 화면(Jira 화면 등) 바탕. 펫·숲·서킷·파노라마는 배경이 보이게 비운다.
+  Color? get mainFill => panorama != null || petTheme || racing || look.scenery ? null : bg;
 
   /// 흑연 다크. 터미널은 기존 드라큘라 색을 유지한다.
   static const dark = Palette(
@@ -347,6 +359,112 @@ class Palette extends ThemeExtension<Palette> {
     look: Look.forest,
   );
 
+  static final midnight = _panorama(
+    Panorama.midnight,
+    ink: const Color(0xFFD2C8DE),
+    bg: const Color(0xFF120F25),
+    panel: const Color(0xFF1B1630),
+    surface: const Color(0xFF241D3C),
+    fg: const Color(0xFFFAF3FF),
+    muted: const Color(0xFFBCB2D4),
+    accent: const Color(0xFFFF80B4),
+  );
+
+  static final aurora = _panorama(
+    Panorama.aurora,
+    ink: const Color(0xFFC6CFDC),
+    bg: const Color(0xFF081523),
+    panel: const Color(0xFF0C1D2D),
+    surface: const Color(0xFF11263A),
+    fg: const Color(0xFFEEF7FF),
+    muted: const Color(0xFFA2B9CD),
+    accent: const Color(0xFF59E5D3),
+  );
+
+  static final sunset = _panorama(
+    Panorama.sunset,
+    ink: const Color(0xFFDACBC4),
+    bg: const Color(0xFF241921),
+    panel: const Color(0xFF301F28),
+    surface: const Color(0xFF3B2933),
+    fg: const Color(0xFFFFF6EB),
+    muted: const Color(0xFFD2B5B5),
+    accent: const Color(0xFFFFB179),
+  );
+
+  static Palette _panorama(
+    Panorama scene, {
+    required Color ink,
+    required Color bg,
+    required Color panel,
+    required Color surface,
+    required Color fg,
+    required Color muted,
+    required Color accent,
+  }) {
+    Color tint(double amount) => Color.lerp(surface, fg, amount)!;
+    return Palette(
+      panorama: scene,
+      brightness: Brightness.dark,
+      bg: bg,
+      panel: panel,
+      surface: surface,
+      surfaceHover: tint(.08),
+      fg: fg,
+      fg2: Color.lerp(fg, muted, .4)!,
+      muted: muted,
+      faint: tint(.58),
+      brand: accent,
+      onBrand: bg,
+      accent: accent,
+      accentHover: Color.lerp(accent, fg, .25)!,
+      ring: accent.withValues(alpha: .5),
+      line: tint(.14),
+      lineSoft: tint(.08),
+      fill: surface,
+      fillHover: const Color(0x12FFFFFF),
+      hot: grandPrixDark.hot,
+      hotBg: grandPrixDark.hotBg,
+      ok: muted,
+      bad: grandPrixDark.bad,
+      badBg: grandPrixDark.badBg,
+      surface2: panel,
+      lineStrong: tint(.34),
+      hotLine: grandPrixDark.hotLine,
+      okBg: muted.withValues(alpha: .12),
+      run: grandPrixDark.run,
+      runBg: grandPrixDark.runBg,
+      termBg: bg,
+      ready: grandPrixDark.ready,
+      readyBg: grandPrixDark.readyBg,
+      terminal: TerminalTheme(
+        cursor: accent,
+        selection: accent.withValues(alpha: .26),
+        foreground: ink,
+        background: bg,
+        black: panel,
+        red: _grandPrixDarkTerminal.red,
+        green: _grandPrixDarkTerminal.green,
+        yellow: _grandPrixDarkTerminal.yellow,
+        blue: _grandPrixDarkTerminal.blue,
+        magenta: _grandPrixDarkTerminal.magenta,
+        cyan: _grandPrixDarkTerminal.cyan,
+        white: _grandPrixDarkTerminal.white,
+        brightBlack: _grandPrixDarkTerminal.brightBlack,
+        brightRed: _grandPrixDarkTerminal.brightRed,
+        brightGreen: _grandPrixDarkTerminal.brightGreen,
+        brightYellow: _grandPrixDarkTerminal.brightYellow,
+        brightBlue: _grandPrixDarkTerminal.brightBlue,
+        brightMagenta: _grandPrixDarkTerminal.brightMagenta,
+        brightCyan: _grandPrixDarkTerminal.brightCyan,
+        brightWhite: _grandPrixDarkTerminal.brightWhite,
+        searchHitBackground: _grandPrixDarkTerminal.searchHitBackground,
+        searchHitBackgroundCurrent: accent,
+        searchHitForeground: _grandPrixDarkTerminal.searchHitForeground,
+      ),
+    );
+  }
+
   /// 그랑프리의 주황은 브랜드에, 노랑·보라·민트는 승인·입력·작업에 쓴다.
   static const grandPrixDark = Palette(
     brightness: Brightness.dark,
@@ -426,6 +544,7 @@ class Palette extends ThemeExtension<Palette> {
 
   /// 배경 그림이 켜졌을 때 실제 터미널과 설정 미리보기에 같은 농도를 쓴다.
   double get terminalOpacity => switch (look) {
+    Look.basic when panorama != null => .93,
     Look.pet => .90,
     Look.grandPrix => brightness == Brightness.dark ? .90 : .92,
     Look.forest => brightness == Brightness.dark ? .91 : .92,
@@ -766,10 +885,6 @@ abstract final class F {
     );
   }
 
-  static TextStyle code({double size = 12, double weight = 400, Color? color}) => w(weight).copyWith(
-    fontFamily: mono,
-    fontFamilyFallback: monoFallback,
-    fontSize: size,
-    color: color,
-  );
+  static TextStyle code({double size = 12, double weight = 400, Color? color}) =>
+      w(weight).copyWith(fontFamily: mono, fontFamilyFallback: monoFallback, fontSize: size, color: color);
 }

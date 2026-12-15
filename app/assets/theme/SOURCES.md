@@ -7,3 +7,5 @@
 - `pets/*.png`는 피트·파이·코니 목업을 바탕으로 OpenAI 이미지 생성 도구로 만든 개별 서킷 풍경이다.
 - Everforest 테마 색: sainnhe/everforest (MIT, Copyright (c) 2019 sainnhe) dark·light medium 팔레트.
 - 숲 테마 화면 글꼴: 고운돋움 (SIL OFL 1.1, Copyright 2021 The Gowun Dodum Project Authors). 줄인 파일과 라이선스는 `assets/fonts/GowunDodum-*`.
+
+- `panorama/scenes.png` — OpenAI 이미지 생성으로 제작한 오로라 관측소, 노을 해안선, 미드나이트 풍경.
