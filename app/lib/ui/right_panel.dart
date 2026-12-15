@@ -568,15 +568,13 @@ class _RightPanelState extends State<RightPanel> {
     _drawn = _signature();
     final p = context.pal;
     final pr = _project;
-    // 보드 옆에 고정된 패널만 풍경을 비춘다. 좁은 창에서 겹쳐 여는 패널은 뒤쪽 글자를 가린다.
-    final circuit = _circuit(p);
     final tab = _onHistory ? 2 : (_onWorktrees ? 1 : 0);
     return Container(
       key: const ValueKey('right-panel'),
       width: rightPanelWidth,
       decoration: BoxDecoration(
-        color: circuit ? null : p.panelFill,
-        border: circuit ? null : Border(left: BorderSide(color: p.line)),
+        color: p.panelFill,
+        border: Border(left: BorderSide(color: p.line)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -586,7 +584,7 @@ class _RightPanelState extends State<RightPanel> {
             key: const ValueKey('right-panel-head'),
             height: 36,
             padding: EdgeInsets.only(left: widget.header == null ? S.s1 : S.s3, right: S.s1),
-            decoration: BoxDecoration(color: circuit ? p.panel : null, border: Border(bottom: BorderSide(color: p.line))),
+            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line))),
             child: Row(
               children: [
                 if (widget.header case final h?)
@@ -698,24 +696,6 @@ class _RightPanelState extends State<RightPanel> {
     return c.board.sessions.any((s) => s.projectId == pr.id && pathKey(s.workspace) == k);
   }
 
-  bool _circuit(Palette p) => p.racing && widget.session == null && widget.showCollapse;
-
-  Widget _worktreeList(BuildContext context, List<Widget> children) {
-    const padding = EdgeInsets.all(S.s2);
-    final p = context.pal;
-    if (!_circuit(p)) {
-      return ListView(padding: padding, children: children);
-    }
-    return CustomScrollView(
-      slivers: [
-        DecoratedSliver(
-          decoration: BoxDecoration(color: p.panelFill),
-          sliver: SliverPadding(padding: padding, sliver: SliverList.list(children: children)),
-        ),
-      ],
-    );
-  }
-
   Widget _body(BuildContext context, ProjectSummary? pr) {
     final p = context.pal;
     if (widget.allProjects) return _allBody(context);
@@ -747,7 +727,7 @@ class _RightPanelState extends State<RightPanel> {
         active.add(w);
       }
     }
-    return _worktreeList(context, [
+    return ListView(padding: const EdgeInsets.all(S.s2), children: [
       ..._top(context, cleanup: git != null),
       if (_errors[pr.id] case final e?) _line(context, e, e == L.rpNotGit ? p.muted : p.bad),
       if (mainNow) _nowBox(context, pr, main, main: true) else if (now != null) _nowBox(context, pr, now),
@@ -923,7 +903,7 @@ class _RightPanelState extends State<RightPanel> {
         }
       }
     }
-    return _worktreeList(context, [
+    return ListView(padding: const EdgeInsets.all(S.s2), children: [
       ..._top(context),
       if (groups.isEmpty && _gits.isNotEmpty)
         KeyedSubtree(key: const ValueKey('wt-empty'), child: _line(context, L.rpNoWorktrees, p.muted)),
