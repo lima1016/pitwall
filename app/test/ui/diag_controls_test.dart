@@ -128,11 +128,11 @@ void main() {
     expect(find.byKey(devNav), findsOneWidget);
     expect(find.text(const KoStrings().settingsDeveloperDesc), findsOneWidget, reason: '열리면 개발자 탭으로 간다');
 
-    if (!diagFilesEnabled) {
-      expect(find.byKey(const ValueKey('diag-trace')), findsNothing);
-      expect(find.byKey(const ValueKey('diag-launch-timing')), findsNothing);
-    }
-    expect(find.byKey(const ValueKey('diag-notice-test')), findsNothing);
+    // 파일 기능과 화면 확인 도구는 기본 빌드에서도 접지 않고 바로 보인다.
+    expect(find.byKey(const ValueKey('diag-trace')), findsOneWidget);
+    expect(find.byKey(const ValueKey('diag-launch-timing')), findsOneWidget);
+    expect(find.byKey(const ValueKey('diag-notice-test')), findsOneWidget);
+    expect(find.byKey(const ValueKey('diag-tools')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('diag-start')));
     await settle();
     expect(diag.active, isTrue);
@@ -194,15 +194,10 @@ void main() {
       containsAllInOrder(['diagSample', 'diagMessagesStart', 'diagRingStart', 'diagRingStop', 'diagMessagesStop']),
     );
     expect(find.textContaining('win32 slow 1 · 2380ms WM_NCLBUTTONDOWN win @00:05'), findsOneWidget);
-    if (diagFilesEnabled) {
-      await tester.tap(find.byKey(const ValueKey('diag-copy')));
-      await tester.pump();
-      expect(copied, startsWith('pitwall diag '));
-    } else {
-      expect(find.byKey(const ValueKey('diag-copy')), findsNothing);
-      expect(find.byType(ReportActions), findsNothing);
-      expect(copied, isNull);
-    }
+    expect(find.byType(ReportActions), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('diag-copy')));
+    await tester.pump();
+    expect(copied, startsWith('pitwall diag '));
   });
 
   testWidgets('개발자 탭은 10번 누르기 전에는 없다', (tester) async {
