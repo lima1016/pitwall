@@ -46,7 +46,6 @@ class DiagUnlock {
 }
 
 /// 설정 [개발자] 탭을 여는 누름 수. 앱 전체에서 하나.
-const diagFilesEnabled = bool.fromEnvironment('PITWALL_DIAG_FILES');
 final diagUnlock = DiagUnlock();
 ValueNotifier<int> get _markCount => diag.markCount;
 
@@ -128,7 +127,6 @@ void startDiag(BuildContext context, [BoardController? controller]) {
     return _procSample(pid);
   };
   diag.procWindow = _procWindow;
-  if (!diagFilesEnabled) diag.traceTerminal = false;
   diag.start(
     DiagEnv(
       appVersion: appVersion,
@@ -228,7 +226,7 @@ class _DiagPillState extends State<DiagPill> {
     if (s == null) return;
     unawaited(_runnerDiag('diagRingStop'));
     DiagRecorder.attachWinMessages(s, await _runnerDiag('diagMessagesStop'));
-    if (diagFilesEnabled) await saveTerminalTrace(s);
+    await saveTerminalTrace(s);
     if (host.mounted) unawaited(showDiagSummary(host, s));
   }
 
@@ -313,7 +311,7 @@ Future<void> showDiagSummary(BuildContext context, DiagSummary summary) {
                   : Process.start('explorer.exe', ['/select,$path']),
             ),
           ),
-        if (diagFilesEnabled) PwButton(
+        PwButton(
           key: const ValueKey('diag-copy'),
           label: L.diagCopy,
           onPressed: () => Clipboard.setData(ClipboardData(text: text)),
@@ -324,11 +322,9 @@ Future<void> showDiagSummary(BuildContext context, DiagSummary summary) {
         children: [
           _SessionHistory(summary.timeline, expanded: true),
           const SizedBox(height: 12),
-          if (diagFilesEnabled) ReportActions(summary: summary)
-          else Text(incidentSummary(summary), style: F.code(size: 12, color: context.pal.fg)),
+          ReportActions(summary: summary),
           const SizedBox(height: 12),
-          if (diagFilesEnabled) SelectableText(text, style: F.code(size: 12, color: context.pal.fg))
-          else Text(text, style: F.code(size: 12, color: context.pal.fg)),
+          SelectableText(text, style: F.code(size: 12, color: context.pal.fg)),
         ],
       ),
     ),

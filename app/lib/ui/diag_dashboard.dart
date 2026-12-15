@@ -91,7 +91,7 @@ class _DiagDashboardState extends State<DiagDashboard> {
               ],
             ),
             const SizedBox(height: 8),
-            small(diagFilesEnabled ? (diag.traceTerminal ? L.diagReplayHelp : L.diagModeHelp) : L.diagSessionHelp),
+            small(diag.traceTerminal ? L.diagReplayHelp : L.diagModeHelp),
             small(L.diagShortcut),
           ] else if (t != null) ...[
             Text(

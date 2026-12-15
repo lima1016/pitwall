@@ -71,8 +71,6 @@ class KoStrings extends Strings {
   @override
   String get diagEventLaunch => '세션 시작';
   @override
-  String get diagMemory => '메모리 전용 · 요약을 닫으면 기록이 사라집니다';
-  @override
   String get diagSessions => '세션 진단';
   @override
   String get diagSessionHelp => '직접 실행한 세션의 상태가 바뀌면 표시합니다. 실패 전 30초와 이후 최대 15초를 자동으로 표시합니다.';
@@ -84,8 +82,6 @@ class KoStrings extends Strings {
   String get diagConversation => '대화 종료 신호';
   @override
   String get diagExitCode => '종료 코드';
-  @override
-  String get diagMore => '화면 테스트 도구';
   @override
   String get diagDetails => '성능 상세';
   @override

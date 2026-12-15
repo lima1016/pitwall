@@ -277,7 +277,6 @@ class _SettingsDialogState extends State<SettingsDialog> {
   };
 
   bool _accountsOnly = false;
-  bool _showDiagTools = false;
 
   void _select(SettingsSection s) {
     if (s == SettingsSection.claude) {
@@ -648,44 +647,33 @@ class _SettingsDialogState extends State<SettingsDialog> {
         first: true,
         icon: Icons.monitor_heart_outlined,
         title: L.diagSessions,
-        hint: diagFilesEnabled ? L.diagHint : L.diagMemory,
+        hint: L.diagHint,
         control: DiagSettingsControl(controller: widget.controller),
       ),
       const DiagDashboard(),
-      if (diagFilesEnabled) ...[
-        _SettingRow(icon: Icons.terminal, title: L.diagTrace, hint: L.diagTraceHint, control: const TraceSwitch()),
-        _SettingRow(
-          icon: Icons.timer_outlined,
-          title: L.diagLaunchTiming,
-          hint: L.diagLaunchTimingHint,
-          control: LaunchTimingSwitch(
-            load: widget.controller.api?.launchTimingLog,
-            set: widget.controller.api?.setLaunchTimingLog,
-          ),
+      _SettingRow(icon: Icons.terminal, title: L.diagTrace, hint: L.diagTraceHint, control: const TraceSwitch()),
+      _SettingRow(
+        icon: Icons.timer_outlined,
+        title: L.diagLaunchTiming,
+        hint: L.diagLaunchTimingHint,
+        control: LaunchTimingSwitch(
+          load: widget.controller.api?.launchTimingLog,
+          set: widget.controller.api?.setLaunchTimingLog,
         ),
-      ],
-      Align(alignment: Alignment.centerLeft, child: PwButton(
-        key: const ValueKey('diag-tools'),
-        label: L.diagMore,
-        icon: _showDiagTools ? Icons.expand_less : Icons.expand_more,
-        kind: ButtonKind.secondary,
-        onPressed: () => setState(() => _showDiagTools = !_showDiagTools),
-      )),
-      if (_showDiagTools) ...[
-        _SettingRow(icon: Icons.animation, title: L.diagBeat, hint: L.diagBeatHint, control: const BeatSwitch()),
-        // 알림 말풍선 자리 확인용(#273): 버튼 있는 알림 하나, 글자만 있는 알림 둘. 실제로는 아무것도 하지 않는다.
-        _SettingRow(
-          icon: Icons.chat_bubble_outline,
-          title: L.diagNoticeTest,
-          hint: L.diagNoticeTestHint,
-          control: PwButton(
-            key: const ValueKey('diag-notice-test'),
-            label: L.diagNoticeTestSend,
-            kind: ButtonKind.secondary,
-            onPressed: () => sendTestNotices(NoticeScope.read(context)),
-          ),
+      ),
+      _SettingRow(icon: Icons.animation, title: L.diagBeat, hint: L.diagBeatHint, control: const BeatSwitch()),
+      // 알림 말풍선 자리 확인용(#273): 버튼 있는 알림 하나, 글자만 있는 알림 둘. 실제로는 아무것도 하지 않는다.
+      _SettingRow(
+        icon: Icons.chat_bubble_outline,
+        title: L.diagNoticeTest,
+        hint: L.diagNoticeTestHint,
+        control: PwButton(
+          key: const ValueKey('diag-notice-test'),
+          label: L.diagNoticeTestSend,
+          kind: ButtonKind.secondary,
+          onPressed: () => sendTestNotices(NoticeScope.read(context)),
         ),
-      ],
+      ),
     ],
   );
 
