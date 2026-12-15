@@ -958,6 +958,8 @@ abstract class Strings {
   String get settingsSearch;
   String get terminalSettings;
   String get lineSpacing;
+  String get terminalTransparency;
+  String get terminalArtOff;
   String get spacingTight;
   String get spacingNormal;
   String get spacingWide;

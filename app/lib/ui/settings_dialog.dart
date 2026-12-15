@@ -115,14 +115,14 @@ class _SettingsDialogState extends State<SettingsDialog> {
   late final Map<SettingsSection, bool Function()> _changed;
   late final Map<SettingsSection, bool Function()> _canReset;
   late Map<String, bool> _overrides;
-  late final (int, LineSpacing) _initialTerminal;
+  late final (int, LineSpacing, int?) _initialTerminal;
 
   @override
   void initState() {
     super.initState();
     // 기본값과 달리 창을 열기 전의 사용자 선택과 알림 상속 여부까지 기억한다.
     final t = widget.theme;
-    _initialTerminal = (t.terminalFontSize, t.spacing);
+    _initialTerminal = (t.terminalFontSize, t.spacing, t.terminalTransparency);
     final general = (t.confirmExit, t.restoreTabs, widget.language?.choice);
     final appearance = (t.choice, t.styles, t.showArt);
     final performance = t.performance;
@@ -223,7 +223,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
         L.themeLight,
         L.themeSystem,
       ].join(' '),
-      SettingsSection.terminal => '${L.terminalFontLabel} ${L.lineSpacing}',
+      SettingsSection.terminal => '${L.terminalFontLabel} ${L.lineSpacing} ${L.terminalTransparency}',
       SettingsSection.claude =>
         'Claude Code Codex GitHub GitLab Jira ${L.settingsAccounts} ${L.agentDefault} ${L.codexReviewTitle}',
       SettingsSection.notify =>

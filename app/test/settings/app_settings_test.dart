@@ -47,6 +47,33 @@ void main() {
     expect(settingsFile({}, macos: true), isNull);
   });
 
+  test('배경 투명도는 드래그가 끝나면 저장하고 초기화하면 테마별 기본값을 따른다', () async {
+    final store = SettingsStore(file);
+    final theme = ThemeController(store);
+    expect(theme.terminalTransparency, isNull);
+    expect(theme.terminalOpacity(.91), .91);
+    theme.previewTransparency(35);
+    expect(theme.terminalOpacity(.91), .65);
+    expect(file.existsSync(), isFalse);
+    await theme.setTerminalTransparency(35);
+    expect(ThemeController(SettingsStore(file)).terminalTransparency, 35);
+    await theme.setArt(false);
+    expect(theme.terminalOpacity(.91), 1);
+    await theme.setArt(true);
+    expect(theme.terminalOpacity(.91), .65);
+    expect(theme.terminalOpacity(1), 1);
+    await theme.setTerminalTransparency(0);
+    expect(theme.terminalOpacity(.91), 1);
+    await theme.setTerminalTransparency(100);
+    expect(theme.terminalOpacity(.91), 0);
+    await theme.setTerminalTransparency(null);
+    expect(jsonDecode(file.readAsStringSync()), isNot(contains('terminal_transparency')));
+    for (final v in [-1, 101, '30', 0.5]) {
+      file.writeAsStringSync(jsonEncode({'terminal_transparency': v}));
+      expect(ThemeController(SettingsStore(file)).terminalTransparency, isNull);
+    }
+  });
+
   test('파일이 없으면 시스템', () {
     expect(SettingsStore(file).loadTheme(), ThemeChoice.system);
     expect(SettingsStore(null).loadTheme(), ThemeChoice.system);

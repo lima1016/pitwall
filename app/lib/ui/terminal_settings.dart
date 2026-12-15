@@ -12,7 +12,7 @@ extension _TerminalSection on _SettingsDialogState {
       height: theme.spacing.height,
       color: terminal.foreground,
     );
-    final opacity = theme.showArt ? p.terminalOpacity : 1.0;
+    final opacity = theme.terminalOpacity(p.terminalOpacity);
     final prompt = Text('> ', style: style.copyWith(color: terminal.cyan));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -43,6 +43,7 @@ extension _TerminalSection on _SettingsDialogState {
                 children: [
                   if (opacity < 1) Positioned.fill(child: _art(theme.palette)),
                   ColoredBox(
+                    key: const ValueKey('terminal-preview-background'),
                     color: terminal.background.withValues(alpha: opacity),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
@@ -143,7 +144,7 @@ class TerminalSettingsPanel extends StatefulWidget {
 }
 
 class _TerminalSettingsPanelState extends State<TerminalSettingsPanel> {
-  late final _initial = (widget.theme.terminalFontSize, widget.theme.spacing);
+  late final _initial = (widget.theme.terminalFontSize, widget.theme.spacing, widget.theme.terminalTransparency);
 
   @override
   Widget build(BuildContext context) {
@@ -197,6 +198,8 @@ class _TerminalControls extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    final enabled = theme.showArt && p.terminalOpacity < 1;
+    final percent = ((1 - theme.terminalOpacity(p.terminalOpacity)) * 100).round();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -229,6 +232,37 @@ class _TerminalControls extends StatelessWidget {
                   ],
                 ),
               ),
+              _SettingRow(
+                title: L.terminalTransparency,
+                icon: Icons.opacity,
+                hint: enabled ? null : L.terminalArtOff,
+                control: SizedBox(
+                  width: 214,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Semantics(
+                          label: L.terminalTransparency,
+                          child: Slider(
+                            key: const ValueKey('terminal-transparency'),
+                            value: percent.toDouble(),
+                            max: 100,
+                            divisions: 100,
+                            activeColor: p.brand,
+                            inactiveColor: p.lineStrong,
+                            onChanged: enabled ? (v) => theme.previewTransparency(v.round()) : null,
+                            onChangeEnd: enabled ? (v) => theme.setTerminalTransparency(v.round()) : null,
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 42,
+                        child: Text('$percent%', textAlign: TextAlign.right, style: F.code(size: 13, color: p.fg)),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ],
           ),
         ),
@@ -240,17 +274,18 @@ class _TerminalControls extends StatelessWidget {
 class _TerminalRestore extends StatelessWidget {
   const _TerminalRestore({required this.theme, required this.initial});
   final ThemeController theme;
-  final (int, LineSpacing) initial;
+  final (int, LineSpacing, int?) initial;
 
   @override
   Widget build(BuildContext context) {
-    final current = (theme.terminalFontSize, theme.spacing);
-    void apply((int, LineSpacing) value) {
+    final current = (theme.terminalFontSize, theme.spacing, theme.terminalTransparency);
+    void apply((int, LineSpacing, int?) value) {
       theme.setTerminalFontSize(value.$1);
       theme.setSpacing(value.$2);
+      theme.setTerminalTransparency(value.$3);
     }
 
-    const defaults = (terminalFontDefault, LineSpacing.normal);
+    const defaults = (terminalFontDefault, LineSpacing.normal, null);
     return _RestoreActions(
       prefix: 'terminal',
       undo: current == initial ? null : () => apply(initial),
