@@ -15,8 +15,19 @@ import 'package:xterm2/xterm.dart';
 class FaintTerminal extends Terminal {
   FaintTerminal({super.maxLines, super.windowsPtyMode, super.reflowEnabled});
 
-  // 대화 도중 마우스 보고가 켜져도 휠로 이전 줄을 계속 읽는다.
-  // false면 xterm이 기본 화면의 기록을 움직인다. 대체 화면은 프로그램이 맡는다.
+  // xterm2는 휠 보고가 켜지면 스크롤 위젯을 바꾸고 누적 이동량을 줄 높이로 나눈다.
+  // 기록이 있으면 기본 스크롤을 유지해 진행 중인 터치패드 동작과 글꼴 변경 뒤의 방향을 보존한다.
+  @override
+  MouseMode get mouseMode {
+    final mode = super.mouseMode;
+    if (!_encodingMouse && mode.reportScroll && !isUsingAltBuffer && buffer.scrollBack > 0) {
+      return MouseMode.clickOnly;
+    }
+    return mode;
+  }
+
+  // 클릭·버튼 해제·이동을 인코딩할 때는 프로그램이 요청한 모드를 그대로 쓴다.
+  bool _encodingMouse = false;
   @override
   bool mouseInput(
     TerminalMouseButton button,
@@ -28,14 +39,19 @@ class FaintTerminal extends Terminal {
   }) {
     final wheel = button == TerminalMouseButton.wheelUp || button == TerminalMouseButton.wheelDown;
     if (wheel && !isUsingAltBuffer && buffer.scrollBack > 0) return false;
-    return super.mouseInput(
-      button,
-      buttonState,
-      position,
-      motion: motion,
-      modifiers: modifiers,
-      pixelPosition: pixelPosition,
-    );
+    _encodingMouse = true;
+    try {
+      return super.mouseInput(
+        button,
+        buttonState,
+        position,
+        motion: motion,
+        modifiers: modifiers,
+        pixelPosition: pixelPosition,
+      );
+    } finally {
+      _encodingMouse = false;
+    }
   }
 
   /// 이 시간 안에 이어 오는 크기 변경은 끌기(분할선·창 크기)로 보고 마지막 것만 적용한다.

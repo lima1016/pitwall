@@ -115,6 +115,63 @@ void main() {
     }
   });
 
+  testWidgets('터치패드로 올리는 도중 마우스 보고가 켜지고 꺼져도 계속 움직인다', (tester) async {
+    await pump(tester);
+    readOnly.value = false;
+    await tester.pump();
+    final terminal = view(tester).terminal;
+    terminal.write('line\r\n' * 200);
+    await tester.pumpAndSettle();
+    final scroll = view(tester).scrollController!;
+    final at = tester.getCenter(find.byType(TerminalView));
+    final gesture = await tester.createGesture(kind: PointerDeviceKind.trackpad);
+    await gesture.panZoomStart(at);
+    for (var i = 1; i <= 10; i++) {
+      final before = scroll.offset;
+      if (i == 5) terminal.write('\x1b[?1003h\x1b[?1006h');
+      if (i == 8) terminal.write('\x1b[?1003l');
+      terminal.write('output\r\n');
+      await gesture.panZoomUpdate(at, pan: Offset(0, i * 30.0));
+      await tester.pump(const Duration(milliseconds: 16));
+      if (i > 2) expect(scroll.offset, lessThan(before));
+    }
+    await gesture.panZoomEnd();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('긴 기록을 올리다 글자를 키워도 다음 휠 방향이 뒤집히지 않는다', (tester) async {
+    await pump(tester);
+    readOnly.value = false;
+    await tester.pump();
+    final terminal = view(tester).terminal;
+    terminal.write('\x1b[?1003h\x1b[?1006h');
+    terminal.write('line\r\n' * 500);
+    await tester.pumpAndSettle();
+    final scroll = view(tester).scrollController!;
+    await wheel(tester, -4320);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await wheel(tester, -120);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    final top = scroll.offset;
+    await wheel(tester, -120);
+    expect(scroll.offset, lessThan(top));
+  });
+
+  testWidgets('기록이 있어도 프로그램에 마우스 누름과 해제를 모두 보낸다', (tester) async {
+    await pump(tester);
+    readOnly.value = false;
+    await tester.pump();
+    final terminal = view(tester).terminal;
+    terminal.write('\x1b[?1003h\x1b[?1006h');
+    terminal.write('line\r\n' * 200);
+    await tester.pumpAndSettle();
+    sent.clear();
+    await tester.tap(find.byType(TerminalView), kind: PointerDeviceKind.mouse);
+    await tester.pumpAndSettle();
+    final inputs = sent.where((m) => m['type'] == 'pty.input').map((m) => m['data']);
+    expect(inputs, containsAllInOrder([endsWith('M'), endsWith('m')]));
+  });
+
   testWidgets('설정 값으로 그리고, 바꾸면 열린 터미널에 바로 반영되고 새 칸 수를 보낸다', (tester) async {
     final theme = (await pump(tester))!;
     expect(view(tester).textStyle.fontSize, 13);
