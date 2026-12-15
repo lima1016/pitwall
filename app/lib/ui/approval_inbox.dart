@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
@@ -69,7 +72,14 @@ Future<void> showApprovalInbox(BuildContext context, BoardController controller)
 );
 
 class _RequestCard extends StatelessWidget {
-  const _RequestCard({required super.key, required this.controller, required this.session, required this.onClose});
+  const _RequestCard({
+    required super.key,
+    required this.controller,
+    required this.session,
+    required this.onClose,
+    this.onDefer,
+  });
+  final VoidCallback? onDefer;
   final BoardController controller;
   final Session session;
   final VoidCallback onClose;
@@ -116,6 +126,7 @@ class _RequestCard extends StatelessWidget {
           const SizedBox(height: 10),
           if (s.pending is PermissionPending)
             PermissionBlock(
+              onDefer: onDefer,
               session: s,
               busy: controller.isAnswering(s) || controller.status != ConnectionStatus.open,
               onAnswer: (decision, message) => controller.answerPermission(s, decision, message: message),
@@ -136,13 +147,56 @@ class ApprovalPopupHost extends StatefulWidget {
   final BoardController controller;
   final Widget child;
 
+  static bool handles(BuildContext context, String? id) =>
+      id != null && (context.dependOnInheritedWidgetOfExactType<_PopupRequests>()?.ids.contains(id) ?? false);
+
   @override
   State<ApprovalPopupHost> createState() => _ApprovalPopupHostState();
 }
 
 class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
   Set<String>? _seen;
-  String? _shown;
+  final _queue = <String>{};
+  final _dismissed = <String>{};
+  Timer? _typing;
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addEarlyKeyEventHandler(_trackTyping);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeEarlyKeyEventHandler(_trackTyping);
+    _typing?.cancel();
+    super.dispose();
+  }
+
+  // 입력 내용은 저장하지 않는다. 연속 입력 중 튀어나온 팝업이 숫자를 응답으로 받지 않게 한다.
+  KeyEventResult _trackTyping(KeyEvent event) {
+    if (event is KeyUpEvent || event.synthesized) return KeyEventResult.ignored;
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isControlPressed || keyboard.isAltPressed || keyboard.isMetaPressed) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final digit =
+        key == LogicalKeyboardKey.digit1 ||
+        key == LogicalKeyboardKey.digit2 ||
+        key == LogicalKeyboardKey.numpad1 ||
+        key == LogicalKeyboardKey.numpad2;
+    if (!digit && key.keyLabel.length != 1 && key != LogicalKeyboardKey.backspace) return KeyEventResult.ignored;
+    final focus = FocusManager.instance.primaryFocus?.context;
+    final answering =
+        digit &&
+        !keyboard.isShiftPressed &&
+        _queue.isNotEmpty &&
+        focus?.findAncestorWidgetOfExactType<PermissionActions>()?.onDefer != null &&
+        focus?.findAncestorWidgetOfExactType<EditableText>() == null;
+    if (answering && _typing == null) return KeyEventResult.ignored;
+    _typing?.cancel();
+    _typing = Timer(const Duration(milliseconds: 400), () => _typing = null);
+    return answering ? KeyEventResult.handled : KeyEventResult.ignored;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -150,25 +204,41 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
     final requests = {for (final s in c.board.sessions) ?s.answerableRequestId: s};
     final previous = _seen;
     _seen = requests.keys.toSet();
-    bool visible(Session s) => s.key == c.focused?.key || (c.teamChannel != null && s.team == c.teamChannel);
-    final shown = requests[_shown];
-    if (shown == null || visible(shown)) _shown = null;
-    if (previous != null && _shown == null) {
-      for (final entry in requests.entries) {
-        if (!previous.contains(entry.key) && !visible(entry.value)) {
-          if (readNotifyPrefsFromEnvironment().needsPermission) {
-            _shown = entry.key;
-          }
-          break;
-        }
+    final split = c.split;
+    final panes = split != null && split.isSplit ? split.visibleKeys : const <String>[];
+    bool inline(Session s) =>
+        (panes.isEmpty && s.key == c.focused?.key) || (c.teamChannel != null && s.team == c.teamChannel);
+
+    _dismissed.retainAll(requests.keys);
+    _queue.removeWhere((id) => requests[id] == null || inline(requests[id]!));
+    // 칸에 이미 떠 있던 요청도 분할하면 한곳에 모은다. 새 요청은 기존 순서를 유지하며 뒤에 붙인다.
+    bool? enabled;
+    for (final MapEntry(key: id, value: s) in requests.entries) {
+      if (_queue.contains(id) || _dismissed.contains(id) || inline(s)) continue;
+      if (panes.contains(s.key) || (previous != null && !previous.contains(id))) {
+        if (enabled ??= readNotifyPrefsFromEnvironment().needsPermission) _queue.add(id);
       }
     }
-    void dismiss() => setState(() => _shown = null);
+    final shown = _queue.firstOrNull;
+    void dismiss() => setState(() {
+      if (shown != null) {
+        _queue.remove(shown);
+        _dismissed.add(shown);
+      }
+    });
+    void defer() {
+      if (_queue.length < 2) return dismiss();
+      setState(() {
+        _queue.remove(shown);
+        _queue.add(shown!);
+      });
+    }
+
     return Stack(
       fit: StackFit.expand,
       children: [
-        widget.child,
-        if (requests[_shown] case final s?)
+        _PopupRequests(ids: {..._queue, ..._dismissed}, child: widget.child),
+        if (requests[shown] case final s?)
           Align(
             alignment: Alignment.bottomRight,
             child: Padding(
@@ -181,6 +251,7 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
                 child: SizedBox(
                   width: 350,
                   child: SingleChildScrollView(
+                    key: ValueKey(shown),
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
@@ -193,13 +264,17 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
                                   dismiss();
                                   showApprovalInbox(context, c);
                                 },
-                                child: Text(L.approvalTitle),
+                                child: Text(_queue.length > 1 ? L.inboxWaiting(_queue.length) : L.approvalTitle),
                               ),
+                            ),
+                            TextButton(
+                              onPressed: c.isAnswering(s) ? null : defer,
+                              child: Text('Esc  ${L.noticeLater}'),
                             ),
                             PwIconButton(icon: Icons.close, tooltip: L.panelClose, onPressed: dismiss),
                           ],
                         ),
-                        _RequestCard(key: ValueKey(_shown), controller: c, session: s, onClose: dismiss),
+                        _RequestCard(key: ValueKey(shown), onDefer: defer, controller: c, session: s, onClose: dismiss),
                       ],
                     ),
                   ),
@@ -210,4 +285,13 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
       ],
     );
   }
+}
+
+class _PopupRequests extends InheritedWidget {
+  const _PopupRequests({required this.ids, required super.child});
+  final Set<String> ids;
+
+  @override
+  bool updateShouldNotify(_PopupRequests oldWidget) =>
+      ids.length != oldWidget.ids.length || !ids.containsAll(oldWidget.ids);
 }
