@@ -124,6 +124,37 @@ void main() {
     });
   }
 
+  for (final up in [true, false]) {
+    testWidgets('화면 안쪽 ${up ? '첫' : '마지막'} 줄에서 멈춰도 선택이 계속 늘어난다', (tester) async {
+      await pump(tester, readOnly: false, before: '\x1b[?1003h\x1b[?1006h');
+      final rt = view(tester).renderTerminal;
+      final pos = scroll(tester);
+      pos.jumpTo(100 * rt.lineHeight);
+      await tester.pump();
+      final g = await tester.startGesture(at(tester, 4, 5), kind: PointerDeviceKind.mouse);
+      await g.moveTo(at(tester, 3, up ? 3 : 7));
+      await g.moveTo(rt.localToGlobal(Offset(20, up ? 4 : rt.size.height - 4)));
+      await tester.pump();
+      final initial = pos.pixels;
+      for (var i = 0; i < 2; i++) {
+        final before = pos.pixels;
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(pos.pixels, up ? lessThan(before) : greaterThan(before));
+        final range = selection(tester)!;
+        expect(up ? range.end.y : range.begin.y, 105);
+        final edge = rt.getCellOffset(Offset(20, up ? 4 : rt.size.height - 4));
+        expect(up ? range.begin.y : range.end.y, edge.y);
+        final buffer = tester.widget<TerminalView>(find.byType(TerminalView)).terminal.buffer;
+        expect(terminalSelectionText(buffer, range), contains(up ? 'line 104' : 'line 106'));
+      }
+      expect((pos.pixels - initial).abs(), greaterThan(rt.lineHeight));
+      await g.up();
+      final released = pos.pixels;
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(pos.pixels, released);
+    });
+  }
+
   testWidgets('위로 길게 끌 때 아래쪽 시작 글자가 계속 남는다', (tester) async {
     await pump(tester, readOnly: false, before: '\x1b[?1003h\x1b[?1006h');
     final rt = view(tester).renderTerminal;
