@@ -407,7 +407,7 @@ void main() {
       expect(find.byKey(const ValueKey('sketchbook-art')), findsOneWidget);
       expect(find.byKey(const ValueKey('sketchbook-sidebar')), findsOneWidget);
       final friends = find.byKey(const ValueKey('sketchbook-friends'));
-      expect(tester.widget<Semantics>(friends).properties.label, 'My Best Friends — Daizy, Olivia, Elizabeth, Lima');
+      expect(tester.widget<Semantics>(friends).properties.label, 'My Best Friends — Elizabeth, Daizy, Lima, Olivia');
       expect(find.byKey(const ValueKey('empty-new-session')), findsOneWidget);
     }
     await theme.setArt(false);
