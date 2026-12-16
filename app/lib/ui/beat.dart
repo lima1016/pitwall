@@ -4,7 +4,7 @@
 // 마우스·키보드 입력이 [Beat.idleAfter] 동안 없으면 박자가 쉬고(자리를 비운 동안 다시 그리지 않음), 입력이 오면 다시 뛴다.
 // 듣는 것이 없다가 처음 생기면(새로 작업 중이 된 세션 등) 그때부터 다시 센다.
 // 세션 상태는 돌지 않는 아이콘이라(#236) 사용 중 박자를 계속 쓰는 것은 펫이다.
-// 박자는 초당 24번: 움직이는 펫만 매 박자 그리고, 고리·쉬는 펫은 [slow]박자마다(초당 12번) 같은 프레임에 모인다.
+// 펫은 공용 박자로 입력 대기를 감지한다. 활성 창의 내장 펫 동작은 화면 갱신에 맞춘다.
 // 개발자 탭에서 끌 수 있다([Beat.off]): 같은 작업을 켜고·끄고 진단 기록해 박자가 그리기에 드는 몫을 잰다. 저장하지 않는다.
 
 import 'dart:async';
@@ -23,7 +23,7 @@ abstract final class Beat {
   static const slow = 2;
   static const interval = Duration(microseconds: 1000000 ~/ perSecond);
 
-  /// 입력이 이만큼 없으면 일반 박자는 쉬고 보이는 펫만 느리게 그린다.
+  /// 입력이 이만큼 없으면 모든 박자가 쉰다.
   static Duration idleAfter = const Duration(seconds: 30);
   static int get _idleBeats => idleAfter.inSeconds * perSecond;
 
@@ -37,8 +37,6 @@ abstract final class Beat {
   }
 
   static Timer? _timer;
-  static Timer? _idleTimer;
-  static final _idleListeners = <void Function(int)>{};
   static int _beat = 0;
   static int _quiet = 0;
   static bool _pointerRoute = false;
@@ -67,8 +65,7 @@ abstract final class Beat {
   static int get debugListeners => _listeners.length;
 
   /// [listener]를 박자마다 부른다. 인자는 지금까지의 박자 수(나눠서 더 느린 간격을 만든다).
-  static void add(void Function(int beat) listener, {bool keepAlive = false}) {
-    if (keepAlive) _idleListeners.add(listener);
+  static void add(void Function(int beat) listener) {
     if (_listeners.isEmpty) {
       _quiet = 0;
       _watchInput();
@@ -78,11 +75,6 @@ abstract final class Beat {
   }
 
   static void remove(void Function(int beat) listener) {
-    _idleListeners.remove(listener);
-    if (_idleListeners.isEmpty) {
-      _idleTimer?.cancel();
-      _idleTimer = null;
-    }
     if (_listeners.remove(listener)) _snapshot = null;
     if (_listeners.isEmpty) _stop();
   }
@@ -95,19 +87,7 @@ abstract final class Beat {
 
   static void _start() {
     if (_off || _timer != null || _listeners.isEmpty) return;
-    if (idle) {
-      if (_idleListeners.isNotEmpty) {
-        _idleTimer ??= Timer.periodic(const Duration(milliseconds: 250), (_) {
-          _beat += 6;
-          for (final listener in _idleListeners.toList()) {
-            if (_idleListeners.contains(listener)) listener(_beat);
-          }
-        });
-      }
-      return;
-    }
-    _idleTimer?.cancel();
-    _idleTimer = null;
+    if (idle) return;
     _timer = Timer.periodic(interval, (_) {
       _beat++;
       _quiet++;
@@ -124,16 +104,11 @@ abstract final class Beat {
       for (final l in listeners) {
         if (_listeners.contains(l)) l(_beat);
       }
-      if (idle) {
-        _stop();
-        _start();
-      }
+      if (idle) _stop();
     });
   }
 
   static void _stop() {
-    _idleTimer?.cancel();
-    _idleTimer = null;
     _pending.clear();
     _timer?.cancel();
     _timer = null;
