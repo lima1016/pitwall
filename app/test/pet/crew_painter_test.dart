@@ -245,6 +245,28 @@ void main() {
       }
     });
   }
+  testWidgets('144Hz 화면에서는 작업 중 펫을 화면 갱신 두 번에 한 장(초당 72장) 고른 간격으로 그린다', (tester) async {
+    tester.view.display.refreshRate = 144;
+    addTearDown(tester.view.display.resetRefreshRate);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await showPet(tester, BuiltinPet.values.first, PetMood.working);
+    await tester.pump();
+    final stamps = <int>[];
+    var t = 0;
+    double time() => painter(tester).seconds;
+    for (var i = 0; i < 144; i++) {
+      final before = time();
+      await tester.pump(const Duration(microseconds: 6944));
+      t += 6944;
+      if (time() != before) stamps.add(t);
+    }
+    expect(stamps.length, inInclusiveRange(70, 73));
+    for (var i = 1; i < stamps.length; i++) {
+      expect(stamps[i] - stamps[i - 1], 2 * 6944, reason: '간격 $i');
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
+
   for (final pet in BuiltinPet.values) {
     testWidgets('${pet.name} 작업 중 화면 갱신에 맞추고 포커스를 잃으면 즉시 멈춘다', (tester) async {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
