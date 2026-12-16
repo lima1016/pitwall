@@ -15,6 +15,7 @@ import 'common.dart';
 import 'context_chip.dart';
 import 'live_session.dart';
 import 'permission_actions.dart';
+import 'wait_time.dart';
 
 /// 마지막 지시(`last_prompt`)의 앞부분 한 줄 (DESIGN.md 2026-12-01). 같은 폴더 세션은 이름
 /// ("폴더 · id 8자")만으로 구별하기 어려워 카드 부제·탭에 쓴다. 공백을 한 칸으로 줄이고 [max]자를 넘으면 말줄임.
@@ -113,12 +114,12 @@ class SessionCard extends StatelessWidget {
           ),
           const SizedBox(width: S.s2),
           if (!p.racing) ContextChip(session: s, controller: live, barWidth: 48),
-          if (waiting && s.updatedAt != null)
+          if (waiting)
             Flexible(
-              child: Text(
-                L.ago((now ?? DateTime.now()).difference(s.updatedAt!)),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+              child: WaitTime(
+                key: ValueKey('card-wait-${s.key}'),
+                session: s,
+                clock: now == null ? null : () => now!,
                 style: F.text(size: 11.5, color: p.muted),
               ),
             ),
@@ -628,13 +629,23 @@ class _SessionRowState extends State<SessionRow> {
                         child: LiveSession(
                           session: s,
                           controller: widget.live,
-                          builder: (context, live) => Text(
-                            _timeLabel(live, widget.now ?? DateTime.now()) ?? '',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.right,
-                            style: muted,
-                          ),
+                          builder: (context, live) => live.status.isWaiting
+                              ? Align(
+                                  alignment: Alignment.centerRight,
+                                  child: WaitTime(
+                                    key: ValueKey('row-wait-${s.key}'),
+                                    session: live,
+                                    clock: widget.now == null ? null : () => widget.now!,
+                                    style: muted,
+                                  ),
+                                )
+                              : Text(
+                                  _timeLabel(live, widget.now ?? DateTime.now()) ?? '',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.right,
+                                  style: muted,
+                                ),
                         ),
                       ),
                     SizedBox(
