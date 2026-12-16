@@ -1,5 +1,24 @@
 [
   {
+    "version": "1.2.0",
+    "date": "2026-12-17",
+    "features": [
+      { "head": true, "ko": "색연필로 그린 낙서장 테마를 고를 수 있습니다. 밤에는 캠핑 풍경으로 바뀝니다.", "en": "Choose the Sketchbook theme, drawn in colored pencil, with a camping scene at night." },
+      { "head": true, "ko": "쉬는 세션에 마지막 답 한 줄, 대기 세션에 기다린 시간이 보입니다.", "en": "Idle sessions show the last reply line, and waiting sessions show how long they have waited." },
+      { "ko": "[파일] 탭에 바뀐 파일 표시와 [바뀐 것만] 보기, 그림·마크다운 미리 보기가 생겼습니다.", "en": "The Files tab marks changed files, can show only changes, and previews images and Markdown." },
+      { "ko": "보드의 세션 카드를 오른쪽 클릭해 이름 바꾸기·경로 복사·중지를 할 수 있습니다.", "en": "Right-click a session card on the board to rename it, copy its path or stop it." },
+      { "ko": "새 펫 몽이와 코니의 새 동작이 생겼습니다.", "en": "Meet the new pet Mongi, and Connie has new moves." }
+    ],
+    "fixes": [
+      { "ko": "창이 안 보이거나 한동안 쓰지 않으면 펫이 멈춰 PC 부담을 줄입니다.", "en": "Pets pause when the window is hidden or idle, easing the load on your PC." },
+      { "ko": "고주사율 모니터에서 펫이 GPU를 덜 씁니다.", "en": "Pets use less GPU on high refresh rate monitors." },
+      { "ko": "도구를 쓸 때 전역 hook을 기다리지 않습니다.", "en": "Tool calls no longer wait on global hooks." },
+      { "ko": "[끝난 세션 지우기]가 생겨도 카드/목록 버튼이 움직이지 않습니다.", "en": "The cards/list toggle no longer shifts when Clear finished appears." },
+      { "ko": "저장소 하위 폴더 프로젝트에서도 바뀐 파일이 보입니다.", "en": "Changed files show up in projects inside a repository subfolder." },
+      { "ko": "macOS에서 오른쪽 클릭 메뉴가 열리고, 대시보드가 Mac의 임시 폴더를 정리합니다.", "en": "On macOS, right-click menus open and the dashboard cleans the Mac's temp folder." }
+    ]
+  },
+  {
     "version": "1.1.0",
     "date": "2026-12-16",
     "features": [
@@ -64,20 +83,6 @@
       { "ko": "Windows 10에서 커서가 숨겨지지 않던 것", "en": "Cursor hiding on Windows 10" },
       { "ko": "프로젝트 빈 화면 위 빈 줄", "en": "Empty row above the project home" },
       { "ko": "이어서 열기가 실패하면 끝난 세션이 사라지던 것", "en": "Ended sessions no longer vanish when continuing fails" }
-    ]
-  },
-  {
-    "version": "0.8.1",
-    "date": "2026-12-09",
-    "features": [
-      { "head": true, "ko": "세션이 시작되는 동안에도 새 세션을 더 만들 수 있음", "en": "Start more sessions while one is still starting" }
-    ],
-    "fixes": [
-      { "ko": "세션 여러 개를 함께 시작해도 서로 기다리지 않음", "en": "Sessions started together no longer wait on each other" },
-      { "ko": "한글 조합 중 글자가 반복되던 것", "en": "Korean input no longer repeats characters while composing" },
-      { "ko": "답이 끝났는데 작업 중으로 남던 세션", "en": "Sessions no longer stay working after Claude finishes" },
-      { "ko": "Claude의 질문에 허용/거부 카드가 뜨던 것", "en": "Questions from Claude no longer show an Allow/Deny card" },
-      { "ko": "띄운 콘솔 창을 닫으면 pitwall도 꺼지던 것", "en": "Closing the console that launched pitwall no longer closes it" }
     ]
   }
 ]
