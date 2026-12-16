@@ -150,6 +150,9 @@ Uint8List encodeReport(DiagSummary s, [String comparison = '']) {
       for (final (ms, at) in s.rasterSpikes) [at, ms],
     ],
     'launches': [for (final l in s.launches) l.toText(stamp)],
+    'switchesCountMsRecent': [s.switchCount, s.switchMs],
+    'slowSwitches': [for (final w in s.slowSwitches) w.toText(stamp)],
+    'sessionEvents': [for (final e in t.sessionEvents) '@${stamp(e.at)} · ${e.label}'],
   });
   json('errors.json', {
     'flutter': t.counts[Incident.framework.name] ?? 0,

@@ -7,7 +7,9 @@ import 'package:pitwall_app/diag/report.dart';
 import 'dart:typed_data';
 import 'dart:ui' show FrameTiming;
 
+import 'package:flutter/foundation.dart' show VoidCallback;
 import 'package:flutter/scheduler.dart' show TimingsCallback;
+import 'package:pitwall_app/api/types.dart' show Agent, Status;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/diag/diag_recorder.dart';
 
@@ -139,6 +141,78 @@ void main() {
     final t = r.stop()!.timeline;
     expect(t.stageTimes['keyToSend'], [1, 30000, 30000]);
     expect(t.stageTimes['imeToSend'], [1, 10000, 10000]);
+  });
+
+  test('보내지 않은 키(한/영·Shift)의 대기 시간은 다음 입력에 붙이지 않는다', () {
+    r.start(_env);
+    final at = r.inputStage(1, InputStage.key);
+    r.dropInputStage(1, InputStage.key, at);
+    later(1500);
+    final again = r.inputStage(1, InputStage.key);
+    later(5);
+    r.dropInputStage(1, InputStage.key, at); // 앞선 키 몫이면 새 키는 지우지 않는다
+    r.inputSent(pane: 1);
+    expect(again, greaterThan(at));
+    expect(r.stop()!.timeline.stageTimes['keyToSend'], [1, 5000, 5000]);
+  });
+
+  test('세션 탭 전환마다 프레임 끝까지 ms와 그중 터미널 레이아웃·그리기, 이어 쓴 터미널인지 남긴다', () {
+    final frames = <VoidCallback>[];
+    final r = DiagRecorder(
+      clock: () => now,
+      addTimings: (_) {},
+      removeTimings: (_) {},
+      rss: () => 0,
+      windowActive: () => true,
+      keyboard: () => '',
+      displays: () => 1,
+      viewDpr: () => 1.5,
+      viewSize: () => (1920, 1080),
+      hookFrames: (_) => () {},
+      watchWindow: (_) => () {},
+      hookInput: (_) => () {},
+      isolateBeat: (_) => () {},
+      cores: () => 8,
+      afterFrame: frames.add,
+    );
+    r.switchBegin();
+    expect(r.switching, isNull, reason: '기록 중이 아니면 재지 않는다');
+    r.start(_env);
+    later(60000);
+    for (final (ms, kept) in [(30, true), (228, true), (12, false)]) {
+      r.switchBegin();
+      r.switchTerminal(kept: kept, cols: 226, rows: 68, wide: 750);
+      r.switchWork(layoutUs: 2000, paintUs: ms * 500);
+      r.switchWork(paintUs: 1000);
+      later(ms);
+      frames.removeLast()();
+      expect(r.switching, isNull);
+      later(1000);
+    }
+    r.switchBegin(); // 팀 채널처럼 터미널이 없는 전환
+    later(8);
+    frames.removeLast()();
+    final lines = r.stop()!.toText().split('\n');
+    expect(
+      lines,
+      containsAllInOrder([
+        'switch 4 · p50 30ms · max 228ms',
+        'switch 228ms @01:01 · term layout 2ms paint 115ms · other 111ms · kept 226x68 · wide 750',
+        'switch 30ms @01:00 · term layout 2ms paint 16ms · other 12ms · kept 226x68 · wide 750',
+        'switch 12ms @01:02 · term layout 2ms paint 7ms · other 3ms · new 226x68 · wide 750',
+        'switch 8ms @01:03 · no terminal',
+      ]),
+    );
+  });
+
+  test('보고서에 세션 상태 변화와 종료 코드를 남긴다', () {
+    r.start(_env);
+    final s = r.stop()!;
+    s.timeline.sessionEvents.add(SessionMoment(5469005, 3, Agent.codex, Status.failed, 1, false));
+    final files = ZipDecoder().decodeBytes(encodeReport(s));
+    final incidents = jsonDecode(utf8.decode(files.findFile('incidents.json')!.content)) as Map<String, dynamic>;
+    expect(incidents['sessionEvents'], [contains('01:31:09')]);
+    expect((incidents['sessionEvents'] as List).single, allOf(contains('Codex #3'), contains('1')));
   });
 
   test('내보내기 전에는 쓰지 않고 두 번째 저장은 앞선 ZIP을 유지한다', () async {

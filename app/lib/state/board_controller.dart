@@ -535,6 +535,7 @@ class BoardController extends ChangeNotifier {
     if (_focusKey != s.key) {
       if (_focusKey != null) _previousKey = _focusKey;
       _answeredKey = null;
+      if (diag.active) diag.switchBegin();
     }
     _teamChannel = null;
     if (_projectHome != null) {
