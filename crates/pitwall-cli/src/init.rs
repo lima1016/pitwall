@@ -65,6 +65,12 @@ pub fn hook_command_for(exe: &Path, kind: HookKind, agent: Agent) -> String {
     }
 }
 
+/// Claude Code가 끝나기를 기다리지 않는 hook: 도구 전·후(세션·전역 모두, DESIGN.md 4.1·4.5).
+/// 도구마다 기다렸다. 늦게 와도 state.rs가 거른다. Codex는 기다리지 않는 hook이 없다.
+fn is_async(kind: HookKind, agent: Agent) -> bool {
+    agent == Agent::Claude && matches!(kind, HookKind::PreToolUse | HookKind::PostToolUse)
+}
+
 fn kinds(agent: Agent) -> &'static [HookKind] {
     match agent {
         Agent::Claude => &HookKind::ALL,
@@ -90,8 +96,7 @@ pub fn session_settings(exe: &Path) -> Value {
         .map(|kind| {
             let command = format!("{} {SESSION_FLAG}", hook_command(exe, kind));
             let mut hook = json!({ "type": "command", "command": command });
-            // 도구 전·후는 Claude Code가 기다리지 않게(도구마다 두 번이었다). 늦게 와도 state.rs가 거른다.
-            if matches!(kind, HookKind::PreToolUse | HookKind::PostToolUse) {
+            if is_async(kind, Agent::Claude) {
                 hook["async"] = json!(true);
             }
             (kind.as_str().to_owned(), json!([{ "hooks": [hook] }]))
@@ -234,6 +239,11 @@ pub fn install_for(root: &mut Value, exe: &Path, agent: Agent) -> Result<(), Ini
                 }
                 found = true;
                 handler["command"] = Value::String(wanted.clone());
+                if is_async(kind, agent) {
+                    handler["async"] = json!(true);
+                } else if let Some(h) = handler.as_object_mut() {
+                    h.remove("async");
+                }
                 true
             });
         }
@@ -245,7 +255,11 @@ pub fn install_for(root: &mut Value, exe: &Path, agent: Agent) -> Result<(), Ini
             });
         }
         if !found {
-            groups.push(json!({ "hooks": [{ "type": "command", "command": wanted }] }));
+            let mut handler = json!({ "type": "command", "command": wanted });
+            if is_async(kind, agent) {
+                handler["async"] = json!(true);
+            }
+            groups.push(json!({ "hooks": [handler] }));
         }
     }
     Ok(())
@@ -327,6 +341,12 @@ pub enum HookState {
 
 /// 모든 hook 명령 문자열. 모양이 다른 곳은 건너뛴다(읽기 전용).
 fn all_commands(root: &Value) -> impl Iterator<Item = (&str, &str)> {
+    all_handlers(root)
+        .filter_map(|(event, h)| h.get("command").and_then(Value::as_str).map(|c| (event, c)))
+}
+
+/// 모든 hook 항목과 그 이벤트. 모양이 다른 곳은 건너뛴다(읽기 전용).
+fn all_handlers(root: &Value) -> impl Iterator<Item = (&str, &Value)> {
     root.get("hooks")
         .and_then(Value::as_object)
         .into_iter()
@@ -337,7 +357,7 @@ fn all_commands(root: &Value) -> impl Iterator<Item = (&str, &str)> {
                 .iter()
                 .filter_map(|g| g.get("hooks").and_then(Value::as_array))
                 .flatten()
-                .filter_map(move |h| h.get("command").and_then(Value::as_str).map(|c| (event, c)))
+                .map(move |h| (event, h))
         })
 }
 
@@ -362,7 +382,16 @@ pub fn state_of_for(root: &Value, exe: &Path, agent: Agent) -> HookState {
         let ours = ours_for(root, k, agent);
         let wanted = hook_command_for(exe, k, agent);
         // Codex는 옛 명령이 함께 남아 있으면 아직 고칠 것이 있다.
-        ours.contains(&wanted.as_str()) && (agent == Agent::Claude || ours.len() == 1)
+        ours.contains(&wanted.as_str())
+            && (agent == Agent::Claude || ours.len() == 1)
+            && all_handlers(root)
+                .filter(|(event, h)| {
+                    *event == k.as_str()
+                        && h.get("command").and_then(Value::as_str) == Some(wanted.as_str())
+                })
+                .all(|(_, h)| {
+                    (h.get("async").and_then(Value::as_bool) == Some(true)) == is_async(k, agent)
+                })
     });
     if exact {
         HookState::Installed
@@ -964,6 +993,50 @@ mod tests {
             v["hooks"]["Stop"][0]["hooks"][0]["command"],
             "\"/new/place/pitwall\" hook Stop"
         );
+    }
+
+    /// 전역 hook도 도구 전·후만 async: owned 세션에서 바로 끝나는 전역 hook도 도구마다 기다렸다(DESIGN.md 4.1).
+    #[test]
+    fn install_makes_only_claude_tool_hooks_async() {
+        let mut v = json!({});
+        install(&mut v, &exe()).unwrap();
+        for k in HookKind::ALL {
+            let tool = matches!(k, HookKind::PreToolUse | HookKind::PostToolUse);
+            assert_eq!(
+                v["hooks"][k.as_str()][0]["hooks"][0]
+                    .get("async")
+                    .and_then(Value::as_bool),
+                tool.then_some(true),
+                "{}",
+                k.as_str()
+            );
+        }
+
+        let mut codex = json!({});
+        install_for(&mut codex, &copy(), Agent::Codex).unwrap();
+        assert!(!serde_json::to_string(&codex).unwrap().contains("async"));
+    }
+
+    #[test]
+    fn sync_tool_hook_from_older_install_is_outdated_and_fixed_in_place() {
+        let mut v = json!({});
+        install(&mut v, &exe()).unwrap();
+        // 지난 판이 쓴 모양: async 없음. 바뀐 Stop에 누가 async를 붙였어도 지운다.
+        v["hooks"]["PreToolUse"][0]["hooks"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("async");
+        v["hooks"]["Stop"][0]["hooks"][0]["async"] = json!(true);
+        assert_eq!(state_of(&v, &exe()), HookState::Outdated);
+
+        install(&mut v, &exe()).unwrap();
+        assert_eq!(state_of(&v, &exe()), HookState::Installed);
+        assert_eq!(v["hooks"]["PreToolUse"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            v["hooks"]["PreToolUse"][0]["hooks"][0]["async"],
+            json!(true)
+        );
+        assert!(v["hooks"]["Stop"][0]["hooks"][0].get("async").is_none());
     }
 
     #[test]
