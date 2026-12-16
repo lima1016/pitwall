@@ -13,11 +13,11 @@ enum _Friend {
 }
 
 class SketchbookFriends extends StatelessWidget {
-  const SketchbookFriends({super.key, required this.dark, required this.action});
+  const SketchbookFriends({super.key, required this.dark, this.action});
   final bool dark;
-  final Widget action;
+  final Widget? action;
 
-  static Widget picture({required bool dark, required double width}) => Semantics(
+  Widget _picture(double width) => Semantics(
     key: const ValueKey('sketchbook-friends'),
     image: true,
     label: '$_title — ${_Friend.values.map((f) => f.label).join(', ')}',
@@ -32,14 +32,16 @@ class SketchbookFriends extends StatelessWidget {
       // 넓은 화면에서는 양옆의 연과 행성이 들어갈 공간을 둔다.
       final available = box.maxWidth * (box.maxWidth < 700 ? .91 : .60);
       final width = math.min(580.0, math.min(available, box.maxHeight * .86));
+      final picture = _picture(width);
+      if (action == null) return Center(child: picture);
       return Center(
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              picture(dark: dark, width: width),
+              picture,
               const SizedBox(height: 10),
-              action,
+              action!,
             ],
           ),
         ),

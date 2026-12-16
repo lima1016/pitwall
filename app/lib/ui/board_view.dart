@@ -330,18 +330,12 @@ class BoardGrid extends StatelessWidget {
     final dark = p.brightness == Brightness.dark;
     Widget withFriends(Widget child) {
       if (!friends) return child;
-      return LayoutBuilder(
-        builder: (context, box) {
-          // 목록을 스크롤해도 네 친구는 남기고, 낮은 창에서는 목록에 높이의 80% 이상을 준다.
-          final width = math.min(320.0, math.min(box.maxWidth * .85, box.maxHeight * .42));
-          return Column(
-            children: [
-              Expanded(child: child),
-              SketchbookFriends.picture(dark: dark, width: width),
-              SizedBox(height: width * .03),
-            ],
-          );
-        },
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          IgnorePointer(child: SketchbookFriends(dark: dark)),
+          child,
+        ],
       );
     }
 

@@ -355,7 +355,7 @@ void main() {
     }
   });
 
-  testWidgets('낙서장 세션을 스크롤해도 네 친구는 목록 아래에 남고 배경 그림과 함께 꺼진다', (tester) async {
+  testWidgets('낙서장 네 친구는 세션 목록 중앙에 고정되고 배경 그림과 함께 꺼진다', (tester) async {
     final theme = ThemeController(SettingsStore(null));
     await theme.setPalette(PaletteChoice.sketchbook);
     await pumpApp(tester, theme: theme, sessions: List.generate(24, (i) => session('friend-$i')));
@@ -363,7 +363,9 @@ void main() {
     final friends = find.byKey(const ValueKey('sketchbook-friends'));
     final list = find.ancestor(of: find.byKey(const ValueKey('board-project-p1')), matching: find.byType(ListView));
     final rect = tester.getRect(friends);
-    expect(rect.top, greaterThanOrEqualTo(tester.getBottomLeft(list).dy));
+    expect(rect.center, tester.getCenter(list));
+    expect(rect.width, greaterThan(320));
+    expect(find.ancestor(of: friends, matching: find.byType(IgnorePointer)), findsWidgets);
     expect(find.byKey(const ValueKey('empty-new-session')), findsNothing);
     await tester.drag(list, const Offset(0, -500));
     await tester.pumpAndSettle();
