@@ -324,6 +324,7 @@ pub fn router(state: AppState) -> Router {
             "/api/projects/{id}/files/content",
             get(api::get_file_content),
         )
+        .route("/api/projects/{id}/files/raw", get(api::get_file_raw))
         .route(
             "/api/sessions",
             get(api::list_sessions).post(api::create_session),
@@ -3561,12 +3562,20 @@ trusted_hash = \"sha256:x\"
         )
     }
 
+    fn raw_url(id: &str, root: &std::path::Path, path: &str) -> String {
+        content_url(id, root, path).replacen("/files/content?", "/files/raw?", 1)
+    }
+
     #[tokio::test]
     async fn file_routes_require_token_and_origin() {
         let dir = tempfile::tempdir().unwrap();
         let st = state(dir.path());
         let (repo, id) = repo_project(&st, dir.path());
-        for path in [files_url(&id, &repo), content_url(&id, &repo, "a.txt")] {
+        for path in [
+            files_url(&id, &repo),
+            content_url(&id, &repo, "a.txt"),
+            raw_url(&id, &repo, "a.png"),
+        ] {
             let (s, _, _) = send(&st, req("GET", &path).body(Body::empty()).unwrap()).await;
             assert_eq!(s, StatusCode::UNAUTHORIZED, "{path}");
             let r = authed("GET", &path)
@@ -3599,6 +3608,8 @@ trusted_hash = \"sha256:x\"
         let v = parse(&body);
         assert_eq!(v["files"], json!([".gitignore", "img.bin", "src/main.rs"]));
         assert_eq!(v["truncated"], false);
+        // 커밋이 없어 모두 새 파일이다.
+        assert_eq!(v["changed"], v["files"]);
         let root = std::path::PathBuf::from(v["root"].as_str().unwrap());
         assert_eq!(
             pitwall_core::paths::compare_key(&root),
@@ -3626,6 +3637,42 @@ trusted_hash = \"sha256:x\"
         }
         let (s, _, _) = send(&st, get(&content_url(&id, &repo, "nope.txt"))).await;
         assert_eq!(s, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn file_raw_serves_images_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (repo, id) = repo_project(&st, dir.path());
+        let png = b"\x89PNG\r\n\x1a\nbody".to_vec();
+        std::fs::write(repo.join(".gitignore"), "secret.png\n").unwrap();
+        std::fs::write(repo.join("a.png"), &png).unwrap();
+        std::fs::write(repo.join("secret.png"), &png).unwrap();
+        std::fs::write(repo.join("fake.png"), "text").unwrap();
+        std::fs::write(repo.join("a.txt"), "text").unwrap();
+
+        let r = authed("GET", &raw_url(&id, &repo, "a.png"))
+            .body(Body::empty())
+            .unwrap();
+        let resp = router(st.clone()).oneshot(r).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers()[header::CONTENT_TYPE], "image/png");
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(bytes.as_ref(), png.as_slice());
+
+        for (path, want) in [
+            ("a.txt", StatusCode::UNSUPPORTED_MEDIA_TYPE),
+            ("fake.png", StatusCode::UNSUPPORTED_MEDIA_TYPE),
+            ("secret.png", StatusCode::BAD_REQUEST),
+            ("../x.png", StatusCode::BAD_REQUEST),
+            (".git/x.png", StatusCode::BAD_REQUEST),
+            ("nope.png", StatusCode::NOT_FOUND),
+        ] {
+            let (s, _, body) = send(&st, get(&raw_url(&id, &repo, path))).await;
+            assert_eq!(s, want, "{path}: {body}");
+        }
     }
 
     #[tokio::test]
