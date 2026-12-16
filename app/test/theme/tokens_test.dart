@@ -102,6 +102,17 @@ void main() {
     return (math.max(x, y) + 0.05) / (math.min(x, y) + 0.05);
   }
 
+  test('낙서장 라이트는 종이와 터미널 밝기를 낮추고 보조 글자 대비를 유지한다', () {
+    const p = Palette.sketchbookLight;
+    expect(p.termBg, p.terminal.background);
+    for (final bg in [p.bg, p.panel, p.surface, p.surface2, p.fill, p.termBg, p.terminal.background]) {
+      expect(lum(bg), lessThan(.85));
+      for (final fg in [p.fg, p.muted, p.faint, p.brand, p.accent, p.ready, p.hot, p.ok, p.bad]) {
+        expect(contrast(fg, bg), greaterThanOrEqualTo(4.5), reason: '$fg / $bg');
+      }
+    }
+  });
+
   test('터미널 본문은 과도한 명암을 줄이고 풍경 위에서도 본문과 강조색을 읽을 수 있다', () {
     final palettes = <Palette>{};
     for (final choice in PaletteChoice.values) {
