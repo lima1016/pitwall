@@ -86,7 +86,10 @@ class _ThemeArtState extends State<ThemeArt> {
   Widget build(BuildContext context) {
     final p = context.pal;
     if (p.look == Look.sketchbook) {
-      return SketchbookArt(key: const ValueKey('sketchbook-art'), dark: p.brightness == Brightness.dark);
+      return Padding(
+        padding: EdgeInsets.only(left: widget.sidebarWidth, top: 36, right: 28),
+        child: SketchbookArt(key: const ValueKey('sketchbook-art'), dark: p.brightness == Brightness.dark),
+      );
     }
     if (p.panorama case final scene?) {
       return IgnorePointer(

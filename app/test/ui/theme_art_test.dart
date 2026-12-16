@@ -11,6 +11,42 @@ import 'package:pitwall_app/theme/day_phase.dart';
 import 'package:pitwall_app/ui/theme_art.dart';
 
 void main() {
+  testWidgets('낙서장은 사이드바를 뺀 종이 네 귀퉁이에 색연필 그림을 그린다', (tester) async {
+    final key = GlobalKey();
+    await tester.pumpWidget(MaterialApp(
+      theme: themeFor(Palette.sketchbookLight),
+      home: RepaintBoundary(
+        key: key,
+        child: ColoredBox(color: Palette.sketchbookLight.bg, child: const ThemeArt(sidebarWidth: 200)),
+      ),
+    ));
+    final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(key));
+    await tester.runAsync(() async {
+      final image = await boundary.toImage();
+      try {
+        final data = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+        int strokes(int left, int top) {
+          var count = 0;
+          for (var y = top; y < top + 180; y++) {
+            for (var x = left; x < left + 180; x++) {
+              final i = (y * image.width + x) * 4;
+              if ((data.getUint8(i) - data.getUint8(i + 2)).abs() > 50) count++;
+            }
+          }
+          return count;
+        }
+        for (final x in [200, 620]) {
+          for (final y in [0, 420]) {
+            expect(strokes(x, y), greaterThan(100), reason: '$x, $y');
+          }
+        }
+        expect(strokes(410, 210), 0);
+      } finally {
+        image.dispose();
+      }
+    });
+  });
+
   testWidgets('노을이 반 픽셀에 걸려도 하늘 경계에 밝은 줄이 생기지 않는다', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1400, 900);
