@@ -12,32 +12,34 @@ import 'package:pitwall_app/ui/theme_art.dart';
 import 'package:pitwall_app/ui/sketchbook.dart';
 
 void main() {
-  testWidgets('낙서장 밤 그림에서는 네 얼굴 모두 배경이 비치지 않는다', (tester) async {
-    final key = GlobalKey();
-    await tester.pumpWidget(MaterialApp(
-      home: RepaintBoundary(
-        key: key,
-        child: const SketchbookFriends(dark: true, action: SizedBox.shrink()),
-      ),
-    ));
-    final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(key));
-    final rect = tester.getRect(find.byKey(const ValueKey('sketchbook-friends')));
-    await tester.runAsync(() async {
-      final image = await boundary.toImage();
-      try {
-        final data = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
-        for (var i = 0; i < 4; i++) {
-          final x = (rect.left + rect.width * (70 + 120 * i) / 500).round();
-          final y = (rect.top + rect.height * 90 / 220).round();
-          final pixel = (y * image.width + x) * 4;
-          expect(data.getUint8(pixel + 3), 255);
-          expect(data.getUint8(pixel), greaterThan(200));
+  for (final dark in [false, true]) {
+    testWidgets('낙서장 밝기 모드(dark=$dark)에서 네 얼굴 모두 배경이 비치지 않는다', (tester) async {
+      final key = GlobalKey();
+      await tester.pumpWidget(MaterialApp(
+        home: RepaintBoundary(
+          key: key,
+          child: SketchbookFriends(dark: dark, action: const SizedBox.shrink()),
+        ),
+      ));
+      final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(key));
+      final rect = tester.getRect(find.byKey(const ValueKey('sketchbook-friends')));
+      await tester.runAsync(() async {
+        final image = await boundary.toImage();
+        try {
+          final data = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+          for (var i = 0; i < 4; i++) {
+            final x = (rect.left + rect.width * (70 + 120 * i) / 500).round();
+            final y = (rect.top + rect.height * 90 / 220).round();
+            final pixel = (y * image.width + x) * 4;
+            expect(data.getUint8(pixel + 3), 255);
+            expect(data.getUint8(pixel), greaterThan(200));
+          }
+        } finally {
+          image.dispose();
         }
-      } finally {
-        image.dispose();
-      }
+      });
     });
-  });
+  }
 
   testWidgets('낙서장은 사이드바를 뺀 종이 네 귀퉁이에 색연필 그림을 그린다', (tester) async {
     final key = GlobalKey();

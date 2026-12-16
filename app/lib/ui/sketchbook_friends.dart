@@ -79,24 +79,51 @@ class _FriendsPainter extends CustomPainter {
 
 extension _Friends on _Pencil {
   void friend(_Friend person, Color color) {
-    final hair = dark ? const Color(0xFFD69D69) : const Color(0xFF774537);
+    final hair = switch (person) {
+      _Friend.elizabeth => const Color(0xFF80503E),
+      _Friend.daizy => const Color(0xFF623D38),
+      _Friend.lima => const Color(0xFF955737),
+      _Friend.olivia => const Color(0xFF70433D),
+    };
     final bob = person == _Friend.olivia;
     final wavy = person == _Friend.lima;
-    final length = bob || wavy ? 22.0 : 59.0;
-    // 양쪽 친구와 손을 잇고 맨 바깥쪽 손은 흔든다.
+    final skin = dark ? const Color(0xFFF3BC9D) : const Color(0xFFFFDABD);
+    void limb(Path path) {
+      c.drawPath(path, _line(_ink, 7.5));
+      c.drawPath(path, _line(skin, 5));
+    }
+
+    // 이웃끼리 같은 손 위치를 공유한다. 가운데 두 친구는 손을 높이 든다.
+    const hands = [1.0, 53.0, 18.0, 49.0, -8.0];
     for (final side in [-1.0, 1.0]) {
-      final wave = person.index == 0 && side < 0 || person.index == _Friend.values.length - 1 && side > 0;
-      final hand = wave ? 9.0 : 56.0;
-      stroke(ink, [side * 14, 37, side * 38, wave ? 31 : 47, side * 59, hand], width: 2.8);
-      if (wave) {
-        for (final x in [52.0, 60.0, 68.0]) {
-          stroke(ink, [side * 59, hand, side * x, hand - 10 + (x - 60).abs() / 2], width: 2.6);
+      final joint = person.index + (side > 0 ? 1 : 0);
+      final wave = joint == 0 || joint == hands.length - 1;
+      final hand = hands[joint];
+      limb(
+        Path()
+          ..moveTo(side * 16, 38)
+          ..quadraticBezierTo(side * 43, wave ? 41 : hand * .55 + 23, side * 60, hand),
+      );
+      if (wave || side < 0) {
+        final x = side * 60;
+        c.drawCircle(Offset(x, hand), 5.5, Paint()..color = _ink);
+        c.drawCircle(Offset(x, hand), 4.5, Paint()..color = skin);
+        if (wave) {
+          stroke(skin, [x, hand, x - side * 5, hand - 5], width: 5);
+          stroke(gold, [x - side * 10, hand - 12, x - side * 13, hand - 18], width: 3);
+          stroke(gold, [x, hand - 13, x + side * 2, hand - 22], width: 3);
         }
-      } else if (side > 0) {
-        oval(ink, 60, 56, 4, 3);
       }
-      stroke(ink, [side * 9, 66, side * 12, 86, side * 23, 86], width: 3);
-      stroke(color, [side * 12, 85, side * 24, 85], width: 5);
+      final kick = person == _Friend.elizabeth && side < 0 || person == _Friend.olivia && side > 0;
+      final foot = side * (kick ? 35.0 : 15.0);
+      final y = kick ? 74.0 : 86.0;
+      limb(
+        Path()
+          ..moveTo(side * 10, 66)
+          ..lineTo(side * 14, 81)
+          ..lineTo(foot, y),
+      );
+      c.drawLine(Offset(foot, y), Offset(foot + side * 8, y - (kick ? 5 : 0)), _line(color, 8));
     }
     const dress = <double>[-11, 28, 11, 27, 24, 44, 15, 47, 26, 70, -26, 69, -15, 47, -24, 44, -11, 28];
     // 흰옷과 남색 옷은 종이 색에 묻히지 않도록 옷감과 테두리 색을 나눈다.
@@ -117,50 +144,106 @@ extension _Friends on _Pencil {
       stroke(gold, [-17, 54, 18, 54], width: 5);
     }
     c.save();
-    c.rotate([-.09, .06, .04, -.06][person.index]);
-    if (dark) {
-      c.drawOval(const Rect.fromLTWH(-28, -28, 56, 56), Paint()..color = const Color(0xFFFFD8B6));
+    c.translate(0, [3.0, 0.0, 4.0, 1.0][person.index]);
+    c.rotate([.18, -.10, .15, -.19][person.index]);
+    // 머리카락은 얼굴 뒤에서 한 덩어리로 그리고 앞머리만 볼 위에 겹친다.
+    final locks = Path()
+      ..moveTo(0, -34)
+      ..cubicTo(25, -35, 37, -20, 36, 2);
+    if (wavy) {
+      locks
+        ..cubicTo(30, 17, 46, 19, 40, 24)
+        ..quadraticBezierTo(34, 30, 18, 23);
+    } else if (bob) {
+      locks
+        ..lineTo(37, 21)
+        ..lineTo(18, 23);
+    } else {
+      locks
+        ..lineTo(40, 49)
+        ..quadraticBezierTo(30, 58, 21, 48)
+        ..lineTo(18, 23);
     }
-    final faceInk = dark ? _ink : ink;
-    oval(faceInk, 0, 0, 28, 28);
-    smile(0, 2, color: faceInk);
-    stroke(pink, [-22, 9, -16, 8], width: 4);
-    stroke(pink, [16, 8, 22, 9], width: 4);
-    for (final s in [-1.0, 1.0]) {
-      final tip = bob
-          ? 35.0
-          : person == _Friend.daizy
-          ? 43.0
-          : 34.0;
-      stroke(hair, [
-        0,
-        -31,
-        s * 15,
-        -30,
-        s * 29,
-        -20,
-        s * 34,
-        -3,
-        if (wavy) ...[s * 31, 7, s * 34, 16, s * 39, 19, s * 34, 23, s * 28, 23] else ...[s * tip, length],
-        s * 24,
-        length - 2,
-        s * 26,
-        3,
-        s * 23,
-        -11,
-        s * 10,
-        -15,
-        0,
-        -23,
-      ], fill: true);
-      if (wavy) {
-        stroke(hair, [s * 27, -17, s * 30, -5, s * 28, 7, s * 30, 16, s * 35, 20], width: 2);
+    locks
+      ..lineTo(0, 9)
+      ..lineTo(-18, 23);
+    if (wavy) {
+      locks
+        ..quadraticBezierTo(-34, 30, -40, 23)
+        ..cubicTo(-44, 19, -31, 17, -36, 2);
+    } else if (bob) {
+      locks
+        ..lineTo(-37, 22)
+        ..lineTo(-36, 2);
+    } else {
+      locks
+        ..lineTo(-21, 48)
+        ..quadraticBezierTo(-31, 58, -40, 48)
+        ..lineTo(-36, 2);
+    }
+    locks
+      ..cubicTo(-36, -21, -20, -35, 0, -34)
+      ..close();
+    c.drawPath(locks, Paint()..color = hair);
+    c.drawPath(locks, _line(dark ? const Color(0xFFD9A580) : _ink, 2.3));
+    c.drawOval(const Rect.fromLTWH(-31, -23, 62, 54), Paint()..color = skin);
+    oval(_ink, 0, 4, 31, 27);
+    final fringe = Path()
+      ..moveTo(-31, 1)
+      ..quadraticBezierTo(-32, -30, 0, -30)
+      ..quadraticBezierTo(31, -31, 31, 0);
+    if (bob) {
+      fringe
+        ..lineTo(24, -6)
+        ..lineTo(14, -5)
+        ..lineTo(11, -11)
+        ..lineTo(9, -5)
+        ..lineTo(-19, -6)
+        ..lineTo(-26, -9);
+    } else {
+      fringe
+        ..quadraticBezierTo(11, -6, -4, -18)
+        ..quadraticBezierTo(-12, -6, -31, 1);
+    }
+    c.drawPath(fringe..close(), Paint()..color = hair);
+    stroke(const Color(0xFFCF9270), [-24, -16, -19, -21, -14, -23], width: 2.7);
+    for (final side in [-1.0, 1.0]) {
+      c.drawOval(
+        Rect.fromCenter(center: Offset(20 * side, 13), width: 12, height: 7),
+        Paint()..color = const Color(0xFFFF9089),
+      );
+      final x = side * 12;
+      if (person == _Friend.elizabeth || person == _Friend.olivia) {
+        c.drawPath(
+          Path()
+            ..moveTo(x - 5, 6)
+            ..quadraticBezierTo(x, person == _Friend.olivia ? -4 : -1, x + 5, 6),
+          _line(_ink, 3.4),
+        );
+      } else if (person == _Friend.daizy && side > 0) {
+        stroke(_ink, [x + 4, 1, x - 4, 5, x + 5, 7], width: 3.6);
       } else {
-        stroke(hair, [s * 27, -17, s * 29, 10, s * (tip - 4), length - 3], width: 2);
+        c.drawCircle(Offset(x, 4), 3.1, Paint()..color = _ink);
       }
     }
-    if (bob) {
-      stroke(hair, [-23, -17, -20, -9, -11, -13, -7, -8, -2, -14, 4, -9, 13, -12, 20, -8, 24, -19, 0, -29], fill: true);
+    if (person == _Friend.olivia || person == _Friend.daizy) {
+      final r = person == _Friend.olivia ? 10.0 : 7.5;
+      c.drawPath(
+        Path()
+          ..moveTo(-r, 12)
+          ..lineTo(r, 11)
+          ..cubicTo(r, 26, -r, 26, -r, 12),
+        Paint()..color = _ink,
+      );
+      c.drawOval(const Rect.fromLTWH(-4, 17, 9, 4), Paint()..color = const Color(0xFFFF8891));
+    } else {
+      final r = person == _Friend.lima ? 6.0 : 9.0;
+      c.drawPath(
+        Path()
+          ..moveTo(-r, 12)
+          ..quadraticBezierTo(0, 22, r, 11),
+        _line(_ink, 3),
+      );
     }
     if (!bob && !wavy) {
       at(person == _Friend.daizy ? -25 : 25, -22, () {
