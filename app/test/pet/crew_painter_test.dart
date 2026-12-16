@@ -142,7 +142,8 @@ void main() {
     (BuiltinPet.pit, const Offset(287, 255), const Offset(414, 221), const Color(0xff6bfaff)),
     (BuiltinPet.nori, const Offset(258, 284), const Offset(411, 234), const Color(0xffffc770)),
   ]) {
-    testWidgets('${pet.name} 작업 시작 후 양쪽 눈에 집중 표시가 나타난다', (tester) async {
+    final keepEyes = pet == BuiltinPet.pit;
+    testWidgets(keepEyes ? '피트는 작업 중에도 원래 눈빛을 유지한다' : '파이는 작업 시작 후 양쪽 눈에 집중 표시가 나타난다', (tester) async {
       await showPet(tester, pet, PetMood.working);
       final active = painter(tester);
       final source = active.image;
@@ -175,12 +176,12 @@ void main() {
 
       expect(await highlights(), everyElement(lessThan(10)));
       await tester.pump(const Duration(milliseconds: 145));
-      expect(await highlights(), everyElement(greaterThan(25)));
+      expect(await highlights(), everyElement(keepEyes ? lessThan(10) : greaterThan(25)));
     });
   }
   for (final pet in [BuiltinPet.pit, BuiltinPet.nori, BuiltinPet.bunny]) {
     if (pet != BuiltinPet.bunny) {
-      testWidgets('${pet.name} 작업 시작 때만 눈빛이 바뀌고 작업이 이어지면 유지된다', (tester) async {
+      testWidgets('${pet.name} 작업 시작 효과는 한 번만 진행되고 동작 줄이기에서는 정지한다', (tester) async {
         await showPet(tester, pet, PetMood.working);
         expect(painter(tester).focus, 0);
         await tester.pump(const Duration(milliseconds: 65));

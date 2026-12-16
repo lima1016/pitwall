@@ -165,7 +165,9 @@ class _Frame {
       rotate(r.neck, tilt, dy: drop);
       ears(t, q, look);
       layer(r.head);
-      if (working || waiting) _eyes(c, r.eyes!, pet, k, working ? 0 : _pulse(t - 2.02, .125) + _pulse(t - 5.26, .116));
+      if (waiting || (working && !pit)) {
+        _eyes(c, r.eyes!, pet, k, working ? 0 : _pulse(t - 2.02, .125) + _pulse(t - 5.26, .116));
+      }
       c.restore();
     }
     layer(r.hand);
