@@ -326,6 +326,25 @@ class BoardGrid extends StatelessWidget {
     final board = controller.board;
     final filter = controller.filter;
     final list = board.filtered(filter);
+    final friends = p.look == Look.sketchbook && (TerminalFontScope.maybeOf(context)?.showArt ?? true);
+    final dark = p.brightness == Brightness.dark;
+    Widget withFriends(Widget child) {
+      if (!friends) return child;
+      return LayoutBuilder(
+        builder: (context, box) {
+          // 목록을 스크롤해도 네 친구는 남기고, 낮은 창에서는 목록에 높이의 80% 이상을 준다.
+          final width = math.min(320.0, math.min(box.maxWidth * .85, box.maxHeight * .42));
+          return Column(
+            children: [
+              Expanded(child: child),
+              SketchbookFriends.picture(dark: dark, width: width),
+              SizedBox(height: width * .03),
+            ],
+          );
+        },
+      );
+    }
+
     if (list.isEmpty) {
       // 범위 전체가 비었으면 [+ 새 세션], 필터로 비었으면 제목·설명만 (8.1 "M6.0 UI 개편" 빈 상태).
       // hook 설치는 명령 칩 대신 위 연결 카드가 맡는다(#40).
@@ -338,18 +357,19 @@ class BoardGrid extends StatelessWidget {
               onPressed: () => openNewSession(context, controller),
             )
           : null;
-      if (action != null && p.look == Look.sketchbook && (TerminalFontScope.maybeOf(context)?.showArt ?? true)) {
+      if (action != null && friends) {
         return SketchbookFriends(
-          dark: p.brightness == Brightness.dark,
+          dark: dark,
           action: Tooltip(message: L.boardEmpty, child: action),
         );
       }
-      return EmptyState(
+      final empty = EmptyState(
         icon: all ? Icons.terminal : Icons.filter_alt_outlined,
         title: all ? L.boardEmptyTitle : L.boardEmptyFilteredTitle,
         lines: [all ? L.boardEmpty : L.boardEmptyFiltered],
         action: action,
       );
+      return withFriends(empty);
     }
     final groups = splitByStatus(list);
     final only = controller.boardGroup;
@@ -403,7 +423,7 @@ class BoardGrid extends StatelessWidget {
       ),
     );
 
-    return LayoutBuilder(
+    final sessions = LayoutBuilder(
       builder: (context, box) {
         final width = box.maxWidth - _padX * 2;
         final cols = ((width + _gap) / (_minCard + _gap)).floor().clamp(1, p.look.scenery ? 2 : 6);
@@ -553,6 +573,7 @@ class BoardGrid extends StatelessWidget {
         );
       },
     );
+    return withFriends(sessions);
   }
 }
 

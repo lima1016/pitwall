@@ -17,6 +17,15 @@ class SketchbookFriends extends StatelessWidget {
   final bool dark;
   final Widget action;
 
+  static Widget picture({required bool dark, required double width}) => Semantics(
+    key: const ValueKey('sketchbook-friends'),
+    image: true,
+    label: '$_title — ${_Friend.values.map((f) => f.label).join(', ')}',
+    child: RepaintBoundary(
+      child: CustomPaint(size: Size(width, width * .44), painter: _FriendsPainter(dark)),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
@@ -28,14 +37,7 @@ class SketchbookFriends extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Semantics(
-                key: const ValueKey('sketchbook-friends'),
-                image: true,
-                label: '$_title — ${_Friend.values.map((f) => f.label).join(', ')}',
-                child: RepaintBoundary(
-                  child: CustomPaint(size: Size(width, width * .44), painter: _FriendsPainter(dark)),
-                ),
-              ),
+              picture(dark: dark, width: width),
               const SizedBox(height: 10),
               action,
             ],
