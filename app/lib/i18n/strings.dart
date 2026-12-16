@@ -1206,14 +1206,14 @@ abstract class Strings {
   String get copied;
   // 크게 보기 아래 정보 줄
   // 시간 (초·분·시간·일, 버림)
-  /// 인박스 경과: "12초", "3분".
-  String agoShort(Duration d);
-
   /// 카드 아래 줄: "3분 전".
   String ago(Duration d);
 
   /// 작업 중 카드: "12분째".
   String elapsedFor(Duration d);
+
+  /// 사용자를 기다린 시간: "방금", "3분", "1시간 5분", "2일".
+  String waitFor(Duration d);
 
   // 2026-12-01 UX 다듬기
   String get codeExpand;
@@ -1246,3 +1246,6 @@ abstract class Strings {
 }
 
 enum TimeUnit { second, minute, hour, day }
+
+/// 대기 시간의 (시간, 분). 1분 미만(음수 포함)이면 null.
+(int, int)? waitParts(Duration d) => d.inMinutes < 1 ? null : (d.inHours, d.inMinutes % 60);

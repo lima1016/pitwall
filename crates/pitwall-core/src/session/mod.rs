@@ -66,6 +66,9 @@ pub struct Session {
     /// 예: "Bash: ./gradlew test"
     pub current_activity: Option<String>,
     pub last_prompt: Option<String>,
+    /// 마지막 `Stop`의 답 첫 줄(hooks `reply_line`). 새 지시·시작에 지운다. 메모리만, 알림·로그에 안 쓴다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_reply: Option<String>,
     pub pending: Option<PendingRequest>,
     /// observed 세션에서 hook이 오래 오지 않음. 상태는 바꾸지 않는 표시용 플래그.
     pub stale: bool,
@@ -82,6 +85,8 @@ pub struct Session {
     pub agent: Agent,
     pub started_at: Timestamp,
     pub updated_at: Timestamp,
+    /// 지금 `status`가 된 시각. 상태가 바뀔 때만 움직인다(state.rs `apply`). 대기 시간 표시용.
+    pub status_since: Timestamp,
     /// 늦게 온 도구 이벤트를 무시하기 시작한 시각(권한 요청·Stop). 서버 안에서만 쓴다 (state.rs `LATE_TOOL_EVENT`).
     #[serde(skip)]
     pub late_guard_at: Option<Timestamp>,
@@ -107,6 +112,7 @@ impl Session {
             status: Status::Starting,
             current_activity: None,
             last_prompt: None,
+            last_reply: None,
             pending: None,
             stale: false,
             context_percent: None,
@@ -116,6 +122,7 @@ impl Session {
             agent: Agent::Claude,
             started_at: now,
             updated_at: now,
+            status_since: now,
             late_guard_at: None,
             codex_conversation_ended: false,
             exit_code: None,
@@ -162,11 +169,15 @@ pub enum SessionEvent {
     InputRequested {
         message: String,
     },
-    Stopped,
+    /// `reply`: 답 첫 줄(`last_reply`). None이면 `last_reply`를 그대로 둔다(`StopFailure` 등).
+    Stopped {
+        reply: Option<String>,
+    },
     /// Stop인데 백그라운드 작업(셸·하위 에이전트 등)이 아직 돈다. 끝나면 Claude가 스스로 다시 일한다
     /// (DESIGN.md 4.3). `tasks`는 그 개수.
     WaitingOnBackground {
         tasks: usize,
+        reply: Option<String>,
     },
     Ended,
     /// owned 프로세스가 끝남. exit code 0이면 success.

@@ -2207,11 +2207,17 @@ class KoStrings extends Strings {
   }
 
   @override
-  String agoShort(Duration d) => _unit(d);
-  @override
   String ago(Duration d) => '${_unit(d)} 전';
   @override
   String elapsedFor(Duration d) => '${_unit(d)}째';
+  @override
+  String waitFor(Duration d) => switch (waitParts(d)) {
+    null => '방금',
+    (0, final m) => '$m분',
+    (final h, 0) when h < 24 => '$h시간',
+    (final h, final m) when h < 24 => '$h시간 $m분',
+    (final h, _) => '${h ~/ 24}일',
+  };
 
   // 2026-12-01 UX 다듬기
   @override

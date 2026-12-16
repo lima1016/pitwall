@@ -127,11 +127,15 @@ impl HookPayload {
                 summary: tool_summary(&tool(), self.tool_input.as_ref()),
                 agent_id: self.agent_id.clone(),
             },
-            HookKind::Stop => match self.background_tasks.as_ref().map_or(0, Vec::len) {
-                0 => SessionEvent::Stopped,
-                tasks => SessionEvent::WaitingOnBackground { tasks },
-            },
-            HookKind::StopFailure => SessionEvent::Stopped,
+            HookKind::Stop => {
+                let reply = self.last_assistant_message.as_deref().and_then(reply_line);
+                match self.background_tasks.as_ref().map_or(0, Vec::len) {
+                    0 => SessionEvent::Stopped { reply },
+                    tasks => SessionEvent::WaitingOnBackground { tasks, reply },
+                }
+            }
+            // 오류 문구(`last_assistant_message`)는 답이 아니다. 지난 답 줄을 그대로 둔다.
+            HookKind::StopFailure => SessionEvent::Stopped { reply: None },
             HookKind::Notification => {
                 let message = self.message.clone().unwrap_or_default();
                 match self.notification_type.as_deref() {
@@ -165,6 +169,39 @@ const ASK_USER_QUESTION: &str = "AskUserQuestion";
 const SUMMARY_MAX: usize = 120;
 /// 마지막 지시(`last_prompt`)로 남기는 최대 글자 수. 세션 upsert마다 UI로 나가므로 앞부분만 둔다.
 const PROMPT_MAX: usize = 300;
+
+/// 세션 카드의 마지막 답(`last_reply`) 최대 글자 수.
+pub const REPLY_LINE_MAX: usize = 120;
+
+/// `Stop`의 `last_assistant_message`에서 카드에 보일 한 줄. 내용이 있는 첫 줄에서 제어 문자와 가벼운
+/// 마크다운 표시(줄 앞 `#`·`>`·`-`·`*`, `**`)를 빼고 120자에서 자른다. 없으면 None.
+pub fn reply_line(raw: &str) -> Option<String> {
+    raw.lines()
+        .map(clean_reply_line)
+        .find(|l| !l.is_empty())
+        .map(|l| truncate(&l, REPLY_LINE_MAX))
+}
+
+fn clean_reply_line(line: &str) -> String {
+    let text: String = line
+        .chars()
+        .map(|c| if c == '\t' { ' ' } else { c })
+        .filter(|c| !c.is_control())
+        .collect();
+    let mut t = text.trim().trim_start_matches(['#', '>', ' ']);
+    for bullet in ["- ", "* "] {
+        if let Some(rest) = t.strip_prefix(bullet) {
+            t = rest;
+        }
+    }
+    // 구분선·코드 울타리만 있는 줄은 내용이 없다.
+    if t.chars()
+        .all(|c| matches!(c, '-' | '*' | '_' | '=' | '`' | '~' | ' '))
+    {
+        return String::new();
+    }
+    t.replace("**", "").trim().to_owned()
+}
 
 /// 카드에 보여 줄 한 줄 요약. 예: `Bash: ./gradlew test`
 pub fn tool_summary(tool_name: &str, input: Option<&serde_json::Value>) -> String {
@@ -242,32 +279,99 @@ mod tests {
         let p = HookPayload::parse(br#"{"session_id":"x","error":"rate_limit"}"#).unwrap();
         assert_eq!(
             p.to_event(HookKind::StopFailure),
-            Some(SessionEvent::Stopped)
+            Some(SessionEvent::Stopped { reply: None })
         );
     }
 
     #[test]
     fn stop_with_background_tasks_counts_them() {
-        assert_eq!(
-            fixture("Stop").to_event(HookKind::Stop),
-            Some(SessionEvent::Stopped)
-        );
         let p = HookPayload::parse(br#"{"session_id":"x"}"#).unwrap();
-        assert_eq!(p.to_event(HookKind::Stop), Some(SessionEvent::Stopped));
+        assert_eq!(
+            p.to_event(HookKind::Stop),
+            Some(SessionEvent::Stopped { reply: None })
+        );
         let p = HookPayload::parse(
             br#"{"session_id":"x","background_tasks":[{"id":"b1","type":"shell"},{"id":"a2","type":"subagent"}],"session_crons":[]}"#,
         )
         .unwrap();
         assert_eq!(
             p.to_event(HookKind::Stop),
-            Some(SessionEvent::WaitingOnBackground { tasks: 2 })
+            Some(SessionEvent::WaitingOnBackground {
+                tasks: 2,
+                reply: None
+            })
         );
         // 예약만 있으면 지금 도는 것이 없다.
         let p = HookPayload::parse(
             br#"{"session_id":"x","background_tasks":[],"session_crons":[{"id":"c"}]}"#,
         )
         .unwrap();
-        assert_eq!(p.to_event(HookKind::Stop), Some(SessionEvent::Stopped));
+        assert_eq!(
+            p.to_event(HookKind::Stop),
+            Some(SessionEvent::Stopped { reply: None })
+        );
+    }
+
+    #[test]
+    fn stop_carries_first_reply_line_and_failure_does_not() {
+        assert_eq!(
+            fixture("Stop").to_event(HookKind::Stop),
+            Some(SessionEvent::Stopped {
+                reply: Some("I've completed the refactoring.".into())
+            })
+        );
+        let p = HookPayload::parse(
+            br#"{"session_id":"x","last_assistant_message":"done","background_tasks":[{"id":"b"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            p.to_event(HookKind::Stop),
+            Some(SessionEvent::WaitingOnBackground {
+                tasks: 1,
+                reply: Some("done".into())
+            })
+        );
+        // StopFailure의 오류 문구는 답이 아니다.
+        assert_eq!(
+            fixture("StopFailure").to_event(HookKind::StopFailure),
+            Some(SessionEvent::Stopped { reply: None })
+        );
+    }
+
+    #[test]
+    fn reply_line_is_a_light_first_line() {
+        assert_eq!(reply_line(""), None);
+        assert_eq!(reply_line(" \n\t\r\n  "), None);
+        assert_eq!(
+            reply_line("\n\n  Fixed the bug.\nDetails below").as_deref(),
+            Some("Fixed the bug.")
+        );
+        assert_eq!(reply_line("## Summary").as_deref(), Some("Summary"));
+        assert_eq!(reply_line("> quoted").as_deref(), Some("quoted"));
+        assert_eq!(reply_line("- item one").as_deref(), Some("item one"));
+        assert_eq!(reply_line("* item two").as_deref(), Some("item two"));
+        assert_eq!(reply_line("**Done.**").as_deref(), Some("Done."));
+        assert_eq!(
+            reply_line("**완료:** 테스트 통과").as_deref(),
+            Some("완료: 테스트 통과")
+        );
+        // 구분선만 있는 줄은 건너뛴다.
+        assert_eq!(reply_line("---\nok").as_deref(), Some("ok"));
+        assert_eq!(
+            reply_line("a\u{1b}[31mb\u{7}c\td").as_deref(),
+            Some("a[31mbc d")
+        );
+        let long = "가".repeat(300);
+        let line = reply_line(&long).unwrap();
+        assert_eq!(line.chars().count(), REPLY_LINE_MAX);
+        assert!(line.ends_with('…'));
+        assert_eq!(
+            reply_line(&"a".repeat(REPLY_LINE_MAX))
+                .unwrap()
+                .chars()
+                .count(),
+            REPLY_LINE_MAX
+        );
     }
 
     #[test]

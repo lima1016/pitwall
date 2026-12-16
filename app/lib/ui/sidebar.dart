@@ -44,6 +44,7 @@ import 'sidebar_tree.dart';
 import 'slop_draggable.dart';
 import 'stop_confirm.dart';
 import 'team_sidebar.dart';
+import 'wait_time.dart';
 import 'top_bar.dart' show SettingsButton, SidebarSessionCounts;
 
 class Sidebar extends StatefulWidget {
@@ -186,7 +187,7 @@ class _SidebarState extends State<Sidebar> {
   final _endedOpen = <String>{};
   SidebarTree get _tree => widget.tree ?? (_own ??= SidebarTree(SettingsStore(null)));
 
-  // 인박스 경과 시간은 줄마다 `AgoText`가 자기 경계에 맞춰 스스로 다시 그린다.
+  // 인박스 대기 시간은 대기 줄만 듣는 30초 시계 하나(`WaitTime`)로 그 글자만 다시 그린다.
   // 사이드바 전체를 1초마다 다시 빌드하지 않는다 (DESIGN.md M6.7).
 
   /// 접은 세션 그룹 `프로젝트 id/그룹 id`. 저장하지 않는다(기본 펼침).
@@ -1020,7 +1021,6 @@ class _InboxItemState extends State<InboxItem> {
     final p = context.pal;
     final s = widget.session;
     final permission = s.status == Status.needsPermission;
-    final at = s.updatedAt;
     final sub = '${L.status(s.status)} · ${widget.projectName}';
     return Semantics(
       button: true,
@@ -1071,12 +1071,12 @@ class _InboxItemState extends State<InboxItem> {
                       ],
                     ),
                   ),
-                  if (at != null) ...[
+                  if (waitingSince(s) != null) ...[
                     const SizedBox(width: S.s2),
                     Padding(
                       padding: const EdgeInsets.only(top: 1),
-                      child: AgoText(
-                        at: at,
+                      child: WaitTime(
+                        session: s,
                         clock: widget.clock,
                         style: F
                             .text(size: 11, color: p.faint)

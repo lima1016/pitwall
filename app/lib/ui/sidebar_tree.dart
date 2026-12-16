@@ -11,6 +11,7 @@ import '../theme/project_color.dart';
 import '../theme/tokens.dart';
 import 'common.dart' show StatusGlyph;
 import 'dialog_kit.dart' show PwPressable;
+import 'session_card.dart' show shownReply;
 import 'context_menu.dart';
 import 'slop_draggable.dart';
 
@@ -353,7 +354,10 @@ class SidebarSessionRow extends StatelessWidget {
         color: tint.withValues(alpha: 0.45),
         inset: inset,
         child: Tooltip(
-          message: [s.name, L.status(s.status), if (mainFolder) L.mainBadge, if (worktree) L.worktreeBadge].join(' · '),
+          message: [
+            [s.name, L.status(s.status), if (mainFolder) L.mainBadge, if (worktree) L.worktreeBadge].join(' · '),
+            ?shownReply(s),
+          ].join('\n'),
           waitDuration: const Duration(milliseconds: 500),
           child: row,
         ),

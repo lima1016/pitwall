@@ -14,6 +14,7 @@ import '../theme/tokens.dart';
 import 'agent_logo.dart';
 import 'common.dart';
 import 'permission_actions.dart';
+import 'wait_time.dart';
 
 Future<void> showApprovalInbox(BuildContext context, BoardController controller) => showDialog<void>(
   context: context,
@@ -184,7 +185,11 @@ class _RequestCard extends StatelessWidget {
               Expanded(
                 child: Text(s.name, style: F.title(size: 14, weight: 650, color: p.fg)),
               ),
-              if (fresh) Text(L.approvalNew, style: F.text(size: 12, weight: 590, color: p.hot)),
+              WaitTime(key: ValueKey('approval-wait-${s.key}'), session: s, style: F.text(size: 12, color: p.muted)),
+              if (fresh) ...[
+                const SizedBox(width: 8),
+                Text(L.approvalNew, style: F.text(size: 12, weight: 590, color: p.hot)),
+              ],
               PwIconButton(
                 icon: Icons.open_in_new,
                 tooltip: L.jiraSessionOpen,

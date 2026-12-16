@@ -2246,11 +2246,17 @@ class EnStrings extends Strings {
   }
 
   @override
-  String agoShort(Duration d) => _unit(d);
-  @override
   String ago(Duration d) => '${_unit(d)} ago';
   @override
   String elapsedFor(Duration d) => 'for ${_unit(d)}';
+  @override
+  String waitFor(Duration d) => switch (waitParts(d)) {
+    null => 'just now',
+    (0, final m) => '${m}m',
+    (final h, 0) when h < 24 => '${h}h',
+    (final h, final m) when h < 24 => '${h}h ${m}m',
+    (final h, _) => '${h ~/ 24}d',
+  };
 
   // 2026-12-01 UX polish
   @override

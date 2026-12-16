@@ -229,6 +229,9 @@ void main() {
     expect(c.focused, isNull);
     expect(find.byKey(const ValueKey('approval-inbox')), findsOneWidget);
     expect(c.answers, isEmpty, reason: '여는 것만, 응답은 버튼을 눌렀을 때만');
+    String wait(String id) => '${tester.widget<Text>(find.descendant(of: find.byKey(ValueKey('approval-wait-$id')), matching: find.byType(Text))).data}';
+    expect(wait('input111'), ko.waitFor(const Duration(minutes: 9)));
+    expect(wait('perm1111'), ko.waitFor(Duration.zero));
     await tester.pumpAndSettle();
     await tester.tap(
       find.descendant(

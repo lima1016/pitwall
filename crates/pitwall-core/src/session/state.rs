@@ -57,7 +57,7 @@ pub fn transition(current: Status, event: &SessionEvent) -> Status {
         E::PermissionRequested { .. } | E::PermissionPrompt { .. } => Status::NeedsPermission,
         E::InputRequested { .. } => Status::NeedsInput,
         // 백그라운드 작업이 남아도 차례는 끝났다. 남은 개수는 현재 작업 칸에만 보인다.
-        E::Stopped | E::WaitingOnBackground { .. } => Status::Idle,
+        E::Stopped { .. } | E::WaitingOnBackground { .. } => Status::Idle,
         E::Ended | E::ProcessExited { success: true } => Status::Ended,
         E::ProcessExited { success: false } => Status::Failed,
         E::StopRequested => Status::Stopped,
@@ -106,6 +106,9 @@ pub fn apply(session: &mut Session, event: &SessionEvent, now: Timestamp) {
     }
     let next = transition(session.status, event);
     let changed = next != session.status || !session.status.is_terminal();
+    if next != session.status {
+        session.status_since = now;
+    }
     session.status = next;
     session.updated_at = now;
     session.stale = false;
@@ -117,9 +120,11 @@ pub fn apply(session: &mut Session, event: &SessionEvent, now: Timestamp) {
         E::Started => {
             session.pending = None;
             session.current_activity = None;
+            session.last_reply = None;
         }
         E::PromptSubmitted { prompt } => {
             session.last_prompt = Some(prompt.clone());
+            session.last_reply = None;
             session.pending = None;
             session.current_activity = None;
         }
@@ -173,18 +178,27 @@ pub fn apply(session: &mut Session, event: &SessionEvent, now: Timestamp) {
             });
         }
         // 차례는 끝났지만 일은 남았다. 대기 요청은 끝났고, 현재 작업 칸에 남은 개수를 보인다.
-        E::WaitingOnBackground { tasks } => {
+        E::WaitingOnBackground { tasks, reply } => {
+            set_reply(session, reply);
             session.late_guard_at = Some(now);
             session.pending = None;
             session.current_activity = Some(background_activity(*tasks));
         }
-        E::Stopped | E::Ended | E::ProcessExited { .. } | E::StopRequested => {
-            if let E::Stopped = event {
+        E::Stopped { .. } | E::Ended | E::ProcessExited { .. } | E::StopRequested => {
+            if let E::Stopped { reply } = event {
+                set_reply(session, reply);
                 session.late_guard_at = Some(now);
             }
             session.pending = None;
             session.current_activity = None;
         }
+    }
+}
+
+/// Stop의 답 첫 줄. 없으면(`StopFailure`, 답 없는 Stop) 지난 값을 그대로 둔다.
+fn set_reply(session: &mut Session, reply: &Option<String>) {
+    if let Some(r) = reply {
+        session.last_reply = Some(r.clone());
     }
 }
 
@@ -270,8 +284,15 @@ mod tests {
             assert_eq!(transition(s, &ev_perm()), NeedsPermission, "{s:?}");
             assert_eq!(transition(s, &ev_perm_prompt()), NeedsPermission, "{s:?}");
             assert_eq!(transition(s, &ev_input()), NeedsInput, "{s:?}");
-            assert_eq!(transition(s, &SessionEvent::Stopped), Idle, "{s:?}");
-            let bg = SessionEvent::WaitingOnBackground { tasks: 1 };
+            assert_eq!(
+                transition(s, &SessionEvent::Stopped { reply: None }),
+                Idle,
+                "{s:?}"
+            );
+            let bg = SessionEvent::WaitingOnBackground {
+                tasks: 1,
+                reply: None,
+            };
             assert_eq!(transition(s, &bg), Idle, "{s:?}");
             assert_eq!(transition(s, &SessionEvent::Ended), Ended, "{s:?}");
         }
@@ -286,7 +307,7 @@ mod tests {
                 ev_tool(),
                 ev_perm(),
                 ev_input(),
-                SessionEvent::Stopped,
+                SessionEvent::Stopped { reply: None },
             ] {
                 assert_eq!(transition(s, &e), s, "{s:?} {e:?}");
             }
@@ -330,9 +351,39 @@ mod tests {
         assert_eq!(s.pending, None);
         assert_eq!(s.current_activity, None);
 
-        apply(&mut s, &SessionEvent::Stopped, now);
+        apply(&mut s, &SessionEvent::Stopped { reply: None }, now);
         assert_eq!(s.status, Idle);
         assert_eq!(s.current_activity, None);
+    }
+
+    #[test]
+    fn last_reply_is_set_on_stop_and_cleared_on_new_turn() {
+        let now = Timestamp::now();
+        let mut s = session();
+        let stop = |r: Option<&str>| SessionEvent::Stopped {
+            reply: r.map(Into::into),
+        };
+        apply(&mut s, &ev_prompt(), now);
+        apply(&mut s, &stop(Some("끝냈다")), now);
+        assert_eq!(s.last_reply.as_deref(), Some("끝냈다"));
+        // StopFailure(reply 없음)는 지난 답을 그대로 둔다.
+        apply(&mut s, &stop(None), now);
+        assert_eq!(s.last_reply.as_deref(), Some("끝냈다"));
+        // 새 지시는 지운다.
+        apply(&mut s, &ev_prompt(), now);
+        assert_eq!(s.last_reply, None);
+        apply(
+            &mut s,
+            &SessionEvent::WaitingOnBackground {
+                tasks: 1,
+                reply: Some("돌리는 중".into()),
+            },
+            now,
+        );
+        assert_eq!(s.last_reply.as_deref(), Some("돌리는 중"));
+        // 시작(resume·clear)도 지운다.
+        apply(&mut s, &SessionEvent::Started, now);
+        assert_eq!(s.last_reply, None);
     }
 
     /// PostToolUse는 활동 로그를 쌓지 않고 현재 작업 표시만 지운다 (DESIGN.md 4.3, 13장).
@@ -453,7 +504,14 @@ mod tests {
         let now = Timestamp::now();
         let mut s = session();
         apply(&mut s, &ev_input(), now);
-        apply(&mut s, &SessionEvent::WaitingOnBackground { tasks: 2 }, now);
+        apply(
+            &mut s,
+            &SessionEvent::WaitingOnBackground {
+                tasks: 2,
+                reply: None,
+            },
+            now,
+        );
         // 차례는 끝났다. 계속 도는 작업(개발 서버 등)이 있어도 working에 남지 않는다.
         assert_eq!(s.status, Idle);
         assert_eq!(s.pending, None);
@@ -462,7 +520,7 @@ mod tests {
         // 다시 일하기 시작하면 보통 작업으로, 다음 Stop(빈 목록)이면 응답 완료.
         apply(&mut s, &ev_prompt(), now);
         assert_eq!(s.current_activity, None);
-        apply(&mut s, &SessionEvent::Stopped, now);
+        apply(&mut s, &SessionEvent::Stopped { reply: None }, now);
         assert_eq!(s.status, Idle);
     }
 
@@ -563,7 +621,7 @@ mod tests {
         for e in [
             SessionEvent::ToolFinished { agent_id: None },
             ev_prompt(),
-            SessionEvent::Stopped,
+            SessionEvent::Stopped { reply: None },
         ] {
             let mut s = session();
             apply(&mut s, &ev_perm_id(uuid::Uuid::new_v4()), now);
@@ -660,7 +718,7 @@ mod tests {
         let now = Timestamp::now();
         let mut s = session();
         apply(&mut s, &ev_prompt(), now);
-        apply(&mut s, &SessionEvent::Stopped, now);
+        apply(&mut s, &SessionEvent::Stopped { reply: None }, now);
         for e in [ev_tool_by(None), ev_done_by(None)] {
             apply(&mut s, &e, now + SignedDuration::from_millis(200));
             assert_eq!(s.status, Idle, "{e:?}");
@@ -675,7 +733,7 @@ mod tests {
     fn prompt_and_stop_clear_pending_of_any_agent() {
         let now = Timestamp::now();
         for agent in [None, Some("a")] {
-            for e in [ev_prompt(), SessionEvent::Stopped] {
+            for e in [ev_prompt(), SessionEvent::Stopped { reply: None }] {
                 let mut s = session();
                 apply(&mut s, &ev_perm_by(uuid::Uuid::new_v4(), agent), now);
                 apply(&mut s, &e, now);
@@ -713,5 +771,49 @@ mod tests {
         apply(&mut s, &SessionEvent::Ended, t0);
         assert!(!refresh_stale(&mut s, t0 + SignedDuration::from_hours(5)));
         assert_eq!(s.origin, Origin::Observed);
+    }
+
+    /// `status_since`는 상태가 실제로 바뀔 때만 움직인다. 같은 상태 이벤트·다른 에이전트 도구 이벤트에는 그대로다.
+    #[test]
+    fn status_since_moves_only_on_status_change() {
+        let t0 = Timestamp::now();
+        let at = |secs: i64| t0 + SignedDuration::from_secs(secs);
+        let mut s = Session::new("s1".into(), PathBuf::from("/w"), t0);
+        assert_eq!(s.status_since, t0);
+
+        apply(&mut s, &ev_prompt(), at(1));
+        assert_eq!((s.status, s.status_since), (Working, at(1)));
+        apply(&mut s, &ev_tool(), at(5));
+        assert_eq!(s.status_since, at(1));
+
+        let id = uuid::Uuid::new_v4();
+        apply(&mut s, &ev_perm_by(id, None), at(10));
+        assert_eq!((s.status, s.status_since), (NeedsPermission, at(10)));
+        // 병렬 하위 에이전트 도구 이벤트: updated_at만 움직인다.
+        apply(&mut s, &ev_tool_by(Some("b")), at(20));
+        apply(&mut s, &ev_done_by(Some("b")), at(30));
+        assert_eq!(s.updated_at, at(30));
+        assert_eq!((s.status, s.status_since), (NeedsPermission, at(10)));
+        // 같은 상태로 가는 알림도 그대로다.
+        apply(&mut s, &ev_perm_prompt(), at(40));
+        assert_eq!(s.status_since, at(10));
+
+        apply(
+            &mut s,
+            &SessionEvent::PermissionAnswered { request_id: id },
+            at(50),
+        );
+        assert_eq!((s.status, s.status_since), (Working, at(50)));
+        apply(&mut s, &ev_input(), at(60));
+        assert_eq!((s.status, s.status_since), (NeedsInput, at(60)));
+        apply(&mut s, &ev_input(), at(70));
+        assert_eq!(s.status_since, at(60));
+    }
+
+    #[test]
+    fn status_since_is_serialized() {
+        let s = session();
+        let v = serde_json::to_value(&s).unwrap();
+        assert!(v["status_since"].is_string());
     }
 }
