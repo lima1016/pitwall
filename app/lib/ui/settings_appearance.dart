@@ -20,8 +20,19 @@ extension _Appearance on _SettingsDialogState {
     final p = context.pal;
     final light = p.brightness == Brightness.light;
     if (choice == PaletteChoice.sketchbook) {
-      if (fade) return const SizedBox.shrink();
-      return SketchbookArt(dark: !light, compact: true);
+      if (!fade) return SketchbookArt(dark: !light, compact: true);
+      // 왼쪽 목록 아래: 다른 테마처럼 위쪽은 비우고 아래로 갈수록 보이게.
+      return ShaderMask(
+        key: const ValueKey('settings-sketchbook-nav'),
+        blendMode: BlendMode.dstIn,
+        shaderCallback: (rect) => const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Colors.transparent, Color(0x99FFFFFF), Color(0xCCFFFFFF)],
+          stops: [0, .45, 1],
+        ).createShader(rect),
+        child: SketchbookArt(dark: !light, nav: true),
+      );
     }
     final phase = _clock.phase.name;
     final asset = choice == PaletteChoice.forest ? lakeAsset(_clock.phase) : 'assets/theme/circuit/$phase.webp';

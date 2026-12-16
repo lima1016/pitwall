@@ -58,13 +58,16 @@ void paintBunny(Canvas c, double width) {
 }
 
 class SketchbookArt extends StatelessWidget {
-  const SketchbookArt({super.key, required this.dark, this.compact = false});
+  const SketchbookArt({super.key, required this.dark, this.compact = false, this.nav = false});
   final bool dark, compact;
+
+  /// 설정 창 왼쪽 목록처럼 좁고 긴 자리: 아래에 집, 그 위에 해(밤은 달).
+  final bool nav;
 
   @override
   Widget build(BuildContext context) => IgnorePointer(
     child: RepaintBoundary(
-      child: CustomPaint(painter: _Doodle(dark, compact), size: Size.infinite),
+      child: CustomPaint(painter: _Doodle(dark, compact, nav: nav), size: Size.infinite),
     ),
   );
 }
@@ -196,19 +199,31 @@ class _MarginPainter extends CustomPainter {
 }
 
 class _Doodle extends CustomPainter {
-  const _Doodle(this.dark, this.compact);
-  final bool dark, compact;
+  const _Doodle(this.dark, this.compact, {this.nav = false});
+  final bool dark, compact, nav;
 
   @override
   void paint(Canvas c, Size size) {
     if (size.isEmpty) return;
     final grid = _line(dark ? const Color(0x12E3CFF9) : const Color(0x197490AA), .8);
-    final step = compact ? 12.0 : 26.0;
+    final step = compact || nav ? 12.0 : 26.0;
     for (double x = 6; x < size.width; x += step) {
       c.drawLine(Offset(x, 0), Offset(x, size.height), grid);
     }
     for (double y = 6; y < size.height; y += step) {
       c.drawLine(Offset(0, y), Offset(size.width, y), grid);
+    }
+    if (nav) {
+      // 집(약 290×160)이 폭에 맞게: 폭 300 단위, 높이가 모자라면 더 줄인다.
+      final scale = math.min(size.width / 300, size.height / 300);
+      c.save();
+      c.scale(scale);
+      final h = size.height / scale;
+      final pencil = _Pencil(c, dark);
+      pencil.at(150, h - 290, dark ? pencil.moon : pencil.sun);
+      pencil.at(6, h - 165, pencil.house);
+      c.restore();
+      return;
     }
     final scale = math.min(size.width / (compact ? 600 : 800), size.height / (compact ? 380 : 660));
     c.save();
@@ -246,7 +261,7 @@ class _Doodle extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_Doodle old) => dark != old.dark || compact != old.compact;
+  bool shouldRepaint(_Doodle old) => dark != old.dark || compact != old.compact || nav != old.nav;
 }
 
 /// 같은 크기로 다시 그릴 때는 연필 자국도 같은 자리에 남긴다.
