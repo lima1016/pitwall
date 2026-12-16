@@ -11,6 +11,8 @@ import 'package:material_ui/material_ui.dart';
 import '../i18n/strings.dart';
 import '../state/notices.dart';
 import '../theme/tokens.dart';
+import '../platform.dart';
+import '../ui/context_menu.dart' show isMacContextClick;
 import '../ui/dialog_kit.dart';
 import '../ui/notice_bubble.dart';
 import 'pet_controller.dart';
@@ -61,17 +63,27 @@ class PetGripArea extends StatelessWidget {
     key: const ValueKey('pet-grip'),
     // Windows에는 손바닥(grab) 커서가 없어 Flutter `grab`은 화살표로 나온다. 링크 위와 같은 기본 손을 쓴다.
     cursor: SystemMouseCursors.click,
-    child: GestureDetector(
+    // macOS는 누르는 순간 연다([ContextMenuRegion]과 같은 이유).
+    child: Listener(
+      onPointerDown: isMac && onSecondaryTap != null
+          ? (e) {
+              if (isMacContextClick(e)) onSecondaryTap!();
+            }
+          : null,
+      child: _gestures(),
+    ),
+  );
+
+  Widget _gestures() => GestureDetector(
       behavior: HitTestBehavior.opaque,
       onPanDown: (d) => grip.handler?.down(d.globalPosition),
       onPanStart: (_) => grip.handler?.start(),
       onPanUpdate: (d) => grip.handler?.update(d.globalPosition),
       onPanEnd: (_) => grip.handler?.end(),
       onPanCancel: () => grip.handler?.cancel(),
-      onSecondaryTapUp: onSecondaryTap == null ? null : (_) => onSecondaryTap!(),
+      onSecondaryTapUp: onSecondaryTap == null || isMac ? null : (_) => onSecondaryTap!(),
       child: child ?? const SizedBox.expand(),
-    ),
-  );
+    );
 }
 
 /// 셸 Stack의 자식으로 넣는다.
