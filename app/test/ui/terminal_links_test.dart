@@ -58,15 +58,26 @@ void main() {
     ];
 
     test('다음 조각이 안 들어가서 나뉜 줄은 합친 경로를 먼저 본다', () {
-      final rows = [r'  C:\Users\kimyo\AppData\Local\Temp\', r'  scratchpad\me\a.png'];
-      const all = r'C:\Users\kimyo\AppData\Local\Temp\scratchpad\me\a.png';
-      expect(at(rows, 0, 5), [all, r'C:\Users\kimyo\AppData\Local\Temp\']);
+      final rows = [r'  C:\Users\me\AppData\Local\Temp\', r'  scratchpad\me\a.png'];
+      const all = r'C:\Users\me\AppData\Local\Temp\scratchpad\me\a.png';
+      expect(at(rows, 0, 5), [all, r'C:\Users\me\AppData\Local\Temp\']);
       expect(at(rows, 1, 5), [all, r'scratchpad\me\a.png']);
     });
 
     test('세 줄로 나뉜 경로', () {
       final rows = [r'C:\aaaaaaaaaaaaa\', r'bbbbbbbbbbbbbbbb\', 'c.txt:12.'];
       expect(at(rows, 1, 2, cols: 18).first, r'C:\aaaaaaaaaaaaa\bbbbbbbbbbbbbbbb\c.txt');
+    });
+
+    test('창이 넓어진 뒤 들여쓰기 없이 나뉜 시안 경로도 양쪽에서 찾는다', () {
+      final rows = [
+        r'C:\Users\me\.codex\generated_images\00000000-0000-0000-0000-000000000001\exec-',
+        '00000000-0000-0000-0000-000000000002.png',
+      ];
+      for (final row in [0, 1]) {
+        expect(at(rows, row, 4, cols: 160).first, rows.join());
+      }
+      expect(at(['https://example.org/', '  file.png'], 0, 3), ['https://example.org/']);
     });
 
     test('터미널 폭에서 그대로 넘어간 줄', () {

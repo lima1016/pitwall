@@ -7,6 +7,7 @@ import 'package:pitwall_app/api/runtime.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/notify/desktop_notifier.dart';
+import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/jira_notices.dart';
 
@@ -212,6 +213,27 @@ void main() {
   });
 
   group('화면', () {
+    testWidgets('낙서장의 네 친구는 화면을 옮겨도 중앙 배경에 계속 남는다', (tester) async {
+      final theme = ThemeController(SettingsStore(null));
+      await theme.setPalette(PaletteChoice.sketchbook);
+      final c = await pumpApp(tester, theme: theme);
+      await c.jira.reload(FakeJiraApi());
+      await tester.pump();
+      final friends = find.byKey(const ValueKey('sketchbook-friends'));
+      final initial = tester.element(friends);
+      final center = tester.getCenter(friends);
+      for (final view in [AppView.jira, AppView.dashboard, AppView.board]) {
+        c.setView(view);
+        await tester.pumpAndSettle();
+        expect(friends, findsOneWidget, reason: view.name);
+        expect(tester.element(friends), same(initial));
+        expect(tester.getCenter(friends), center);
+      }
+      await theme.setArt(false);
+      await tester.pumpAndSettle();
+      expect(friends, findsNothing);
+    });
+
     Future<(BoardController, FakeJiraApi)> pump(WidgetTester tester, {bool has = true, int unread = 2}) async {
       final api = FakeJiraApi(
         has: has,

@@ -233,6 +233,32 @@ class DiagLaunch {
   }
 }
 
+/// 세션 탭 전환 하나: 전환(누름)부터 그 프레임을 다 그릴 때까지(vsync 대기 포함)와 그중 터미널 몫.
+/// 터미널은 전환마다 그리는 객체를 새로 만든다(숨겨 둔 탭도 글자 버퍼만 이어 쓴다). 나머지는 위젯 빌드·다른 칸.
+class DiagSwitch {
+  DiagSwitch._(this.atMs, this._startUs);
+  final int atMs;
+  final int _startUs;
+  int frameUs = 0, layoutUs = 0, paintUs = 0;
+
+  /// 숨겨 둔 터미널을 이어 썼는지. null이면 터미널이 없는 전환(팀 채널 등).
+  bool? kept;
+  int cols = 0, rows = 0;
+
+  /// 보이는 화면의 ASCII 밖 글자 수(한글 등). 글자 모양 캐시가 빈 채로 그리는 양.
+  int wide = 0;
+
+  String toText(String Function(int ms) at) {
+    int ms(int us) => (us / 1000).round();
+    final head = 'switch ${ms(frameUs)}ms @${at(atMs)}';
+    final k = kept;
+    if (k == null) return '$head · no terminal';
+    final other = frameUs - layoutUs - paintUs;
+    return '$head · term layout ${ms(layoutUs)}ms paint ${ms(paintUs)}ms · other ${ms(other < 0 ? 0 : other)}ms'
+        ' · ${k ? 'kept' : 'new'} ${cols}x$rows · wide $wide';
+  }
+}
+
 /// 멈춤 한 구간을 덮는 두 링 표본 사이 값([DiagRecorder.procWindow]). 5초 평균은 짧은 멈춤을 묻어 버린다:
 /// 8코어에서 앱이 300ms 동안 코어 하나를 다 써도 5초 평균으로는 1%가 안 된다.
 /// 앱 CPU가 멈춘 시간만큼 높으면 앱이 일했다(GC 등), 낮고 폴트가 많으면 메모리를 다시 읽었다, 둘 다 낮고
@@ -364,6 +390,29 @@ class DiagSummary {
   /// 기록 중 시작한 세션. 오래 켜 두어도 [keepLaunches]개까지만.
   final launches = <DiagLaunch>[];
   static const keepLaunches = 20;
+
+  /// 탭 전환마다 프레임 끝까지 ms(최근 [keepSwitchMs]개)와 가장 느린 [keepSwitches]개.
+  final switchMs = <int>[];
+  final slowSwitches = <DiagSwitch>[];
+  int switchCount = 0;
+  static const keepSwitchMs = 1000;
+  static const keepSwitches = 8;
+
+  List<String> _switchLines(String Function(int ms) at) {
+    if (switchCount == 0) return const [];
+    final l = [...switchMs]..sort();
+    return [
+      'switch $switchCount · p50 ${l[((l.length - 1) * .5).round()]}ms · max ${l.last}ms',
+      for (final w in slowSwitches) w.toText(at),
+    ];
+  }
+
+  /// 세션이 끝나거나 실패한 때와 종료 코드(최근 것부터 [keepEnded]개, 앱 진단 화면과 같은 글).
+  static const keepEnded = 10;
+  List<String> _endedLines(String Function(int ms) at) => [
+    for (final e in timeline.sessionEvents.where((e) => e.status.isFinished).toList().reversed.take(keepEnded))
+      'session @${at(e.at)} · ${e.label}',
+  ];
 
   /// 줄 튐 가운데 조합 중 PTY 출력이 온 뒤 튄 것, 가장 많이 튄 줄 수.
   int rowJumpAfterOut = 0;
@@ -562,6 +611,8 @@ class DiagSummary {
         'win32 slow $n${winDrag > 0 ? ' (drag $winDrag)' : ''}${[for (final m in winMessages) ' · ${m.toText(at)}'].join()}',
       ..._procLines(at),
       for (final l in launches) l.toText(at),
+      ..._switchLines(at),
+      ..._endedLines(at),
       ?traceNote,
     ].join('\n');
   }
@@ -636,8 +687,10 @@ class DiagRecorder extends ChangeNotifier {
     VoidCallback Function(void Function(int us) onInput)? hookInput,
     VoidCallback Function(void Function(int epochMs, int lagMs) onLag)? isolateBeat,
     int Function()? cores,
+    void Function(VoidCallback)? afterFrame,
     this.memoryEvery = const Duration(seconds: 5),
-  }) : _cores = cores ?? (() => Platform.numberOfProcessors),
+  }) : _afterFrame = afterFrame ?? ((f) => SchedulerBinding.instance.addPostFrameCallback((_) => f())),
+       _cores = cores ?? (() => Platform.numberOfProcessors),
        _hookFrames = hookFrames ?? _hookDispatcherFrames,
        _hookInput = hookInput ?? _hookDispatcherInput,
        _isolateBeat = isolateBeat ?? startIsolateBeat,
@@ -653,6 +706,7 @@ class DiagRecorder extends ChangeNotifier {
        _rss = rss ?? (() => ProcessInfo.currentRss);
 
   final DateTime Function() _clock;
+  final void Function(VoidCallback) _afterFrame;
   final void Function(TimingsCallback) _addTimings;
   final void Function(TimingsCallback) _removeTimings;
   final bool Function() _windowActive;
@@ -711,10 +765,67 @@ class DiagRecorder extends ChangeNotifier {
   final _pending = <Object, DateTime>{};
   final _warned = <Object>{};
   final _stages = <Object, Map<InputStage, int>>{};
-  void inputStage(Object pane, InputStage stage) {
-    if (_s == null) return;
+  /// [pane]의 입력이 [stage]에 닿았다. 그 시각(us)을 돌려준다(기록 중이 아니면 -1).
+  int inputStage(Object pane, InputStage stage) {
+    if (_s == null) return -1;
     if (_stages.length >= 128 && !_stages.containsKey(pane)) _stages.remove(_stages.keys.first);
-    _stages.putIfAbsent(pane, () => {})[stage] = elapsed.inMicroseconds;
+    final at = elapsed.inMicroseconds;
+    _stages.putIfAbsent(pane, () => {})[stage] = at;
+    return at;
+  }
+
+  /// [inputStage]가 [at]에 남긴 단계가 아직 보내지지 않았으면 지운다. 아무것도 보내지 않는 키(한/영, Shift)의
+  /// 시각이 다음 입력의 대기 시간에 붙지 않게.
+  void dropInputStage(Object pane, InputStage stage, int at) {
+    final stages = _stages[pane];
+    if (stages == null || stages[stage] != at) return;
+    stages.remove(stage);
+    if (stages.isEmpty) _stages.remove(pane);
+  }
+
+  /// 재고 있는 탭 전환. 그 프레임이 끝나면 null.
+  DiagSwitch? get switching => _switch;
+  DiagSwitch? _switch;
+
+  /// 세션 탭 전환(크게 보기의 지금 세션이 바뀜). 다음 프레임 끝에서 닫는다.
+  void switchBegin() {
+    final s = _s;
+    if (s == null) return;
+    final w = _switch = DiagSwitch._(elapsed.inMilliseconds, elapsed.inMicroseconds);
+    _afterFrame(() => _switchDone(w));
+  }
+
+  /// 전환한 칸의 터미널: 숨겨 둔 것을 이어 썼는지, 크기, 보이는 넓은 글자 수.
+  void switchTerminal({required bool kept, required int cols, required int rows, required int wide}) {
+    final w = _switch;
+    if (w == null) return;
+    w
+      ..kept = kept
+      ..cols = cols
+      ..rows = rows
+      ..wide = wide;
+  }
+
+  /// 전환 프레임에서 터미널 레이아웃·그리기에 쓴 시간.
+  void switchWork({int layoutUs = 0, int paintUs = 0}) {
+    final w = _switch;
+    if (w == null) return;
+    w.layoutUs += layoutUs;
+    w.paintUs += paintUs;
+  }
+
+  void _switchDone(DiagSwitch w) {
+    if (identical(_switch, w)) _switch = null;
+    final s = _s;
+    if (s == null) return;
+    w.frameUs = elapsed.inMicroseconds - w._startUs;
+    s.switchCount++;
+    if (s.switchMs.length >= DiagSummary.keepSwitchMs) s.switchMs.removeAt(0);
+    s.switchMs.add((w.frameUs / 1000).round());
+    s.slowSwitches
+      ..add(w)
+      ..sort((a, b) => b.frameUs.compareTo(a.frameUs));
+    if (s.slowSwitches.length > DiagSummary.keepSwitches) s.slowSwitches.removeLast();
   }
 
   final markCount = ValueNotifier<int>(0);

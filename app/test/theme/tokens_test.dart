@@ -5,7 +5,6 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' show Brightness, Color;
 
-import 'package:flutter/painting.dart' show HSLColor;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/types.dart';
@@ -102,6 +101,17 @@ void main() {
     return (math.max(x, y) + 0.05) / (math.min(x, y) + 0.05);
   }
 
+  test('낙서장 라이트는 종이와 터미널 밝기를 낮추고 보조 글자 대비를 유지한다', () {
+    const p = Palette.sketchbookLight;
+    expect(p.termBg, p.terminal.background);
+    for (final bg in [p.bg, p.panel, p.surface, p.surface2, p.fill, p.termBg, p.terminal.background]) {
+      expect(lum(bg), lessThan(.85));
+      for (final fg in [p.fg, p.muted, p.faint, p.brand, p.accent, p.ready, p.hot, p.ok, p.bad]) {
+        expect(contrast(fg, bg), greaterThanOrEqualTo(4.5), reason: '$fg / $bg');
+      }
+    }
+  });
+
   test('터미널 본문은 과도한 명암을 줄이고 풍경 위에서도 본문과 강조색을 읽을 수 있다', () {
     final palettes = <Palette>{};
     for (final choice in PaletteChoice.values) {
@@ -138,49 +148,6 @@ void main() {
     }
   });
 
-  group('펫 테마', () {
-    test('글자와 상태 색은 배경·사이드바·카드 위에서 4.5:1 이상', () {
-      for (final p in [Palette.pit, Palette.pi, Palette.coni]) {
-        for (final (name, c) in [
-          ('fg', p.fg), ('muted', p.muted), ('brand', p.brand), ('ready', p.ready), ('입력 대기', p.question),
-          ('hot', p.hot), ('ok', p.ok), ('bad', p.bad),
-        ]) {
-          for (final (where, bg) in [('bg', p.bg), ('panel', p.panel), ('surface', p.surface)]) {
-            expect(contrast(c, bg), greaterThanOrEqualTo(4.5), reason: '${p.brightness} $name on $where');
-          }
-        }
-        expect(contrast(p.onBrand, p.brand), greaterThanOrEqualTo(4.5), reason: '${p.brightness} onBrand');
-      }
-    });
-
-    test('작업 중·준비됨·완료는 서로 다른 색, 목업 단계 토큰 규칙도 같다', () {
-      for (final p in [Palette.pit, Palette.pi, Palette.coni]) {
-        expect(p.run, p.accent);
-        expect(p.question, isNot(p.hot));
-        expect(p.ready, isNot(p.run));
-        expect(p.ready, isNot(p.ok));
-        expect(p.surface2, isNot(p.surface));
-        expect(p.lineStrong.a, greaterThan(p.line.a));
-        expect(p.hotLine.a, greaterThan(p.hotBg.a));
-      }
-    });
-
-    test('파이의 바탕·강조색·터미널 선택은 노란 계열이다', () {
-      const pi = Palette.pi;
-      for (final color in [pi.bg, pi.panel, pi.brand, pi.accent, pi.terminal.selection]) {
-        expect(HSLColor.fromColor(color).hue, inInclusiveRange(40, 60));
-      }
-    });
-
-    test('세 펫은 각자 다른 색과 배경 그림을 쓴다', () {
-      final pets = [Palette.pit, Palette.pi, Palette.coni];
-      expect(pets.map((p) => p.art).whereType<String>().toSet(), hasLength(3));
-      expect(pets.map((p) => p.brand).toSet(), hasLength(3));
-      expect(Palette.dark.art, isNull);
-      expect(Palette.light.art, isNull);
-    });
-  });
-
   group('테마 묶음의 모양·글꼴·로고 (Look)', () {
     tearDown(() => Look.current = Look.basic);
 
@@ -188,8 +155,8 @@ void main() {
       for (final p in [Palette.dark, Palette.light]) {
         expect(p.look, same(Look.basic));
       }
-      for (final p in [Palette.pit, Palette.pi, Palette.coni]) {
-        expect(p.look, same(Look.pet));
+      for (final p in [Palette.sketchbookLight, Palette.sketchbookDark]) {
+        expect(p.look, same(Look.sketchbook));
       }
       for (final p in [Palette.forestDark, Palette.forestLight]) {
         expect(p.look, same(Look.forest));
@@ -197,7 +164,7 @@ void main() {
     });
 
     test('숲은 더 둥글고 버튼은 알약, 글꼴은 고운돋움, 풍경을 그린다. 나머지는 지금 모양 그대로', () {
-      expect(Look.pet.md, greaterThan(Look.basic.md));
+      expect(Look.sketchbook.md, greaterThan(Look.basic.md));
       expect(Look.forest.md, greaterThan(Look.basic.md));
       expect(Look.forest.button, R.pill);
       expect(Look.forest.family, 'Gowun Dodum');
@@ -212,8 +179,8 @@ void main() {
       for (final p in [Palette.dark, Palette.light]) {
         expect((p.sidebarFill, p.panelFill, p.mainFill), (p.panel, p.panel, p.bg));
       }
-      // 펫 풍경은 가운데에 비치고 양쪽 패널은 자체 바탕을 쓴다.
-      for (final p in [Palette.pit, Palette.pi, Palette.coni]) {
+      // 낙서장 그림은 가운데에만 비친다.
+      for (final p in [Palette.sketchbookLight, Palette.sketchbookDark]) {
         expect((p.sidebarFill, p.panelFill, p.mainFill), (p.panel, p.panel, null));
       }
       // 숲 풍경은 창 전체에 깔린다(Jira 화면 포함).
@@ -222,11 +189,11 @@ void main() {
       }
     });
 
-    test('로고: 기본과 파노라마는 앱 아이콘, 펫 발바닥, 숲 나무', () {
+    test('로고: 기본과 파노라마는 앱 아이콘, 낙서장 토끼, 숲 나무', () {
       for (final p in [Palette.dark, Palette.light, Palette.midnight, Palette.aurora, Palette.sunset]) {
         expect(p.look.mark, BrandMarkStyle.appIcon);
       }
-      expect(Look.pet.mark, BrandMarkStyle.paw);
+      expect(Look.sketchbook.mark, BrandMarkStyle.bunny);
       expect(Look.forest.mark, BrandMarkStyle.tree);
     });
 

@@ -778,10 +778,13 @@ pub fn is_session_id(s: &str) -> bool {
 /// 보통 폴더를 가리키면 그 아래 오래된 파일을 통째로 지우게 되므로 막는다.
 /// 조건: 루트가 아니고, 홈과 같거나 홈의 상위가 아니고, 마지막 이름이 `temp`나 `tmp`이다(대소문자
 /// 무시). 원격 데스크톱의 `Temp\2`처럼 `temp`/`tmp` 바로 아래 숫자 폴더도 된다. `Templates`처럼
-/// 이름에 들어 있기만 한 폴더는 안 된다.
-/// macOS의 `/var/folders/…/T`는 이 조건에 맞지 않아 0으로 보인다(앱은 Windows용, 7장).
+/// 이름에 들어 있기만 한 폴더는 안 된다. macOS의 사용자 임시 폴더(`$TMPDIR` = `/var/folders/<a>/<b>/T`,
+/// `/private` 아래도)도 된다. 그 옆의 `C`(캐시)·`0`은 안 된다.
 pub fn is_safe_temp_root(temp: &Path, home: Option<&Path>) -> bool {
     let real = paths::normalize(temp);
+    if is_macos_user_temp(&real) {
+        return !home.is_some_and(|h| paths::is_within(h, &real));
+    }
     let is_temp_name = |p: &Path| {
         p.file_name()
             .map(|n| n.to_string_lossy().to_lowercase())
@@ -797,6 +800,22 @@ pub fn is_safe_temp_root(temp: &Path, home: Option<&Path>) -> bool {
         return false;
     }
     !home.is_some_and(|h| paths::is_within(h, &real))
+}
+
+/// `/var/folders/<a>/<b>/T` 또는 `/private/var/folders/<a>/<b>/T` 모양인지(경로 모양만 본다).
+fn is_macos_user_temp(path: &Path) -> bool {
+    let names: Vec<String> = path
+        .components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(n) => Some(n.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    matches!(
+        names.as_slice(),
+        ["var", "folders", _, _, "T"] | ["private", "var", "folders", _, _, "T"]
+    )
 }
 
 /// `pitwall_backups`: `claude_home` 바로 아래에서 이름이 `settings.json.pitwall-backup-`로 시작하는 파일.
@@ -1524,6 +1543,17 @@ mod tests {
             assert!(!ok("/home/kim/Documents"));
             assert!(!ok("/home/kim/Templates"));
         }
+        // macOS 사용자 임시 폴더(`$TMPDIR`): /var/folders/<2글자>/<임의>/T. 옆의 C(캐시)·0은 아니다.
+        // 경로 모양만 보므로 어느 OS에서나 같다.
+        assert!(ok("/var/folders/zz/zyxvpxvq6csfxvn_n0000000000000/T"));
+        assert!(ok(
+            "/private/var/folders/zz/zyxvpxvq6csfxvn_n0000000000000/T"
+        ));
+        assert!(!ok("/var/folders/zz/zyxvpxvq6csfxvn_n0000000000000/C"));
+        assert!(!ok("/var/folders/zz/T"));
+        assert!(!ok("/var/folders/zz/a/b/T"));
+        assert!(!ok("/home/kim/T"));
+        assert!(!ok("/Users/kim/var/folders/zz/a/T"));
     }
 
     #[test]

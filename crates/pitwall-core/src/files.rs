@@ -30,6 +30,10 @@ pub enum FilesError {
     NotFound,
     #[error("file is ignored by git")]
     Ignored,
+    #[error("file type is not supported")]
+    Unsupported,
+    #[error("file is too large")]
+    TooLarge,
     #[error(transparent)]
     Git(#[from] GitError),
     #[error("{0}")]
@@ -49,6 +53,8 @@ pub struct FileListing {
     /// root 기준 상대 경로, `/` 구분, 정렬·중복 제거.
     pub files: Vec<String>,
     pub truncated: bool,
+    /// `files` 중 커밋 안 된 변경이 있는 것. 같은 모양, 정렬.
+    pub changed: Vec<String>,
 }
 
 /// 파일 하나. 텍스트면 `content`, 아니면 `skipped`.
@@ -95,7 +101,8 @@ pub fn list(root: &Path) -> Result<FileListing, FilesError> {
 }
 
 fn list_with_limit(root: &Path, limit: usize) -> Result<FileListing, FilesError> {
-    let mut files: Vec<String> = if git::is_repo(root) {
+    let repo = git::is_repo(root);
+    let mut files: Vec<String> = if repo {
         git::ls_files(root)?
             .split('\0')
             // 끝이 `/`인 것은 안쪽 저장소(디렉터리)다. 파일이 아니므로 뺀다.
@@ -110,10 +117,19 @@ fn list_with_limit(root: &Path, limit: usize) -> Result<FileListing, FilesError>
     files.dedup();
     let truncated = files.len() > limit;
     files.truncate(limit);
+    // 변경 표시는 덤이다: git status가 실패해도 목록은 준다.
+    let mut changed: Vec<String> = match repo {
+        true => git::changed_paths(root).unwrap_or_default(),
+        false => Vec::new(),
+    };
+    changed.retain(|p| files.binary_search(p).is_ok());
+    changed.sort();
+    changed.dedup();
     Ok(FileListing {
         root: root.to_path_buf(),
         files,
         truncated,
+        changed,
     })
 }
 
@@ -141,9 +157,9 @@ fn walk(root: &Path, max: usize) -> std::io::Result<Vec<String>> {
     Ok(out)
 }
 
-/// worktree `root` 안의 텍스트 파일 하나. 링크를 푼 실제 경로도 root 안, `.git` 밖이어야 하고
-/// git 무시 대상이 아니어야 한다.
-pub fn read(root: &Path, rel: &str) -> Result<FileContent, FilesError> {
+/// worktree `root` 안의 파일 `rel`을 내줘도 되는지 보고 실제 경로를 돌려준다. 링크를 푼 실제 경로도
+/// root 안, `.git` 밖이어야 하고 git 무시 대상이 아니어야 한다. `read`와 `read_raw`가 같이 쓴다.
+fn resolve(root: &Path, rel: &str) -> Result<PathBuf, FilesError> {
     let segments = memory::check_rel_segments(rel)?;
     if segments.iter().any(|s| is_git_segment(s)) {
         return Err(FilesError::GitDir);
@@ -176,6 +192,12 @@ pub fn read(root: &Path, rel: &str) -> Result<FileContent, FilesError> {
     {
         return Err(FilesError::Ignored);
     }
+    Ok(real)
+}
+
+/// worktree `root` 안의 텍스트 파일 하나.
+pub fn read(root: &Path, rel: &str) -> Result<FileContent, FilesError> {
+    let real = resolve(root, rel)?;
     let text = memory::read_text(&real).map_err(|e| FilesError::Io(e.to_string()))?;
     Ok(match text {
         Ok(content) => FileContent {
@@ -188,6 +210,61 @@ pub fn read(root: &Path, rel: &str) -> Result<FileContent, FilesError> {
             content: None,
             skipped: Some(reason),
         },
+    })
+}
+
+/// 그림 원본 최대 크기.
+pub const MAX_RAW_BYTES: u64 = 10 * 1024 * 1024;
+
+/// 그림 파일 원본.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawFile {
+    pub content_type: &'static str,
+    pub bytes: Vec<u8>,
+}
+
+/// 앞 바이트가 그 그림 종류인지.
+type MagicCheck = fn(&[u8]) -> bool;
+
+/// 확장자로 고른 그림 종류(`Content-Type`)와 그 앞 바이트 검사.
+fn image_type(rel: &str) -> Option<(&'static str, MagicCheck)> {
+    let ext = rel.rsplit_once('.')?.1.to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "png" => ("image/png", |b| b.starts_with(b"\x89PNG\r\n\x1a\n")),
+        "jpg" | "jpeg" => ("image/jpeg", |b| b.starts_with(&[0xFF, 0xD8, 0xFF])),
+        "gif" => ("image/gif", |b| {
+            b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a")
+        }),
+        "webp" => ("image/webp", |b| {
+            b.len() >= 12 && b.starts_with(b"RIFF") && &b[8..12] == b"WEBP"
+        }),
+        "bmp" => ("image/bmp", |b| b.starts_with(b"BM")),
+        _ => return None,
+    })
+}
+
+/// worktree `root` 안의 그림 파일 하나(png·jpg·gif·webp·bmp). 경로 검사는 `read`와 같다.
+/// 다른 종류·앞 바이트가 안 맞으면 `Unsupported`, `MAX_RAW_BYTES` 초과는 `TooLarge`.
+pub fn read_raw(root: &Path, rel: &str) -> Result<RawFile, FilesError> {
+    use std::io::Read;
+    // 종류부터 본다: 그림이 아닌 경로는 파일 시스템을 건드리지 않는다.
+    let (content_type, magic_ok) = image_type(rel).ok_or(FilesError::Unsupported)?;
+    let real = resolve(root, rel)?;
+    let file = std::fs::File::open(&real)?;
+    if file.metadata()?.len() > MAX_RAW_BYTES {
+        return Err(FilesError::TooLarge);
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_RAW_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_RAW_BYTES {
+        return Err(FilesError::TooLarge);
+    }
+    if !magic_ok(&bytes) {
+        return Err(FilesError::Unsupported);
+    }
+    Ok(RawFile {
+        content_type,
+        bytes,
     })
 }
 
@@ -239,6 +316,39 @@ mod tests {
         );
         assert!(!l.truncated);
         assert_eq!(l.root, repo);
+    }
+
+    #[test]
+    fn list_marks_changed_files_only() {
+        let (_d, repo, _) = setup();
+        commit(&repo);
+        fs::write(repo.join("README.md"), "changed").unwrap();
+        fs::write(repo.join("new.txt"), "untracked").unwrap();
+        fs::create_dir_all(repo.join("docs")).unwrap();
+        fs::write(repo.join("docs").join("deep.md"), "x").unwrap();
+        fs::remove_file(repo.join("src").join("main.rs")).unwrap();
+        let l = list(&repo).unwrap();
+        // 무시 파일(.env)·지운 파일은 없다.
+        assert_eq!(l.changed, vec!["README.md", "docs/deep.md", "new.txt"]);
+    }
+
+    #[test]
+    fn list_marks_changed_files_in_a_repo_subfolder() {
+        // 프로젝트가 저장소 하위 폴더면 git status 경로(저장소 기준)를 그 폴더 기준으로 맞춘다.
+        let (_d, repo, _) = setup();
+        commit(&repo);
+        fs::write(repo.join("README.md"), "changed").unwrap();
+        fs::write(repo.join("src").join("main.rs"), "fn main() { }\n").unwrap();
+        fs::write(repo.join("src").join("lib.rs"), "").unwrap();
+        let l = list(&repo.join("src")).unwrap();
+        assert_eq!(l.files, vec!["lib.rs", "main.rs"]);
+        assert_eq!(l.changed, vec!["lib.rs", "main.rs"]);
+    }
+
+    #[test]
+    fn list_changed_is_empty_for_plain_folder() {
+        let (_d, root, _) = plain();
+        assert!(list(&root).unwrap().changed.is_empty());
     }
 
     #[test]
@@ -383,11 +493,68 @@ mod tests {
         assert_eq!(read(&repo, "ext/secret.md"), Err(FilesError::Escapes));
     }
 
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
+
     #[test]
-    fn finds_deepest_worktree_containing_the_path() {
-        let (d, repo, outside) = setup();
+    fn raw_reads_images_with_matching_magic() {
+        let (_d, repo, _) = setup();
+        fs::write(repo.join("a.png"), PNG).unwrap();
+        fs::write(repo.join("b.JPG"), [0xFF, 0xD8, 0xFF, 0xE0]).unwrap();
+        fs::write(repo.join("c.gif"), b"GIF89a..").unwrap();
+        fs::write(repo.join("d.webp"), b"RIFF\0\0\0\0WEBPVP8 ").unwrap();
+        fs::write(repo.join("e.bmp"), b"BM....").unwrap();
+        let r = read_raw(&repo, "a.png").unwrap();
+        assert_eq!((r.content_type, r.bytes.as_slice()), ("image/png", PNG));
+        for (rel, ty) in [
+            ("b.JPG", "image/jpeg"),
+            ("c.gif", "image/gif"),
+            ("d.webp", "image/webp"),
+            ("e.bmp", "image/bmp"),
+        ] {
+            assert_eq!(read_raw(&repo, rel).unwrap().content_type, ty, "{rel}");
+        }
+    }
+
+    #[test]
+    fn raw_rejects_other_types_and_wrong_magic() {
+        let (_d, repo, _) = setup();
+        fs::write(repo.join("fake.png"), "not a png").unwrap();
+        fs::write(repo.join("x.svg"), "<svg/>").unwrap();
+        for rel in ["fake.png", "x.svg", "README.md", "noext"] {
+            assert_eq!(read_raw(&repo, rel), Err(FilesError::Unsupported), "{rel}");
+        }
+    }
+
+    #[test]
+    fn raw_rejects_too_large() {
+        let (_d, repo, _) = setup();
+        let mut big = PNG.to_vec();
+        big.resize(MAX_RAW_BYTES as usize + 1, 0);
+        fs::write(repo.join("big.png"), big).unwrap();
+        assert_eq!(read_raw(&repo, "big.png"), Err(FilesError::TooLarge));
+    }
+
+    #[test]
+    fn raw_uses_the_same_path_checks() {
+        let (_d, repo, outside) = setup();
+        fs::write(repo.join(".git").join("x.png"), PNG).unwrap();
+        fs::write(outside.join("s.png"), PNG).unwrap();
+        fs::create_dir_all(repo.join("target")).unwrap();
+        fs::write(repo.join("target").join("t.png"), PNG).unwrap();
+        assert_eq!(read_raw(&repo, ".git/x.png"), Err(FilesError::GitDir));
+        assert_eq!(
+            read_raw(&repo, "../outside/s.png"),
+            Err(FilesError::Path(PathError::Invalid))
+        );
+        assert_eq!(read_raw(&repo, "target/t.png"), Err(FilesError::Ignored));
+        assert_eq!(read_raw(&repo, "nope.png"), Err(FilesError::NotFound));
+        dir_link(&outside, &repo.join("ext"));
+        assert_eq!(read_raw(&repo, "ext/s.png"), Err(FilesError::Escapes));
+    }
+
+    fn commit(repo: &Path) {
         git(
-            &repo,
+            repo,
             &[
                 "-c",
                 "user.name=t",
@@ -401,6 +568,12 @@ mod tests {
                 "files",
             ],
         );
+    }
+
+    #[test]
+    fn finds_deepest_worktree_containing_the_path() {
+        let (d, repo, outside) = setup();
+        commit(&repo);
         let wt = d.path().join("app-feat");
         git::add_worktree(&repo, &wt, "feat").unwrap();
         let norm = |p: &Path| paths::compare_key(p);

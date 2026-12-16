@@ -33,6 +33,45 @@ void main() {
   setUp(() {
     opened = [];
     jira.openInBrowser = (url) async => opened.add(url);
+    PrChipView.debugForget();
+  });
+
+  testWidgets('탭을 다시 열면 기억한 칩을 바로 그리고, 1분 안이면 다시 묻지 않는다', (tester) async {
+    var now = DateTime(2026, 12, 16, 9);
+    PrChipView.clock = () => now;
+    addTearDown(() => PrChipView.clock = DateTime.now);
+    final load = FakeLoader(chip(ci: PrCi.pass));
+    await _pump(tester, load);
+    await tester.pumpWidget(const SizedBox());
+
+    now = now.add(const Duration(seconds: 59));
+    load.result = chip(ci: PrCi.fail, failed: 1);
+    await tester.pumpWidget(
+      MaterialApp(home: Scaffold(body: Center(child: PrChipView(sessionId: 's1', load: load.call)))),
+    );
+    // 응답을 기다리지 않은 첫 프레임부터 칩이 있다(늦게 튀어나와 줄이 흔들리지 않게).
+    expect(find.text(ko.prCiPass), findsOneWidget);
+    await tester.pump();
+    expect(load.calls, [('s1', false)]);
+  });
+
+  testWidgets('1분이 지난 칩은 그대로 보이면서 뒤에서 다시 묻는다', (tester) async {
+    var now = DateTime(2026, 12, 16, 9);
+    PrChipView.clock = () => now;
+    addTearDown(() => PrChipView.clock = DateTime.now);
+    final load = FakeLoader(chip(ci: PrCi.pending));
+    await _pump(tester, load);
+    await tester.pumpWidget(const SizedBox());
+
+    now = now.add(const Duration(minutes: 1));
+    load.result = chip(ci: PrCi.pass);
+    await tester.pumpWidget(
+      MaterialApp(home: Scaffold(body: Center(child: PrChipView(sessionId: 's1', load: load.call)))),
+    );
+    expect(find.text(ko.prCiPending), findsOneWidget);
+    await tester.pump();
+    expect(find.text(ko.prCiPass), findsOneWidget);
+    expect(load.calls, [('s1', false), ('s1', false)]);
   });
 
   testWidgets('PR이 없으면 아무것도 그리지 않는다', (tester) async {

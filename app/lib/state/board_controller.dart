@@ -535,6 +535,7 @@ class BoardController extends ChangeNotifier {
     if (_focusKey != s.key) {
       if (_focusKey != null) _previousKey = _focusKey;
       _answeredKey = null;
+      if (diag.active) diag.switchBegin();
     }
     _teamChannel = null;
     if (_projectHome != null) {
@@ -703,6 +704,13 @@ class BoardController extends ChangeNotifier {
     final api = _api;
     if (api == null) return Future.error(StateError('not connected'));
     return api.fileContent(projectId, root, path);
+  }
+
+  /// `GET /api/projects/:id/files/raw` (그림). 연결이 없으면 [StateError].
+  Future<Uint8List> fetchFileRaw(String projectId, String root, String path) {
+    final api = _api;
+    if (api == null) return Future.error(StateError('not connected'));
+    return api.fileRaw(projectId, root, path);
   }
 
   /// [@ 세션에 넣기]: `@경로 `를 그 세션 터미널 입력으로 보내고 포커스를 옮긴다. Enter는 보내지 않는다.

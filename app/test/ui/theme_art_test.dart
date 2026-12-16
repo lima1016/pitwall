@@ -1,4 +1,4 @@
-// 테마 배경의 화면 배율, 자르기, 시간대 전환과 펫 풍경을 검증한다.
+// 테마 배경의 화면 배율, 자르기, 시간대 전환을 검증한다.
 
 import 'dart:ui' as ui;
 
@@ -9,8 +9,128 @@ import 'package:pitwall_app/main.dart' show themeFor;
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/theme/day_phase.dart';
 import 'package:pitwall_app/ui/theme_art.dart';
+import 'package:pitwall_app/ui/sketchbook.dart';
 
 void main() {
+  testWidgets('낙서장 밤 사이드바의 비행접시 안에 연두색 외계인이 보인다', (tester) async {
+    final key = GlobalKey();
+    await tester.pumpWidget(Directionality(
+      textDirection: TextDirection.ltr,
+      child: Center(
+        child: RepaintBoundary(
+          key: key,
+          child: const SizedBox(
+            width: 225,
+            height: 185,
+            child: CustomScrollView(slivers: [SketchbookMargin(dark: true)]),
+          ),
+        ),
+      ),
+    ));
+    final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(key));
+    await tester.runAsync(() async {
+      final image = await boundary.toImage();
+      try {
+        final data = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+        var green = 0;
+        for (var y = 50; y < 100; y++) {
+          for (var x = 80; x < 145; x++) {
+            final i = (y * image.width + x) * 4;
+            if (data.getUint8(i + 1) - data.getUint8(i) > 30) green++;
+          }
+        }
+        expect(green, greaterThan(250));
+      } finally {
+        image.dispose();
+      }
+    });
+  });
+
+
+  for (final dark in [false, true]) {
+    testWidgets('낙서장 밝기 모드(dark=$dark)에서 네 얼굴 모두 배경이 비치지 않는다', (tester) async {
+      final key = GlobalKey();
+      await tester.pumpWidget(MaterialApp(
+        home: RepaintBoundary(
+          key: key,
+          child: SketchbookFriends(dark: dark),
+        ),
+      ));
+      final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(key));
+      final rect = tester.getRect(find.byKey(const ValueKey('sketchbook-friends')));
+      await tester.runAsync(() async {
+        final image = await boundary.toImage();
+        try {
+          final data = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+          for (var i = 0; i < 4; i++) {
+            final x = (rect.left + rect.width * (70 + 120 * i) / 500).round();
+            final y = (rect.top + rect.height * 90 / 220).round();
+            final pixel = (y * image.width + x) * 4;
+            expect(data.getUint8(pixel + 3), 255);
+            expect(data.getUint8(pixel), greaterThan(200));
+          }
+        } finally {
+          image.dispose();
+        }
+      });
+    });
+  }
+
+  for (final palette in [Palette.sketchbookLight, Palette.sketchbookDark]) {
+    testWidgets('낙서장 ${palette.brightness.name} 모드에서 빨간 지붕을 유지하고 밤에만 창문을 밝힌다', (tester) async {
+      final key = GlobalKey();
+      await tester.pumpWidget(MaterialApp(
+        theme: themeFor(palette),
+        home: RepaintBoundary(
+          key: key,
+          child: ColoredBox(color: palette.bg, child: const ThemeArt(sidebarWidth: 200)),
+        ),
+      ));
+      final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(key));
+      await tester.runAsync(() async {
+        final image = await boundary.toImage();
+        try {
+          final data = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+          int strokes(int left, int top) {
+            var count = 0;
+            for (var y = top; y < top + 180; y++) {
+              for (var x = left; x < left + 180; x++) {
+                final i = (y * image.width + x) * 4;
+                if ((data.getUint8(i) - data.getUint8(i + 2)).abs() > 50) count++;
+              }
+            }
+            return count;
+          }
+          for (final x in [200, 620]) {
+            for (final y in [0, 420]) {
+              expect(strokes(x, y), greaterThan(100), reason: '$x, $y');
+            }
+          }
+          expect(strokes(410, 210), greaterThan(100));
+          // 800×600 창에서 왼쪽 아래 집의 창문 안쪽을 검사한다.
+          var roof = 0;
+          for (var y = 505; y < 520; y++) {
+            for (var x = 272; x < 296; x++) {
+              final i = (y * image.width + x) * 4;
+              if (data.getUint8(i) - data.getUint8(i + 1) > 32) roof++;
+            }
+          }
+          expect(roof, greaterThan(60));
+          var lit = 0;
+          for (var y = 542; y < 553; y++) {
+            for (var x = 263; x < 277; x++) {
+              final i = (y * image.width + x) * 4;
+              if (data.getUint8(i) > 200 && data.getUint8(i + 2) < 160) lit++;
+            }
+          }
+          expect(lit, palette.brightness == Brightness.dark ? greaterThan(50) : isZero);
+        } finally {
+          image.dispose();
+        }
+      });
+    });
+  }
+
   testWidgets('노을이 반 픽셀에 걸려도 하늘 경계에 밝은 줄이 생기지 않는다', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1400, 900);
@@ -144,52 +264,4 @@ void main() {
     await pump(tester, Palette.dark);
     expect(find.byType(Image), findsNothing);
   });
-
-  testWidgets('펫 배경은 테마별 원화를 한 장만 그리고 화면 아래에 맞춘다', (tester) async {
-    for (final p in [Palette.pit, Palette.pi, Palette.coni]) {
-      await pump(tester, p);
-      await tester.pumpAndSettle();
-      final art = find.byKey(const ValueKey('pet-scenery'));
-      final image = tester.widget<Image>(art);
-      final provider = image.image;
-      expect(provider is ResizeImage ? provider.imageProvider : provider, AssetImage(p.art!));
-      expect(image.fit, BoxFit.cover);
-      expect(tester.getBottomLeft(art).dy, tester.getBottomLeft(find.byType(ThemeArt)).dy);
-    }
-  });
-
-  for (final palette in [Palette.pit, Palette.pi, Palette.coni]) {
-    testWidgets('펫 배경은 창을 키우거나 배율을 바꿔도 전체 폭을 채운다 ${palette.art}', (tester) async {
-      addTearDown(tester.view.reset);
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: themeFor(palette),
-          home: const Scaffold(body: ThemeArt(sidebarWidth: 240)),
-        ),
-      );
-      final art = find.byKey(const ValueKey('pet-scenery'));
-      for (final (size, dpr) in const [
-        (Size(1920, 1080), 1.0),
-        (Size(3840, 2160), 2.0),
-        (Size(3440, 1440), 1.25),
-        (Size(5120, 1440), 1.0),
-        (Size(1080, 1920), 1.5),
-      ]) {
-        tester.view.devicePixelRatio = dpr;
-        tester.view.physicalSize = size;
-        await tester.pumpAndSettle();
-        final rect = tester.getRect(art);
-        expect(rect.left, closeTo(0, .01));
-        expect(rect.right, closeTo(size.width / dpr, .01));
-        expect(rect.bottom, closeTo(size.height / dpr, .01));
-        expect(rect.top, greaterThanOrEqualTo(0));
-        // 창에 들어가는 높이라면 원화 위아래가 잘리지 않아야 한다.
-        final fullHeight = size.width / dpr * 416 / 1254;
-        if (fullHeight <= size.height / dpr) {
-          expect(rect.height, greaterThanOrEqualTo(fullHeight - .01));
-        }
-        expect(tester.takeException(), isNull);
-      }
-    });
-  }
 }

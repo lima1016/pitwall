@@ -131,7 +131,8 @@ class KoStrings extends Strings {
   @override
   String get diagMark => '문제 표시';
   @override
-  String diagMarkHint(Object a) => 'Ctrl + Alt + F12 · 표시 $a건 · 이후 15초까지 기록을 유지하세요.';
+  String diagMarkHint(Object a) =>
+      '${isMac ? 'Control + Option' : 'Ctrl + Alt'} + F12 · 표시 $a건 · 이후 15초까지 기록을 유지하세요.';
   @override
   String diagSaved(Object a) => '저장 완료 · $a';
   @override
@@ -599,6 +600,16 @@ class KoStrings extends Strings {
   @override
   final fileSkippedTooLarge = '1 MiB가 넘어 보여 주지 않습니다.';
   @override
+  final filesChangedOnly = '바뀐 것만';
+  @override
+  final fileChanged = '바뀜';
+  @override
+  final fileImageTooLarge = '10 MiB가 넘어 보여 주지 않습니다.';
+  @override
+  final fileViewRendered = '보기';
+  @override
+  final fileViewSource = '원문';
+  @override
   String fileLoadFailed(String m) => '파일을 읽지 못했습니다: $m';
   @override
   final rpCleanup = 'worktree 정리';
@@ -781,8 +792,6 @@ class KoStrings extends Strings {
   @override
   final paletteBasic = '기본';
   @override
-  final palettePet = '펫';
-  @override
   final palettePanorama = '파노라마';
   @override
   final paletteMidnight = '미드나이트';
@@ -793,9 +802,7 @@ class KoStrings extends Strings {
   @override
   final panoramaHint = '작업 화면에 펼쳐질 풍경을 고르세요.';
   @override
-  final petStyleHint = '함께할 캐릭터를 고르세요.';
-  @override
-  final palettePit = '피트';
+  final paletteSketchbook = '낙서장';
   @override
   final paletteForest = '숲';
   @override
@@ -824,9 +831,11 @@ class KoStrings extends Strings {
   @override
   final exeNotFoundTitle = '서버 실행 파일을 찾을 수 없습니다';
   @override
-  final exeNotFoundHint =
-      'pitwall.exe를 앱과 같은 폴더에 두거나, %APPDATA%\\pitwall\\app_settings.json에 '
-      '"server_exe": "<pitwall.exe 절대 경로>"를 넣거나, PATH에 추가하세요.';
+  String get exeNotFoundHint => isMac
+      ? 'pitwall을 앱과 같은 폴더에 두거나, ~/Library/Application Support/pitwall/app_settings.json에 '
+            '"server_exe": "<pitwall 절대 경로>"를 넣거나, PATH에 추가하세요.'
+      : 'pitwall.exe를 앱과 같은 폴더에 두거나, %APPDATA%\\pitwall\\app_settings.json에 '
+            '"server_exe": "<pitwall.exe 절대 경로>"를 넣거나, PATH에 추가하세요.';
   @override
   final exeSearched = '찾아본 곳';
   @override
@@ -1071,7 +1080,7 @@ class KoStrings extends Strings {
     DiskItemId.claudeCheckpoints => '되돌리기용 파일 백업',
     DiskItemId.claudeTranscripts => 'Claude Code 지난 대화 기록',
     DiskItemId.codexTranscripts => 'Codex 지난 대화 기록',
-    DiskItemId.temp => 'Windows 임시 폴더',
+    DiskItemId.temp => isMac ? 'macOS 임시 폴더' : 'Windows 임시 폴더',
     DiskItemId.pitwallBackups => 'Claude Code 설정 백업',
   };
   @override
@@ -1081,7 +1090,7 @@ class KoStrings extends Strings {
     DiskItemId.claudeCheckpoints => 'Claude가 파일을 고치기 전 원본. 지우면 그 세션은 되돌리기(/rewind)를 못 함',
     DiskItemId.claudeTranscripts => '지우면 그 대화를 이어서 하기(resume)를 못 함',
     DiskItemId.codexTranscripts => '지우면 그 Codex 대화를 이어서 하기(codex resume)를 못 함',
-    DiskItemId.temp => '%TEMP%. 모든 프로그램이 함께 쓰는 임시 폴더',
+    DiskItemId.temp => '${isMac ? r'$TMPDIR' : '%TEMP%'}. 모든 프로그램이 함께 쓰는 임시 폴더',
     DiskItemId.pitwallBackups => 'pitwall이 hook을 연결할 때 만든 settings.json 백업. 최근 3개는 남김',
   };
   @override
@@ -1271,7 +1280,9 @@ class KoStrings extends Strings {
   @override
   final petBuiltinName = '피트 (기본)';
   @override
-  final petNori = '파이';
+  final petMong = '몽이';
+  @override
+  final petSomi = '솜이';
   @override
   final petBunny = '코니';
   @override
@@ -1361,7 +1372,7 @@ class KoStrings extends Strings {
   @override
   final codexLogin = '먼저 터미널에서 Codex에 로그인하고 다시 확인하세요.';
   @override
-  final codexTemp = 'Codex 홈이 임시 폴더라 Windows 설정을 마칠 수 없습니다. 기본 홈으로 서버를 다시 시작하세요.';
+  final codexTemp = 'Codex 홈이 임시 폴더라 설정을 마칠 수 없습니다. 기본 홈으로 서버를 다시 시작하세요.';
   @override
   final codexCheckFailed = 'Codex 상태를 확인하지 못했습니다. 다시 확인하세요.';
   @override
@@ -1417,7 +1428,7 @@ class KoStrings extends Strings {
   @override
   final settingsAccounts = '연결된 계정';
   @override
-  final settingsThemeHint = 'Windows 설정을 따르거나 직접 고릅니다';
+  String get settingsThemeHint => '${isMac ? 'macOS' : 'Windows'} 설정을 따르거나 직접 고릅니다';
   @override
   final settingsLanguageHint = '바꾸면 바로 적용됩니다';
   @override
@@ -1509,7 +1520,8 @@ class KoStrings extends Strings {
     AccountCheck.invalidUrl => 'https://host 형식의 주소를 넣으세요',
     AccountCheck.invalidInput => '빈 칸을 채우세요',
     AccountCheck.unsupportedOs => '이 OS에서는 토큰을 안전하게 저장할 수 없습니다',
-    AccountCheck.storage => '계정 정보를 저장하지 못했습니다. 저장 위치와 자격 증명 관리자 접근 권한을 확인하세요.',
+    AccountCheck.storage =>
+      '계정 정보를 저장하지 못했습니다. 저장 위치와 ${isMac ? '키체인' : '자격 증명 관리자'} 접근 권한을 확인하세요.',
     AccountCheck.loginMismatch => '다른 사용자의 토큰입니다. 연결을 해제한 뒤 새로 추가하세요',
     AccountCheck.other => '연결하지 못했습니다',
   };
@@ -1957,7 +1969,7 @@ class KoStrings extends Strings {
   @override
   final settingsGeneralDesc = '언어와 시작·종료 동작';
   @override
-  final settingsNotifyDesc = '어떤 상황에서 Windows 알림을 띄울지';
+  String get settingsNotifyDesc => '어떤 상황에서 ${isMac ? 'macOS' : 'Windows'} 알림을 띄울지';
   @override
   final settingsAccountsDesc = '외부 서비스 연결 (선택)';
   @override
@@ -2061,7 +2073,7 @@ class KoStrings extends Strings {
   @override
   final setupInstall = '설치하기';
   @override
-  final setupHint = '현재 Windows 계정에만 설치합니다.';
+  String get setupHint => '현재 ${isMac ? 'macOS' : 'Windows'} 계정에만 설치합니다.';
   @override
   final setupTools = '사용할 도구를 연결하세요';
   @override
@@ -2197,11 +2209,17 @@ class KoStrings extends Strings {
   }
 
   @override
-  String agoShort(Duration d) => _unit(d);
-  @override
   String ago(Duration d) => '${_unit(d)} 전';
   @override
   String elapsedFor(Duration d) => '${_unit(d)}째';
+  @override
+  String waitFor(Duration d) => switch (waitParts(d)) {
+    null => '방금',
+    (0, final m) => '$m분',
+    (final h, 0) when h < 24 => '$h시간',
+    (final h, final m) when h < 24 => '$h시간 $m분',
+    (final h, _) => '${h ~/ 24}일',
+  };
 
   // 2026-12-01 UX 다듬기
   @override

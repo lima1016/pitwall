@@ -1,6 +1,8 @@
 // 화면 문구 사: 두 사전이 같은 키를 갖고(컴파일로 보장), 함수형 문구가 언어마다 맞게 나온다.
 
+import 'package:flutter/foundation.dart' show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pitwall_app/api/maintenance.dart' show DiskItemId;
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/en.dart';
 import 'package:pitwall_app/i18n/ko.dart';
@@ -104,16 +106,41 @@ void main() {
   });
 
   test('M6.0 시간 문구: 초·분·시간·일, 버림, 음수는 0초', () {
-    expect(ko.agoShort(const Duration(seconds: 12)), '12초');
-    expect(ko.agoShort(const Duration(seconds: 179)), '2분');
+    expect(ko.ago(const Duration(seconds: 12)), '12초 전');
+    expect(ko.ago(const Duration(seconds: 179)), '2분 전');
     expect(ko.ago(const Duration(minutes: 3)), '3분 전');
     expect(ko.elapsedFor(const Duration(minutes: 12, seconds: 59)), '12분째');
-    expect(ko.agoShort(const Duration(hours: 5, minutes: 59)), '5시간');
-    expect(ko.agoShort(const Duration(days: 3, hours: 2)), '3일');
-    expect(ko.agoShort(const Duration(seconds: -5)), '0초');
-    expect(en.agoShort(const Duration(seconds: 12)), '12s');
+    expect(ko.ago(const Duration(hours: 5, minutes: 59)), '5시간 전');
+    expect(ko.ago(const Duration(days: 3, hours: 2)), '3일 전');
+    expect(ko.ago(const Duration(seconds: -5)), '0초 전');
+    expect(en.ago(const Duration(seconds: 12)), '12s ago');
     expect(en.ago(const Duration(minutes: 3)), '3m ago');
     expect(en.elapsedFor(const Duration(hours: 2)), 'for 2h');
   });
 
+  test('대기 시간: 1분 미만은 방금, 분, 시간+분, 일', () {
+    expect(ko.waitFor(const Duration(seconds: 59)), '방금');
+    expect(ko.waitFor(const Duration(seconds: -5)), '방금');
+    expect(ko.waitFor(const Duration(minutes: 3, seconds: 59)), '3분');
+    expect(ko.waitFor(const Duration(hours: 1, minutes: 5)), '1시간 5분');
+    expect(ko.waitFor(const Duration(hours: 2)), '2시간');
+    expect(ko.waitFor(const Duration(days: 1, hours: 3)), '1일');
+    expect(en.waitFor(const Duration(seconds: 10)), 'just now');
+    expect(en.waitFor(const Duration(minutes: 3)), '3m');
+    expect(en.waitFor(const Duration(hours: 1, minutes: 5)), '1h 5m');
+  });
+
+  test('디스크 정리의 임시 폴더는 그 OS의 이름과 위치로 적는다', () {
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    expect(ko.diskItem(DiskItemId.temp), 'Windows 임시 폴더');
+    expect(ko.diskItemHint(DiskItemId.temp), contains('%TEMP%'));
+    expect(en.diskItemHint(DiskItemId.temp), contains('%TEMP%'));
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    expect(ko.diskItem(DiskItemId.temp), 'macOS 임시 폴더');
+    expect(en.diskItem(DiskItemId.temp), 'macOS temp folder');
+    for (final dict in [ko, en]) {
+      expect(dict.diskItemHint(DiskItemId.temp), allOf(contains(r'$TMPDIR'), isNot(contains('%TEMP%'))));
+    }
+  });
 }

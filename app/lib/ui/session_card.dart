@@ -15,6 +15,7 @@ import 'common.dart';
 import 'context_chip.dart';
 import 'live_session.dart';
 import 'permission_actions.dart';
+import 'wait_time.dart';
 
 /// 마지막 지시(`last_prompt`)의 앞부분 한 줄 (DESIGN.md 2026-12-01). 같은 폴더 세션은 이름
 /// ("폴더 · id 8자")만으로 구별하기 어려워 카드 부제·탭에 쓴다. 공백을 한 칸으로 줄이고 [max]자를 넘으면 말줄임.
@@ -33,6 +34,13 @@ String? promptSnippet(String? prompt, {int max = 80}) {
   final chars = one.characters;
   if (chars.length <= max) return start + cut.length < prompt.length ? '$one…' : one;
   return '${chars.take(max).toString()}…';
+}
+
+/// 보드·사이드바에 보일 마지막 답 한 줄. 쉬거나 끝난 세션만 (DESIGN.md 2026-12-16).
+String? shownReply(Session s) {
+  if (s.status != Status.idle && s.status != Status.ended) return null;
+  final r = s.lastReply?.trim();
+  return r == null || r.isEmpty ? null : r;
 }
 
 final _spaces = RegExp(r'\s+');
@@ -113,12 +121,12 @@ class SessionCard extends StatelessWidget {
           ),
           const SizedBox(width: S.s2),
           if (!p.racing) ContextChip(session: s, controller: live, barWidth: 48),
-          if (waiting && s.updatedAt != null)
+          if (waiting)
             Flexible(
-              child: Text(
-                L.ago((now ?? DateTime.now()).difference(s.updatedAt!)),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+              child: WaitTime(
+                key: ValueKey('card-wait-${s.key}'),
+                session: s,
+                clock: now == null ? null : () => now!,
                 style: F.text(size: 11.5, color: p.muted),
               ),
             ),
@@ -225,7 +233,8 @@ class _CardTail extends StatelessWidget {
     final s = session;
     final now = this.now ?? DateTime.now();
     final foot = _timeLabel(s, now);
-    final activity = s.status == Status.working ? promptSnippet(s.currentActivity, max: 160) : null;
+    final reply = shownReply(s);
+    final activity = s.status == Status.working ? promptSnippet(s.currentActivity, max: 160) : reply;
     if (foot == null && activity == null) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -243,7 +252,7 @@ class _CardTail extends StatelessWidget {
                   activity ?? '',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: F.text(size: 12, color: p.fg2),
+                  style: F.text(size: 12, color: reply != null ? p.muted : p.fg2),
                 ),
               ),
               if (foot != null) ...[const SizedBox(width: 8), Text(foot, style: F.text(size: 11.5, color: p.muted))],
@@ -292,7 +301,7 @@ class _CardSurfaceState extends State<_CardSurface> {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final border = widget.question && (p.racing || p.look.scenery || p.petTheme)
+    final border = widget.question && (p.racing || p.look.scenery)
         ? p.question.withValues(alpha: .45)
         : widget.hot
         ? p.hotLine
@@ -313,9 +322,7 @@ class _CardSurfaceState extends State<_CardSurface> {
             margin: widget.hot ? const EdgeInsets.all(4) : EdgeInsets.zero,
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: p.petTheme
-                  ? p.surface.withValues(alpha: .94)
-                  : p.racing && _hover ? p.surfaceHover : p.surface,
+              color: p.racing && _hover ? p.surfaceHover : p.cardFill,
               borderRadius: BorderRadius.circular(p.racing ? R.sm : 10),
               border: Border.all(color: border),
               boxShadow: widget.hot
@@ -577,6 +584,7 @@ class _SessionRowState extends State<SessionRow> {
                     final detail = [
                       if (meta.isNotEmpty) meta,
                       ?promptSnippet(live.currentActivity, max: 160),
+                      ?shownReply(live),
                     ].join(' · ');
                     if (detail.isEmpty) return const SizedBox.shrink();
                     return Text(detail, maxLines: 1, overflow: TextOverflow.ellipsis, style: muted);
@@ -628,13 +636,23 @@ class _SessionRowState extends State<SessionRow> {
                         child: LiveSession(
                           session: s,
                           controller: widget.live,
-                          builder: (context, live) => Text(
-                            _timeLabel(live, widget.now ?? DateTime.now()) ?? '',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.right,
-                            style: muted,
-                          ),
+                          builder: (context, live) => live.status.isWaiting
+                              ? Align(
+                                  alignment: Alignment.centerRight,
+                                  child: WaitTime(
+                                    key: ValueKey('row-wait-${s.key}'),
+                                    session: live,
+                                    clock: widget.now == null ? null : () => widget.now!,
+                                    style: muted,
+                                  ),
+                                )
+                              : Text(
+                                  _timeLabel(live, widget.now ?? DateTime.now()) ?? '',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.right,
+                                  style: muted,
+                                ),
                         ),
                       ),
                     SizedBox(

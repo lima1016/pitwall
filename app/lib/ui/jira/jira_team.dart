@@ -304,7 +304,7 @@ class _Tile extends StatelessWidget {
       key: ValueKey('jira-kpi-$id'),
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       decoration: BoxDecoration(
-        color: p.surface,
+        color: p.cardFill,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: p.line),
       ),
@@ -350,7 +350,7 @@ class _Box extends StatelessWidget {
     final p = context.pal;
     return Container(
       decoration: BoxDecoration(
-        color: p.surface,
+        color: p.cardFill,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: p.line),
       ),
@@ -636,7 +636,7 @@ class _JiraPersonPaneState extends State<JiraPersonPane> {
       child: Container(
         key: ValueKey('jira-person-mini-$id'),
         padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 4),
-        decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(8), border: Border.all(color: p.line)),
+        decoration: BoxDecoration(color: p.cardFill, borderRadius: BorderRadius.circular(8), border: Border.all(color: p.line)),
         child: Column(
           children: [
             Text('$v', style: F.text(size: 16, weight: 620, color: bad && v > 0 ? p.bad : p.fg)),

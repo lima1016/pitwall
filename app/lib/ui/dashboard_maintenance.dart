@@ -184,7 +184,7 @@ class _Trend extends CustomPainter {
         continue;
       }
       final point = Offset(i * size.width / (values.length - 1), size.height - 2 - (size.height - 4) * v / max);
-      if (palette.racing || palette.petTheme) {
+      if (palette.racing) {
         canvas.drawLine(Offset(point.dx, size.height), point, paint);
       } else if (last != null) {
         canvas.drawLine(last, point, paint);

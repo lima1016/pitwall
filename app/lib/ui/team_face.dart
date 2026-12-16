@@ -11,16 +11,19 @@ class TeamFace extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = switch (context.pal.look) {
+    final palette = context.pal;
+    final theme = switch (palette.look) {
+      Look.sketchbook => 'sketchbook_${palette.brightness.name}',
       Look.forest => 'forest',
       Look.grandPrix => 'grand_prix',
       _ => 'basic',
     };
     // 목록과 대화에서 비슷한 크기는 같은 디코딩 캐시를 쓴다.
+    final ext = palette.look == Look.sketchbook ? 'png' : 'webp';
     final pixels = size * MediaQuery.devicePixelRatioOf(context);
     return ClipOval(
       child: Image.asset(
-        'assets/faces/${theme}_${face ?? 'me'}.webp',
+        'assets/faces/${theme}_${face ?? 'me'}.$ext',
         width: size,
         height: size,
         cacheWidth: pixels <= 48 ? 48 : (pixels <= 80 ? 80 : 128),

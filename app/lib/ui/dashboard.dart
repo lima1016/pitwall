@@ -335,13 +335,11 @@ class DashPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.pal;
     return Container(
-      decoration: p.petTheme
-          ? null
-          : BoxDecoration(
-              color: p.surface,
-              borderRadius: BorderRadius.circular(p.look.scenery ? R.lg : radius),
-              border: Border.all(color: p.line),
-            ),
+      decoration: BoxDecoration(
+        color: p.cardFill,
+        borderRadius: BorderRadius.circular(p.look.scenery ? R.lg : radius),
+        border: Border.all(color: p.line),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -361,7 +359,7 @@ class DashPanel extends StatelessWidget {
                   title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: p.petTheme ? F.title(size: 15, color: p.fg) : F.text(size: 12.5, weight: 590, color: p.fg2),
+                  style: F.text(size: 12.5, weight: 590, color: p.fg2),
                 ),
                 ?trailing,
               ],
@@ -414,15 +412,11 @@ class StatTile extends StatelessWidget {
     );
     return Container(
       padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
-      decoration: p.petTheme
-          ? BoxDecoration(
-              border: Border.symmetric(horizontal: BorderSide(color: p.line)),
-            )
-          : BoxDecoration(
-              color: p.surface,
-              borderRadius: BorderRadius.circular(p.look.scenery ? R.lg : DashPanel.radius),
-              border: Border.all(color: highlight ? p.ok.withValues(alpha: 0.45) : p.line),
-            ),
+      decoration: BoxDecoration(
+        color: p.cardFill,
+        borderRadius: BorderRadius.circular(p.look.scenery ? R.lg : DashPanel.radius),
+        border: Border.all(color: highlight ? p.ok.withValues(alpha: 0.45) : p.line),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

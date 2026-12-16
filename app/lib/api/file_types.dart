@@ -6,12 +6,15 @@ T? _as<T>(Object? v) => v is T ? v : null;
 
 /// `GET /api/projects/:id/files?root=`. `root`는 서버가 고른 worktree 경로, `files`는 그 기준 상대 경로(`/`).
 class FileListing {
-  const FileListing({required this.root, required this.files, this.truncated = false});
+  const FileListing({required this.root, required this.files, this.truncated = false, this.changed});
   final String root;
   final List<String> files;
 
   /// 20,000개를 넘어 앞에서 잘랐다.
   final bool truncated;
+
+  /// [files] 중 커밋 안 된 변경이 있는 것. 이 필드가 없는 옛 서버면 null(표시·[바뀐 것만]을 숨긴다).
+  final List<String>? changed;
 
   static FileListing parse(Object? json) {
     final m = _as<Map>(json);
@@ -22,6 +25,13 @@ class FileListing {
           if (f is String && f.isNotEmpty) f,
       ],
       truncated: _as<bool>(m?['truncated']) ?? false,
+      changed: switch (_as<List>(m?['changed'])) {
+        null => null,
+        final l => [
+          for (final f in l)
+            if (f is String && f.isNotEmpty) f,
+        ],
+      },
     );
   }
 }

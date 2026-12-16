@@ -52,6 +52,7 @@ Session session(
   int? context,
   String workspace = r'C:\git\app',
   String? name,
+  String? reply,
 }) => Session(
   id: id,
   projectId: project,
@@ -61,6 +62,7 @@ Session session(
   status: status,
   currentActivity: null,
   lastPrompt: null,
+  lastReply: reply,
   pending: null,
   stale: false,
   startedAt: null,
@@ -146,6 +148,18 @@ void main() {
       Tooltip tip(String id) => tester.widget<Tooltip>(find.descendant(of: sessionRow(id), matching: find.byType(Tooltip)).first);
       expect(tip('aaaa1111').message, contains(ko.mainBadge));
       expect(tip('bbbb2222').message, isNot(contains(ko.mainBadge)), reason: 'worktree 세션');
+    });
+
+    testWidgets('쉬는 세션 툴팁에 마지막 답 한 줄, 작업 중이면 없다', (tester) async {
+      await pumpApp(tester, sessions: [
+        session('aaaa1111', status: Status.idle, reply: '테스트 통과'),
+        session('bbbb2222', reply: '지난 답'),
+      ]);
+      await tapProject(tester, 'p1');
+      Tooltip tip(String id) => tester.widget<Tooltip>(find.descendant(of: sessionRow(id), matching: find.byType(Tooltip)).first);
+      expect(tip('aaaa1111').message, contains('테스트 통과'));
+      expect(tip('bbbb2222').message, isNot(contains('지난 답')));
+      expect(find.descendant(of: sessionRow('aaaa1111'), matching: find.textContaining('테스트 통과')), findsNothing);
     });
 
     testWidgets('worktree 세션 줄 끝에만 갈래 아이콘, 메인 폴더(하위 폴더 포함)는 없다 (2026-12-08)', (tester) async {

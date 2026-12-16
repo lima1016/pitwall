@@ -1,6 +1,5 @@
 // 테마 바탕 층. 창 맨 아래 층에 그려서 사이드바 경계에 잘리지 않는다.
 // 숲은 이 층에서 사이드바 바탕도 칠한다.
-// - 펫: 캐릭터별 서킷 풍경을 아래에 맞춰 그린다.
 // - 숲: 창 아래 전체 산·숲 + 시간대 하늘(낮은 위가 밝게, 밤은 별, 라이트 밤은 위가 어둡게).
 //   움직이지 않는 그림이다. 시간대가 바뀔 때(하루 네 번)와 창 크기가 바뀔 때만 다시 그린다.
 
@@ -10,11 +9,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/day_phase.dart';
 import '../theme/tokens.dart';
+import 'sketchbook.dart';
 
 // 서킷의 물리 픽셀 기준 확대 한도. 창 밖으로 잘리는 축도 이 한도를 넘지 않는다.
 const _maxScale = 1.25;
 const _circuitSize = Size(2172, 724);
-const _petSize = Size(1254, 416);
 const _lakeSize = Size(1536, 334);
 
 Size _sceneSize(Size bounds, Size source, double dpr) {
@@ -84,6 +83,18 @@ class _ThemeArtState extends State<ThemeArt> {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    if (p.look == Look.sketchbook) {
+      return Padding(
+        padding: EdgeInsets.only(left: widget.sidebarWidth, top: 36, right: 28),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            SketchbookArt(key: const ValueKey('sketchbook-art'), dark: p.brightness == Brightness.dark),
+            IgnorePointer(child: SketchbookFriends(dark: p.brightness == Brightness.dark)),
+          ],
+        ),
+      );
+    }
     if (p.panorama case final scene?) {
       return IgnorePointer(
         key: const ValueKey('panorama-scenery'),
@@ -136,56 +147,7 @@ class _ThemeArtState extends State<ThemeArt> {
     }
     if (p.racing) return _circuit(p);
     if (p.look.scenery) return _forest(p);
-    final art = p.art;
-    if (art == null) return const SizedBox.shrink();
-    return IgnorePointer(
-      child: RepaintBoundary(
-        child: LayoutBuilder(
-          builder: (context, box) {
-            if (box.biggest.isEmpty) return const SizedBox.shrink();
-            final dpr = MediaQuery.devicePixelRatioOf(context);
-            // 넓은 창은 원화 높이까지 확보하고 세로 창은 기존 하단 구도를 유지한다.
-            final height = (box.maxHeight * .45)
-                .clamp(box.maxWidth / _petSize.aspectRatio, box.maxWidth * .49)
-                .toDouble();
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                ColoredBox(color: p.bg),
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  height: math.min(box.maxHeight, height + 2),
-                  child: DecoratedBox(
-                    position: DecorationPosition.foreground,
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [p.bg, p.bg.withValues(alpha: .46), p.bg.withValues(alpha: .32)],
-                        stops: const [0, .32, 1],
-                      ),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: Image.asset(
-                        art,
-                        key: const ValueKey('pet-scenery'),
-                        fit: BoxFit.cover,
-                        alignment: const Alignment(.44, 0),
-                        cacheWidth: _coverWidth(box.maxWidth, height, dpr, _petSize),
-                        excludeFromSemantics: true,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            );
-          },
-        ),
-      ),
-    );
+    return const SizedBox.shrink();
   }
 
   Widget _panel(Palette p) => Positioned(

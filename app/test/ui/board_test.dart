@@ -1,6 +1,7 @@
 // M6.0 보: 상태 묶음, 대기 카드(명령·[허용][거부…]), 작업 중 카드(도구·대상·경과),
 // 완료 목록 줄, 필터 세그먼트와 카드/목록 전환. 권한 응답은 버튼을 눌렀을 때만 1건.
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryMouseButton;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/types.dart';
@@ -65,6 +66,17 @@ final mixed = [
 Finder projectHeader(String id) => find.byKey(ValueKey('board-project-$id'));
 
 void main() {
+  testWidgets('보드 카드를 오른쪽 클릭하면 사이드바 세션 메뉴와 같은 이름 바꾸기·경로 복사·중지가 뜬다', (t) async {
+    await pumpApp(t, size: const Size(1400, 960), sessions: [s('own11111', tag: 'own1')]);
+    final card = find.byType(SessionCard);
+    expect(card, findsOneWidget);
+    await t.tap(card, buttons: kSecondaryMouseButton, kind: PointerDeviceKind.mouse);
+    await t.pumpAndSettle();
+    expect(find.text(ko.tabRename), findsOneWidget);
+    expect(find.text(ko.tabCopyPath), findsOneWidget);
+    expect(find.text(ko.sessionStop), findsOneWidget);
+  });
+
   testWidgets('좁은 보드에서 더보기로 보기 방식을 바꾸고 종료 세션 정리에 접근한다', (t) async {
     final controller = await pumpApp(t, size: const Size(560, 960), sessions: mixed);
     await t.tap(find.byKey(const ValueKey('board-more')));
@@ -237,7 +249,7 @@ void main() {
     final card = find.byKey(const ValueKey('card-perm1111'));
     expect(find.descendant(of: card, matching: find.text(ko.status(Status.needsPermission))), findsOneWidget);
     expect(find.descendant(of: card, matching: find.text('Bash: rm -rf x')), findsOneWidget);
-    expect(find.descendant(of: card, matching: find.text(ko.ago(const Duration(minutes: 3)))), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text(ko.waitFor(const Duration(minutes: 3)))), findsOneWidget);
     expect(find.byKey(const ValueKey('card-deadline-perm1111')), findsNothing);
     await tester.pump(const Duration(seconds: 1));
     expect(c.answers, isEmpty);

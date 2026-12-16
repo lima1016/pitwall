@@ -86,8 +86,8 @@ void main() {
     }
   });
 
-  testWidgets('기본·펫 테마에는 풍경이 없다', (tester) async {
-    for (final p in [Palette.dark, Palette.light, Palette.pit, Palette.grandPrixDark]) {
+  testWidgets('기본·낙서장 테마에는 풍경이 없다', (tester) async {
+    for (final p in [Palette.dark, Palette.light, Palette.sketchbookLight, Palette.grandPrixDark]) {
       await pump(tester, p);
       expect(find.byKey(const ValueKey('forest-scenery')), findsNothing, reason: '$p');
     }

@@ -9,6 +9,12 @@ import 'package:pitwall_app/pet/pet_svg.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 
 void main() {
+  test('이전 강아지 선택은 몽이로 읽고 새 이름으로 저장한다', () {
+    final settings = PetSettings.fromJson({'selected': '@nori'});
+    expect(settings.selected, '@mong');
+    expect(settings.toJson()['selected'], '@mong');
+  });
+
   late Directory tmp;
   late File file;
 

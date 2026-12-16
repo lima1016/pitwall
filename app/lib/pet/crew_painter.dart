@@ -9,12 +9,20 @@ import 'pet_mood.dart';
 import 'pet_settings.dart';
 
 part 'crew_parts.dart';
+part 'coni.dart';
 part 'crew_eyes.dart';
+part 'mong_painter.dart';
+part 'somi_painter.dart';
 
 double _pulse(double t, double width) => t.abs() >= width ? 0 : .5 + .5 * cos(pi * t / width);
 
 /// 원화는 Image 위젯이 소유한다. 공용 시계가 바뀌면 그림만 다시 그린다.
 class CrewPainter extends CustomPainter {
+  static bool usesSheet(BuiltinPet pet, PetMood mood) =>
+      pet == BuiltinPet.mong ||
+      pet == BuiltinPet.somi ||
+      pet == BuiltinPet.bunny && (mood == PetMood.working || mood == PetMood.waiting);
+
   CrewPainter({required this.pet, required this.mood, required this.image, required this.clock, required this.start})
     : super(repaint: clock);
   final BuiltinPet pet;
@@ -36,6 +44,29 @@ class CrewPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     canvas.save();
+    if (pet == BuiltinPet.somi) {
+      canvas.scale(size.width / 400, size.height / 400);
+      _drawSomi(canvas, image, mood, seconds, clock == null);
+      canvas.restore();
+      return;
+    }
+    if (pet == BuiltinPet.mong) {
+      canvas.scale(size.width / 640, size.height / 640);
+      _Mong(canvas, image).draw(mood, seconds);
+      canvas.restore();
+      return;
+    }
+    if (usesSheet(pet, mood)) {
+      canvas.scale(size.width / 680, size.height / 700);
+      final coni = _Coni(canvas, image);
+      if (mood == PetMood.working) {
+        coni.jump(seconds);
+      } else {
+        coni.wait(seconds);
+      }
+      canvas.restore();
+      return;
+    }
     canvas.scale(size.width / image.width, size.height / image.height);
     _Frame(canvas, image, _rigs[(pet, mood)]!, pet, mood, focus).draw(seconds);
     canvas.restore();
@@ -85,22 +116,12 @@ class _Frame {
     final elapsed = working ? seconds + 1.22 : seconds;
     final t = mood == PetMood.done ? min(seconds / 1.1, 1.0) * 1.84 : elapsed % 6;
     final p = t * pi / 3;
-    if (pit || mood == PetMood.done || (bunny && working)) {
+    if (pit || mood == PetMood.done) {
       c.translate(313, 313);
       c.scale(.94);
       c.translate(-313, -313);
     }
-    if (working && bunny) {
-      runBunny(t, p);
-      return;
-    }
-    final q =
-        p +
-        (pit
-            ? 0
-            : bunny
-            ? 1.46
-            : .73);
+    final q = p + (pit ? 0 : 1.46);
     final bob = (1 - cos(2 * q)) * .5;
     final watch = waiting && pit;
     final look = watch ? _pulse(t - 3.8, 1.14) : _pulse(t - 3.65 + .25 * pet.index, 1.24);
@@ -117,17 +138,20 @@ class _Frame {
     }
     if (idle && pit) dot(146, 409, 38, 35, 0xff76586b);
     if (watch) dot(150, 378, 41, 42, 0xff624a57);
-    joint(
-      r.tail,
-      watch
-          ? .18 * sin(2 * p) + .06 * sin(3 * p)
-          : (pet == BuiltinPet.nori ? .255 : .14) * sin((idle ? 2 : 6) * q) + .05 * sin(4 * q),
-    );
-    if (pet == BuiltinPet.nori && waiting) dot(176, 458, 29, 36, 0xffe98c32);
-    if (pet == BuiltinPet.nori && mood == PetMood.done) dot(116, 414, 36, 42, 0xffe98c32);
+    joint(r.tail, watch ? .18 * sin(2 * p) + .06 * sin(3 * p) : .14 * sin((idle ? 2 : 6) * q) + .05 * sin(4 * q));
     if (r.head == null) ears(t, q, look);
-    layer(r.body);
-    if (pet == BuiltinPet.nori && working) dot(426, 390, 30, 25, 0xffdf7d26);
+    if (idle && bunny) {
+      // 귀와 뺨이 이어져 있어 발밑을 고정하고 원화 전체로 숨을 쉰다.
+      c.save();
+      c.translate(313, 598);
+      c.rotate(.009 * sin(2 * q));
+      c.scale(1, 1.009 - .018 * bob);
+      c.translate(-313, -598);
+      layer(r.body);
+      c.restore();
+    } else {
+      layer(r.body);
+    }
     if (r.head != null) {
       final (tilt, drop) = switch (mood) {
         PetMood.working => (
@@ -135,7 +159,7 @@ class _Frame {
           k * (pit ? 5 : 4 * sin(6 * q)),
         ),
         PetMood.waiting when pit => (.035 * sin(2 * p) - .078 * look, -8 * bob - 4 * look),
-        PetMood.waiting => (.032 * sin(2 * q) + (bunny ? .081 : -.066) * look, -3 * bob - look),
+        PetMood.waiting => (.032 * sin(2 * q) - .066 * look, -3 * bob - look),
         PetMood.idle => (.025 * sin(2 * q) - .032 * look, 8 * bob - 4 + 4 * look),
         PetMood.done => (0.0, 0.0),
       };
@@ -143,7 +167,9 @@ class _Frame {
       rotate(r.neck, tilt, dy: drop);
       ears(t, q, look);
       layer(r.head);
-      if (working || waiting) _eyes(c, r.eyes!, pet, k, working ? 0 : _pulse(t - 2.02, .125) + _pulse(t - 5.26, .116));
+      if (waiting || (working && !pit)) {
+        _eyes(c, r.eyes!, pet, k, working ? 0 : _pulse(t - 2.02, .125) + _pulse(t - 5.26, .116));
+      }
       c.restore();
     }
     layer(r.hand);
@@ -171,15 +197,11 @@ class _Frame {
     }
     // 늘어진 귀가 흔들려도 뺨과 맞닿는 쪽은 털로 이어진다.
     switch (mood) {
-      case PetMood.waiting:
-        dot(191, 290, 30, 72, 0xfff4d1c6);
-        dot(437, 250, 23, 63, 0xfff4d1c6);
-      case PetMood.idle:
-        dot(179, 329, 32, 77, 0xfff4d1c6);
-        dot(429, 290, 30, 78, 0xfff4d1c6);
       case PetMood.done:
         dot(164, 263, 25, 58, 0xfff4d1c6);
         dot(462, 292, 23, 64, 0xfff4d1c6);
+      case PetMood.idle:
+      case PetMood.waiting:
       case PetMood.working:
         break;
     }
@@ -211,16 +233,5 @@ class _Frame {
       c.restore();
     }
     c.restore();
-  }
-
-  // 깃발과 귀가 원화에서 겹쳐 있어 함께 움직이고 강조 표시만 따로 그린다.
-  void runBunny(double t, double q) {
-    final wave = k * sin(4 * q), raise = .5 + .5 * wave;
-    final push = k * _pulse((t + 2.82) % 3 - .77, .39);
-    rotate(const Offset(339, 564), k * .026 * sin(4 * q - .4), dy: -9 * push);
-    rotate(const Offset(339, 564), .032 * wave, dy: -5 * raise);
-    layer(r.body);
-    _eyes(c, r.eyes!, pet, k, 0);
-    layer(r.mark, x: 10 * raise, y: 3 - 9 * raise, opacity: k * (.46 + .54 * raise));
   }
 }

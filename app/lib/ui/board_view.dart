@@ -2,6 +2,7 @@
 
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/launch_types.dart';
@@ -15,12 +16,15 @@ import '../state/status_groups.dart';
 import '../theme/tokens.dart';
 import 'board_worktrees.dart';
 import 'common.dart';
+import 'context_menu.dart' show ContextMenuRegion;
 import 'dialog_kit.dart' show showConfirm;
 import 'dashboard.dart';
 import 'jira/jira_common.dart' show jiraBranchFor, jiraFirstPrompt;
 import 'jira/jira_session_chip.dart' show JiraSessionSource;
 import 'jira_view.dart';
-import 'new_session_dialog.dart' show showNewSessionDialog;
+import 'new_session_dialog.dart' show pwMenuItemStyle, pwMenuStyle, showNewSessionDialog;
+import 'session_rename_dialog.dart' show askSessionName;
+import 'stop_confirm.dart' show confirmStopSession;
 import 'focus_screen.dart';
 import 'hooks_connect.dart';
 import 'live_session.dart';
@@ -263,28 +267,88 @@ class BoardGrid extends StatelessWidget {
   static const _gap = 12.0;
   static const _padX = 28.0;
 
+  /// 카드 오른쪽 클릭 메뉴: 사이드바 세션 메뉴와 같다. 새 그룹 만들기는 사이드바 트리에서만 한다.
+  List<Widget> _cardMenu(BuildContext context, Session s) {
+    final groups = [
+      for (final pr in controller.board.projects)
+        if (pr.id == s.projectId) ...pr.groups,
+    ];
+    final current = groups.any((g) => g.id == s.group) ? s.group : null;
+    Widget group(String label, String? id, {IconData? icon}) => MenuItemButton(
+      style: pwMenuItemStyle(context),
+      leadingIcon: Icon(current == id ? Icons.check : icon, size: 15),
+      onPressed: current == id ? null : () => controller.moveToGroup(s, id),
+      child: Text(label),
+    );
+    return [
+      if (groups.isNotEmpty)
+        SubmenuButton(
+          style: pwMenuItemStyle(context),
+          menuStyle: pwMenuStyle(context, minWidth: 160),
+          leadingIcon: const Icon(Icons.folder_outlined, size: 15),
+          menuChildren: [
+            for (final g in groups) group(g.name, g.id),
+            if (current != null) group(L.groupOut, null, icon: Icons.folder_off_outlined),
+          ],
+          child: Text(L.groupMoveTo),
+        ),
+      MenuItemButton(
+        style: pwMenuItemStyle(context),
+        leadingIcon: const Icon(Icons.edit_outlined, size: 15),
+        onPressed: () async {
+          final picked = await askSessionName(context, s);
+          if (picked != null) await controller.renameSession(s, picked.$1);
+        },
+        child: Text(L.tabRename),
+      ),
+      MenuItemButton(
+        style: pwMenuItemStyle(context),
+        leadingIcon: const Icon(Icons.copy_outlined, size: 15),
+        onPressed: () => Clipboard.setData(ClipboardData(text: s.workspace)),
+        child: Text(L.tabCopyPath),
+      ),
+      if (s.canStop && !controller.isStopping(s)) ...[
+        const Divider(height: 9),
+        MenuItemButton(
+          style: pwMenuItemStyle(context, danger: true),
+          leadingIcon: const Icon(Icons.stop_circle_outlined, size: 15),
+          onPressed: () => confirmStopSession(context, controller, s),
+          child: Text(L.sessionStop),
+        ),
+      ],
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
     final board = controller.board;
     final filter = controller.filter;
     final list = board.filtered(filter);
+    final friends = p.look == Look.sketchbook && (TerminalFontScope.maybeOf(context)?.showArt ?? true);
     if (list.isEmpty) {
       // 범위 전체가 비었으면 [+ 새 세션], 필터로 비었으면 제목·설명만 (8.1 "M6.0 UI 개편" 빈 상태).
       // hook 설치는 명령 칩 대신 위 연결 카드가 맡는다(#40).
       final all = filter is AllFilter;
+      final action = all
+          ? PwButton(
+              key: const ValueKey('empty-new-session'),
+              label: L.newSession,
+              icon: Icons.add,
+              onPressed: () => openNewSession(context, controller),
+            )
+          : null;
+      if (action != null && friends) {
+        return Align(
+          alignment: const Alignment(0, .55),
+          child: Tooltip(message: L.boardEmpty, child: action),
+        );
+      }
       return EmptyState(
         icon: all ? Icons.terminal : Icons.filter_alt_outlined,
         title: all ? L.boardEmptyTitle : L.boardEmptyFilteredTitle,
         lines: [all ? L.boardEmpty : L.boardEmptyFiltered],
-        action: all
-            ? PwButton(
-                key: const ValueKey('empty-new-session'),
-                label: L.newSession,
-                icon: Icons.add,
-                onPressed: () => openNewSession(context, controller),
-              )
-            : null,
+        action: action,
       );
     }
     final groups = splitByStatus(list);
@@ -292,8 +356,11 @@ class BoardGrid extends StatelessWidget {
     final listMode = controller.boardList;
     final now = DateTime.now();
 
-    Widget card(Session s) => SessionCard(
-      key: ValueKey('card-${s.key}'),
+    Widget card(Session s) => ContextMenuRegion(
+      key: ValueKey('card-menu-${s.key}'),
+      menuChildren: _cardMenu(context, s),
+      child: SessionCard(
+        key: ValueKey('card-${s.key}'),
       session: s,
       projectName: board.projectName(s.projectId),
       onOpen: () => controller.openSession(s),
@@ -303,12 +370,13 @@ class BoardGrid extends StatelessWidget {
       onDismiss: () => controller.dismissSession(s),
       now: now,
       live: controller,
+      ),
     );
 
     Widget rows(List<Session> sessions) => Container(
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: p.surface,
+        color: p.cardFill,
         borderRadius: BorderRadius.circular(p.look.scenery ? R.lg : 10),
         border: Border.all(color: p.line),
       ),
@@ -347,7 +415,9 @@ class BoardGrid extends StatelessWidget {
           () => Padding(
             padding: const EdgeInsets.only(bottom: 14),
             child: _BoardStatusTabs(
+              key: const ValueKey('board-status-tabs'),
               controller: controller,
+              list: list,
               counts: {for (final g in StatusGroup.values) g: groups[g]!.length},
               total: list.length,
             ),
@@ -488,8 +558,8 @@ class BoardGrid extends StatelessWidget {
   }
 }
 
-/// 지금 범위에 끝난 세션이 있으면 [끝난 세션 지우기] (확인 후 하나씩 기존 DELETE).
-Widget? _clearFinished(BuildContext context, BoardController controller, List<Session> scope) {
+/// 지금 범위에 끝난 세션이 있으면 [끝난 세션 지우기] (확인 후 하나씩 기존 DELETE). [compact]면 아이콘만(툴팁).
+Widget? _clearFinished(BuildContext context, BoardController controller, List<Session> scope, {bool compact = false}) {
   final finished = [
     for (final s in scope)
       if (s.status.isFinished) s,
@@ -513,19 +583,22 @@ Widget? _clearFinished(BuildContext context, BoardController controller, List<Se
       );
       if (ok) await controller.dismissFinished(finished);
     },
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(Icons.delete_sweep_outlined, size: 14, color: p.muted),
-        const SizedBox(width: 4),
-        Text(L.clearFinished, style: F.text(size: 12, weight: 510, color: p.muted)),
-      ],
-    ),
+    child: compact
+        ? Tooltip(message: L.clearFinished, child: Icon(Icons.delete_sweep_outlined, size: 16, color: p.muted))
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.delete_sweep_outlined, size: 14, color: p.muted),
+              const SizedBox(width: 4),
+              Text(L.clearFinished, style: F.text(size: 12, weight: 510, color: p.muted)),
+            ],
+          ),
   );
 }
 
 /// 보드 머리 줄 (창 맨 위 줄, [WindowTopRow] 안, 2026-12-05 "맨 위 줄 하나"): 제목(범위 이름)·요약 +
-/// 오른쪽 [끝난 세션 지우기]·카드/목록 전환. 상태 탭은 본문 맨 위([_BoardStatusTabs]).
+/// 오른쪽 카드/목록 전환(늘 같은 자리). 좁으면 [⋯] 메뉴에 전환과 [끝난 세션 지우기]를 넣는다.
+/// 넓으면 [끝난 세션 지우기]는 본문 맨 위 상태 탭 줄([_BoardStatusTabs]) 오른쪽 끝에 있다.
 class BoardHead extends StatelessWidget {
   const BoardHead({super.key, required this.controller});
   final BoardController controller;
@@ -593,10 +666,7 @@ class BoardHead extends StatelessWidget {
                 },
               ),
             )
-          else ...[
-            if (list.isNotEmpty) ...[const SizedBox(width: 8), view],
-            if (action != null) ...[const SizedBox(width: 12), action],
-          ],
+          else if (list.isNotEmpty) ...[const SizedBox(width: 8), view],
           const SizedBox(width: 8),
         ],
       ),
@@ -606,8 +676,17 @@ class BoardHead extends StatelessWidget {
 
 /// 보드 본문 맨 위 상태 탭(색 점 · 이름 · 수, 고른 탭은 굵게 밑줄, 0개는 흐리게). 2026-12-05 사용자 선택(시안 A).
 class _BoardStatusTabs extends StatelessWidget {
-  const _BoardStatusTabs({required this.controller, required this.counts, required this.total});
+  const _BoardStatusTabs({
+    super.key,
+    required this.controller,
+    required this.list,
+    required this.counts,
+    required this.total,
+  });
   final BoardController controller;
+
+  /// 지금 범위의 세션. 끝난 것이 있으면 오른쪽 끝에 [끝난 세션 지우기](좁은 창은 머리줄 [⋯] 메뉴).
+  final List<Session> list;
   final Map<StatusGroup, int> counts;
   final int total;
 
@@ -626,20 +705,33 @@ class _BoardStatusTabs extends StatelessWidget {
         border: Border(bottom: BorderSide(color: p.line)),
       ),
       child: LayoutBuilder(
-        builder: (context, box) => Wrap(
-          spacing: box.maxWidth < 420 ? 10 : 22,
-          children: [
-            for (final (group, id, label, n, dot) in tabs)
-              _StatusTab(
-                key: ValueKey('board-filter-$id'),
-                label: label,
-                count: n,
-                dot: dot,
-                selected: controller.boardGroup == group,
-                onTap: () => controller.setBoardGroup(group),
+        builder: (context, box) {
+          // 탭이 한 줄에 들어가게 좁으면 아이콘만. 아주 좁으면 머리줄 [⋯] 메뉴에 있다.
+          final clear =
+              box.maxWidth < 315 ? null : _clearFinished(context, controller, list, compact: box.maxWidth < 620);
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Wrap(
+                  spacing: box.maxWidth < 420 ? 10 : 22,
+                  children: [
+                    for (final (group, id, label, n, dot) in tabs)
+                      _StatusTab(
+                        key: ValueKey('board-filter-$id'),
+                        label: label,
+                        count: n,
+                        dot: dot,
+                        selected: controller.boardGroup == group,
+                        onTap: () => controller.setBoardGroup(group),
+                      ),
+                  ],
+                ),
               ),
-          ],
-        ),
+              if (clear != null) ...[const SizedBox(width: 12), clear],
+            ],
+          );
+        },
       ),
     );
   }

@@ -1,6 +1,7 @@
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
+#include <timeapi.h>
 
 #include "flutter_window.h"
 #include "msg_watch.h"
@@ -20,6 +21,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // Initialize COM, so that it is available for use in the library and/or
   // plugins.
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+
+  // Dart 타이머를 1ms 단위로 깨운다. 기본(약 15.6ms)이면 고주사율 화면에서 펫이 갱신을 고르게 건너뛰지
+  // 못한다(pet_pacer.dart). Windows 10 2004부터 이 프로세스에만 적용된다.
+  ::timeBeginPeriod(1);
 
   flutter::DartProject project(L"data");
   // Skia로 그린다. Impeller(3.50 Windows 기본)보다 빈 화면 기준 메모리가
@@ -49,6 +54,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     msg_watch::DispatchEnd();
   }
 
+  ::timeEndPeriod(1);
   ::CoUninitialize();
   return EXIT_SUCCESS;
 }

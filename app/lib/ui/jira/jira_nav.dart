@@ -290,7 +290,7 @@ class _NavItem extends StatelessWidget {
         child: Row(
           children: [
             if (icon != null) ...[
-              Icon(icon, size: 13, color: on && p.petTheme ? p.accent : iconColor ?? p.muted),
+              Icon(icon, size: 13, color: iconColor ?? p.muted),
               const SizedBox(width: 7),
             ],
             Expanded(
@@ -298,10 +298,9 @@ class _NavItem extends StatelessWidget {
                 label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: F.text(size: 12.5, color: faint ? p.faint : (on ? (p.petTheme ? p.accent : p.fg) : p.fg2)),
+                style: F.text(size: 12.5, color: faint ? p.faint : (on ? p.fg : p.fg2)),
               ),
             ),
-            if (on && p.petTheme) ...[Icon(Icons.pets, size: 12, color: p.accent), const SizedBox(width: 5)],
             if (dot) ...[
               Container(width: 7, height: 7, decoration: BoxDecoration(color: p.jiraAccent, shape: BoxShape.circle)),
               const SizedBox(width: 6),

@@ -37,6 +37,7 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
+target_link_libraries(${BINARY_NAME} PRIVATE "winmm.lib")
 # Source files are UTF-8 (Korean comments). Without this, MSVC on a CP949 system
 # raises C4819, which /WX turns into an error.
 target_compile_options(${BINARY_NAME} PRIVATE "/utf-8")

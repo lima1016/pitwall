@@ -1,5 +1,6 @@
 // 크게 보기 정보 줄 오른쪽 끝의 PR·CI 칩 (DESIGN.md M6.5-3). 읽기만.
 // 세션을 열거나 우클릭 메뉴에서 다시 확인할 때만 묻는다. PR이 없거나 실패하면 아무것도 그리지 않는다.
+// 받은 칩은 세션마다 메모리에 기억한다. 탭을 다시 열면 바로 그리고, 서버 캐시(1분)가 지났을 때만 뒤에서 다시 묻는다.
 // `#번호`는 PR, 알약은 체크 화면(합쳐짐·닫힘은 PR)을 브라우저로 연다. 다시 묻지 않는다.
 
 import 'package:material_ui/material_ui.dart';
@@ -18,6 +19,25 @@ class PrChipView extends StatefulWidget {
   final String sessionId;
   final PrLoader load;
 
+  /// 이보다 오래된 기억만 다시 묻는다(서버 캐시와 같은 1분).
+  static const fresh = Duration(minutes: 1);
+
+  /// 기억하는 세션 수. 넘으면 오래 안 본 것부터 잊는다.
+  static const _keep = 64;
+  static final _memo = <String, (DateTime, PrChip?)>{};
+
+  @visibleForTesting
+  static DateTime Function() clock = DateTime.now;
+
+  @visibleForTesting
+  static void debugForget() => _memo.clear();
+
+  static void _remember(String id, PrChip? chip) {
+    _memo.remove(id);
+    _memo[id] = (clock(), chip);
+    if (_memo.length > _keep) _memo.remove(_memo.keys.first);
+  }
+
   @override
   State<PrChipView> createState() => _PrChipViewState();
 }
@@ -30,25 +50,34 @@ class _PrChipViewState extends State<PrChipView> {
   @override
   void initState() {
     super.initState();
-    _fetch(refresh: false);
+    _open();
+  }
+
+  /// 기억한 칩을 먼저 그리고, 없거나 [PrChipView.fresh]보다 오래됐으면 묻는다.
+  void _open() {
+    _gen++; // 다른 세션을 묻던 응답은 버린다.
+    final seen = PrChipView._memo[widget.sessionId];
+    _chip = seen?.$2;
+    if (seen == null || PrChipView.clock().difference(seen.$1) >= PrChipView.fresh) _fetch(refresh: false);
   }
 
   @override
   void didUpdateWidget(PrChipView old) {
     super.didUpdateWidget(old);
     if (old.sessionId != widget.sessionId) {
-      _chip = null;
       _busy = false;
-      _fetch(refresh: false);
+      _open();
     }
   }
 
   Future<void> _fetch({required bool refresh}) async {
     final gen = ++_gen;
     if (refresh) setState(() => _busy = true);
+    final id = widget.sessionId;
     PrChip? chip;
     try {
-      chip = await widget.load(widget.sessionId, refresh: refresh);
+      chip = await widget.load(id, refresh: refresh);
+      PrChipView._remember(id, chip); // 실패는 기억하지 않는다: 다음에 열 때 다시 묻는다.
     } catch (_) {
       chip = null;
     }

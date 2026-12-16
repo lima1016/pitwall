@@ -1,6 +1,7 @@
 // 크게 보기 오른쪽 worktree 패널.
 
 import 'dart:async';
+import 'dart:typed_data' show Uint8List;
 import 'dart:io' show Platform;
 
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
@@ -72,6 +73,7 @@ Future<FakeController> pumpWithGit(
   RightPanelTab tab = RightPanelTab.worktrees,
   List<String> files = const ['README.md', 'src/main.rs', 'src/ui/view.dart', 'docs/my notes.md'],
   bool truncated = false,
+  List<String>? changed,
   bool keepBoardGit = false,
 }) async {
   final c = await pumpApp(
@@ -81,7 +83,7 @@ Future<FakeController> pumpWithGit(
     theme: theme,
     setup: (c) {
       c.onGit = (_) async => git ?? summary();
-      c.onFiles = (_, root) async => FileListing(root: root, files: files, truncated: truncated);
+      c.onFiles = (_, root) async => FileListing(root: root, files: files, truncated: truncated, changed: changed);
       c.setRightPanelTab(tab);
     },
   );
@@ -1283,6 +1285,11 @@ void main() {
       await tester.pumpAndSettle();
       final sheet = find.byKey(const ValueKey('file-sheet'));
       expect(sheet, findsOneWidget);
+      // 마크다운은 처음에 [보기], [원문]을 누르면 줄 번호와 원문.
+      expect(find.byKey(const ValueKey('file-sheet-markdown')), findsOneWidget);
+      expect(find.descendant(of: sheet, matching: find.text('hello')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('file-sheet-view-source')));
+      await tester.pumpAndSettle();
       expect(find.descendant(of: sheet, matching: find.text('# hello')), findsOneWidget);
       expect(find.descendant(of: sheet, matching: find.text('line two')), findsOneWidget);
       expect(find.descendant(of: sheet, matching: find.text('2')), findsOneWidget);
@@ -1301,6 +1308,78 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(ko.fileSkippedBinary), findsOneWidget);
       expect(c.contentCalls, ['README.md', 'src/main.rs', 'src/main.rs']);
+    });
+
+    testWidgets('바뀐 파일은 점, 그 폴더는 흐린 점. [바뀐 것만]은 바뀐 파일만 평평하게, 검색도 그 안에서', (tester) async {
+      await pumpWithGit(
+        tester,
+        sessions: [session('obsa1111')],
+        tab: RightPanelTab.files,
+        changed: ['README.md', 'src/ui/view.dart'],
+      );
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      Finder dot(String path) => find.descendant(of: row(path), matching: find.byKey(const ValueKey('file-changed')));
+      expect([for (final p in ['README.md', 'src', 'docs']) dot(p).evaluate().length], [1, 1, 0]);
+      final toggle = find.byKey(const ValueKey('files-changed-only'));
+      expect(find.descendant(of: toggle, matching: find.text('2')), findsOneWidget);
+
+      await tester.tap(toggle);
+      await settle(tester);
+      expect(row('src/ui/view.dart'), findsOneWidget);
+      expect(row('README.md'), findsOneWidget);
+      expect(row('src'), findsNothing, reason: '폴더 없이 평평하게');
+      expect(row('docs/my notes.md'), findsNothing);
+      await tester.enterText(find.byKey(const ValueKey('files-search')), 'readme');
+      await settle(tester);
+      expect(row('README.md'), findsOneWidget);
+      expect(row('src/ui/view.dart'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('files-search-clear')));
+      await tester.tap(toggle);
+      await settle(tester);
+      expect(row('src'), findsOneWidget);
+      expect(row('src/ui/view.dart'), findsNothing, reason: '트리로 돌아온다');
+    });
+
+    testWidgets('옛 서버(changed 없음)·바뀐 파일 없음이면 점도 [바뀐 것만]도 없다', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')], tab: RightPanelTab.files);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      expect(find.byKey(const ValueKey('files-changed-only')), findsNothing);
+      expect(find.byKey(const ValueKey('file-changed')), findsNothing);
+      c.onFiles = (_, root) async => FileListing(root: root, files: const ['a.txt'], changed: const []);
+      await tester.tap(find.byKey(const ValueKey('right-panel-refresh')));
+      await settle(tester);
+      expect(row('a.txt'), findsOneWidget);
+      expect(find.byKey(const ValueKey('files-changed-only')), findsNothing);
+    });
+
+    testWidgets('그림은 원본을 받아 보여 주고 머리에 크기. 413은 안내, 그림은 내용 API를 부르지 않는다', (tester) async {
+      final c = await pumpWithGit(
+        tester,
+        sessions: [session('obsa1111')],
+        tab: RightPanelTab.files,
+        files: const ['logo.png', 'huge.png'],
+      );
+      final png = Uint8List(24)
+        ..setAll(0, const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        ..setAll(16, const [0, 0, 0x01, 0x40, 0, 0, 0, 0xF0]);
+      c.onFileRaw = (path) async => path == 'huge.png' ? throw const ApiException(413, 'file is too large') : png;
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      await tester.tap(row('logo.png'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('file-sheet-image')), findsOneWidget);
+      final head = tester.widget<Text>(find.byKey(const ValueKey('file-sheet-path')));
+      expect(head.textSpan!.toPlainText(), 'logo.png  ·  320×240 · 24 B');
+      await tester.tap(find.byKey(const ValueKey('file-sheet-close')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(row('huge.png'));
+      await tester.pumpAndSettle();
+      expect(find.text(ko.fileImageTooLarge), findsOneWidget);
+      expect(c.rawCalls, ['logo.png', 'huge.png']);
+      expect(c.contentCalls, isEmpty);
     });
 
     testWidgets('파일 이름 검색: 받은 목록을 거르고(서버 다시 안 부름), 결과를 누르면 시트. 지우면 트리로', (tester) async {
@@ -1350,6 +1429,7 @@ void main() {
           sessions: [session('obsa1111', branch: 'feat/${'very-long-branch-' * 6}')],
           tab: RightPanelTab.files,
           files: [long, 'a-file-with-a-rather-long-name-${'x' * 40}.txt'],
+          changed: ['a-file-with-a-rather-long-name-${'x' * 40}.txt'],
           truncated: true,
         );
         await open(tester, 'obsa1111', name: 'feat/${'very-long-branch-' * 6}');
