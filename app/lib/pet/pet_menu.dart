@@ -131,7 +131,7 @@ class _PetSettingsPaneState extends State<PetSettingsPane> {
                   key: ValueKey('pet-tile-${option.id ?? 'builtin'}'),
                   name: switch (option) {
                     BuiltinPet.pit => L.petBuiltinName,
-                    BuiltinPet.nori => L.petNori,
+                    BuiltinPet.nori => L.petMong,
                     BuiltinPet.bunny => L.petBunny,
                   },
                   selected: s.builtin == option,

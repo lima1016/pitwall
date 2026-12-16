@@ -15,12 +15,6 @@ final _lids = {
     ],
     const [0, .24, .48, .67, .86, 1],
   ),
-  BuiltinPet.nori: ui.Gradient.linear(
-    const Offset(-30, -30),
-    const Offset(20, 29),
-    const [Color(0xffc66a24), Color(0xfff9ac4b), Color(0xffffde9e)],
-    const [0, .5, 1],
-  ),
   BuiltinPet.bunny: ui.Gradient.linear(
     const Offset(-30, -30),
     const Offset(20, 29),
@@ -120,13 +114,7 @@ void _eyes(Canvas c, _Eyes eyes, BuiltinPet pet, double focus, double blink) {
           : (Path()
               ..moveTo(-11, 22)
               ..quadraticBezierTo(0, 32, 13, 22));
-      final color = Color(
-        pit
-            ? 0xff6bfaff
-            : pet == BuiltinPet.nori
-            ? 0xffffc770
-            : 0xffffdfb0,
-      );
+      final color = Color(pit ? 0xff6bfaff : 0xffffdfb0);
       c.drawPath(
         gleam,
         Paint()
@@ -142,7 +130,7 @@ void _eyes(Canvas c, _Eyes eyes, BuiltinPet pet, double focus, double blink) {
   c.save();
   c.translate((x + u) / 2, (y + v) / 2);
   c.rotate(angle);
-  c.scale(Offset(u - x, v - y).distance / 106, pet == BuiltinPet.nori ? 1.13 : 1);
+  c.scale(Offset(u - x, v - y).distance / 106, 1);
   for (final dx in [-59.0, 59.0]) {
     c.drawCircle(Offset(dx, -3), pit ? 5.8 : 3.6, Paint()..color = const Color(0xffffffff).withValues(alpha: focus));
   }

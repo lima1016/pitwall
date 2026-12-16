@@ -11,13 +11,14 @@ import 'pet_settings.dart';
 part 'crew_parts.dart';
 part 'coni.dart';
 part 'crew_eyes.dart';
+part 'mong_painter.dart';
 
 double _pulse(double t, double width) => t.abs() >= width ? 0 : .5 + .5 * cos(pi * t / width);
 
 /// 원화는 Image 위젯이 소유한다. 공용 시계가 바뀌면 그림만 다시 그린다.
 class CrewPainter extends CustomPainter {
   static bool usesSheet(BuiltinPet pet, PetMood mood) =>
-      pet == BuiltinPet.bunny && (mood == PetMood.working || mood == PetMood.waiting);
+      pet == BuiltinPet.nori || pet == BuiltinPet.bunny && (mood == PetMood.working || mood == PetMood.waiting);
 
   CrewPainter({required this.pet, required this.mood, required this.image, required this.clock, required this.start})
     : super(repaint: clock);
@@ -40,6 +41,12 @@ class CrewPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     canvas.save();
+    if (pet == BuiltinPet.nori) {
+      canvas.scale(size.width / 640, size.height / 640);
+      _Mong(canvas, image).draw(mood, seconds);
+      canvas.restore();
+      return;
+    }
     if (usesSheet(pet, mood)) {
       canvas.scale(size.width / 680, size.height / 700);
       final coni = _Coni(canvas, image);
@@ -105,13 +112,7 @@ class _Frame {
       c.scale(.94);
       c.translate(-313, -313);
     }
-    final q =
-        p +
-        (pit
-            ? 0
-            : bunny
-            ? 1.46
-            : .73);
+    final q = p + (pit ? 0 : 1.46);
     final bob = (1 - cos(2 * q)) * .5;
     final watch = waiting && pit;
     final look = watch ? _pulse(t - 3.8, 1.14) : _pulse(t - 3.65 + .25 * pet.index, 1.24);
@@ -128,14 +129,7 @@ class _Frame {
     }
     if (idle && pit) dot(146, 409, 38, 35, 0xff76586b);
     if (watch) dot(150, 378, 41, 42, 0xff624a57);
-    joint(
-      r.tail,
-      watch
-          ? .18 * sin(2 * p) + .06 * sin(3 * p)
-          : (pet == BuiltinPet.nori ? .255 : .14) * sin((idle ? 2 : 6) * q) + .05 * sin(4 * q),
-    );
-    if (pet == BuiltinPet.nori && waiting) dot(176, 458, 29, 36, 0xffe98c32);
-    if (pet == BuiltinPet.nori && mood == PetMood.done) dot(116, 414, 36, 42, 0xffe98c32);
+    joint(r.tail, watch ? .18 * sin(2 * p) + .06 * sin(3 * p) : .14 * sin((idle ? 2 : 6) * q) + .05 * sin(4 * q));
     if (r.head == null) ears(t, q, look);
     if (idle && bunny) {
       // 귀와 뺨이 이어져 있어 발밑을 고정하고 원화 전체로 숨을 쉰다.
@@ -149,7 +143,6 @@ class _Frame {
     } else {
       layer(r.body);
     }
-    if (pet == BuiltinPet.nori && working) dot(426, 390, 30, 25, 0xffdf7d26);
     if (r.head != null) {
       final (tilt, drop) = switch (mood) {
         PetMood.working => (

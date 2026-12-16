@@ -62,7 +62,7 @@ void main() {
   });
 
   // 시안과 같은 24fps 시계에서 볼 아래, 꼬리, 깃발 뒤쪽을 확인한다.
-  for (final (pet, frame, x, y) in [(BuiltinPet.pit, 16, 310, 228), (BuiltinPet.nori, 32, 120, 311)]) {
+  for (final (pet, frame, x, y) in [(BuiltinPet.pit, 16, 310, 228)]) {
     testWidgets('${pet.name} 작업 중 볼과 꼬리의 원화를 보존하고 깃발 잔상을 남기지 않는다', (tester) async {
       await showPet(tester, pet, PetMood.working);
       final clock = ValueNotifier(frame / 24);
@@ -76,14 +76,7 @@ void main() {
         try {
           final data = (await image.toByteData(format: ui.ImageByteFormat.rawStraightRgba))!;
           final offset = (y * image.width + x) * 4;
-          switch (pet) {
-            case BuiltinPet.pit:
-              expect(data.getUint8(offset + 3), greaterThan(220));
-            case BuiltinPet.nori:
-              expect(data.getUint8(offset + 2), greaterThan(70));
-            case BuiltinPet.bunny:
-              expect(data.getUint8(offset + 3), lessThan(40));
-          }
+          expect(data.getUint8(offset + 3), greaterThan(220));
         } finally {
           image.dispose();
           picture.dispose();
@@ -140,10 +133,8 @@ void main() {
   // 움직임과 무관하게 양쪽 눈 안에만 나타나는 집중 표시를 원화 좌표에서 확인한다.
   for (final (pet, left, right, gleam) in [
     (BuiltinPet.pit, const Offset(287, 255), const Offset(414, 221), const Color(0xff6bfaff)),
-    (BuiltinPet.nori, const Offset(258, 284), const Offset(411, 234), const Color(0xffffc770)),
   ]) {
-    final keepEyes = pet == BuiltinPet.pit;
-    testWidgets(keepEyes ? '피트는 작업 중에도 원래 눈빛을 유지한다' : '파이는 작업 시작 후 양쪽 눈에 집중 표시가 나타난다', (tester) async {
+    testWidgets('피트는 작업 중에도 원래 눈빛을 유지한다', (tester) async {
       await showPet(tester, pet, PetMood.working);
       final active = painter(tester);
       final source = active.image;
@@ -176,11 +167,51 @@ void main() {
 
       expect(await highlights(), everyElement(lessThan(10)));
       await tester.pump(const Duration(milliseconds: 145));
-      expect(await highlights(), everyElement(keepEyes ? lessThan(10) : greaterThan(25)));
+      expect(await highlights(), everyElement(lessThan(10)));
     });
   }
-  for (final pet in [BuiltinPet.pit, BuiltinPet.nori, BuiltinPet.bunny]) {
-    if (pet != BuiltinPet.bunny) {
+  testWidgets('몽이는 동작 줄이기에서도 두 장 중 첫 표정만 한 마리 크기로 그린다', (tester) async {
+    for (final mood in [PetMood.idle, PetMood.working]) {
+      await showPet(tester, BuiltinPet.nori, mood, reduce: true);
+      final image = painter(tester).image;
+      expect((image.width, image.height), (1024, 512));
+      final frame = await pixels(tester);
+      expect(frame[(68 * 136 + 68) * 4 + 3], greaterThan(220));
+      await tester.pump(const Duration(seconds: 3));
+      expect(await pixels(tester), equals(frame));
+    }
+  });
+  testWidgets('몽이는 대기 중 앞발로 두 번 톡톡 신호를 보낸다', (tester) async {
+    await showPet(tester, BuiltinPet.nori, PetMood.waiting);
+    final clock = ValueNotifier(0.0);
+    addTearDown(clock.dispose);
+    final active = CrewPainter(
+      pet: BuiltinPet.nori,
+      mood: PetMood.waiting,
+      image: painter(tester).image,
+      clock: clock,
+      start: 0,
+    );
+    for (final t in [0.0, .84, 1.3, 1.37, 2.94]) {
+      clock.value = t;
+      final recorder = ui.PictureRecorder();
+      active.paint(Canvas(recorder), const Size.square(640));
+      final picture = recorder.endRecording();
+      await tester.runAsync(() async {
+        final image = await picture.toImage(640, 640);
+        try {
+          final rgba = (await image.toByteData())!;
+          final alpha = rgba.getUint8((269 * 640 + 550) * 4 + 3);
+          expect(alpha, t == .84 || t == 1.37 ? greaterThan(180) : equals(0), reason: '시간 $t');
+        } finally {
+          image.dispose();
+          picture.dispose();
+        }
+      });
+    }
+  });
+  for (final pet in BuiltinPet.values) {
+    if (pet == BuiltinPet.pit) {
       testWidgets('${pet.name} 작업 시작 효과는 한 번만 진행되고 동작 줄이기에서는 정지한다', (tester) async {
         await showPet(tester, pet, PetMood.working);
         expect(painter(tester).focus, 0);
