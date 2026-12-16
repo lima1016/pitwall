@@ -140,6 +140,20 @@ void main() {
     });
   }
 
+  testWidgets('창 폭보다 일찍 나뉜 경로는 첫 줄과 중간 줄, 끝 줄 어디를 눌러도 같은 파일을 고른다', (tester) async {
+    await pump(tester, '  C:\\work\\app\\\r\n  src\\ma\r\n  in.dart');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    for (var row = 0; row < 3; row++) {
+      await tester.tapAt(cell(tester, 4, row));
+      await tester.pumpAndSettle();
+      expect(launched, [
+        ['/select,', r'C:\work\app\src\main.dart'],
+      ]);
+      launched.clear();
+    }
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+  });
+
   testWidgets('Ctrl을 누른 채 경로 위에 올리면 밑줄, Ctrl을 떼면 지운다', (tester) async {
     await pump(tester, 'see src/main.dart:12 ok');
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
