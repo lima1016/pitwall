@@ -599,6 +599,16 @@ class KoStrings extends Strings {
   @override
   final fileSkippedTooLarge = '1 MiB가 넘어 보여 주지 않습니다.';
   @override
+  final filesChangedOnly = '바뀐 것만';
+  @override
+  final fileChanged = '바뀜';
+  @override
+  final fileImageTooLarge = '10 MiB가 넘어 보여 주지 않습니다.';
+  @override
+  final fileViewRendered = '보기';
+  @override
+  final fileViewSource = '원문';
+  @override
   String fileLoadFailed(String m) => '파일을 읽지 못했습니다: $m';
   @override
   final rpCleanup = 'worktree 정리';

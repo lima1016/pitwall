@@ -175,3 +175,14 @@ MentionState mentionState(Session? s, String root, String rel) {
 
 /// 터미널에 넣는 글자: `@경로 `. Enter는 넣지 않는다(사용자가 이어서 쓰고 직접 보낸다).
 String mentionText(String rel) => '@$rel ';
+
+/// 바뀐 파일([changed])을 안에 둔 폴더 경로(모든 조상). 접힌 폴더에도 흐린 표시를 하려고 쓴다.
+Set<String> changedDirs(Iterable<String> changed) {
+  final out = <String>{};
+  for (final f in changed) {
+    for (var cut = f.lastIndexOf('/'); cut > 0; cut = f.lastIndexOf('/', cut - 1)) {
+      if (!out.add(f.substring(0, cut))) break;
+    }
+  }
+  return out;
+}

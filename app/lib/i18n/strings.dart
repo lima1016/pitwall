@@ -280,6 +280,11 @@ abstract class Strings {
   String get fileCopyPath;
   String get fileSkippedBinary;
   String get fileSkippedTooLarge;
+  String get filesChangedOnly;
+  String get fileChanged;
+  String get fileImageTooLarge;
+  String get fileViewRendered;
+  String get fileViewSource;
   String fileLoadFailed(String m);
 
   /// 오른쪽 worktree 패널의 합치기·정리.
