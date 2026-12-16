@@ -11,7 +11,7 @@ import '../settings/app_settings.dart';
 /// 가져온 펫의 영숫자 id와 겹치지 않는다. 기존 기본 선택(null)은 랙돌로 이어진다.
 enum BuiltinPet {
   pit(null),
-  nori('@nori'),
+  mong('@mong'),
   bunny('@bunny');
 
   const BuiltinPet(this.id);
@@ -190,7 +190,7 @@ class PetSettings {
     final enabled = v['enabled'];
     final bubble = v['bubble'];
     final size = v['size'];
-    final sel = v['selected'];
+    final sel = v['selected'] == '@nori' ? BuiltinPet.mong.id : v['selected'];
     final fade = v['fade'];
     // #87 버전은 끌어 놓은 자리를 `free`에 저장했다. `place`가 없으면 그 값을 쓴다.
     final place = v['place'] is Map ? v['place'] : (v['free'] is Map ? v['free'] : null);

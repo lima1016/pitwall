@@ -18,7 +18,7 @@ double _pulse(double t, double width) => t.abs() >= width ? 0 : .5 + .5 * cos(pi
 /// 원화는 Image 위젯이 소유한다. 공용 시계가 바뀌면 그림만 다시 그린다.
 class CrewPainter extends CustomPainter {
   static bool usesSheet(BuiltinPet pet, PetMood mood) =>
-      pet == BuiltinPet.nori || pet == BuiltinPet.bunny && (mood == PetMood.working || mood == PetMood.waiting);
+      pet == BuiltinPet.mong || pet == BuiltinPet.bunny && (mood == PetMood.working || mood == PetMood.waiting);
 
   CrewPainter({required this.pet, required this.mood, required this.image, required this.clock, required this.start})
     : super(repaint: clock);
@@ -41,7 +41,7 @@ class CrewPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     canvas.save();
-    if (pet == BuiltinPet.nori) {
+    if (pet == BuiltinPet.mong) {
       canvas.scale(size.width / 640, size.height / 640);
       _Mong(canvas, image).draw(mood, seconds);
       canvas.restore();

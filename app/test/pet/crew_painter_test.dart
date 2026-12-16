@@ -172,7 +172,7 @@ void main() {
   }
   testWidgets('몽이는 동작 줄이기에서도 두 장 중 첫 표정만 한 마리 크기로 그린다', (tester) async {
     for (final mood in [PetMood.idle, PetMood.working]) {
-      await showPet(tester, BuiltinPet.nori, mood, reduce: true);
+      await showPet(tester, BuiltinPet.mong, mood, reduce: true);
       final image = painter(tester).image;
       expect((image.width, image.height), (1024, 512));
       final frame = await pixels(tester);
@@ -182,11 +182,11 @@ void main() {
     }
   });
   testWidgets('몽이는 대기 중 앞발로 두 번 톡톡 신호를 보낸다', (tester) async {
-    await showPet(tester, BuiltinPet.nori, PetMood.waiting);
+    await showPet(tester, BuiltinPet.mong, PetMood.waiting);
     final clock = ValueNotifier(0.0);
     addTearDown(clock.dispose);
     final active = CrewPainter(
-      pet: BuiltinPet.nori,
+      pet: BuiltinPet.mong,
       mood: PetMood.waiting,
       image: painter(tester).image,
       clock: clock,

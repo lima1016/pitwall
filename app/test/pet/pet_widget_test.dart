@@ -98,7 +98,7 @@ final figure = find.byKey(const ValueKey('pet-figure'));
 final bubble = find.byKey(const ValueKey('pet-bubble'));
 
 void main() {
-  for (final (id, name) in [(null, 'pit'), ('@nori', 'nori'), ('@bunny', 'bunny')]) {
+  for (final (id, name) in [(null, 'pit'), ('@mong', 'mong'), ('@bunny', 'bunny')]) {
     testWidgets('$name 펫은 세션 상태에 따라 네 그림을 바꿔 보여준다', (tester) async {
       final h = await pumpLayer(
         tester,
@@ -491,10 +491,10 @@ void main() {
 
     testWidgets('내장 펫을 바꿔도 가져온 펫 목록과 섞이지 않고 선택을 복원한다', (tester) async {
       final (pet, store) = await pumpMenu(tester);
-      expect(find.descendant(of: find.byKey(const ValueKey('pet-tile-@nori')), matching: find.text('몽이')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('pet-tile-@mong')), matching: find.text('몽이')), findsOneWidget);
       expect(find.descendant(of: find.byKey(const ValueKey('pet-tile-@bunny')), matching: find.text('코니')), findsOneWidget);
       expect(find.byKey(const ValueKey('pet-tile-@classic')), findsNothing);
-      for (final id in ['@nori', '@bunny', null]) {
+      for (final id in ['@mong', '@bunny', null]) {
         final tile = find.byKey(ValueKey('pet-tile-${id ?? 'builtin'}'));
         await tester.ensureVisible(tile);
         await tester.tap(tile);
