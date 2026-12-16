@@ -340,9 +340,7 @@ class PitwallApp extends StatelessWidget {
                     return Stack(
                       fit: StackFit.expand,
                       children: [
-                        // 바탕 층: 펫·숲·서킷 풍경.
-                        // Jira는 상세 패널이 열려도 펫이 가려지지 않도록 본문에서 그린다.
-                        if (theme.showArt && !(jira != null && context.pal.petTheme))
+                        if (theme.showArt)
                           ThemeArt(
                             sidebarWidth: collapsed || overlay ? SidebarRail.width : Sidebar.width,
                             clock: dayClock,
@@ -410,7 +408,7 @@ class PitwallApp extends StatelessWidget {
           debugShowCheckedModeBanner: false,
           theme: themeFor(light),
           darkTheme: themeFor(dark),
-          themeMode: theme.palette.fixed
+          themeMode: theme.palette.isPanorama
                 ? (light.brightness == Brightness.dark ? ThemeMode.dark : ThemeMode.light)
                 : theme.choice.mode,
           // 테마 전환은 즉시 바꾼다 (보간된 중간 색은 의미가 없다).

@@ -99,8 +99,6 @@ class _MarkPainter extends CustomPainter {
         return;
       case BrandMarkStyle.bunny:
         paintBunny(canvas, size.width);
-      case BrandMarkStyle.paw:
-        _paw(canvas, size);
       case BrandMarkStyle.racing:
         canvas.scale(size.width / 44);
         canvas.translate(0, 6);
@@ -129,22 +127,6 @@ class _MarkPainter extends CustomPainter {
       case BrandMarkStyle.tree:
         _tree(canvas, size);
     }
-  }
-
-  void _paw(Canvas canvas, Size size) {
-    canvas.scale(size.width / 32);
-    final ink = Paint()..color = p.brand;
-    for (final toe in const [Offset(5, 13), Offset(12, 7), Offset(20, 7), Offset(27, 13)]) {
-      canvas.drawOval(Rect.fromCenter(center: toe, width: 6, height: 8), ink);
-    }
-    canvas.drawPath(
-      Path()
-        ..moveTo(16, 13)
-        ..cubicTo(9, 13, 1, 30, 11, 28)
-        ..quadraticBezierTo(16, 26, 21, 28)
-        ..cubicTo(31, 30, 23, 13, 16, 13),
-      ink,
-    );
   }
 
   /// 숲 테마의 호수 위로 겹치는 두 능선.

@@ -95,9 +95,8 @@ void main() {
       (Palette.forestLight, .92),
       (Palette.grandPrixDark, .90),
       (Palette.grandPrixLight, .92),
-      (Palette.pit, .90),
-      (Palette.pi, .90),
-      (Palette.coni, .90),
+      (Palette.sketchbookLight, 1.0),
+      (Palette.sketchbookDark, 1.0),
     ]) {
       await tester.pumpWidget(MaterialApp(
         theme: ThemeData(extensions: [p]),

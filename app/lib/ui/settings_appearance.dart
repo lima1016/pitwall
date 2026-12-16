@@ -2,7 +2,7 @@ part of 'settings_dialog.dart';
 
 extension _Appearance on _SettingsDialogState {
   Widget _art(PaletteChoice choice, {bool header = false, bool fade = false}) {
-    if (choice == PaletteChoice.basic || (header && choice.fixed)) return const SizedBox.shrink();
+    if (choice == PaletteChoice.basic || (header && choice.isPanorama)) return const SizedBox.shrink();
     if (choice.isPanorama) {
       final picture = PanoramaArt(palettesOf(choice).$1.panorama!);
       if (!fade) return picture;
@@ -24,11 +24,7 @@ extension _Appearance on _SettingsDialogState {
       return SketchbookArt(dark: !light, compact: true);
     }
     final phase = _clock.phase.name;
-    final asset = switch (choice) {
-      PaletteChoice.forest => lakeAsset(_clock.phase),
-      PaletteChoice.grandPrix => 'assets/theme/circuit/$phase.webp',
-      _ => palettesOf(choice).$1.art!,
-    };
+    final asset = choice == PaletteChoice.forest ? lakeAsset(_clock.phase) : 'assets/theme/circuit/$phase.webp';
     final image = Image.asset(
       asset,
       excludeFromSemantics: true,
@@ -36,11 +32,8 @@ extension _Appearance on _SettingsDialogState {
       fit: BoxFit.cover,
       alignment: choice == PaletteChoice.grandPrix
           ? const Alignment(.65, .58)
-          : choice == PaletteChoice.forest
-          ? const Alignment(-.45, .55)
-          : const Alignment(.44, .25),
+          : const Alignment(-.45, .55),
     );
-    if (choice.isPet && fade) return Opacity(opacity: .16, child: image);
     if (!fade && !header) return image;
     if (choice == PaletteChoice.grandPrix && light) {
       // 밝은 패널 위에서는 제목과 조작부를 비우고 서킷 윤곽만 남긴다.
@@ -112,11 +105,11 @@ extension _Appearance on _SettingsDialogState {
       key: const ValueKey('settings-group-appearance'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (theme.palette.fixed)
+        if (theme.palette.isPanorama)
           _SettingRow(
             first: true,
-            title: theme.palette.isPet ? L.palettePet : L.palettePanorama,
-            hint: theme.palette.isPet ? L.petStyleHint : L.panoramaHint,
+            title: L.palettePanorama,
+            hint: L.panoramaHint,
             control: Segmented<PaletteChoice>(
               keyPrefix: 'palette',
               semanticPrefix: L.paletteLabel,
@@ -124,7 +117,7 @@ extension _Appearance on _SettingsDialogState {
               onChanged: theme.setPalette,
               options: [
                 for (final choice in PaletteChoice.values)
-                  if (choice.fixed && choice.isPet == theme.palette.isPet)
+                  if (choice.isPanorama)
                     SegmentOption(choice, _name(choice), id: choice.name),
               ],
             ),
@@ -153,14 +146,16 @@ extension _Appearance on _SettingsDialogState {
           builder: (context, box) {
             final width = box.maxWidth;
             final small = width < 324 ? width : ((width - 24) / 3).floorToDouble();
+            final large = width < 324 ? width : (width - 12) / 2;
             final h = (MediaQuery.sizeOf(context).height * .18 - 28).clamp(75.0, 116.0);
             return Wrap(
               spacing: 12,
               runSpacing: 12,
               children: [
-                for (final choice in PaletteChoice.values.where((c) => !c.fixed)) _card(choice, small, h, light),
-                _card(theme.panoramaStyle, small, h, light),
-                _card(theme.petStyle, small, h, light),
+                for (final choice in [PaletteChoice.basic, PaletteChoice.forest, PaletteChoice.grandPrix])
+                  _card(choice, small, h, light),
+                _card(theme.panoramaStyle, large, h, light),
+                _card(PaletteChoice.sketchbook, large, h, light),
               ],
             );
           },
@@ -187,25 +182,14 @@ extension _Appearance on _SettingsDialogState {
     PaletteChoice.midnight => L.paletteMidnight,
     PaletteChoice.aurora => L.paletteAurora,
     PaletteChoice.sunset => L.paletteSunset,
-    PaletteChoice.pit => L.palettePit,
-    PaletteChoice.pi => L.petNori,
-    PaletteChoice.coni => L.petBunny,
   };
 
   Widget _card(PaletteChoice choice, double width, double height, bool light) {
     final p = context.pal;
     final selected = choice == widget.theme.palette;
     final circuitLight = widget.theme.showArt && choice == PaletteChoice.grandPrix && light;
-    final label = choice.isPet
-        ? L.palettePet
-        : choice.isPanorama
-        ? L.palettePanorama
-        : _name(choice);
-    final id = choice.isPet
-        ? 'pet'
-        : choice.isPanorama
-        ? 'panorama'
-        : choice.name;
+    final label = choice.isPanorama ? L.palettePanorama : _name(choice);
+    final id = choice.isPanorama ? 'panorama' : choice.name;
     final (day, night) = palettesOf(choice);
     final tone = light ? day : night;
     Widget bar(double width, Color color) => Container(
@@ -311,7 +295,7 @@ extension _Appearance on _SettingsDialogState {
                             ),
                           ),
                         ),
-                      if ((!choice.fixed && choice != PaletteChoice.sketchbook) || !widget.theme.showArt)
+                      if ((!choice.isPanorama && choice != PaletteChoice.sketchbook) || !widget.theme.showArt)
                         Positioned(
                           left: width * .29,
                           top: height * .12,
@@ -341,7 +325,7 @@ extension _Appearance on _SettingsDialogState {
                           TextSpan(
                             text: label,
                             children: [
-                              if (choice.fixed)
+                              if (choice.isPanorama)
                                 TextSpan(
                                   text: '  ${_name(choice)}',
                                   style: F.text(size: 12, color: p.muted),
@@ -353,7 +337,7 @@ extension _Appearance on _SettingsDialogState {
                           style: F.text(size: 13, weight: 560, color: p.fg),
                         ),
                       ),
-                      if (width > (choice.fixed ? 255 : 200))
+                      if (width > (choice.isPanorama ? 255 : 200))
                         for (final color in [tone.surface, tone.brand, tone.question])
                           Container(
                             margin: const EdgeInsets.only(right: 6),

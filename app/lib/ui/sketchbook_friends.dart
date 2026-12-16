@@ -79,7 +79,7 @@ class _FriendsPainter extends CustomPainter {
 
 extension _Friends on _Pencil {
   void friend(_Friend person, Color color) {
-    final hair = dark ? const Color(0xFFE3B782) : const Color(0xFF774537);
+    final hair = dark ? const Color(0xFFD69D69) : const Color(0xFF774537);
     final bob = person == _Friend.olivia;
     final wavy = person == _Friend.lima;
     final length = bob || wavy ? 22.0 : 59.0;
@@ -118,8 +118,12 @@ extension _Friends on _Pencil {
     }
     c.save();
     c.rotate([-.09, .06, .04, -.06][person.index]);
-    oval(ink, 0, 0, 28, 28);
-    smile(0, 2);
+    if (dark) {
+      c.drawOval(const Rect.fromLTWH(-28, -28, 56, 56), Paint()..color = const Color(0xFFFFD8B6));
+    }
+    final faceInk = dark ? _ink : ink;
+    oval(faceInk, 0, 0, 28, 28);
+    smile(0, 2, color: faceInk);
     stroke(pink, [-22, 9, -16, 8], width: 4);
     stroke(pink, [16, 8, 22, 9], width: 4);
     for (final s in [-1.0, 1.0]) {

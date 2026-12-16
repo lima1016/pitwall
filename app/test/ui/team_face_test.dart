@@ -9,7 +9,7 @@ void main() {
       (Palette.dark, 'basic'),
       (Palette.forestDark, 'forest'),
       (Palette.grandPrixDark, 'grand_prix'),
-      (Palette.pi, 'basic'),
+      (Palette.sketchbookLight, 'basic'),
     ]) {
       await tester.pumpWidget(
         MaterialApp(

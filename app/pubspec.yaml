@@ -28,7 +28,6 @@ flutter:
   assets:
     # 테마 바탕 그림 (출처는 같은 폴더 SOURCES.md)
     - assets/theme/panorama/
-    - assets/theme/pets/
     - assets/theme/lake/
     - assets/theme/circuit/
     - assets/release_notes.json

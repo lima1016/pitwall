@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 part 'sketchbook_friends.dart';
+part 'sketchbook_night.dart';
 
 const _ink = Color(0xFF563945);
 const _paper = Color(0xFFFFF9E9);
@@ -108,6 +109,14 @@ class _MarginPainter extends CustomPainter {
     c.translate((size.width - 225 * scale) / 2, size.height - 185 * scale);
     c.scale(scale);
     final p = _Pencil(c, dark);
+    if (dark) {
+      p.at(114, 104, p.owl);
+      p.star(36, 39, p.gold);
+      p.star(163, 23, p.pink);
+      p.star(197, 69, p.blue);
+      c.restore();
+      return;
+    }
     // 나비가 꽃밭으로 날아온 길.
     for (int i = 0; i < 14; i++) {
       final x = 14 + i * 9.0;
@@ -206,7 +215,25 @@ class _Doodle extends CustomPainter {
     c.scale(scale);
     final w = size.width / scale, h = size.height / scale;
     final pencil = _Pencil(c, dark);
-    if (compact) {
+    if (dark) {
+      if (compact) {
+        pencil.at(w * .30, 26, pencil.moon);
+        pencil.at(w * .34, h - 176, pencil.camp);
+        pencil.at(w - 153, 24, pencil.planet);
+      } else {
+        pencil.at(36, 25, pencil.moon);
+        pencil.at(w * .34, 42, pencil.comet);
+        pencil.at(w - 148, 78, pencil.planet);
+        if (size.width >= 700) {
+          pencil.at(65, h * .47, pencil.constellation);
+          pencil.star(w - 90, h * .46, pencil.gold);
+          pencil.star(w - 61, h * .56, pencil.violet);
+        }
+        pencil.at(20, h - 175, pencil.camp);
+        if (size.height >= 480) pencil.at(w * .47, h - 98, pencil.fire);
+        pencil.at(w - 245, h - 165, pencil.bear);
+      }
+    } else if (compact) {
       pencil.at(w * .30, 22, pencil.sun);
       pencil.at(w * .31, h - 180, pencil.house);
       pencil.at(w - 125, 20, pencil.rocket);
@@ -260,6 +287,11 @@ class _Pencil {
     }
     if (fill) {
       path.close();
+      // 밤에는 색연필 사이로 바탕이 너무 많이 비치지 않게 밑색을 깐다.
+      if (dark) {
+        final opacity = color == gold || color == ink ? .55 : .22;
+        c.drawPath(path, Paint()..color = color.withValues(alpha: opacity));
+      }
       c.save();
       c.clipPath(path);
       final box = path.getBounds().inflate(2);
@@ -301,11 +333,12 @@ class _Pencil {
     stroke(color, points, fill: fill);
   }
 
-  void smile(double x, double y) {
+  void smile(double x, double y, {Color? color}) {
+    final pen = color ?? ink;
     at(x, y, () {
-      stroke(ink, [-11, -4, -11, 1]);
-      stroke(ink, [10, -6, 11, 0]);
-      stroke(ink, [-9, 7, -5, 12, 2, 13, 8, 9, 10, 6], width: 2.5);
+      stroke(pen, [-11, -4, -11, 1]);
+      stroke(pen, [10, -6, 11, 0]);
+      stroke(pen, [-9, 7, -5, 12, 2, 13, 8, 9, 10, 6], width: 2.5);
     });
   }
 
