@@ -56,6 +56,7 @@ enum PaletteChoice {
   basic('basic'),
   forest('forest'),
   grandPrix('grandPrix'),
+  sketchbook('sketchbook'),
   midnight('midnight'),
   aurora('aurora'),
   sunset('sunset'),

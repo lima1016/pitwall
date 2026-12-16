@@ -313,7 +313,7 @@ void main() {
     expect(theme.terminalFontSize, terminalFontMax);
   });
 
-  testWidgets('스타일 다섯 개와 고정 색상 선택은 시스템 및 일반 밝기에서 독립적이다', (tester) async {
+  testWidgets('스타일 여섯 개와 고정 색상 선택은 시스템 및 일반 밝기에서 독립적이다', (tester) async {
     addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
     final theme = ThemeController(SettingsStore(null));
     await pumpApp(tester, theme: theme);
@@ -327,7 +327,9 @@ void main() {
     }
     expect(key('pi'), findsNothing);
     expect(key('aurora'), findsNothing);
-    expect(tester.getSize(key('pet')).width, greaterThan(tester.getSize(key('basic')).width));
+    for (final id in ['forest', 'grandPrix', 'sketchbook', 'panorama', 'pet']) {
+      expect(tester.getSize(key(id)), tester.getSize(key('basic')));
+    }
     await pick('panorama');
     expect(paletteOf(tester), same(Palette.midnight));
     for (final (id, palette) in [('midnight', Palette.midnight), ('sunset', Palette.sunset), ('aurora', Palette.aurora)]) {
@@ -389,6 +391,27 @@ void main() {
     }
   });
 
+  testWidgets('낙서장은 밝기에 맞춰 바뀌고 배경 그림만 끌 수 있다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    await pumpApp(tester, theme: theme);
+    await openSettings(tester);
+    await section(tester, SettingsSection.appearance);
+    await tester.tap(find.byKey(const ValueKey('palette-sketchbook')));
+    await tester.pumpAndSettle();
+    expect(theme.palette.wire, 'sketchbook');
+    for (final mode in ['dark', 'light']) {
+      await tester.tap(find.byKey(ValueKey('theme-$mode')));
+      await tester.pumpAndSettle();
+      expect(paletteOf(tester).brightness.name, mode);
+      expect(Look.current.family, 'Gowun Dodum');
+      expect(find.byKey(const ValueKey('sketchbook-art')), findsOneWidget);
+    }
+    await theme.setArt(false);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('sketchbook-art')), findsNothing);
+    expect(theme.palette.wire, 'sketchbook');
+  });
+
   testWidgets('일반: 스타일 [숲]을 누르면 색·모양이 바로 바뀌고, [기본]으로 돌아오면 모양도 돌아온다', (tester) async {
     final theme = ThemeController(SettingsStore(null));
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
@@ -428,7 +451,7 @@ void main() {
     expect(hangulTexts(tester), ['한국어'], reason: '언어 이름 말고는 한글이 남지 않는다');
   });
 
-  testWidgets('스타일은 화면 모드 아래 두 열로 정렬한다', (tester) async {
+  testWidgets('스타일은 화면 모드 아래 세 열로 정렬한다', (tester) async {
     for (final size in const [Size(1400, 900), Size(640, 480)]) {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;

@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/day_phase.dart';
 import '../theme/tokens.dart';
+import 'sketchbook.dart';
 
 // 서킷의 물리 픽셀 기준 확대 한도. 창 밖으로 잘리는 축도 이 한도를 넘지 않는다.
 const _maxScale = 1.25;
@@ -84,6 +85,9 @@ class _ThemeArtState extends State<ThemeArt> {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    if (p.look == Look.sketchbook) {
+      return SketchbookArt(key: const ValueKey('sketchbook-art'), dark: p.brightness == Brightness.dark);
+    }
     if (p.panorama case final scene?) {
       return IgnorePointer(
         key: const ValueKey('panorama-scenery'),

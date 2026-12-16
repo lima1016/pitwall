@@ -284,6 +284,80 @@ class Palette extends ThemeExtension<Palette> {
     look: Look.pet,
   );
 
+  static const sketchbookLight = Palette(
+    brightness: Brightness.light,
+    bg: Color(0xFFFFFBF2),
+    panel: Color(0xFFF9E9E4),
+    surface: Color(0xFFFFFFFC),
+    surfaceHover: Color(0xFFFCE4DF),
+    fg: Color(0xFF473342),
+    fg2: Color(0xFF624B55),
+    muted: Color(0xFF765E67),
+    faint: Color(0xFF765E67),
+    brand: Color(0xFFA53858),
+    onBrand: Color(0xFFFFFFFF),
+    accent: Color(0xFF226974),
+    accentHover: Color(0xFF15505C),
+    ring: Color(0x80226974),
+    line: Color(0x395D3946),
+    lineSoft: Color(0x195D3946),
+    fill: Color(0xFFFFFFFC),
+    fillHover: Color(0x19AA3858),
+    hot: Color(0xFF964813),
+    hotBg: Color(0x15964813),
+    ok: Color(0xFF356849),
+    bad: Color(0xFFAA2838),
+    badBg: Color(0x16AA2838),
+    surface2: Color(0xFFFBF0E5),
+    lineStrong: Color(0x655D3946),
+    hotLine: Color(0x70964813),
+    okBg: Color(0x16356849),
+    run: Color(0xFF226974),
+    runBg: Color(0x15226974),
+    termBg: Color(0xFFFFFCF6),
+    ready: Color(0xFF695193),
+    readyBg: Color(0x16695193),
+    terminal: _coniTerminal,
+    look: Look.sketchbook,
+  );
+
+  static const sketchbookDark = Palette(
+    brightness: Brightness.dark,
+    bg: Color(0xFF292535),
+    panel: Color(0xFF231F2D),
+    surface: Color(0xFF373143),
+    surfaceHover: Color(0xFF493C51),
+    fg: Color(0xFFFFF4E4),
+    fg2: Color(0xFFEBD9DB),
+    muted: Color(0xFFCBB9C6),
+    faint: Color(0xFFBDAABA),
+    brand: Color(0xFFFFA6B9),
+    onBrand: Color(0xFF361A2B),
+    accent: Color(0xFF8BDDDC),
+    accentHover: Color(0xFFB5F2EB),
+    ring: Color(0x808BDDDC),
+    line: Color(0x38FFE5DA),
+    lineSoft: Color(0x1AFFE5DA),
+    fill: Color(0xFF373143),
+    fillHover: Color(0x21FFA6B9),
+    hot: Color(0xFFFFBD7E),
+    hotBg: Color(0x1FFFBD7E),
+    ok: Color(0xFFB5DB95),
+    bad: Color(0xFFFF9693),
+    badBg: Color(0x1FFF9693),
+    surface2: Color(0xFF302B3B),
+    lineStrong: Color(0x65FFE5DA),
+    hotLine: Color(0x70FFBD7E),
+    okBg: Color(0x1FB5DB95),
+    run: Color(0xFF8BDDDC),
+    runBg: Color(0x1F8BDDDC),
+    termBg: Color(0xFF282A36),
+    ready: Color(0xFFC5B6FF),
+    readyBg: Color(0x1FC5B6FF),
+    terminal: _darkTerminal,
+    look: Look.sketchbook,
+  );
+
   /// 숲의 카드와 코드 블록은 풍경 위에서도 글자를 읽을 수 있도록 불투명하게 둔다.
   static const forestDark = Palette(
     brightness: Brightness.dark,
@@ -776,8 +850,8 @@ extension PaletteContext on BuildContext {
   Palette get pal => Theme.of(this).extension<Palette>() ?? Palette.dark;
 }
 
-/// 로고 모양: 기본과 파노라마는 앱 아이콘, 펫은 발바닥, 숲은 나무, 그랑프리는 레이싱 마크.
-enum BrandMarkStyle { appIcon, paw, tree, racing }
+/// 로고 모양: 기본과 파노라마는 앱 아이콘, 펫은 발바닥, 숲은 나무, 그랑프리는 레이싱 마크, 낙서장은 토끼.
+enum BrandMarkStyle { appIcon, paw, tree, racing, bunny }
 
 /// 테마 묶음마다 다른 모양과 글꼴. 색은 [Palette]에 있다.
 @immutable
@@ -811,6 +885,15 @@ class Look {
   static const basic = Look(xs: 4, sm: 6, md: 8, lg: 12, button: 6);
   static const pet = Look(xs: 6, sm: 9, md: 12, lg: 16, button: 12, mark: BrandMarkStyle.paw);
   static const grandPrix = Look(xs: 4, sm: 6, md: 10, lg: 12, button: 6, mark: BrandMarkStyle.racing);
+  static const sketchbook = Look(
+    xs: 5,
+    sm: 9,
+    md: 13,
+    lg: 18,
+    button: 12,
+    family: 'Gowun Dodum',
+    mark: BrandMarkStyle.bunny,
+  );
   static const forest = Look(
     xs: 6,
     sm: 10,

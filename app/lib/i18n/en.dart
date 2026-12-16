@@ -809,6 +809,8 @@ class EnStrings extends Strings {
   @override
   final palettePit = 'Pit';
   @override
+  final paletteSketchbook = 'Sketchbook';
+  @override
   final paletteForest = 'Forest';
   @override
   final paletteGrandPrix = 'Grand Prix';

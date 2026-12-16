@@ -391,6 +391,7 @@ abstract class Strings {
   String get panoramaHint;
   String get petStyleHint;
   String get palettePit;
+  String get paletteSketchbook;
   String get paletteForest;
   String get paletteGrandPrix;
   String get raceSystem;

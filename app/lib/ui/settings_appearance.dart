@@ -19,6 +19,10 @@ extension _Appearance on _SettingsDialogState {
     }
     final p = context.pal;
     final light = p.brightness == Brightness.light;
+    if (choice == PaletteChoice.sketchbook) {
+      if (fade) return const SizedBox.shrink();
+      return SketchbookArt(dark: !light, compact: true);
+    }
     final phase = _clock.phase.name;
     final asset = switch (choice) {
       PaletteChoice.forest => lakeAsset(_clock.phase),
@@ -149,15 +153,14 @@ extension _Appearance on _SettingsDialogState {
           builder: (context, box) {
             final width = box.maxWidth;
             final small = width < 324 ? width : ((width - 24) / 3).floorToDouble();
-            final large = width < 324 ? width : (width - 12) / 2;
             final h = (MediaQuery.sizeOf(context).height * .18 - 28).clamp(75.0, 116.0);
             return Wrap(
               spacing: 12,
               runSpacing: 12,
               children: [
                 for (final choice in PaletteChoice.values.where((c) => !c.fixed)) _card(choice, small, h, light),
-                _card(theme.panoramaStyle, large, h * 1.2, light),
-                _card(theme.petStyle, large, h * 1.2, light),
+                _card(theme.panoramaStyle, small, h, light),
+                _card(theme.petStyle, small, h, light),
               ],
             );
           },
@@ -178,6 +181,7 @@ extension _Appearance on _SettingsDialogState {
 
   String _name(PaletteChoice choice) => switch (choice) {
     PaletteChoice.basic => L.paletteBasic,
+    PaletteChoice.sketchbook => L.paletteSketchbook,
     PaletteChoice.forest => L.paletteForest,
     PaletteChoice.grandPrix => L.paletteGrandPrix,
     PaletteChoice.midnight => L.paletteMidnight,
@@ -307,7 +311,7 @@ extension _Appearance on _SettingsDialogState {
                             ),
                           ),
                         ),
-                      if (!choice.fixed || !widget.theme.showArt)
+                      if ((!choice.fixed && choice != PaletteChoice.sketchbook) || !widget.theme.showArt)
                         Positioned(
                           left: width * .29,
                           top: height * .12,

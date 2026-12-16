@@ -797,6 +797,8 @@ class KoStrings extends Strings {
   @override
   final palettePit = '피트';
   @override
+  final paletteSketchbook = '낙서장';
+  @override
   final paletteForest = '숲';
   @override
   final paletteGrandPrix = '그랑프리';

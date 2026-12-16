@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../i18n/strings.dart';
 import '../notify/desktop_shell.dart';
 import '../theme/tokens.dart';
+import 'sketchbook.dart';
 
 /// macOS는 기본 제목 표시줄과 신호등 버튼을 쓴다. 테스트가 바꿀 수 있게 `Platform` 대신 이것을 본다.
 bool get nativeTitleBar => defaultTargetPlatform == TargetPlatform.macOS;
@@ -96,6 +97,8 @@ class _MarkPainter extends CustomPainter {
     switch (p.look.mark) {
       case BrandMarkStyle.appIcon:
         return;
+      case BrandMarkStyle.bunny:
+        paintBunny(canvas, size.width);
       case BrandMarkStyle.paw:
         _paw(canvas, size);
       case BrandMarkStyle.racing:
