@@ -396,7 +396,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - **M6.7** 오래 켜 두기: 끝난 PTY 16개, 안 보이는 터미널 5초 뒤 `pty.detach`, 로그 회전.
 - **M6.8** 업데이트: PowerShell 없음. 준비(sha256·서명 확인, zip 300MB 상한, `..`·절대 경로 거부, 푼 `pitwall_app.exe` 버전 = 태그 > 지금 버전)와 적용(`apply.exe update-apply`)을 나눈다. 적용은 설치 폴더를 통째로 옮기지 않고 pitwall 것(M6.10)과 `new` 맨 위 이름만 옮기며, pitwall 것이 아닌 파일과 겹치면 멈춘다(`conflict`). 10초 뒤에도 남은 설치 폴더의 pitwall exe만 끈다. 진행은 작업 폴더 `moving`에 적어 끊기면 다음 서버 시작이 `--resume`으로 마저 하고, 실패하면 되돌린다. 기록에 경로·프롬프트·토큰 없음. install.ps1은 확인값·서명이 없으면 멈추고 남의 폴더를 지우지 않는다.
 - **M6.9** 대시보드·디스크 정리: 재기·정리는 요청할 때만, 한 번에 하나(409). 이름·크기·수정 시각만 보고 내용은 읽지 않는다. 링크·정션은 따라가지 않고 지우기 직전 루트 아래인지 다시 보며, 폴더 자체는 지우지 않는다.
-  - 대상: 공식 문서가 "Cleaned up automatically"라고 적은 Claude Code 폴더(`~/.claude`의 캐시 폴더·`file-history/`·`projects/` 대화 기록, UUID 이름만, `CLAUDE_CONFIG_DIR` 우선), `%TEMP%`(이름이 `temp`/`tmp`일 때만), `settings.json.pitwall-backup-*`(최근 3개 제외), Codex `cache`의 도구 목록 파일과 `sessions` rollout(사용자 결정 2026-12-12, `codex delete --force <id>`로 지우고 안 되면 파일만). `memory/`·`plans/`·`settings.json`·`history.jsonl`·로그인 정보 등 그 밖은 건드리지 않는다.
+  - 대상: 공식 문서가 "Cleaned up automatically"라고 적은 Claude Code 폴더(`~/.claude`의 캐시 폴더·`file-history/`·`projects/` 대화 기록, UUID 이름만, `CLAUDE_CONFIG_DIR` 우선), 임시 폴더(Windows `%TEMP%`, macOS `$TMPDIR`. 이름이 `temp`/`tmp`이거나 `/var/folders/<a>/<b>/T`일 때만), `settings.json.pitwall-backup-*`(최근 3개 제외), Codex `cache`의 도구 목록 파일과 `sessions` rollout(사용자 결정 2026-12-12, `codex delete --force <id>`로 지우고 안 되면 파일만). `memory/`·`plans/`·`settings.json`·`history.jsonl`·로그인 정보 등 그 밖은 건드리지 않는다.
   - 대화 기록·체크포인트는 세션 묶음 단위로, 가장 최근 파일이 기간(`history_days`, 기본 7일) 안이면 묶음째 남긴다. 보드의 끝나지 않은 세션과 [이어서 하기]로 열 수 있는 기록은 늘 남긴다.
 - **M6.10** 설치 창·제거: 제거는 확인 창 동의로만 시작한다. 설치·업데이트·제거는 설치 목록 `pitwall-files.txt`와 릴리스 이름(`pitwall.exe`·`pitwall_app.exe`·`pitwall-hook.exe`·`flutter_windows.dll`·`msvcp140.dll`·`vcruntime140.dll`·`vcruntime140_1.dll`·`LICENSE`·`uninstall.ps1`·`pitwall-files.txt`·`data/`)이 겹치는 것만 다룬다(목록이 없으면 릴리스 이름 전부). 다른 파일은 남기고 폴더는 비었을 때만 지우며, 실행 중이면 강제로 끄지 않고 멈춘다. 릴리스가 이 밖의 이름을 넣으면 release.yml이 멈춘다. `~/.pitwall`은 pitwall이 만든 이름만 지우고 설정·기록과 `%APPDATA%\pitwall`은 남긴다.
 - **M6.11** macOS(Apple Silicon, 미리 보기): `pitwall-macos-arm64.zip`(ad-hoc 서명, `.sha256`·`.sig`·`.sshsig`). `install.sh`는 sha256과 `.sshsig`가 모두 맞을 때만 설치한다. 앱 안 업데이트는 M6.8처럼 확인한 뒤 `renamex_np(RENAME_SWAP)`로 번들째 맞바꾸고, 실패하면 되돌리거나 설치 명령만 보인다. 샌드박스 끔.
@@ -491,6 +491,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-01 | [이어서 하기]는 `--resume <id>`(fork 없음), 제목 안 남김 | 프롬프트 저장 회피 |
 | 2026-12-01 | 디스크 정리는 Claude Code가 지우는 폴더·%TEMP%·init 백업만, 세션 보호 | `claude purge`는 `memory/`까지 지움 |
 | 2026-12-05 | 디스크 정리: 체크포인트·대화 기록은 세션 묶음 단위, 기본 7일(1/3/5로 줄일 수 있음), 열 수 없는 [이어서 하기] 기록은 보호 안 함, UUID 이름만, `%TEMP%` 이름 일치, 재기 상한·45초 캐시 | 파일 단위면 되감기 앞쪽이 지워짐, 1일 기본이면 pitwall 밖 세션 `--resume`이 깨짐(사용자 결정), `Templates` 통과, 열 때마다 `%TEMP%` 전체 |
+| 2026-12-16 | 디스크 정리: macOS는 `$TMPDIR`(`/var/folders/<a>/<b>/T`)도 임시 폴더로 본다 | 이름 규칙(`temp`/`tmp`)에 걸려 macOS에서는 늘 0이었다 |
 | 2026-12-01 | 업데이트는 sha256 검증 후 이름 바꾸기로 교체, 실패하면 되돌림 | EDR, 중간 끊김 |
 | 2026-12-08 | 업데이트는 폴더 대신 릴리스 이름과 `new` 맨 위 이름만 옮기고, 진행 단계를 `moving`에 적어 이어서 함 | 공용 폴더에 설치하면 사용자 파일까지 옮겨 지웠다, 적용 exe는 옛 버전이라 새 이름을 모른다, 끊긴 교체를 이어야 한다 |
 | 2026-12-08 | 끊긴 업데이트는 서버 시작 때 `apply.exe --resume`을 분리해 띄워 마치고 서버는 끝냄 | 실행 중인 서버 exe는 지울 수 없고 교체 대상이다(사용자 결정) |

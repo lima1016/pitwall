@@ -1,6 +1,8 @@
 // 화면 문구 사: 두 사전이 같은 키를 갖고(컴파일로 보장), 함수형 문구가 언어마다 맞게 나온다.
 
+import 'package:flutter/foundation.dart' show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pitwall_app/api/maintenance.dart' show DiskItemId;
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/en.dart';
 import 'package:pitwall_app/i18n/ko.dart';
@@ -128,4 +130,17 @@ void main() {
     expect(en.waitFor(const Duration(hours: 1, minutes: 5)), '1h 5m');
   });
 
+  test('디스크 정리의 임시 폴더는 그 OS의 이름과 위치로 적는다', () {
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    expect(ko.diskItem(DiskItemId.temp), 'Windows 임시 폴더');
+    expect(ko.diskItemHint(DiskItemId.temp), contains('%TEMP%'));
+    expect(en.diskItemHint(DiskItemId.temp), contains('%TEMP%'));
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    expect(ko.diskItem(DiskItemId.temp), 'macOS 임시 폴더');
+    expect(en.diskItem(DiskItemId.temp), 'macOS temp folder');
+    for (final dict in [ko, en]) {
+      expect(dict.diskItemHint(DiskItemId.temp), allOf(contains(r'$TMPDIR'), isNot(contains('%TEMP%'))));
+    }
+  });
 }
