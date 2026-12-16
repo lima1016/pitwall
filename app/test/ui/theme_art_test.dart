@@ -53,7 +53,7 @@ void main() {
       await tester.pumpWidget(MaterialApp(
         home: RepaintBoundary(
           key: key,
-          child: SketchbookFriends(dark: dark, action: const SizedBox.shrink()),
+          child: SketchbookFriends(dark: dark),
         ),
       ));
       final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(key));
@@ -106,7 +106,7 @@ void main() {
               expect(strokes(x, y), greaterThan(100), reason: '$x, $y');
             }
           }
-          expect(strokes(410, 210), 0);
+          expect(strokes(410, 210), greaterThan(100));
           // 800×600 창에서 왼쪽 아래 집의 창문 안쪽을 검사한다.
           var roof = 0;
           for (var y = 505; y < 520; y++) {

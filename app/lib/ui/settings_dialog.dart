@@ -464,12 +464,22 @@ class _SettingsDialogState extends State<SettingsDialog> {
                     ),
                     child: Stack(
                       children: [
-                        if (widget.theme.showArt) Positioned.fill(child: _art(widget.theme.palette, header: true)),
+                        if (widget.theme.showArt && p.look != Look.sketchbook)
+                          Positioned.fill(child: _art(widget.theme.palette, header: true)),
                         Padding(
                           padding: const EdgeInsets.fromLTRB(22, 16, 12, 16),
                           child: Row(
                             children: [
                               Expanded(child: _SectionTitle(_label(_section), _desc(_section))),
+                              if (widget.theme.showArt && p.look == Look.sketchbook)
+                                SizedBox(
+                                  width: ((width - navWidth - 340) * .6).clamp(0.0, 158.0),
+                                  height: 44,
+                                  child: SketchbookFriends.miniature(
+                                    key: const ValueKey('settings-sketchbook-preview'),
+                                    dark: p.brightness == Brightness.dark,
+                                  ),
+                                ),
                               if (_section == SettingsSection.terminal)
                                 _TerminalRestore(theme: widget.theme, initial: _initialTerminal)
                               else if (_undo[_section] case final undo?)

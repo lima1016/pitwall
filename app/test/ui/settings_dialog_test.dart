@@ -29,7 +29,7 @@ import 'package:pitwall_app/ui/terminal_pane.dart' show TerminalFontScope;
 
 import '../pet/fakes.dart' show FakeBoard;
 import '../pet/pet_widget_test.dart' show MemoryStore;
-import '../widget_test.dart' show FakeController, paletteOf, projects, pumpApp;
+import '../widget_test.dart' show FakeController, paletteOf, projects, pumpApp, session;
 import 'focus_split_test.dart' show owned, connectFakeSocket;
 import 'language_test.dart' show expectClean, hangulTexts;
 
@@ -355,6 +355,27 @@ void main() {
     }
   });
 
+  testWidgets('낙서장 네 친구는 공통 배경 중앙에 고정되고 배경 그림과 함께 꺼진다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    await theme.setPalette(PaletteChoice.sketchbook);
+    await pumpApp(tester, theme: theme, sessions: List.generate(24, (i) => session('friend-$i')));
+    await tester.pumpAndSettle();
+    final friends = find.byKey(const ValueKey('sketchbook-friends'));
+    final list = find.ancestor(of: find.byKey(const ValueKey('board-project-p1')), matching: find.byType(ListView));
+    final rect = tester.getRect(friends);
+    final center = tester.getCenter(find.byKey(const ValueKey('sketchbook-art')));
+    expect((rect.center - center).distance, lessThan(.01));
+    expect(rect.width, greaterThan(320));
+    expect(find.ancestor(of: friends, matching: find.byType(IgnorePointer)), findsWidgets);
+    expect(find.byKey(const ValueKey('empty-new-session')), findsNothing);
+    await tester.drag(list, const Offset(0, -500));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(friends), rect);
+    await theme.setArt(false);
+    await tester.pumpAndSettle();
+    expect(friends, findsNothing);
+  });
+
   testWidgets('낙서장은 밝기에 맞춰 바뀌고 배경 그림만 끌 수 있다', (tester) async {
     final theme = ThemeController(SettingsStore(null));
     await pumpApp(tester, theme: theme);
@@ -370,6 +391,9 @@ void main() {
       expect(Look.current.family, 'Gowun Dodum');
       expect(find.byKey(const ValueKey('sketchbook-art')), findsOneWidget);
       expect(find.byKey(const ValueKey('sketchbook-sidebar')), findsOneWidget);
+      final preview = find.byKey(const ValueKey('settings-sketchbook-preview'));
+      expect(preview, findsOneWidget);
+      expect(tester.getCenter(preview).dx, greaterThan(tester.getCenter(find.byKey(const ValueKey('settings-header'))).dx));
       final friends = find.byKey(const ValueKey('sketchbook-friends'));
       expect(tester.widget<Semantics>(friends).properties.label, 'My Best Friends — Elizabeth, Daizy, Lima, Olivia');
       expect(find.byKey(const ValueKey('empty-new-session')), findsOneWidget);
@@ -378,6 +402,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('sketchbook-art')), findsNothing);
     expect(find.byKey(const ValueKey('sketchbook-sidebar')), findsNothing);
+    expect(find.byKey(const ValueKey('settings-sketchbook-preview')), findsNothing);
     expect(find.byKey(const ValueKey('sketchbook-friends')), findsNothing);
     expect(theme.palette.wire, 'sketchbook');
   });

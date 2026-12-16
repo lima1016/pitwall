@@ -14,7 +14,6 @@ import '../state/jira_screen.dart';
 import '../state/jira_team.dart' show JiraEasyStore;
 import '../state/status_groups.dart';
 import '../theme/tokens.dart';
-import 'sketchbook.dart';
 import 'board_worktrees.dart';
 import 'common.dart';
 import 'context_menu.dart' show ContextMenuRegion;
@@ -326,6 +325,7 @@ class BoardGrid extends StatelessWidget {
     final board = controller.board;
     final filter = controller.filter;
     final list = board.filtered(filter);
+    final friends = p.look == Look.sketchbook && (TerminalFontScope.maybeOf(context)?.showArt ?? true);
     if (list.isEmpty) {
       // 범위 전체가 비었으면 [+ 새 세션], 필터로 비었으면 제목·설명만 (8.1 "M6.0 UI 개편" 빈 상태).
       // hook 설치는 명령 칩 대신 위 연결 카드가 맡는다(#40).
@@ -338,10 +338,10 @@ class BoardGrid extends StatelessWidget {
               onPressed: () => openNewSession(context, controller),
             )
           : null;
-      if (action != null && p.look == Look.sketchbook && (TerminalFontScope.maybeOf(context)?.showArt ?? true)) {
-        return SketchbookFriends(
-          dark: p.brightness == Brightness.dark,
-          action: Tooltip(message: L.boardEmpty, child: action),
+      if (action != null && friends) {
+        return Align(
+          alignment: const Alignment(0, .55),
+          child: Tooltip(message: L.boardEmpty, child: action),
         );
       }
       return EmptyState(
@@ -376,7 +376,7 @@ class BoardGrid extends StatelessWidget {
     Widget rows(List<Session> sessions) => Container(
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: p.surface,
+        color: p.cardFill,
         borderRadius: BorderRadius.circular(p.look.scenery ? R.lg : 10),
         border: Border.all(color: p.line),
       ),

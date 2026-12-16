@@ -13,9 +13,22 @@ enum _Friend {
 }
 
 class SketchbookFriends extends StatelessWidget {
-  const SketchbookFriends({super.key, required this.dark, required this.action});
+  const SketchbookFriends({super.key, required this.dark});
   final bool dark;
-  final Widget action;
+
+  static Widget miniature({required bool dark, Key? key}) => FittedBox(
+    key: key,
+    child: CustomPaint(size: const Size(500, 140), painter: _FriendsPainter(dark, miniature: true)),
+  );
+
+  Widget _picture(double width) => Semantics(
+    key: const ValueKey('sketchbook-friends'),
+    image: true,
+    label: '$_title — ${_Friend.values.map((f) => f.label).join(', ')}',
+    child: RepaintBoundary(
+      child: CustomPaint(size: Size(width, width * .44), painter: _FriendsPainter(dark)),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -23,42 +36,29 @@ class SketchbookFriends extends StatelessWidget {
       // 넓은 화면에서는 양옆의 연과 행성이 들어갈 공간을 둔다.
       final available = box.maxWidth * (box.maxWidth < 700 ? .91 : .60);
       final width = math.min(580.0, math.min(available, box.maxHeight * .86));
-      return Center(
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Semantics(
-                key: const ValueKey('sketchbook-friends'),
-                image: true,
-                label: '$_title — ${_Friend.values.map((f) => f.label).join(', ')}',
-                child: RepaintBoundary(
-                  child: CustomPaint(size: Size(width, width * .44), painter: _FriendsPainter(dark)),
-                ),
-              ),
-              const SizedBox(height: 10),
-              action,
-            ],
-          ),
-        ),
-      );
+      return Center(child: _picture(width));
     },
   );
 }
 
 class _FriendsPainter extends CustomPainter {
-  const _FriendsPainter(this.dark);
+  const _FriendsPainter(this.dark, {this.miniature = false});
   final bool dark;
+  final bool miniature;
 
   @override
   void paint(Canvas c, Size size) {
     c.save();
     c.scale(size.width / 500);
     final pencil = _Pencil(c, dark);
-    pencil.write(_title, 250, 7, 1.95, pencil.violet);
-    pencil.stroke(pencil.pink, [115, 44, 189, 42, 272, 44, 376, 41], width: 2.3);
-    pencil.star(72, 26, pencil.gold);
-    pencil.star(428, 23, pencil.gold);
+    if (miniature) {
+      c.translate(0, -48);
+    } else {
+      pencil.write(_title, 250, 7, 1.95, pencil.violet);
+      pencil.stroke(pencil.pink, [115, 44, 189, 42, 272, 44, 376, 41], width: 2.3);
+      pencil.star(72, 26, pencil.gold);
+      pencil.star(428, 23, pencil.gold);
+    }
     for (final friend in _Friend.values) {
       final x = 70.0 + 120 * friend.index;
       final color = switch (friend) {
@@ -68,13 +68,13 @@ class _FriendsPainter extends CustomPainter {
         _Friend.olivia => pencil.red,
       };
       pencil.at(x, 90, () => pencil.friend(friend, color));
-      pencil.write(friend.label, x, 191, 1.22, color);
+      if (!miniature) pencil.write(friend.label, x, 191, 1.22, color);
     }
     c.restore();
   }
 
   @override
-  bool shouldRepaint(_FriendsPainter old) => old.dark != dark;
+  bool shouldRepaint(_FriendsPainter old) => old.dark != dark || old.miniature != miniature;
 }
 
 extension _Friends on _Pencil {

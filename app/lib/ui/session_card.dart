@@ -322,7 +322,7 @@ class _CardSurfaceState extends State<_CardSurface> {
             margin: widget.hot ? const EdgeInsets.all(4) : EdgeInsets.zero,
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: p.racing && _hover ? p.surfaceHover : p.surface,
+              color: p.racing && _hover ? p.surfaceHover : p.cardFill,
               borderRadius: BorderRadius.circular(p.racing ? R.sm : 10),
               border: Border.all(color: border),
               boxShadow: widget.hot
