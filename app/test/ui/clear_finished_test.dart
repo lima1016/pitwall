@@ -36,22 +36,27 @@ void main() {
     expect(c.dismissals, ['endd2222', 'fail3333', 'stop4444']);
   });
 
-  testWidgets('버튼은 보드 머리줄에 하나: 프로젝트 묶음 머리줄 안이 아니라 제목과 같은 머리줄', (tester) async {
+  testWidgets('버튼은 상태 탭 줄 오른쪽 끝에 하나: 머리줄의 카드/목록 전환은 버튼이 생겨도 움직이지 않는다', (tester) async {
+    await pumpApp(tester, sessions: [session('work1111')]);
+    final toggle = find.byKey(const ValueKey('board-view-cards'));
+    final before = tester.getRect(toggle);
+    expect(find.byKey(_clear), findsNothing);
+
     await pumpApp(
       tester,
       sessions: [
+        session('work1111'),
         session('endd2222', status: Status.ended),
         session('webe3333', project: 'p2', workspace: r'C:\work\web', status: Status.failed),
       ],
     );
     expect(find.byKey(_clear), findsOneWidget);
-    for (final id in ['p1', 'p2']) {
-      expect(find.descendant(of: find.byKey(ValueKey('board-project-$id')), matching: find.byKey(_clear)), findsNothing);
-    }
-    final title = tester.getRect(find.byKey(const ValueKey('board-title')));
-    final first = tester.getRect(find.byKey(const ValueKey('board-project-p1')));
-    expect(tester.getRect(find.byKey(_clear)).top, lessThan(first.top), reason: '프로젝트 묶음보다 위(보드 머리줄)');
-    expect(tester.getRect(find.byKey(_clear)).bottom, greaterThan(title.top - 40));
+    expect(tester.getRect(toggle), before);
+    expect(find.descendant(of: find.byKey(const ValueKey('board-status-tabs')), matching: find.byKey(_clear)), findsOneWidget);
+    final done = tester.getRect(find.byKey(const ValueKey('board-filter-done')));
+    final clear = tester.getRect(find.byKey(_clear));
+    expect(clear.left, greaterThan(done.right), reason: '완료 탭 오른쪽');
+    expect((clear.center.dy - done.center.dy).abs(), lessThan(8), reason: '같은 줄');
   });
 
   testWidgets('끝난 세션이 없으면(응답 완료만) 버튼이 없다', (tester) async {
