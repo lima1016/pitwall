@@ -415,7 +415,9 @@ class BoardGrid extends StatelessWidget {
           () => Padding(
             padding: const EdgeInsets.only(bottom: 14),
             child: _BoardStatusTabs(
+              key: const ValueKey('board-status-tabs'),
               controller: controller,
+              list: list,
               counts: {for (final g in StatusGroup.values) g: groups[g]!.length},
               total: list.length,
             ),
@@ -556,8 +558,8 @@ class BoardGrid extends StatelessWidget {
   }
 }
 
-/// 지금 범위에 끝난 세션이 있으면 [끝난 세션 지우기] (확인 후 하나씩 기존 DELETE).
-Widget? _clearFinished(BuildContext context, BoardController controller, List<Session> scope) {
+/// 지금 범위에 끝난 세션이 있으면 [끝난 세션 지우기] (확인 후 하나씩 기존 DELETE). [compact]면 아이콘만(툴팁).
+Widget? _clearFinished(BuildContext context, BoardController controller, List<Session> scope, {bool compact = false}) {
   final finished = [
     for (final s in scope)
       if (s.status.isFinished) s,
@@ -581,19 +583,22 @@ Widget? _clearFinished(BuildContext context, BoardController controller, List<Se
       );
       if (ok) await controller.dismissFinished(finished);
     },
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(Icons.delete_sweep_outlined, size: 14, color: p.muted),
-        const SizedBox(width: 4),
-        Text(L.clearFinished, style: F.text(size: 12, weight: 510, color: p.muted)),
-      ],
-    ),
+    child: compact
+        ? Tooltip(message: L.clearFinished, child: Icon(Icons.delete_sweep_outlined, size: 16, color: p.muted))
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.delete_sweep_outlined, size: 14, color: p.muted),
+              const SizedBox(width: 4),
+              Text(L.clearFinished, style: F.text(size: 12, weight: 510, color: p.muted)),
+            ],
+          ),
   );
 }
 
 /// 보드 머리 줄 (창 맨 위 줄, [WindowTopRow] 안, 2026-12-05 "맨 위 줄 하나"): 제목(범위 이름)·요약 +
-/// 오른쪽 [끝난 세션 지우기]·카드/목록 전환. 상태 탭은 본문 맨 위([_BoardStatusTabs]).
+/// 오른쪽 카드/목록 전환(늘 같은 자리). 좁으면 [⋯] 메뉴에 전환과 [끝난 세션 지우기]를 넣는다.
+/// 넓으면 [끝난 세션 지우기]는 본문 맨 위 상태 탭 줄([_BoardStatusTabs]) 오른쪽 끝에 있다.
 class BoardHead extends StatelessWidget {
   const BoardHead({super.key, required this.controller});
   final BoardController controller;
@@ -661,10 +666,7 @@ class BoardHead extends StatelessWidget {
                 },
               ),
             )
-          else ...[
-            if (list.isNotEmpty) ...[const SizedBox(width: 8), view],
-            if (action != null) ...[const SizedBox(width: 12), action],
-          ],
+          else if (list.isNotEmpty) ...[const SizedBox(width: 8), view],
           const SizedBox(width: 8),
         ],
       ),
@@ -674,8 +676,17 @@ class BoardHead extends StatelessWidget {
 
 /// 보드 본문 맨 위 상태 탭(색 점 · 이름 · 수, 고른 탭은 굵게 밑줄, 0개는 흐리게). 2026-12-05 사용자 선택(시안 A).
 class _BoardStatusTabs extends StatelessWidget {
-  const _BoardStatusTabs({required this.controller, required this.counts, required this.total});
+  const _BoardStatusTabs({
+    super.key,
+    required this.controller,
+    required this.list,
+    required this.counts,
+    required this.total,
+  });
   final BoardController controller;
+
+  /// 지금 범위의 세션. 끝난 것이 있으면 오른쪽 끝에 [끝난 세션 지우기](좁은 창은 머리줄 [⋯] 메뉴).
+  final List<Session> list;
   final Map<StatusGroup, int> counts;
   final int total;
 
@@ -694,20 +705,33 @@ class _BoardStatusTabs extends StatelessWidget {
         border: Border(bottom: BorderSide(color: p.line)),
       ),
       child: LayoutBuilder(
-        builder: (context, box) => Wrap(
-          spacing: box.maxWidth < 420 ? 10 : 22,
-          children: [
-            for (final (group, id, label, n, dot) in tabs)
-              _StatusTab(
-                key: ValueKey('board-filter-$id'),
-                label: label,
-                count: n,
-                dot: dot,
-                selected: controller.boardGroup == group,
-                onTap: () => controller.setBoardGroup(group),
+        builder: (context, box) {
+          // 탭이 한 줄에 들어가게 좁으면 아이콘만. 아주 좁으면 머리줄 [⋯] 메뉴에 있다.
+          final clear =
+              box.maxWidth < 315 ? null : _clearFinished(context, controller, list, compact: box.maxWidth < 620);
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Wrap(
+                  spacing: box.maxWidth < 420 ? 10 : 22,
+                  children: [
+                    for (final (group, id, label, n, dot) in tabs)
+                      _StatusTab(
+                        key: ValueKey('board-filter-$id'),
+                        label: label,
+                        count: n,
+                        dot: dot,
+                        selected: controller.boardGroup == group,
+                        onTap: () => controller.setBoardGroup(group),
+                      ),
+                  ],
+                ),
               ),
-          ],
-        ),
+              if (clear != null) ...[const SizedBox(width: 12), clear],
+            ],
+          );
+        },
       ),
     );
   }
