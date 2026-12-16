@@ -333,6 +333,19 @@ mod tests {
     }
 
     #[test]
+    fn list_marks_changed_files_in_a_repo_subfolder() {
+        // 프로젝트가 저장소 하위 폴더면 git status 경로(저장소 기준)를 그 폴더 기준으로 맞춘다.
+        let (_d, repo, _) = setup();
+        commit(&repo);
+        fs::write(repo.join("README.md"), "changed").unwrap();
+        fs::write(repo.join("src").join("main.rs"), "fn main() { }\n").unwrap();
+        fs::write(repo.join("src").join("lib.rs"), "").unwrap();
+        let l = list(&repo.join("src")).unwrap();
+        assert_eq!(l.files, vec!["lib.rs", "main.rs"]);
+        assert_eq!(l.changed, vec!["lib.rs", "main.rs"]);
+    }
+
+    #[test]
     fn list_changed_is_empty_for_plain_folder() {
         let (_d, root, _) = plain();
         assert!(list(&root).unwrap().changed.is_empty());
