@@ -75,8 +75,8 @@ const _wrapSlack = 8;
 /// 차지하는 칸 수(한글 같은 넓은 글자는 둘).
 int _cells(String s) => s.runes.fold(0, (n, r) => n + (r >= 0x1100 ? 2 : 1));
 
-/// [row]줄 [index] 글자의 경로 후보들, 긴 것부터. 화면 폭 때문에 여러 줄로 나뉜 경로를 이어 본다: 윗줄이 조각으로
-/// 끝나고 아랫줄이 조각으로 시작하며, 그 조각이 윗줄에 안 들어갈 때만. 잘못 이은 것은 부르는 쪽이 있는 경로인지 보고 거른다.
+/// [row]줄 [index] 글자의 경로 후보들, 긴 것부터. 자동 줄바꿈과 앱이 직접 나눈 경로를 이어 본다.
+/// 잘못 이은 것은 부르는 쪽이 있는 경로인지 보고 거른다.
 /// [isWrapped]는 터미널이 윗줄에서 그대로 넘긴 줄인지.
 List<PathCandidate> pathCandidatesAt({
   required int row,
@@ -89,6 +89,7 @@ List<PathCandidate> pathCandidatesAt({
   final here = line == null ? null : _chunkAt(line, index);
   if (line == null || here == null) return const [];
 
+  final earlyBreaks = <int>{};
   /// [upper]줄 끝 조각과 다음 줄 첫 조각이 이어지면 그 두 조각.
   (({int start, int end}), ({int start, int end}))? joint(int upper) {
     final a = rowText(upper)?.trimRight();
@@ -98,7 +99,12 @@ List<PathCandidate> pathCandidatesAt({
     final head = _chunkAt(b, b.length - b.trimLeft().length);
     if (tail == null || head == null) return null;
     final fits = _cells(a) + _cells(b.substring(head.start, head.end)) <= cols - _wrapSlack;
-    return fits && !isWrapped(upper + 1) ? null : (tail, head);
+    if (fits && !isWrapped(upper + 1)) {
+      // Codex가 직접 나눈 줄은 창을 넓힌 뒤에도 그대로 남는다.
+      if (_drive.hasMatch(b.substring(head.start))) return null;
+      earlyBreaks.add(upper + 1);
+    }
+    return (tail, head);
   }
 
   final up = [(row: row, start: here.start, end: here.end)];
@@ -127,6 +133,11 @@ List<PathCandidate> pathCandidatesAt({
       }
       final found = pathCandidateAt(text, offset);
       if (found == null) continue;
+      // 여백이 있는 줄까지 이을 때는 일반 문장이나 웹 주소가 합쳐지지 않게 한다.
+      if (used.skip(1).any((q) => earlyBreaks.contains(q.row)) &&
+          (!_drive.hasMatch(found.path) || !RegExp(r'\.[\w-]+$').hasMatch(found.path))) {
+        continue;
+      }
       var left = found.end;
       final cut = <({int row, int start, int end})>[];
       for (final q in used) {

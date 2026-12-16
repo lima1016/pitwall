@@ -69,6 +69,17 @@ void main() {
       expect(at(rows, 1, 2, cols: 18).first, r'C:\aaaaaaaaaaaaa\bbbbbbbbbbbbbbbb\c.txt');
     });
 
+    test('창이 넓어진 뒤 들여쓰기 없이 나뉜 시안 경로도 양쪽에서 찾는다', () {
+      final rows = [
+        r'C:\Users\kimyo\.codex\generated_images\01a27f24-c161-7270-8252-d7ad92cb399e\exec-',
+        'eead176d-b449-45ef-9305-55fb370257e6.png',
+      ];
+      for (final row in [0, 1]) {
+        expect(at(rows, row, 4, cols: 160).first, rows.join());
+      }
+      expect(at(['https://example.org/', '  file.png'], 0, 3), ['https://example.org/']);
+    });
+
     test('터미널 폭에서 그대로 넘어간 줄', () {
       expect(at([r'see C:\work\a', r'pp\b.txt ok'], 1, 0, cols: 13, wrapped: {1}).first, r'C:\work\app\b.txt');
     });
