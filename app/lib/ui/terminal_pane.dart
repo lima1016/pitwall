@@ -11,6 +11,7 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart' show GestureBinding, PointerScrollEvent, PointerSignalEvent, kPrimaryButton;
+import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xterm2/xterm.dart';
@@ -248,11 +249,24 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       _useTerminal(kept.terminal, kept.decoder);
       _relay = kept.relay..target = this;
       _unsubscribe = kept.unsubscribe;
-      return;
+    } else {
+      _newTerminal();
+      final relay = _relay = TerminalRelay(this);
+      _unsubscribe = widget.hub.subscribe(widget.tag, relay);
     }
-    _newTerminal();
-    final relay = _relay = TerminalRelay(this);
-    _unsubscribe = widget.hub.subscribe(widget.tag, relay);
+    if (diag.switching != null) _diagSwitch(kept != null);
+  }
+
+  /// 탭 전환 진단: 이어 쓴 터미널인지와, 새 그리기 객체가 처음 그릴 화면(크기, ASCII 밖 글자 수).
+  void _diagSwitch(bool kept) {
+    final b = _terminal.buffer;
+    var wide = 0;
+    for (var i = (b.lines.length - b.viewHeight).clamp(0, b.lines.length); i < b.lines.length; i++) {
+      for (final r in b.lines[i].toString().runes) {
+        if (r > 0x7f) wide++;
+      }
+    }
+    diag.switchTerminal(kept: kept, cols: _terminal.viewWidth, rows: _terminal.viewHeight, wide: wide);
   }
 
   /// 칸이 사라진다. 탭이 열려 있으면 구독째 [TerminalKeep]에 남기고, 아니면 뗀다.
@@ -289,7 +303,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     terminal.onDisplayErased = _scroll.preserveHistory;
     terminal.onOutput = (data) {
       if (widget.readOnly) return;
-      if (terminal.replying) {
+      // 포커스 알림(ESC[I·ESC[O)은 사람이 친 입력이 아니다: 입력 우선 처리·응답 시간 측정에서 뺀다.
+      if (terminal.replying || data == '\x1b[I' || data == '\x1b[O') {
         widget.hub.reply(widget.tag, data);
         return;
       }
@@ -721,7 +736,13 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   /// 글자는 텍스트 입력 한 통로로만 받는다: 텍스트 입력이 붙어 있으면 글자 키는 처리하지 않은 것으로
   /// 돌려 엔진이 텍스트 입력으로 넘기게 한다(TextField와 같은 경로). 둘 다 보내면 두 번 쳐진다.
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
-    if (diag.active && event is KeyDownEvent && !widget.readOnly) diag.inputStage(widget.tag, InputStage.key);
+    if (diag.active && event is KeyDownEvent && !widget.readOnly) {
+      final tag = widget.tag, at = diag.inputStage(tag, InputStage.key);
+      // 글자 키는 텍스트 입력으로 나중에 보낸다. 그 밖의 키는 이 처리 안에서 보내므로, 남아 있으면 보내지 않은 키다.
+      if (!_isTextKey(event, HardwareKeyboard.instance)) {
+        scheduleMicrotask(() => diag.dropInputStage(tag, InputStage.key, at));
+      }
+    }
     if (event is! KeyUpEvent) {
       _syncSizeBeforeInput();
       _traceKey(event);
@@ -1303,7 +1324,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
                 RepaintBoundary(
                   child: ScrollConfiguration(
                     behavior: _scrollBehavior(context),
-                    child: TerminalView(
+                    // 탭 전환 진단만: 전환 프레임의 터미널 레이아웃·그리기 시간.
+                    child: DiagTimedBox(child: TerminalView(
                       _terminal,
                       key: _viewKey,
                       controller: _controller,
@@ -1333,7 +1355,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
                       dragOverridesMouseReporting: widget.agent != Agent.codex,
                       shiftOverridesMouseReporting: widget.agent == Agent.codex,
                       mouseCursor: _linkCells == null ? SystemMouseCursors.text : SystemMouseCursors.click,
-                    ),
+                    )),
                   ),
                 ),
                 if (_composing != null)
@@ -1370,6 +1392,33 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
         );
       },
     );
+  }
+}
+
+/// 탭 전환 프레임에서 터미널(TerminalView) 레이아웃·그리기 시간을 진단에 더한다. 전환 중이 아니면 재지 않는다.
+/// 전환마다 그리기 객체가 새로 붙으므로 첫 그리기는 이 상자의 paint 안에서 일어난다.
+class DiagTimedBox extends SingleChildRenderObjectWidget {
+  const DiagTimedBox({super.key, super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderDiagTimed();
+}
+
+class _RenderDiagTimed extends RenderProxyBox {
+  @override
+  void performLayout() {
+    if (diag.switching == null) return super.performLayout();
+    final t = Stopwatch()..start();
+    super.performLayout();
+    diag.switchWork(layoutUs: t.elapsedMicroseconds);
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (diag.switching == null) return super.paint(context, offset);
+    final t = Stopwatch()..start();
+    super.paint(context, offset);
+    diag.switchWork(paintUs: t.elapsedMicroseconds);
   }
 }
 

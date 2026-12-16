@@ -186,7 +186,9 @@ void main() {
     expect(diag.active, isFalse);
     expect(find.text(const KoStrings().diagSummaryTitle), findsOneWidget);
     expect(find.textContaining('ime commits 0'), findsOneWidget);
-    expect(find.textContaining('${ko.diagExitCode} 17'), findsOneWidget);
+    // 세션 목록과, 복사해 붙여 넣는 요약 글(`session @…` 줄) 두 곳.
+    expect(find.textContaining('${ko.diagExitCode} 17'), findsNWidgets(2));
+    expect(find.textContaining(RegExp('^session @.*${ko.diagExitCode} 17\$', multiLine: true)), findsOneWidget);
     expect(find.textContaining('private-'), findsNothing);
     // 시작하면 바로 CPU·메모리 첫 표본을 잰다.
     expect(
