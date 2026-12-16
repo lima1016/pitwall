@@ -441,7 +441,7 @@ class _Card extends StatelessWidget {
         onPressed: onTap,
         selected: selected,
         semanticLabel: '${data.key} ${data.summary}',
-        color: p.surface,
+        color: p.cardFill,
         borderColor: selected ? p.jiraAccent : p.line,
         radius: 9,
         padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),

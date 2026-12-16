@@ -13,9 +13,8 @@ enum _Friend {
 }
 
 class SketchbookFriends extends StatelessWidget {
-  const SketchbookFriends({super.key, required this.dark, this.action});
+  const SketchbookFriends({super.key, required this.dark});
   final bool dark;
-  final Widget? action;
 
   static Widget miniature({required bool dark, Key? key}) => FittedBox(
     key: key,
@@ -37,20 +36,7 @@ class SketchbookFriends extends StatelessWidget {
       // 넓은 화면에서는 양옆의 연과 행성이 들어갈 공간을 둔다.
       final available = box.maxWidth * (box.maxWidth < 700 ? .91 : .60);
       final width = math.min(580.0, math.min(available, box.maxHeight * .86));
-      final picture = _picture(width);
-      if (action == null) return Center(child: picture);
-      return Center(
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              picture,
-              const SizedBox(height: 10),
-              action!,
-            ],
-          ),
-        ),
-      );
+      return Center(child: _picture(width));
     },
   );
 }

@@ -86,7 +86,13 @@ class _ThemeArtState extends State<ThemeArt> {
     if (p.look == Look.sketchbook) {
       return Padding(
         padding: EdgeInsets.only(left: widget.sidebarWidth, top: 36, right: 28),
-        child: SketchbookArt(key: const ValueKey('sketchbook-art'), dark: p.brightness == Brightness.dark),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            SketchbookArt(key: const ValueKey('sketchbook-art'), dark: p.brightness == Brightness.dark),
+            IgnorePointer(child: SketchbookFriends(dark: p.brightness == Brightness.dark)),
+          ],
+        ),
       );
     }
     if (p.panorama case final scene?) {

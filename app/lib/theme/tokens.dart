@@ -91,6 +91,8 @@ class Palette extends ThemeExtension<Palette> {
   /// 가운데 화면(Jira 화면 등) 바탕. 낙서장·숲·서킷·파노라마는 배경이 보이게 비운다.
   Color? get mainFill => panorama != null || look == Look.sketchbook || racing || look.scenery ? null : bg;
 
+  Color get cardFill => look == Look.sketchbook ? surface.withValues(alpha: .82) : surface;
+
   /// 흑연 다크. 터미널은 기존 드라큘라 색을 유지한다.
   static const dark = Palette(
     brightness: Brightness.dark,

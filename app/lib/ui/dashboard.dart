@@ -336,7 +336,7 @@ class DashPanel extends StatelessWidget {
     final p = context.pal;
     return Container(
       decoration: BoxDecoration(
-        color: p.surface,
+        color: p.cardFill,
         borderRadius: BorderRadius.circular(p.look.scenery ? R.lg : radius),
         border: Border.all(color: p.line),
       ),
@@ -413,7 +413,7 @@ class StatTile extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
       decoration: BoxDecoration(
-        color: p.surface,
+        color: p.cardFill,
         borderRadius: BorderRadius.circular(p.look.scenery ? R.lg : DashPanel.radius),
         border: Border.all(color: highlight ? p.ok.withValues(alpha: 0.45) : p.line),
       ),

@@ -282,7 +282,7 @@ class _JiraNoticeRowState extends State<JiraNoticeRow> {
           onPressed: widget.onOpen,
           selected: widget.selected,
           semanticLabel: '${n.issueKey} ${n.summary}',
-          color: p.surface2,
+          color: p.look == Look.sketchbook ? p.surface2.withValues(alpha: .82) : p.surface2,
           borderColor: widget.selected ? p.jiraAccent : null,
           radius: 8,
           child: Container(
