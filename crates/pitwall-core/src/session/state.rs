@@ -57,7 +57,7 @@ pub fn transition(current: Status, event: &SessionEvent) -> Status {
         E::PermissionRequested { .. } | E::PermissionPrompt { .. } => Status::NeedsPermission,
         E::InputRequested { .. } => Status::NeedsInput,
         // 백그라운드 작업이 남아도 차례는 끝났다. 남은 개수는 현재 작업 칸에만 보인다.
-        E::Stopped | E::WaitingOnBackground { .. } => Status::Idle,
+        E::Stopped { .. } | E::WaitingOnBackground { .. } => Status::Idle,
         E::Ended | E::ProcessExited { success: true } => Status::Ended,
         E::ProcessExited { success: false } => Status::Failed,
         E::StopRequested => Status::Stopped,
@@ -120,9 +120,11 @@ pub fn apply(session: &mut Session, event: &SessionEvent, now: Timestamp) {
         E::Started => {
             session.pending = None;
             session.current_activity = None;
+            session.last_reply = None;
         }
         E::PromptSubmitted { prompt } => {
             session.last_prompt = Some(prompt.clone());
+            session.last_reply = None;
             session.pending = None;
             session.current_activity = None;
         }
@@ -176,18 +178,27 @@ pub fn apply(session: &mut Session, event: &SessionEvent, now: Timestamp) {
             });
         }
         // 차례는 끝났지만 일은 남았다. 대기 요청은 끝났고, 현재 작업 칸에 남은 개수를 보인다.
-        E::WaitingOnBackground { tasks } => {
+        E::WaitingOnBackground { tasks, reply } => {
+            set_reply(session, reply);
             session.late_guard_at = Some(now);
             session.pending = None;
             session.current_activity = Some(background_activity(*tasks));
         }
-        E::Stopped | E::Ended | E::ProcessExited { .. } | E::StopRequested => {
-            if let E::Stopped = event {
+        E::Stopped { .. } | E::Ended | E::ProcessExited { .. } | E::StopRequested => {
+            if let E::Stopped { reply } = event {
+                set_reply(session, reply);
                 session.late_guard_at = Some(now);
             }
             session.pending = None;
             session.current_activity = None;
         }
+    }
+}
+
+/// Stop의 답 첫 줄. 없으면(`StopFailure`, 답 없는 Stop) 지난 값을 그대로 둔다.
+fn set_reply(session: &mut Session, reply: &Option<String>) {
+    if let Some(r) = reply {
+        session.last_reply = Some(r.clone());
     }
 }
 
@@ -273,8 +284,15 @@ mod tests {
             assert_eq!(transition(s, &ev_perm()), NeedsPermission, "{s:?}");
             assert_eq!(transition(s, &ev_perm_prompt()), NeedsPermission, "{s:?}");
             assert_eq!(transition(s, &ev_input()), NeedsInput, "{s:?}");
-            assert_eq!(transition(s, &SessionEvent::Stopped), Idle, "{s:?}");
-            let bg = SessionEvent::WaitingOnBackground { tasks: 1 };
+            assert_eq!(
+                transition(s, &SessionEvent::Stopped { reply: None }),
+                Idle,
+                "{s:?}"
+            );
+            let bg = SessionEvent::WaitingOnBackground {
+                tasks: 1,
+                reply: None,
+            };
             assert_eq!(transition(s, &bg), Idle, "{s:?}");
             assert_eq!(transition(s, &SessionEvent::Ended), Ended, "{s:?}");
         }
@@ -289,7 +307,7 @@ mod tests {
                 ev_tool(),
                 ev_perm(),
                 ev_input(),
-                SessionEvent::Stopped,
+                SessionEvent::Stopped { reply: None },
             ] {
                 assert_eq!(transition(s, &e), s, "{s:?} {e:?}");
             }
@@ -333,9 +351,39 @@ mod tests {
         assert_eq!(s.pending, None);
         assert_eq!(s.current_activity, None);
 
-        apply(&mut s, &SessionEvent::Stopped, now);
+        apply(&mut s, &SessionEvent::Stopped { reply: None }, now);
         assert_eq!(s.status, Idle);
         assert_eq!(s.current_activity, None);
+    }
+
+    #[test]
+    fn last_reply_is_set_on_stop_and_cleared_on_new_turn() {
+        let now = Timestamp::now();
+        let mut s = session();
+        let stop = |r: Option<&str>| SessionEvent::Stopped {
+            reply: r.map(Into::into),
+        };
+        apply(&mut s, &ev_prompt(), now);
+        apply(&mut s, &stop(Some("끝냈다")), now);
+        assert_eq!(s.last_reply.as_deref(), Some("끝냈다"));
+        // StopFailure(reply 없음)는 지난 답을 그대로 둔다.
+        apply(&mut s, &stop(None), now);
+        assert_eq!(s.last_reply.as_deref(), Some("끝냈다"));
+        // 새 지시는 지운다.
+        apply(&mut s, &ev_prompt(), now);
+        assert_eq!(s.last_reply, None);
+        apply(
+            &mut s,
+            &SessionEvent::WaitingOnBackground {
+                tasks: 1,
+                reply: Some("돌리는 중".into()),
+            },
+            now,
+        );
+        assert_eq!(s.last_reply.as_deref(), Some("돌리는 중"));
+        // 시작(resume·clear)도 지운다.
+        apply(&mut s, &SessionEvent::Started, now);
+        assert_eq!(s.last_reply, None);
     }
 
     /// PostToolUse는 활동 로그를 쌓지 않고 현재 작업 표시만 지운다 (DESIGN.md 4.3, 13장).
@@ -456,7 +504,14 @@ mod tests {
         let now = Timestamp::now();
         let mut s = session();
         apply(&mut s, &ev_input(), now);
-        apply(&mut s, &SessionEvent::WaitingOnBackground { tasks: 2 }, now);
+        apply(
+            &mut s,
+            &SessionEvent::WaitingOnBackground {
+                tasks: 2,
+                reply: None,
+            },
+            now,
+        );
         // 차례는 끝났다. 계속 도는 작업(개발 서버 등)이 있어도 working에 남지 않는다.
         assert_eq!(s.status, Idle);
         assert_eq!(s.pending, None);
@@ -465,7 +520,7 @@ mod tests {
         // 다시 일하기 시작하면 보통 작업으로, 다음 Stop(빈 목록)이면 응답 완료.
         apply(&mut s, &ev_prompt(), now);
         assert_eq!(s.current_activity, None);
-        apply(&mut s, &SessionEvent::Stopped, now);
+        apply(&mut s, &SessionEvent::Stopped { reply: None }, now);
         assert_eq!(s.status, Idle);
     }
 
@@ -566,7 +621,7 @@ mod tests {
         for e in [
             SessionEvent::ToolFinished { agent_id: None },
             ev_prompt(),
-            SessionEvent::Stopped,
+            SessionEvent::Stopped { reply: None },
         ] {
             let mut s = session();
             apply(&mut s, &ev_perm_id(uuid::Uuid::new_v4()), now);
@@ -663,7 +718,7 @@ mod tests {
         let now = Timestamp::now();
         let mut s = session();
         apply(&mut s, &ev_prompt(), now);
-        apply(&mut s, &SessionEvent::Stopped, now);
+        apply(&mut s, &SessionEvent::Stopped { reply: None }, now);
         for e in [ev_tool_by(None), ev_done_by(None)] {
             apply(&mut s, &e, now + SignedDuration::from_millis(200));
             assert_eq!(s.status, Idle, "{e:?}");
@@ -678,7 +733,7 @@ mod tests {
     fn prompt_and_stop_clear_pending_of_any_agent() {
         let now = Timestamp::now();
         for agent in [None, Some("a")] {
-            for e in [ev_prompt(), SessionEvent::Stopped] {
+            for e in [ev_prompt(), SessionEvent::Stopped { reply: None }] {
                 let mut s = session();
                 apply(&mut s, &ev_perm_by(uuid::Uuid::new_v4(), agent), now);
                 apply(&mut s, &e, now);

@@ -717,6 +717,20 @@ mod tests {
         assert_eq!(v[0]["id"], "s1");
         assert_eq!(v[0]["status"], "working");
         assert_eq!(v[0]["last_prompt"], "hi");
+        assert!(v[0].get("last_reply").is_none());
+
+        let hook = json!({"session_id": "s1", "cwd": dir.path(),
+            "last_assistant_message": "## 끝\n자세히", "background_tasks": []});
+        let r = authed("POST", "/hooks/Stop").body(json_body(hook)).unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
+        let (_, _, body) = send(
+            &st,
+            authed("GET", "/api/sessions").body(Body::empty()).unwrap(),
+        )
+        .await;
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v[0]["status"], "idle");
+        assert_eq!(v[0]["last_reply"], "끝");
     }
 
     /// `pitwall hook`이 보내는 한도(`MAX_HOOK_BODY`)까지는 서버도 받는다.

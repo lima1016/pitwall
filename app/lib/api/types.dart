@@ -120,6 +120,7 @@ class Session {
     required this.startedAt,
     required this.updatedAt,
     this.statusSince,
+    this.lastReply,
     this.contextPercent,
     this.customName,
     this.group,
@@ -151,6 +152,9 @@ class Session {
 
   /// 지금 [status]가 된 시각 (서버 `status_since`). 옛 서버면 null.
   final DateTime? statusSince;
+
+  /// 마지막 차례 답의 첫 줄 (서버 `last_reply`, 120자). 알림에는 쓰지 않는다 (DESIGN.md 2026-12-16).
+  final String? lastReply;
 
   /// 컨텍스트 창 사용률 0~100. owned 세션의 statusLine에서만 온다. 모르면 null.
   final int? contextPercent;
@@ -189,6 +193,7 @@ class Session {
       startedAt: _date(m['started_at']),
       updatedAt: _date(m['updated_at']),
       statusSince: _date(m['status_since']),
+      lastReply: _nonEmpty(_as<String>(m['last_reply'])),
       contextPercent: _as<int>(m['context_percent']),
       customName: custom == null || custom.isEmpty ? null : custom,
       group: _nonEmpty(_as<String>(m['group'])),

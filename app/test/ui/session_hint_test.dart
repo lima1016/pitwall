@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/ui/common.dart' show RunSpinner, StatusPainter, StatusShape;
-import 'package:pitwall_app/ui/session_card.dart' show promptSnippet;
+import 'package:pitwall_app/ui/session_card.dart' show promptSnippet, shownReply;
 
 import '../widget_test.dart' show pumpApp, session;
 
@@ -28,6 +28,31 @@ void main() {
     expect(find.text('로그인 버그 고쳐줘'), findsNothing);
     expect(find.byKey(const ValueKey('card-prompt-obsa1111')), findsNothing);
     expect(tipAbove(tester, find.byKey(const ValueKey('card-name-obsa1111'))).message, contains('로그인 버그 고쳐줘'));
+  });
+
+  testWidgets('보드: 끝난 차례의 마지막 답 한 줄은 쉬는·끝난 세션에만', (tester) async {
+    await pumpApp(
+      tester,
+      sessions: [
+        session('obsa1111', status: Status.idle, reply: '로그인 버그를 고쳤다'),
+        session('obsb2222', status: Status.ended, reply: '정리 끝'),
+        session('obsc3333', reply: '지난 답'),
+        session('obsd4444', status: Status.needsInput, pending: const InputPending('?'), reply: '대기 답'),
+      ],
+    );
+    expect(find.textContaining('로그인 버그를 고쳤다'), findsOneWidget);
+    expect(find.textContaining('정리 끝'), findsOneWidget);
+    expect(find.textContaining('지난 답'), findsNothing, reason: '작업 중');
+    expect(find.textContaining('대기 답'), findsNothing, reason: '대기 중');
+  });
+
+  test('shownReply: 쉼·끝남에서만, 빈 값은 null', () {
+    expect(shownReply(session('a', status: Status.idle, reply: 'x')), 'x');
+    expect(shownReply(session('a', status: Status.ended, reply: 'x')), 'x');
+    expect(shownReply(session('a', status: Status.working, reply: 'x')), isNull);
+    expect(shownReply(session('a', status: Status.failed, reply: 'x')), isNull);
+    expect(shownReply(session('a', status: Status.idle, reply: '  ')), isNull);
+    expect(shownReply(session('a', status: Status.idle)), isNull);
   });
 
   testWidgets('탭: 지시를 글자로 붙이지 않고 툴팁에만 넣는다', (tester) async {
