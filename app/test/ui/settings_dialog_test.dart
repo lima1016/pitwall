@@ -25,6 +25,7 @@ import 'package:pitwall_app/ui/beat.dart';
 import 'package:pitwall_app/ui/common.dart' show PwButton;
 import 'package:pitwall_app/ui/diag_controls.dart' show diagUnlock;
 import 'package:pitwall_app/ui/settings_dialog.dart';
+import 'package:pitwall_app/ui/sketchbook.dart' show SketchbookArt;
 import 'package:pitwall_app/ui/terminal_pane.dart' show TerminalFontScope;
 
 import '../pet/fakes.dart' show FakeBoard;
@@ -374,6 +375,21 @@ void main() {
     await theme.setArt(false);
     await tester.pumpAndSettle();
     expect(friends, findsNothing);
+  });
+
+  testWidgets('낙서장도 다른 테마처럼 설정 창 왼쪽 목록 아래에 그림을 깔고, 배경 그림을 끄면 숨긴다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    await theme.setPalette(PaletteChoice.sketchbook);
+    await pumpApp(tester, theme: theme, size: const Size(1400, 900));
+    await openSettings(tester);
+    final nav = find.byKey(const ValueKey('settings-nav'));
+    final art = find.byKey(const ValueKey('settings-sketchbook-nav'));
+    expect(find.descendant(of: nav, matching: art), findsOneWidget);
+    expect(find.descendant(of: art, matching: find.byType(SketchbookArt)), findsOneWidget);
+    expect(tester.getRect(art).bottom, greaterThan(tester.getRect(nav).bottom - 20), reason: '목록 아래쪽에 깐다');
+    await theme.setArt(false);
+    await tester.pumpAndSettle();
+    expect(art, findsNothing);
   });
 
   testWidgets('낙서장은 밝기에 맞춰 바뀌고 배경 그림만 끌 수 있다', (tester) async {
