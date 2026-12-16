@@ -171,30 +171,49 @@ void main() {
       }
     });
   }
-  testWidgets('활성 창에서만 작업 박자 사이에 한 장을 더 그리고 숨기면 멈춘다', (tester) async {
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
-    Future<void> show(PetMood mood) => showPet(tester, BuiltinPet.bunny, mood);
-    Future<int> count() async {
-      var frames = 0;
-      double time() => painter(tester).seconds;
-      for (var i = 0; i < 200; i++) {
-        final before = time();
-        await tester.pump(const Duration(milliseconds: 5));
-        if (time() != before) frames++;
+  for (final pet in BuiltinPet.values) {
+    testWidgets('${pet.name} 작업 중 화면 갱신에 맞추고 포커스를 잃으면 즉시 멈춘다', (tester) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      addTearDown(
+        () => tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        ),
+      );
+      Future<void> show(PetMood mood) => showPet(tester, pet, mood);
+      Future<int> count() async {
+        var frames = 0;
+        double time() => painter(tester).seconds;
+        for (var i = 0; i < 60; i++) {
+          final before = time();
+          await tester.pump(const Duration(microseconds: 16667));
+          if (time() != before) frames++;
+        }
+        return frames;
       }
-      return frames;
-    }
 
-    await show(PetMood.idle);
-    expect(await count(), inInclusiveRange(23, 25));
-    await show(PetMood.working);
-    expect(await count(), inInclusiveRange(46, 49));
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-    expect(await count(), inInclusiveRange(3, 5));
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
-    expect(await count(), 0);
-    expect(debugPetClocksRunning, 0);
-    await tester.pumpWidget(const SizedBox());
-  });
+      await show(PetMood.idle);
+      expect(await count(), inInclusiveRange(23, 25));
+      await show(PetMood.working);
+      expect(await count(), 60);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      expect(debugPetClocksRunning, 0);
+      final frozen = painter(tester).seconds;
+      expect(await count(), 0);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(painter(tester).seconds, closeTo(frozen, .001));
+      expect(await count(), 60);
+      await tester.pump(const Duration(seconds: 31));
+      expect(await count(), 0);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+      await tester.tapAt(Offset.zero);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(await count(), 60);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      expect(await count(), 0);
+      expect(debugPetClocksRunning, 0);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 }
