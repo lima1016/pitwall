@@ -2,6 +2,7 @@
 
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/launch_types.dart';
@@ -15,12 +16,15 @@ import '../state/status_groups.dart';
 import '../theme/tokens.dart';
 import 'board_worktrees.dart';
 import 'common.dart';
+import 'context_menu.dart' show ContextMenuRegion;
 import 'dialog_kit.dart' show showConfirm;
 import 'dashboard.dart';
 import 'jira/jira_common.dart' show jiraBranchFor, jiraFirstPrompt;
 import 'jira/jira_session_chip.dart' show JiraSessionSource;
 import 'jira_view.dart';
-import 'new_session_dialog.dart' show showNewSessionDialog;
+import 'new_session_dialog.dart' show pwMenuItemStyle, pwMenuStyle, showNewSessionDialog;
+import 'session_rename_dialog.dart' show askSessionName;
+import 'stop_confirm.dart' show confirmStopSession;
 import 'focus_screen.dart';
 import 'hooks_connect.dart';
 import 'live_session.dart';
@@ -263,6 +267,58 @@ class BoardGrid extends StatelessWidget {
   static const _gap = 12.0;
   static const _padX = 28.0;
 
+  /// 카드 오른쪽 클릭 메뉴: 사이드바 세션 메뉴와 같다. 새 그룹 만들기는 사이드바 트리에서만 한다.
+  List<Widget> _cardMenu(BuildContext context, Session s) {
+    final groups = [
+      for (final pr in controller.board.projects)
+        if (pr.id == s.projectId) ...pr.groups,
+    ];
+    final current = groups.any((g) => g.id == s.group) ? s.group : null;
+    Widget group(String label, String? id, {IconData? icon}) => MenuItemButton(
+      style: pwMenuItemStyle(context),
+      leadingIcon: Icon(current == id ? Icons.check : icon, size: 15),
+      onPressed: current == id ? null : () => controller.moveToGroup(s, id),
+      child: Text(label),
+    );
+    return [
+      if (groups.isNotEmpty)
+        SubmenuButton(
+          style: pwMenuItemStyle(context),
+          menuStyle: pwMenuStyle(context, minWidth: 160),
+          leadingIcon: const Icon(Icons.folder_outlined, size: 15),
+          menuChildren: [
+            for (final g in groups) group(g.name, g.id),
+            if (current != null) group(L.groupOut, null, icon: Icons.folder_off_outlined),
+          ],
+          child: Text(L.groupMoveTo),
+        ),
+      MenuItemButton(
+        style: pwMenuItemStyle(context),
+        leadingIcon: const Icon(Icons.edit_outlined, size: 15),
+        onPressed: () async {
+          final picked = await askSessionName(context, s);
+          if (picked != null) await controller.renameSession(s, picked.$1);
+        },
+        child: Text(L.tabRename),
+      ),
+      MenuItemButton(
+        style: pwMenuItemStyle(context),
+        leadingIcon: const Icon(Icons.copy_outlined, size: 15),
+        onPressed: () => Clipboard.setData(ClipboardData(text: s.workspace)),
+        child: Text(L.tabCopyPath),
+      ),
+      if (s.canStop && !controller.isStopping(s)) ...[
+        const Divider(height: 9),
+        MenuItemButton(
+          style: pwMenuItemStyle(context, danger: true),
+          leadingIcon: const Icon(Icons.stop_circle_outlined, size: 15),
+          onPressed: () => confirmStopSession(context, controller, s),
+          child: Text(L.sessionStop),
+        ),
+      ],
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
@@ -292,8 +348,11 @@ class BoardGrid extends StatelessWidget {
     final listMode = controller.boardList;
     final now = DateTime.now();
 
-    Widget card(Session s) => SessionCard(
-      key: ValueKey('card-${s.key}'),
+    Widget card(Session s) => ContextMenuRegion(
+      key: ValueKey('card-menu-${s.key}'),
+      menuChildren: _cardMenu(context, s),
+      child: SessionCard(
+        key: ValueKey('card-${s.key}'),
       session: s,
       projectName: board.projectName(s.projectId),
       onOpen: () => controller.openSession(s),
@@ -303,6 +362,7 @@ class BoardGrid extends StatelessWidget {
       onDismiss: () => controller.dismissSession(s),
       now: now,
       live: controller,
+      ),
     );
 
     Widget rows(List<Session> sessions) => Container(
