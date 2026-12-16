@@ -54,6 +54,12 @@ void main() {
       expect(Session.fromJson(sessionJson())!.statusSince, isNull);
     });
 
+    test('last_reply: 있으면 읽고, 없으면 null', () {
+      expect(Session.fromJson(sessionJson({'last_reply': '테스트 통과'}))!.lastReply, '테스트 통과');
+      expect(Session.fromJson(sessionJson())!.lastReply, isNull);
+      expect(Session.fromJson(sessionJson({'last_reply': 3}))!.lastReply, isNull);
+    });
+
     test('정상 세션', () {
       final s = Session.fromJson(sessionJson())!;
       expect(s.id, 'abcdef1234567890');

@@ -36,6 +36,13 @@ String? promptSnippet(String? prompt, {int max = 80}) {
   return '${chars.take(max).toString()}…';
 }
 
+/// 보드·사이드바에 보일 마지막 답 한 줄. 쉬거나 끝난 세션만 (DESIGN.md 2026-12-16).
+String? shownReply(Session s) {
+  if (s.status != Status.idle && s.status != Status.ended) return null;
+  final r = s.lastReply?.trim();
+  return r == null || r.isEmpty ? null : r;
+}
+
 final _spaces = RegExp(r'\s+');
 final _nonSpace = RegExp(r'\S');
 const _snippetScan = 4096;
@@ -226,7 +233,8 @@ class _CardTail extends StatelessWidget {
     final s = session;
     final now = this.now ?? DateTime.now();
     final foot = _timeLabel(s, now);
-    final activity = s.status == Status.working ? promptSnippet(s.currentActivity, max: 160) : null;
+    final reply = shownReply(s);
+    final activity = s.status == Status.working ? promptSnippet(s.currentActivity, max: 160) : reply;
     if (foot == null && activity == null) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -244,7 +252,7 @@ class _CardTail extends StatelessWidget {
                   activity ?? '',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: F.text(size: 12, color: p.fg2),
+                  style: F.text(size: 12, color: reply != null ? p.muted : p.fg2),
                 ),
               ),
               if (foot != null) ...[const SizedBox(width: 8), Text(foot, style: F.text(size: 11.5, color: p.muted))],
@@ -578,6 +586,7 @@ class _SessionRowState extends State<SessionRow> {
                     final detail = [
                       if (meta.isNotEmpty) meta,
                       ?promptSnippet(live.currentActivity, max: 160),
+                      ?shownReply(live),
                     ].join(' · ');
                     if (detail.isEmpty) return const SizedBox.shrink();
                     return Text(detail, maxLines: 1, overflow: TextOverflow.ellipsis, style: muted);
