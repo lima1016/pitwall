@@ -116,6 +116,7 @@ void main() {
       bool? stale,
       String? group,
       String? customName,
+      String? reply,
     }) =>
         Session(
           id: x.id,
@@ -132,6 +133,7 @@ void main() {
           updatedAt: updated ?? x.updatedAt,
           group: group ?? x.group,
           customName: customName ?? x.customName,
+          lastReply: reply ?? x.lastReply,
         );
 
     test('활동 글자(current_activity, last_prompt, updated_at)만 바뀐 갱신을 가린다', () {
@@ -140,6 +142,8 @@ void main() {
       expect(onlyActivityChanged(a, changed(a, status: Status.idle)), isFalse);
       expect(onlyActivityChanged(a, changed(a, branch: 'feat')), isFalse);
       expect(onlyActivityChanged(a, changed(a, stale: true)), isFalse);
+      // 쉬는 중에 Stop이 또 오면 답 한 줄만 바뀐다: 사이드바 툴팁에 보이므로 가리지 않는다.
+      expect(onlyActivityChanged(a, changed(a, reply: '끝')), isFalse);
       expect(onlyActivityChanged(a, s('a', project: 'p2')), isFalse);
       expect(onlyActivityChanged(a, s('a', tag: 'tag-1')), isFalse, reason: 'observed → owned');
       // 2026-12-04 사용자 보고 "그룹에 끌어 놓아도 바로 반영 안 되고 접었다 펴야 들어간다": 그룹·이름은 사이드바에 보인다.

@@ -67,6 +67,8 @@ bool onlyActivityChanged(Session before, Session after) =>
     before.customName == after.customName &&
     before.group == after.group &&
     before.team == after.team &&
+    // 답 한 줄은 사이드바 툴팁에 보인다. 쉬는 중에 Stop이 또 오면 이것만 바뀐다.
+    before.lastReply == after.lastReply &&
     before.pending.runtimeType == after.pending.runtimeType;
 
 class BoardState {
