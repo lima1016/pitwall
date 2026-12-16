@@ -112,6 +112,11 @@ void main() {
     });
   });
 
+  test('바뀐 파일을 둔 폴더: 모든 조상, 맨 위 파일은 폴더 없음', () {
+    expect(changedDirs(['README.md', 'src/ui/x.dart', 'src/a.rs', 'docs/z.md']), {'src', 'src/ui', 'docs'});
+    expect(changedDirs(const []), isEmpty);
+  });
+
   group('API 타입', () {
     test('목록: 모양이 틀린 항목은 건너뛴다', () {
       final l = FileListing.parse({
@@ -122,6 +127,12 @@ void main() {
       expect((l.root, l.truncated), (r'C:\git\app', true));
       expect(l.files, ['a', 'b/c']);
       expect(FileListing.parse(null).files, isEmpty);
+    });
+
+    test('changed: 있으면 목록, 옛 서버(필드 없음)는 null', () {
+      expect(FileListing.parse({'files': ['a'], 'changed': ['a', 2, '']}).changed, ['a']);
+      expect(FileListing.parse({'files': ['a'], 'changed': []}).changed, isEmpty);
+      expect(FileListing.parse({'files': ['a']}).changed, isNull);
     });
 
     test('내용: 텍스트 또는 skipped', () {

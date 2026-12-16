@@ -6,7 +6,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data' show BytesBuilder;
+import 'dart:typed_data' show BytesBuilder, Uint8List;
 
 import '../diag/diag_recorder.dart';
 import 'accounts_types.dart';
@@ -94,6 +94,11 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
 
   // 로컬 서버는 3xx를 쓰지 않는다. 헤더와 본문에 같은 시간 예산을 적용한다.
   Future<(int, String)> _receive(HttpClientRequest req, Duration timeout) async {
+    final (status, bytes) = await _receiveBytes(req, timeout);
+    return (status, utf8.decode(bytes));
+  }
+
+  Future<(int, Uint8List)> _receiveBytes(HttpClientRequest req, Duration timeout) async {
     final clock = Stopwatch()..start();
     final res = await req.close().timeout(timeout, onTimeout: () {
       req.abort();
@@ -113,7 +118,7 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
     } finally {
       unawaited(chunks.cancel());
     }
-    return (res.statusCode, utf8.decode(body.takeBytes()));
+    return (res.statusCode, body.takeBytes());
   }
 
   Uri _uri(String path, [Map<String, String>? query]) =>
@@ -440,6 +445,18 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   Future<FileContent> fileContent(String projectId, String root, String path) async => FileContent.parse(
     await _json('GET', '/api/projects/${_seg(projectId)}/files/content', null, {'root': root, 'path': path}),
   );
+
+  /// 그림 파일 원본(png·jpg·gif·webp·bmp). 다른 종류 415, 10 MiB 초과 413 [ApiException].
+  Future<Uint8List> fileRaw(String projectId, String root, String path) async {
+    final req = await _http.getUrl(
+      _uri('/api/projects/${_seg(projectId)}/files/raw', {'root': root, 'path': path}),
+    );
+    req.followRedirects = false;
+    req.headers.set(HttpHeaders.authorizationHeader, _bearer);
+    final (status, bytes) = await _receiveBytes(req, const Duration(seconds: 15));
+    if (status == HttpStatus.ok) return bytes;
+    throw ApiException(status, _errorMessage(utf8.decode(bytes, allowMalformed: true)));
+  }
 
   /// worktree를 지우고, 합쳐진 브랜치면 브랜치도 지운다 (DESIGN.md M6.1). 살아 있는 세션·변경이 있으면 409.
   /// 지워도 잃을 게 없는 worktree 경로와 나머지의 정리 못 하는 이유 (M6.1 "정리 가능 표시"). 읽기만 한다.

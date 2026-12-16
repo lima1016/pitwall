@@ -2,20 +2,26 @@
 //
 // 메모리 시트(ProjectPanelSheet)와 같은 모양으로 창 오른쪽에서 밀려 나온다. 한 번에 한 파일, 열 때마다 서버에서 다시 읽는다.
 // 본문은 mono 글꼴, 왼쪽 줄 번호, 줄바꿈 없이 가로 스크롤. 줄 단위로 보이는 것만 그린다.
+// 그림(png·jpg·gif·webp·bmp)은 `files/raw`로 받아 폭에 맞춰(키우지는 않는다) 보여 준다.
+// 마크다운은 [보기]/[원문]을 고른다(처음은 보기).
 
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../api/client.dart' show ApiException;
 import '../api/file_types.dart';
 import '../api/launch_types.dart' show lastSegment;
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
+import '../state/file_preview.dart';
 import '../state/file_tree.dart';
 import '../state/memory_editor.dart' show describeApiError;
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'files_tab.dart' show CopyPathButton, MentionButton;
+import 'markdown_view.dart';
 import 'project_panels.dart' show ProjectPanelSheet;
 
 const _fontSize = 12.5;
@@ -70,6 +76,18 @@ class _FileSheetState extends State<FileSheet> {
   String? _error;
   bool _loading = true;
 
+  /// 그림 원본과 머리에서 읽은 크기. 못 보여 주면 [_skipNote].
+  Uint8List? _image;
+  (int, int)? _imageSize;
+  String? _skipNote;
+
+  /// 마크다운 블록. 처음 [보기]를 그릴 때 만든다.
+  List<MdBlock>? _md;
+  bool _source = false;
+
+  bool get _isImage => isImagePath(widget.path);
+  bool get _isMarkdown => isMarkdownPath(widget.path);
+
   BoardController get c => widget.controller;
 
   @override
@@ -83,6 +101,7 @@ class _FileSheetState extends State<FileSheet> {
       _loading = true;
       _error = null;
     });
+    if (_isImage) return _loadImage();
     try {
       final f = await c.fetchFileContent(widget.projectId, widget.root, widget.path);
       if (!mounted) return;
@@ -91,12 +110,39 @@ class _FileSheetState extends State<FileSheet> {
         // 탭은 폭을 셀 수 있게 공백 4칸으로 그린다. 끝의 빈 줄 하나는 줄로 치지 않는다.
         final text = f.content;
         _lines = text == null ? null : _splitLines(text);
+        _md = null;
         _loading = false;
       });
     } on Object catch (e) {
       if (!mounted) return;
       setState(() {
         _error = L.fileLoadFailed(describeApiError(e));
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _loadImage() async {
+    try {
+      final bytes = await c.fetchFileRaw(widget.projectId, widget.root, widget.path);
+      if (!mounted) return;
+      setState(() {
+        _image = bytes;
+        _imageSize = imageSize(bytes);
+        _skipNote = null;
+        _loading = false;
+      });
+    } on Object catch (e) {
+      if (!mounted) return;
+      // 413: 10 MiB 초과. 415: 앞 바이트가 그림이 아니다. 오류 문구 없는 404: `files/raw`가 없는 옛 서버.
+      final note = switch (e) {
+        ApiException(statusCode: 413) => L.fileImageTooLarge,
+        ApiException(statusCode: 415) || ApiException(statusCode: 404, serverMessage: null) => L.fileSkippedBinary,
+        _ => null,
+      };
+      setState(() {
+        _skipNote = note;
+        if (note == null) _error = L.fileLoadFailed(describeApiError(e));
         _loading = false;
       });
     }
@@ -152,7 +198,7 @@ class _FileSheetState extends State<FileSheet> {
       decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line))),
       child: Row(
         children: [
-          Icon(Icons.description_outlined, size: 16, color: p.muted),
+          Icon(_isImage ? Icons.image_outlined : Icons.description_outlined, size: 16, color: p.muted),
           const SizedBox(width: S.s2),
           Expanded(
             child: Column(
@@ -169,8 +215,15 @@ class _FileSheetState extends State<FileSheet> {
                 Tooltip(
                   message: widget.path,
                   waitDuration: const Duration(milliseconds: 600),
-                  child: Text(
-                    widget.path,
+                  child: Text.rich(
+                    TextSpan(
+                      text: widget.path,
+                      children: [
+                        if (_imageMeta case final meta?)
+                          TextSpan(text: '  ·  $meta', style: F.text(size: 11.5, color: p.faint)),
+                      ],
+                    ),
+                    key: const ValueKey('file-sheet-path'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: F.text(size: 11.5, color: p.muted),
@@ -179,6 +232,18 @@ class _FileSheetState extends State<FileSheet> {
               ],
             ),
           ),
+          if (_isMarkdown && _lines != null) ...[
+            Segmented<bool>(
+              keyPrefix: 'file-sheet-view',
+              value: _source,
+              onChanged: (v) => setState(() => _source = v),
+              options: [
+                SegmentOption(false, L.fileViewRendered, id: 'rendered', icon: Icons.visibility_outlined, iconOnly: true),
+                SegmentOption(true, L.fileViewSource, id: 'source', icon: Icons.code, iconOnly: true),
+              ],
+            ),
+            const SizedBox(width: S.s1),
+          ],
           // 활성 칸 세션 상태가 바뀌면 버튼 상태도 바뀐다.
           ListenableBuilder(
             listenable: c.content,
@@ -222,6 +287,13 @@ class _FileSheetState extends State<FileSheet> {
         ),
       );
     }
+    if (_skipNote case final note?) {
+      return Padding(
+        padding: const EdgeInsets.all(S.s3),
+        child: Text(note, key: const ValueKey('file-sheet-skipped'), style: F.text(size: 12.5, color: p.muted)),
+      );
+    }
+    if (_image case final bytes?) return _ImageView(bytes: bytes, size: _imageSize);
     final lines = _lines;
     if (lines == null) {
       final msg = _file?.skipped == 'too_large' ? L.fileSkippedTooLarge : L.fileSkippedBinary;
@@ -230,7 +302,54 @@ class _FileSheetState extends State<FileSheet> {
         child: Text(msg, key: const ValueKey('file-sheet-skipped'), style: F.text(size: 12.5, color: p.muted)),
       );
     }
+    if (_isMarkdown && !_source) return MarkdownView(blocks: _md ??= parseMarkdown(_file?.content ?? ''));
     return _CodeView(lines: lines);
+  }
+
+  /// 헤더의 그림 정보: `가로×세로 · 크기`.
+  String? get _imageMeta {
+    final bytes = _image;
+    if (bytes == null) return null;
+    final size = formatBytes(bytes.length);
+    return switch (_imageSize) {
+      (final w, final h) => '$w×$h · $size',
+      null => size,
+    };
+  }
+}
+
+/// 그림 하나. 창보다 크면 폭에 맞춰 줄이고, 작으면 원래 크기. 세로로 길면 스크롤.
+class _ImageView extends StatelessWidget {
+  const _ImageView({required this.bytes, required this.size});
+  final Uint8List bytes;
+  final (int, int)? size;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final room = math.max(0.0, box.maxWidth - S.s3 * 2);
+        final natural = size?.$1.toDouble();
+        final width = natural == null ? room : math.min(natural, room);
+        return SingleChildScrollView(
+          key: const ValueKey('file-sheet-image'),
+          padding: const EdgeInsets.all(S.s3),
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: Image.memory(
+              bytes,
+              width: width,
+              fit: BoxFit.fitWidth,
+              filterQuality: FilterQuality.medium,
+              gaplessPlayback: true,
+              errorBuilder: (context, _, _) =>
+                  Text(L.fileSkippedBinary, style: F.text(size: 12.5, color: p.muted)),
+            ),
+          ),
+        );
+      },
+    );
   }
 }
 

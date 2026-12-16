@@ -606,6 +606,16 @@ class EnStrings extends Strings {
   @override
   final fileSkippedTooLarge = 'Larger than 1 MiB: not shown.';
   @override
+  final filesChangedOnly = 'Changed only';
+  @override
+  final fileChanged = 'Changed';
+  @override
+  final fileImageTooLarge = 'Larger than 10 MiB: not shown.';
+  @override
+  final fileViewRendered = 'Preview';
+  @override
+  final fileViewSource = 'Source';
+  @override
   String fileLoadFailed(String m) => 'Could not read the file: $m';
   @override
   final rpCleanup = 'Clean up worktree';

@@ -2,6 +2,7 @@
 //
 // 지금 세션 worktree의 폴더 트리. 파일을 누르면 파일 시트(읽기 전용)를 연다.
 // 줄에 마우스를 올리면 [@ 세션에 넣기](Enter 없이 `@경로 `)와 [경로 복사].
+// 커밋 안 된 변경이 있는 파일은 점, 그 파일을 둔 폴더는 흐린 점. [바뀐 것만]은 바뀐 파일만 평평하게 보여 준다.
 // 서버는 읽기 전용 `GET /api/projects/:id/files`만 쓴다. 파일 감시는 없다([새로고침]이나 root가 바뀔 때 다시 읽는다).
 
 import 'dart:async';
@@ -70,6 +71,18 @@ class _FilesTabState extends State<FilesTab> {
   /// 지금 보이는 트리 줄. 목록을 받거나 폴더를 펴고 접을 때만 다시 만든다.
   List<FileRow>? _rows;
 
+  /// 바뀐 파일과 그 파일을 둔 폴더. 목록을 받을 때 만든다. 옛 서버(`changed` 없음)면 빈 집합.
+  Set<String> _changed = const {};
+  Set<String> _changedDirs = const {};
+
+  /// 바뀐 파일을 받은 목록 순서대로. [바뀐 것만]이 그대로 보여 준다.
+  List<String> _changedList = const [];
+
+  /// [바뀐 것만]. 바뀐 파일이 없으면 꺼진 것으로 본다.
+  bool _changedOnly = false;
+
+  bool get _showChangedOnly => _changedOnly && _changed.isNotEmpty;
+
   List<String> _searchHits(FileListing listing) {
     if (_hitsFor != _query) {
       _hits = (_index ??= FileIndex(listing.files)).search(_query);
@@ -137,6 +150,9 @@ class _FilesTabState extends State<FilesTab> {
       setState(() {
         _listing = l;
         _tree = FileTree.build(l.files);
+        _changed = {...?l.changed};
+        _changedDirs = changedDirs(_changed);
+        _changedList = [for (final f in l.files) if (_changed.contains(f)) f];
         _dropDerived();
         _error = null;
         _notWorktree = false;
@@ -186,6 +202,14 @@ class _FilesTabState extends State<FilesTab> {
             ),
           ),
           if (_loading) RunSpinner(color: p.muted),
+          if (_changed.isNotEmpty && !_notWorktree) ...[
+            const SizedBox(width: S.s1),
+            _ChangedOnlyToggle(
+              on: _changedOnly,
+              count: _changed.length,
+              onTap: () => setState(() => _changedOnly = !_changedOnly),
+            ),
+          ],
         ],
       ),
     );
@@ -198,9 +222,14 @@ class _FilesTabState extends State<FilesTab> {
       body = const SizedBox.shrink();
     } else if (listing.files.isEmpty) {
       body = _line(context, L.filesEmpty, p.muted);
-    } else if (_query.trim().isNotEmpty) {
+    } else if (_query.trim().isNotEmpty || _showChangedOnly) {
       final root = listing.root;
-      final hits = _searchHits(listing);
+      // [바뀐 것만]이면 바뀐 파일 중에서(받은 목록 순서 그대로) 찾는다.
+      final hits = switch ((_query.trim().isEmpty, _showChangedOnly)) {
+        (true, _) => _changedList,
+        (false, true) => _searchHits(listing).where(_changed.contains).toList(),
+        (false, false) => _searchHits(listing),
+      };
       body = hits.isEmpty
           ? _line(context, L.filesNoMatch, p.muted)
           : ListView.builder(
@@ -219,6 +248,7 @@ class _FilesTabState extends State<FilesTab> {
                   depth: 0,
                   expanded: false,
                   detail: cut < 0 ? null : path.substring(0, cut),
+                  changed: _changed.contains(path),
                   mention: mentionState(s, root, path),
                   onTap: () => unawaited(
                     showFileSheet(context, controller: c, projectId: widget.projectId, root: root, path: path),
@@ -256,6 +286,7 @@ class _FilesTabState extends State<FilesTab> {
             isDir: r.node.isDir,
             depth: r.depth,
             expanded: r.node.isDir && c.expandedDirs(root).contains(r.node.path),
+            changed: (r.node.isDir ? _changedDirs : _changed).contains(r.node.path),
             mention: mentionState(s, root, r.node.path),
             onTap: r.node.isDir
                 ? () => _toggle(root, r.node.path)
@@ -397,6 +428,7 @@ class _FileRowTile extends StatefulWidget {
     required this.onTap,
     required this.onMention,
     this.detail,
+    this.changed = false,
   });
   final String name;
 
@@ -408,6 +440,9 @@ class _FileRowTile extends StatefulWidget {
 
   /// 이름 뒤에 흐리게 붙는 글자 (검색 결과의 폴더 경로).
   final String? detail;
+
+  /// 커밋 안 된 변경이 있다(폴더면 안에 있다).
+  final bool changed;
   final MentionState mention;
   final VoidCallback onTap;
   final VoidCallback onMention;
@@ -459,10 +494,77 @@ class _FileRowTileState extends State<_FileRowTile> {
                 style: F.text(size: 12.5, color: p.fg2),
               ),
             ),
+            if (w.changed) _ChangedDot(dir: w.isDir),
             if (_hover) ...[
               MentionButton(state: w.mention, onPressed: w.onMention),
               CopyPathButton(path: w.path),
             ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 바뀐 파일 점. 폴더는 흐리게(안에 바뀐 파일이 있다).
+class _ChangedDot extends StatelessWidget {
+  const _ChangedDot({required this.dir});
+  final bool dir;
+
+  @override
+  Widget build(BuildContext context) {
+    final hot = context.pal.hot;
+    final dot = Container(
+      key: const ValueKey('file-changed'),
+      width: dir ? 5 : 6,
+      height: dir ? 5 : 6,
+      margin: const EdgeInsets.symmetric(horizontal: S.s1 + 2),
+      decoration: BoxDecoration(color: dir ? hot.withValues(alpha: 0.45) : hot, shape: BoxShape.circle),
+    );
+    return dir ? dot : Semantics(label: L.fileChanged, child: dot);
+  }
+}
+
+/// [바뀐 것만 N] 켜고 끄기.
+class _ChangedOnlyToggle extends StatelessWidget {
+  const _ChangedOnlyToggle({required this.on, required this.count, required this.onTap});
+  final bool on;
+  final int count;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final fg = on ? p.fg : p.muted;
+    return Semantics(
+      button: true,
+      toggled: on,
+      label: L.filesChangedOnly,
+      excludeSemantics: true,
+      child: HoverSurface(
+        key: const ValueKey('files-changed-only'),
+        onTap: onTap,
+        color: on ? p.surface : const Color(0x00000000),
+        borderColor: on ? p.lineStrong : p.line,
+        radius: R.sm,
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 6,
+              height: 6,
+              decoration: BoxDecoration(color: p.hot, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 5),
+            Text(L.filesChangedOnly, maxLines: 1, softWrap: false, style: F.text(size: 11.5, weight: 550, color: fg)),
+            const SizedBox(width: 5),
+            Text(
+              '$count',
+              style: F.text(size: 11.5, weight: 500, color: p.faint).copyWith(
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
           ],
         ),
       ),

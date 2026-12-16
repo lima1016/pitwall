@@ -587,6 +587,8 @@ fn files_error(e: FilesError) -> Response {
         FilesError::NotFound => StatusCode::NOT_FOUND,
         FilesError::Git(_) => StatusCode::UNPROCESSABLE_ENTITY,
         FilesError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        FilesError::Unsupported => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        FilesError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
         FilesError::Path(_)
         | FilesError::GitDir
         | FilesError::NotWorktree
@@ -645,6 +647,35 @@ pub async fn get_file_content(
     .await;
     match result {
         Some(Ok(file)) => Json(file).into_response(),
+        Some(Err(e)) => files_error(e),
+        None => internal(),
+    }
+}
+
+/// worktree 안 그림 파일 하나의 원본 바이트. 다른 종류 415, 10 MiB 초과 413.
+pub async fn get_file_raw(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<FileContentQuery>,
+) -> Response {
+    let Some(project) = st.board.project(&id) else {
+        return project_not_found();
+    };
+    let result = blocking(move || {
+        let root = files::find_worktree(&project.path, &q.root)?;
+        files::read_raw(&root, &q.path)
+    })
+    .await;
+    match result {
+        Some(Ok(raw)) => (
+            [
+                (axum::http::header::CONTENT_TYPE, raw.content_type),
+                (axum::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                (axum::http::header::CACHE_CONTROL, "no-store"),
+            ],
+            raw.bytes,
+        )
+            .into_response(),
         Some(Err(e)) => files_error(e),
         None => internal(),
     }
