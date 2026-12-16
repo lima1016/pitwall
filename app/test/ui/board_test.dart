@@ -237,7 +237,7 @@ void main() {
     final card = find.byKey(const ValueKey('card-perm1111'));
     expect(find.descendant(of: card, matching: find.text(ko.status(Status.needsPermission))), findsOneWidget);
     expect(find.descendant(of: card, matching: find.text('Bash: rm -rf x')), findsOneWidget);
-    expect(find.descendant(of: card, matching: find.text(ko.ago(const Duration(minutes: 3)))), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text(ko.waitFor(const Duration(minutes: 3)))), findsOneWidget);
     expect(find.byKey(const ValueKey('card-deadline-perm1111')), findsNothing);
     await tester.pump(const Duration(seconds: 1));
     expect(c.answers, isEmpty);

@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/state/inbox.dart';
 
-Session _s(String id, Status status, {DateTime? at, String? project = 'p1'}) => Session(
+Session _s(String id, Status status, {DateTime? at, DateTime? since, String? project = 'p1'}) => Session(
   id: id,
   projectId: project,
   workspace: r'C:\git\app',
@@ -17,6 +17,7 @@ Session _s(String id, Status status, {DateTime? at, String? project = 'p1'}) => 
   stale: false,
   startedAt: null,
   updatedAt: at,
+  statusSince: since,
 );
 
 void main() {
@@ -41,6 +42,14 @@ void main() {
       _s('c-time', Status.needsInput, at: t0),
     ]);
     expect(list.map((s) => s.id), ['c-time', 'b-none', 'a-none']);
+  });
+
+  test('대기 시작(status_since)이 있으면 그것으로 고른다. updated_at은 하위 에이전트 이벤트로도 움직인다', () {
+    final list = inboxSessions([
+      _s('later', Status.needsPermission, at: t0, since: t0),
+      _s('earlier', Status.needsPermission, at: t0.add(const Duration(minutes: 5)), since: t0.subtract(const Duration(minutes: 3))),
+    ]);
+    expect(list.map((s) => s.id), ['earlier', 'later']);
   });
 
   test('대기가 없으면 빈 목록', () {

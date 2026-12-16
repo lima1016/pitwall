@@ -119,6 +119,7 @@ class Session {
     required this.stale,
     required this.startedAt,
     required this.updatedAt,
+    this.statusSince,
     this.contextPercent,
     this.customName,
     this.group,
@@ -147,6 +148,9 @@ class Session {
   final bool stale;
   final DateTime? startedAt;
   final DateTime? updatedAt;
+
+  /// 지금 [status]가 된 시각 (서버 `status_since`). 옛 서버면 null.
+  final DateTime? statusSince;
 
   /// 컨텍스트 창 사용률 0~100. owned 세션의 statusLine에서만 온다. 모르면 null.
   final int? contextPercent;
@@ -184,6 +188,7 @@ class Session {
       stale: _as<bool>(m['stale']) ?? false,
       startedAt: _date(m['started_at']),
       updatedAt: _date(m['updated_at']),
+      statusSince: _date(m['status_since']),
       contextPercent: _as<int>(m['context_percent']),
       customName: custom == null || custom.isEmpty ? null : custom,
       group: _nonEmpty(_as<String>(m['group'])),

@@ -46,6 +46,14 @@ void main() {
   });
 
   group('Session.fromJson', () {
+    test('status_since: 있으면 읽고, 옛 서버(없음)면 null', () {
+      expect(
+        Session.fromJson(sessionJson({'status_since': '2026-11-30T01:04:00Z'}))!.statusSince,
+        DateTime.utc(2026, 11, 30, 1, 4),
+      );
+      expect(Session.fromJson(sessionJson())!.statusSince, isNull);
+    });
+
     test('정상 세션', () {
       final s = Session.fromJson(sessionJson())!;
       expect(s.id, 'abcdef1234567890');

@@ -60,7 +60,7 @@ void main() {
       expect(sub('per22222'), '${ko.status(Status.needsPermission)} · app');
       expect(sub('inp11111'), '${ko.status(Status.needsInput)} · web');
       expect(sub('per11111'), '${ko.status(Status.needsPermission)} · ${ko.projectsUnclassified}');
-      expect(find.descendant(of: inboxItem('per22222'), matching: find.text('12초')), findsOneWidget);
+      expect(find.descendant(of: inboxItem('per22222'), matching: find.text('방금')), findsOneWidget);
       expect(find.descendant(of: inboxItem('inp11111'), matching: find.text('3분')), findsOneWidget);
       expect(find.text('Bash: rm -rf x'), findsNothing, reason: '권한 요약은 넣지 않는다');
       // 섹션 제목 옆 개수
@@ -82,7 +82,7 @@ void main() {
       expect(find.text(ko.inboxTitle), findsNothing);
     });
 
-    testWidgets('경과 시간은 1초마다 다시 그린다', (tester) async {
+    testWidgets('대기 시간은 30초 시계로 다시 그린다', (tester) async {
       var now = fixedNow;
       tester.view.physicalSize = const Size(1200, 800);
       tester.view.devicePixelRatio = 1;
@@ -99,9 +99,9 @@ void main() {
           ),
         ),
       );
-      expect(find.text('58초'), findsOneWidget);
-      now = now.add(const Duration(seconds: 3));
-      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('방금'), findsOneWidget);
+      now = now.add(const Duration(seconds: 30));
+      await tester.pump(const Duration(seconds: 30));
       expect(find.text('1분'), findsOneWidget);
     });
   });
