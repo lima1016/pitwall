@@ -135,7 +135,8 @@ class EnStrings extends Strings {
   @override
   String get diagMark => 'Mark issue';
   @override
-  String diagMarkHint(Object a) => 'Ctrl + Alt + F12 · $a marks · keep recording for 15s after marking.';
+  String diagMarkHint(Object a) =>
+      '${isMac ? 'Control + Option' : 'Ctrl + Alt'} + F12 · $a marks · keep recording for 15s after marking.';
   @override
   String diagSaved(Object a) => 'Saved · $a';
   @override
@@ -846,9 +847,11 @@ class EnStrings extends Strings {
   @override
   final exeNotFoundTitle = 'Server executable not found';
   @override
-  final exeNotFoundHint =
-      'Put pitwall.exe next to the app, add "server_exe": "<absolute path to pitwall.exe>" to '
-      '%APPDATA%\\pitwall\\app_settings.json, or add it to PATH.';
+  String get exeNotFoundHint => isMac
+      ? 'Put pitwall next to the app, add "server_exe": "<absolute path to pitwall>" to '
+            '~/Library/Application Support/pitwall/app_settings.json, or add it to PATH.'
+      : 'Put pitwall.exe next to the app, add "server_exe": "<absolute path to pitwall.exe>" to '
+            '%APPDATA%\\pitwall\\app_settings.json, or add it to PATH.';
   @override
   final exeSearched = 'Searched';
   @override
@@ -1398,7 +1401,7 @@ class EnStrings extends Strings {
   @override
   final codexLogin = 'Sign in to Codex in a terminal, then check again.';
   @override
-  final codexTemp = 'Restart the server with the default Codex home outside the Windows temporary folder.';
+  final codexTemp = 'Restart the server with the default Codex home outside the temporary folder.';
   @override
   final codexCheckFailed = 'Could not check Codex. Try again.';
   @override
@@ -1456,7 +1459,7 @@ class EnStrings extends Strings {
   @override
   final settingsAccounts = 'Connected accounts';
   @override
-  final settingsThemeHint = 'Follow Windows or pick one';
+  String get settingsThemeHint => 'Follow ${isMac ? 'macOS' : 'Windows'} or pick one';
   @override
   final settingsLanguageHint = 'Applies right away';
   @override
@@ -2003,7 +2006,7 @@ class EnStrings extends Strings {
   @override
   final settingsGeneralDesc = 'Language, startup and closing';
   @override
-  final settingsNotifyDesc = 'When to show a Windows notification';
+  String get settingsNotifyDesc => 'When to show a ${isMac ? 'macOS' : 'Windows'} notification';
   @override
   final settingsAccountsDesc = 'Connect outside services (optional)';
   @override
@@ -2107,7 +2110,7 @@ class EnStrings extends Strings {
   @override
   final setupInstall = 'Install';
   @override
-  final setupHint = 'Only for your Windows account.';
+  String get setupHint => 'Only for your ${isMac ? 'macOS' : 'Windows'} account.';
   @override
   final setupTools = 'Connect your tools';
   @override
