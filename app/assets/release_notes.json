@@ -7,7 +7,7 @@
       { "head": true, "ko": "쉬는 세션에 마지막 답 한 줄, 대기 세션에 기다린 시간이 보입니다.", "en": "Idle sessions show the last reply line, and waiting sessions show how long they have waited." },
       { "ko": "[파일] 탭에 바뀐 파일 표시와 [바뀐 것만] 보기, 그림·마크다운 미리 보기가 생겼습니다.", "en": "The Files tab marks changed files, can show only changes, and previews images and Markdown." },
       { "ko": "보드의 세션 카드를 오른쪽 클릭해 이름 바꾸기·경로 복사·중지를 할 수 있습니다.", "en": "Right-click a session card on the board to rename it, copy its path or stop it." },
-      { "ko": "새 펫 몽이와 코니의 새 동작이 생겼습니다.", "en": "Meet the new pet Mongi, and Connie has new moves." }
+      { "ko": "새 펫 몽이·솜이와 코니의 새 동작이 생겼습니다.", "en": "Meet the new pets Mongi and Somi, and Connie has new moves." }
     ],
     "fixes": [
       { "ko": "창이 안 보이거나 한동안 쓰지 않으면 펫이 멈춰 PC 부담을 줄입니다.", "en": "Pets pause when the window is hidden or idle, easing the load on your PC." },
@@ -15,6 +15,7 @@
       { "ko": "도구를 쓸 때 전역 hook을 기다리지 않습니다.", "en": "Tool calls no longer wait on global hooks." },
       { "ko": "[끝난 세션 지우기]가 생겨도 카드/목록 버튼이 움직이지 않습니다.", "en": "The cards/list toggle no longer shifts when Clear finished appears." },
       { "ko": "저장소 하위 폴더 프로젝트에서도 바뀐 파일이 보입니다.", "en": "Changed files show up in projects inside a repository subfolder." },
+      { "ko": "Codex 화면에서 여러 줄로 나뉜 파일 경로도 Ctrl+클릭으로 엽니다.", "en": "Ctrl+click opens file paths split across lines in Codex." },
       { "ko": "macOS에서 오른쪽 클릭 메뉴가 열리고, 대시보드가 Mac의 임시 폴더를 정리합니다.", "en": "On macOS, right-click menus open and the dashboard cleans the Mac's temp folder." }
     ]
   },
