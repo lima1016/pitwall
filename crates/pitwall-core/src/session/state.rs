@@ -106,6 +106,9 @@ pub fn apply(session: &mut Session, event: &SessionEvent, now: Timestamp) {
     }
     let next = transition(session.status, event);
     let changed = next != session.status || !session.status.is_terminal();
+    if next != session.status {
+        session.status_since = now;
+    }
     session.status = next;
     session.updated_at = now;
     session.stale = false;
@@ -713,5 +716,49 @@ mod tests {
         apply(&mut s, &SessionEvent::Ended, t0);
         assert!(!refresh_stale(&mut s, t0 + SignedDuration::from_hours(5)));
         assert_eq!(s.origin, Origin::Observed);
+    }
+
+    /// `status_since`는 상태가 실제로 바뀔 때만 움직인다. 같은 상태 이벤트·다른 에이전트 도구 이벤트에는 그대로다.
+    #[test]
+    fn status_since_moves_only_on_status_change() {
+        let t0 = Timestamp::now();
+        let at = |secs: i64| t0 + SignedDuration::from_secs(secs);
+        let mut s = Session::new("s1".into(), PathBuf::from("/w"), t0);
+        assert_eq!(s.status_since, t0);
+
+        apply(&mut s, &ev_prompt(), at(1));
+        assert_eq!((s.status, s.status_since), (Working, at(1)));
+        apply(&mut s, &ev_tool(), at(5));
+        assert_eq!(s.status_since, at(1));
+
+        let id = uuid::Uuid::new_v4();
+        apply(&mut s, &ev_perm_by(id, None), at(10));
+        assert_eq!((s.status, s.status_since), (NeedsPermission, at(10)));
+        // 병렬 하위 에이전트 도구 이벤트: updated_at만 움직인다.
+        apply(&mut s, &ev_tool_by(Some("b")), at(20));
+        apply(&mut s, &ev_done_by(Some("b")), at(30));
+        assert_eq!(s.updated_at, at(30));
+        assert_eq!((s.status, s.status_since), (NeedsPermission, at(10)));
+        // 같은 상태로 가는 알림도 그대로다.
+        apply(&mut s, &ev_perm_prompt(), at(40));
+        assert_eq!(s.status_since, at(10));
+
+        apply(
+            &mut s,
+            &SessionEvent::PermissionAnswered { request_id: id },
+            at(50),
+        );
+        assert_eq!((s.status, s.status_since), (Working, at(50)));
+        apply(&mut s, &ev_input(), at(60));
+        assert_eq!((s.status, s.status_since), (NeedsInput, at(60)));
+        apply(&mut s, &ev_input(), at(70));
+        assert_eq!(s.status_since, at(60));
+    }
+
+    #[test]
+    fn status_since_is_serialized() {
+        let s = session();
+        let v = serde_json::to_value(&s).unwrap();
+        assert!(v["status_since"].is_string());
     }
 }

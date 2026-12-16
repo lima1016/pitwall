@@ -82,6 +82,8 @@ pub struct Session {
     pub agent: Agent,
     pub started_at: Timestamp,
     pub updated_at: Timestamp,
+    /// 지금 `status`가 된 시각. 상태가 바뀔 때만 움직인다(state.rs `apply`). 대기 시간 표시용.
+    pub status_since: Timestamp,
     /// 늦게 온 도구 이벤트를 무시하기 시작한 시각(권한 요청·Stop). 서버 안에서만 쓴다 (state.rs `LATE_TOOL_EVENT`).
     #[serde(skip)]
     pub late_guard_at: Option<Timestamp>,
@@ -116,6 +118,7 @@ impl Session {
             agent: Agent::Claude,
             started_at: now,
             updated_at: now,
+            status_since: now,
             late_guard_at: None,
             codex_conversation_ended: false,
             exit_code: None,
