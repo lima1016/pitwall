@@ -29,6 +29,7 @@ import 'common.dart';
 import 'codex_review_settings.dart';
 import 'diag_controls.dart';
 import 'hooks_connect.dart';
+import 'sketchbook.dart';
 import 'theme_art.dart' show PanoramaArt, lakeAsset;
 import 'update_dialog.dart';
 import 'whats_new.dart';
@@ -207,16 +208,12 @@ class _SettingsDialogState extends State<SettingsDialog> {
         L.paletteLabel,
         L.paletteBasic,
         L.paletteForest,
-        L.palettePet,
+        L.paletteSketchbook,
         L.palettePanorama,
         L.paletteMidnight,
         L.paletteAurora,
         L.paletteSunset,
         L.panoramaHint,
-        L.petStyleHint,
-        L.palettePit,
-        L.petNori,
-        L.petBunny,
         L.paletteGrandPrix,
         L.backgroundArt,
         L.themeDark,

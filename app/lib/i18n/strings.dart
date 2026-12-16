@@ -388,14 +388,12 @@ abstract class Strings {
   String get terminalFontSmaller;
   String get terminalFontLarger;
   String get paletteBasic;
-  String get palettePet;
   String get palettePanorama;
   String get paletteMidnight;
   String get paletteAurora;
   String get paletteSunset;
   String get panoramaHint;
-  String get petStyleHint;
-  String get palettePit;
+  String get paletteSketchbook;
   String get paletteForest;
   String get paletteGrandPrix;
   String get raceSystem;

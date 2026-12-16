@@ -102,7 +102,7 @@ void main() {
     expect(json['theme'], 'system');
   });
 
-  group('palette (기본·펫)', () {
+  group('palette (기본·낙서장)', () {
     test('없거나 모르는 값이면 기본', () {
       expect(SettingsStore(null).loadPalette(), PaletteChoice.basic);
       file.parent.createSync(recursive: true);
@@ -112,42 +112,46 @@ void main() {
       }
     });
 
-    test('펫과 파노라마를 오가고 재시작해도 마지막 선택과 일반 밝기를 보존한다', () async {
+    test('낙서장과 파노라마를 오가고 재시작해도 마지막 선택과 일반 밝기를 보존한다', () async {
       file.parent.createSync(recursive: true);
       file.writeAsStringSync('{"palette":"coni","theme":"light","last_panorama_palette":"pi"}');
       final store = SettingsStore(file);
       final theme = ThemeController(store);
-      expect(theme.petStyle, PaletteChoice.coni);
+      expect(theme.palette, PaletteChoice.sketchbook);
       expect(theme.panoramaStyle, PaletteChoice.midnight);
       await theme.setPalette(PaletteChoice.aurora);
       await theme.setPalette(PaletteChoice.basic);
       final next = ThemeController(store);
       expect(next.choice, ThemeChoice.light);
       expect(next.palette, PaletteChoice.basic);
-      expect(next.petStyle, PaletteChoice.coni);
       expect(next.panoramaStyle, PaletteChoice.aurora);
     });
 
-    test('무궁화는 피트로 읽고 펫 테마를 바꿔도 기존 밝기와 펫 선택을 보존한다', () async {
+    test('예전 펫 테마만 낙서장으로 옮기고 밝기와 독립 펫 설정은 보존한다', () async {
       file.parent.createSync(recursive: true);
-      file.writeAsStringSync('{"palette":"mugunghwa","theme":"dark","pet":{"selected":"@bunny"}}');
-      final store = SettingsStore(file);
-      expect(store.loadPalette(), PaletteChoice.pit);
-      for (final choice in [PaletteChoice.pi, PaletteChoice.coni, PaletteChoice.pit]) {
-        await store.savePalette(choice);
-        expect(store.loadPalette(), choice);
-        expect(store.loadTheme(), ThemeChoice.dark);
-        expect(jsonDecode(file.readAsStringSync())['pet']['selected'], '@bunny');
+      for (final name in ['mugunghwa', 'pit', 'pi', 'coni']) {
+        file.writeAsStringSync(jsonEncode({
+          'palette': name, 'last_pet_palette': name, 'theme': 'dark', 'pet': {'selected': '@bunny'},
+        }));
+        final store = SettingsStore(file);
+        expect(store.loadPalette(), PaletteChoice.sketchbook);
+        final theme = ThemeController(store);
+        expect(theme.palette, PaletteChoice.sketchbook);
+        await theme.setPalette(PaletteChoice.forest);
+        final saved = jsonDecode(file.readAsStringSync()) as Map;
+        expect(saved.containsKey('last_pet_palette'), isFalse);
+        expect(saved['theme'], 'dark');
+        expect(saved['pet']['selected'], '@bunny');
       }
     });
 
     test('palette만 바꾸고 다른 필드는 그대로 둔다', () async {
       file.parent.createSync(recursive: true);
       file.writeAsStringSync('{"theme": "dark", "server_exe": "x.exe"}');
-      await SettingsStore(file).savePalette(PaletteChoice.pit);
-      expect(SettingsStore(file).loadPalette(), PaletteChoice.pit);
+      await SettingsStore(file).savePalette(PaletteChoice.sketchbook);
+      expect(SettingsStore(file).loadPalette(), PaletteChoice.sketchbook);
       final json = jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
-      expect(json, {'theme': 'dark', 'server_exe': 'x.exe', 'palette': 'pit'});
+      expect(json, {'theme': 'dark', 'server_exe': 'x.exe', 'palette': 'sketchbook'});
     });
 
     test('ThemeController가 palette를 기억하고 바꾸면 알린다', () async {
@@ -155,10 +159,10 @@ void main() {
       expect(t.palette, PaletteChoice.basic);
       var told = 0;
       t.addListener(() => told++);
-      await t.setPalette(PaletteChoice.pit);
-      expect(t.palette, PaletteChoice.pit);
+      await t.setPalette(PaletteChoice.sketchbook);
+      expect(t.palette, PaletteChoice.sketchbook);
       expect(told, 1);
-      expect(ThemeController(SettingsStore(file)).palette, PaletteChoice.pit);
+      expect(ThemeController(SettingsStore(file)).palette, PaletteChoice.sketchbook);
       await t.setPalette(PaletteChoice.forest);
       expect(jsonDecode(file.readAsStringSync())['palette'], 'forest');
       expect(SettingsStore(file).loadPalette(), PaletteChoice.forest);

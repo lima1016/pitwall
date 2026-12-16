@@ -792,8 +792,6 @@ class KoStrings extends Strings {
   @override
   final paletteBasic = '기본';
   @override
-  final palettePet = '펫';
-  @override
   final palettePanorama = '파노라마';
   @override
   final paletteMidnight = '미드나이트';
@@ -804,9 +802,7 @@ class KoStrings extends Strings {
   @override
   final panoramaHint = '작업 화면에 펼쳐질 풍경을 고르세요.';
   @override
-  final petStyleHint = '함께할 캐릭터를 고르세요.';
-  @override
-  final palettePit = '피트';
+  final paletteSketchbook = '낙서장';
   @override
   final paletteForest = '숲';
   @override

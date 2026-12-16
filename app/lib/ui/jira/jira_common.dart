@@ -9,12 +9,10 @@ import '../../notify/desktop_shell.dart' show WindowChrome;
 import '../../theme/tokens.dart';
 import '../common.dart' show RunSpinner;
 import '../jira_view.dart' show jiraBlue;
-import '../terminal_pane.dart' show TerminalFontScope;
-import '../theme_art.dart';
 import '../title_bar.dart' show WindowDragArea;
 
 extension JiraPalette on Palette {
-  Color get jiraAccent => petTheme ? accent : jiraBlue;
+  Color get jiraAccent => jiraBlue;
 }
 
 /// Jira 화면 맨 위 줄의 창 버튼 높이. 크게 보기 탭 줄과 같다.
@@ -60,22 +58,6 @@ class JiraPaneFrame extends InheritedWidget {
       side != old.side || windowRow != old.windowRow || chrome != old.chrome || trailing != old.trailing;
 }
 
-/// 상세 칸을 제외한 본문 크기로 펫 풍경을 그린다. 너비가 바뀌어도 본문 상태는 유지한다.
-class JiraBody extends StatelessWidget {
-  const JiraBody({super.key, required this.child});
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => Stack(
-    fit: StackFit.expand,
-    children: [
-      if (context.pal.petTheme && (TerminalFontScope.maybeOf(context)?.showArt ?? true))
-        const ThemeArt(sidebarWidth: 0),
-      child,
-    ],
-  );
-}
-
 /// 가운데 칸(목록·내 할 일·팀·알림)의 머리 줄 | 본문. [JiraPaneFrame] 안이면 머리 줄이 오른쪽 칸 위까지 가고,
 /// 창 맨 위 줄이면 창 버튼이 그 끝에 붙는다. [divider]면 머리 줄 아래 선(폭 끝까지).
 class JiraPaneLayout extends StatelessWidget {
@@ -108,7 +90,7 @@ class JiraPaneLayout extends StatelessWidget {
         Expanded(
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [Expanded(child: JiraBody(child: body)), ?side],
+            children: [Expanded(child: body), ?side],
           ),
         ),
       ],

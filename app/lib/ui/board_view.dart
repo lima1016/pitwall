@@ -14,6 +14,7 @@ import '../state/jira_screen.dart';
 import '../state/jira_team.dart' show JiraEasyStore;
 import '../state/status_groups.dart';
 import '../theme/tokens.dart';
+import 'sketchbook.dart';
 import 'board_worktrees.dart';
 import 'common.dart';
 import 'context_menu.dart' show ContextMenuRegion;
@@ -329,18 +330,25 @@ class BoardGrid extends StatelessWidget {
       // 범위 전체가 비었으면 [+ 새 세션], 필터로 비었으면 제목·설명만 (8.1 "M6.0 UI 개편" 빈 상태).
       // hook 설치는 명령 칩 대신 위 연결 카드가 맡는다(#40).
       final all = filter is AllFilter;
+      final action = all
+          ? PwButton(
+              key: const ValueKey('empty-new-session'),
+              label: L.newSession,
+              icon: Icons.add,
+              onPressed: () => openNewSession(context, controller),
+            )
+          : null;
+      if (action != null && p.look == Look.sketchbook && (TerminalFontScope.maybeOf(context)?.showArt ?? true)) {
+        return SketchbookFriends(
+          dark: p.brightness == Brightness.dark,
+          action: Tooltip(message: L.boardEmpty, child: action),
+        );
+      }
       return EmptyState(
         icon: all ? Icons.terminal : Icons.filter_alt_outlined,
         title: all ? L.boardEmptyTitle : L.boardEmptyFilteredTitle,
         lines: [all ? L.boardEmpty : L.boardEmptyFiltered],
-        action: all
-            ? PwButton(
-                key: const ValueKey('empty-new-session'),
-                label: L.newSession,
-                icon: Icons.add,
-                onPressed: () => openNewSession(context, controller),
-              )
-            : null,
+        action: action,
       );
     }
     final groups = splitByStatus(list);

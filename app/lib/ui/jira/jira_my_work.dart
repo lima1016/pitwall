@@ -359,18 +359,9 @@ class _ColumnState extends State<_Column> {
     }
     return Container(
       decoration: BoxDecoration(
-        color: p.petTheme ? null : p.panel,
-        // 세 칸의 구분선이 캐릭터를 가로지르지 않도록 아래쪽은 풍경으로 이어진다.
-        gradient: p.petTheme
-            ? LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [p.panel, p.panel.withValues(alpha: .52), p.panel.withValues(alpha: 0)],
-                stops: const [0, .38, .66],
-              )
-            : null,
+        color: p.panel,
         borderRadius: BorderRadius.circular(11),
-        border: p.petTheme ? null : Border.all(color: p.line),
+        border: Border.all(color: p.line),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

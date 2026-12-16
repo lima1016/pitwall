@@ -235,21 +235,6 @@ void main() {
     });
   }
 
-  testWidgets('펫 대시보드는 넓으면 두 묶음을 나란히, 좁으면 위아래로 배치한다', (tester) async {
-    final styles = ThemeController(SettingsStore(null));
-    await styles.setPalette(PaletteChoice.pit);
-    await pump(tester, styles: styles, size: const Size(1440, 900));
-    await openDashboard(tester);
-    final temp = find.byKey(const ValueKey('disk-days-group'));
-    final history = find.byKey(const ValueKey('disk-history-days-group'));
-    expect(tester.getTopLeft(temp).dy, tester.getTopLeft(history).dy);
-    expect(tester.getTopLeft(temp).dx, lessThan(tester.getTopLeft(history).dx));
-    tester.view.physicalSize = const Size(790, 900);
-    await tester.pumpAndSettle();
-    expect(tester.getTopLeft(temp).dy, lessThan(tester.getTopLeft(history).dy));
-    expect(tester.takeException(), isNull);
-  });
-
   testWidgets('그랑프리 번호판과 차량은 유지하고 대시보드에서 세션 표를 뺀다', (tester) async {
     final styles = ThemeController(SettingsStore(null));
     await pump(tester, styles: styles, sessions: liveSessions);
@@ -273,7 +258,7 @@ void main() {
       expect(find.byType(StatTile), findsNWidgets(4));
       expect(tester.takeException(), isNull);
     }
-    for (final style in [PaletteChoice.basic, PaletteChoice.pit, PaletteChoice.forest]) {
+    for (final style in [PaletteChoice.basic, PaletteChoice.sketchbook, PaletteChoice.forest]) {
       await styles.setPalette(style);
       await tester.pumpAndSettle();
       expect(car, findsNothing);

@@ -304,8 +304,7 @@ class _JiraViewState extends State<JiraView> {
 
   /// 머리 줄이 없는 화면(사이트 없음·알림만)에서도 창을 끌고 창 버튼을 누를 수 있게 맨 위에 창 줄을 둔다.
   static Widget _windowRowAbove(WindowStripScope? scope, Widget? trailing, Widget child) {
-    final body = JiraBody(child: child);
-    if (scope == null) return body;
+    if (scope == null) return child;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -317,7 +316,7 @@ class _JiraViewState extends State<JiraView> {
             child: Row(children: [const Spacer(), ?trailing]),
           ),
         ),
-        Expanded(child: body),
+        Expanded(child: child),
       ],
     );
   }

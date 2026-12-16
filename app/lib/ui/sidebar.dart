@@ -28,6 +28,7 @@ import '../state/session_groups.dart';
 import '../state/sidebar_tree.dart';
 import '../theme/project_color.dart';
 import '../theme/tokens.dart';
+import 'sketchbook.dart';
 import '../update/update_controller.dart';
 import 'add_project_dialog.dart';
 import 'common.dart';
@@ -741,11 +742,11 @@ class _SidebarState extends State<Sidebar> {
       padding: const EdgeInsets.fromLTRB(S.s2, 10, S.s2, 10),
       sliver: SliverMainAxisGroup(slivers: slivers),
     );
-    final frame = Container(
+    return Container(
       width: Sidebar.width,
       decoration: BoxDecoration(
-        color: p.petTheme ? null : p.sidebarFill,
-        border: p.petTheme ? null : Border(right: BorderSide(color: p.line)),
+        color: p.sidebarFill,
+        border: Border(right: BorderSide(color: p.line)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -757,7 +758,11 @@ class _SidebarState extends State<Sidebar> {
             child: body ?? CustomScrollView(
               key: _listKey,
               controller: _scroll,
-              slivers: [menu],
+              slivers: [
+                menu,
+                if (widget.showArt && p.look == Look.sketchbook)
+                  SketchbookMargin(dark: p.brightness == Brightness.dark),
+              ],
             ),
           ),
           // 아래쪽: 연결 상태 한 줄 + 오른쪽 끝 펫 버튼(빠른 패널, #30). 펫은 이 줄 위에 배경 없이 얹힌다(펫 오버레이).
@@ -788,50 +793,6 @@ class _SidebarState extends State<Sidebar> {
               ),
             ),
           ),
-        ],
-      ),
-    );
-    return Stack(
-      children: [
-        if (p.petTheme) Positioned.fill(child: ColoredBox(color: p.panel)),
-        if (p.petTheme && widget.showArt)
-          const Positioned(
-            right: 12,
-            bottom: 50,
-            child: IgnorePointer(child: ExcludeSemantics(child: _PawTrail(key: ValueKey('sidebar-paw-trail')))),
-          ),
-        frame,
-      ],
-    );
-  }
-}
-
-/// 글자 뒤로 지나가는 발자국은 위로 갈수록 옅어진다. 스크롤과 무관하게 아래에 고정한다.
-class _PawTrail extends StatelessWidget {
-  const _PawTrail({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final ink = context.pal.brand;
-    Widget paw(double x, double y, double turn, double size, double alpha) => Positioned(
-      left: x,
-      bottom: y,
-      child: Transform.rotate(
-        angle: turn,
-        child: Icon(Icons.pets, size: size, color: ink.withValues(alpha: alpha)),
-      ),
-    );
-    return SizedBox(
-      width: 152,
-      height: 196,
-      child: Stack(
-        children: [
-          paw(4, 5, .57, 29, .18),
-          paw(48, 19, .94, 27, .16),
-          paw(62, 58, .41, 26, .14),
-          paw(104, 78, .74, 24, .12),
-          paw(97, 120, -.14, 22, .09),
-          paw(120, 157, .14, 20, .06),
         ],
       ),
     );
@@ -946,9 +907,7 @@ class _ViewRow extends StatelessWidget {
             semanticLabel: label,
             color: selected
                 ? Color.alphaBlend(
-                    p.petTheme
-                        ? p.navigation.withValues(alpha: .11)
-                        : p.racing
+                    p.racing
                         ? p.brand.withValues(alpha: .12)
                         : p.sidebarSelection,
                     p.panel,
@@ -967,16 +926,15 @@ class _ViewRow extends StatelessWidget {
                     style: F.text(
                       size: 13,
                       weight: selected ? 590 : 400,
-                      color: selected ? (p.petTheme ? p.navigation : p.fg) : p.fg2,
+                      color: selected ? p.fg : p.fg2,
                     ),
                   ),
                 ),
                 if (trailing case final t?) ...[const SizedBox(width: 6), t],
-                if (selected && p.petTheme) Icon(Icons.pets, size: 13, color: p.navigation),
               ],
             ),
           ),
-          if (selected && !p.petTheme)
+          if (selected)
             Positioned(
               left: 0,
               top: 6,
@@ -1155,7 +1113,7 @@ class _ProjectRowState extends State<_ProjectRow> {
     final hasActions = widget.menu != null;
     final active = hasActions && _active;
     final rowBg = Color.alphaBlend(
-      widget.selected ? (p.petTheme ? p.navigation.withValues(alpha: .11) : p.sidebarSelection) : p.fillHover,
+      widget.selected ? p.sidebarSelection : p.fillHover,
       p.panel,
     );
     final bg = widget.selected || _hover ? rowBg : const Color(0x00000000);

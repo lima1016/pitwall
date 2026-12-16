@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../i18n/strings.dart';
 import '../notify/desktop_shell.dart';
 import '../theme/tokens.dart';
+import 'sketchbook.dart';
 
 /// macOS는 기본 제목 표시줄과 신호등 버튼을 쓴다. 테스트가 바꿀 수 있게 `Platform` 대신 이것을 본다.
 bool get nativeTitleBar => defaultTargetPlatform == TargetPlatform.macOS;
@@ -96,8 +97,8 @@ class _MarkPainter extends CustomPainter {
     switch (p.look.mark) {
       case BrandMarkStyle.appIcon:
         return;
-      case BrandMarkStyle.paw:
-        _paw(canvas, size);
+      case BrandMarkStyle.bunny:
+        paintBunny(canvas, size.width);
       case BrandMarkStyle.racing:
         canvas.scale(size.width / 44);
         canvas.translate(0, 6);
@@ -126,22 +127,6 @@ class _MarkPainter extends CustomPainter {
       case BrandMarkStyle.tree:
         _tree(canvas, size);
     }
-  }
-
-  void _paw(Canvas canvas, Size size) {
-    canvas.scale(size.width / 32);
-    final ink = Paint()..color = p.brand;
-    for (final toe in const [Offset(5, 13), Offset(12, 7), Offset(20, 7), Offset(27, 13)]) {
-      canvas.drawOval(Rect.fromCenter(center: toe, width: 6, height: 8), ink);
-    }
-    canvas.drawPath(
-      Path()
-        ..moveTo(16, 13)
-        ..cubicTo(9, 13, 1, 30, 11, 28)
-        ..quadraticBezierTo(16, 26, 21, 28)
-        ..cubicTo(31, 30, 23, 13, 16, 13),
-      ink,
-    );
   }
 
   /// 숲 테마의 호수 위로 겹치는 두 능선.

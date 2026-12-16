@@ -51,27 +51,23 @@ enum ThemeChoice {
   }
 }
 
-/// 색 묶음(스타일). 밝기(ThemeChoice)와 따로 고른다: 펫과 파노라마는 고유 밝기를 쓴다.
+/// 색 묶음(스타일). 밝기(ThemeChoice)와 따로 고른다: 파노라마는 고유 밝기를 쓴다.
 enum PaletteChoice {
   basic('basic'),
   forest('forest'),
   grandPrix('grandPrix'),
+  sketchbook('sketchbook'),
   midnight('midnight'),
   aurora('aurora'),
-  sunset('sunset'),
-  pit('pit'),
-  pi('pi'),
-  coni('coni');
+  sunset('sunset');
 
   bool get isPanorama => this == midnight || this == aurora || this == sunset;
-  bool get fixed => isPet || isPanorama;
-  bool get isPet => this == pit || this == pi || this == coni;
 
   const PaletteChoice(this.wire);
   final String wire;
 
   static PaletteChoice parse(Object? v) {
-    if (v == 'mugunghwa') return pit;
+    if (v == 'mugunghwa' || v == 'pit' || v == 'pi' || v == 'coni') return sketchbook;
     for (final c in values) {
       if (c.wire == v) return c;
     }
@@ -79,9 +75,9 @@ enum PaletteChoice {
   }
 }
 
-typedef StyleSelection = ({PaletteChoice current, PaletteChoice pet, PaletteChoice panorama});
+typedef StyleSelection = ({PaletteChoice current, PaletteChoice panorama});
 
-const defaultStyles = (current: PaletteChoice.basic, pet: PaletteChoice.pit, panorama: PaletteChoice.midnight);
+const defaultStyles = (current: PaletteChoice.basic, panorama: PaletteChoice.midnight);
 
 /// 화면 언어 설정. `system`은 Windows UI 언어를 따른다.
 enum LanguageChoice {
@@ -188,11 +184,9 @@ class SettingsStore
   StyleSelection _loadStyles() {
     final data = _read();
     final current = PaletteChoice.parse(data?['palette']);
-    final pet = current.isPet ? current : PaletteChoice.parse(data?['last_pet_palette']);
     final panorama = current.isPanorama ? current : PaletteChoice.parse(data?['last_panorama_palette']);
     return (
       current: current,
-      pet: pet.isPet ? pet : defaultStyles.pet,
       panorama: panorama.isPanorama ? panorama : defaultStyles.panorama,
     );
   }
@@ -200,9 +194,8 @@ class SettingsStore
   Future<void> _saveStyles(StyleSelection styles) => _updateAll((old) => {
     ...?old,
     'palette': styles.current.wire,
-    'last_pet_palette': styles.pet.wire,
     'last_panorama_palette': styles.panorama.wire,
-  });
+  }..remove('last_pet_palette'));
 
   PaletteChoice loadPalette() => PaletteChoice.parse(_read()?['palette']);
 
@@ -683,12 +676,10 @@ class ThemeController extends ChangeNotifier {
   StyleSelection _styles;
   StyleSelection get styles => _styles;
   PaletteChoice get palette => _styles.current;
-  PaletteChoice get petStyle => _styles.pet;
   PaletteChoice get panoramaStyle => _styles.panorama;
 
   Future<void> setPalette(PaletteChoice c) => setStyles((
     current: c,
-    pet: c.isPet ? c : petStyle,
     panorama: c.isPanorama ? c : panoramaStyle,
   ));
 

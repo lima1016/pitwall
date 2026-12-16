@@ -804,8 +804,6 @@ class EnStrings extends Strings {
   @override
   final paletteBasic = 'Default';
   @override
-  final palettePet = 'Pets';
-  @override
   final palettePanorama = 'Panorama';
   @override
   final paletteMidnight = 'Midnight';
@@ -816,9 +814,7 @@ class EnStrings extends Strings {
   @override
   final panoramaHint = 'Choose a landscape for your workspace.';
   @override
-  final petStyleHint = 'Choose a character for your workspace.';
-  @override
-  final palettePit = 'Pit';
+  final paletteSketchbook = 'Sketchbook';
   @override
   final paletteForest = 'Forest';
   @override

@@ -325,9 +325,12 @@ void main() {
       await tester.tap(key(id));
       await tester.pumpAndSettle();
     }
-    expect(key('pi'), findsNothing);
+    expect(key('pet'), findsNothing);
     expect(key('aurora'), findsNothing);
-    expect(tester.getSize(key('pet')).width, greaterThan(tester.getSize(key('basic')).width));
+    for (final id in ['forest', 'grandPrix']) {
+      expect(tester.getSize(key(id)), tester.getSize(key('basic')));
+    }
+    expect(tester.getSize(key('sketchbook')), tester.getSize(key('panorama')));
     await pick('panorama');
     expect(paletteOf(tester), same(Palette.midnight));
     for (final (id, palette) in [('midnight', Palette.midnight), ('sunset', Palette.sunset), ('aurora', Palette.aurora)]) {
@@ -340,19 +343,9 @@ void main() {
         expect(find.byKey(const ValueKey('panorama-scenery')), findsOneWidget);
       }
     }
-    await pick('pet');
-    for (final (id, palette) in [('pit', Palette.pit), ('coni', Palette.coni), ('pi', Palette.pi)]) {
-      await pick(id);
-      for (final b in Brightness.values) {
-        tester.platformDispatcher.platformBrightnessTestValue = b;
-        await tester.pumpAndSettle();
-        expect(paletteOf(tester), same(palette));
-      }
-    }
+    await pick('sketchbook');
     await pick('panorama');
     expect(paletteOf(tester), same(Palette.aurora));
-    await pick('pet');
-    expect(paletteOf(tester), same(Palette.pi));
     await pick('basic');
     expect(theme.choice, ThemeChoice.system);
     for (final b in Brightness.values) {
@@ -362,31 +355,31 @@ void main() {
     }
   });
 
-  testWidgets('펫 스타일은 고유 색과 그림을 쓰고 기본으로 돌아오면 밝기 선택을 복원한다', (tester) async {
+  testWidgets('낙서장은 밝기에 맞춰 바뀌고 배경 그림만 끌 수 있다', (tester) async {
     final theme = ThemeController(SettingsStore(null));
-    await theme.setChoice(ThemeChoice.dark);
     await pumpApp(tester, theme: theme);
     await openSettings(tester);
     await section(tester, SettingsSection.appearance);
-    expect(find.byKey(const ValueKey('palette-mugunghwa')), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('palette-pet')));
+    await tester.tap(find.byKey(const ValueKey('palette-sketchbook')));
     await tester.pumpAndSettle();
-    for (final (choice, palette) in [
-      (PaletteChoice.pit, Palette.pit),
-      (PaletteChoice.pi, Palette.pi),
-      (PaletteChoice.coni, Palette.coni),
-      (PaletteChoice.basic, Palette.dark),
-    ]) {
-      final card = find.byKey(ValueKey('palette-${choice.name}'));
-      await tester.ensureVisible(card);
-      await tester.tap(card);
+    expect(theme.palette.wire, 'sketchbook');
+    for (final mode in ['dark', 'light']) {
+      await tester.tap(find.byKey(ValueKey('theme-$mode')));
       await tester.pumpAndSettle();
-      expect(theme.palette, choice);
-      expect(theme.choice, ThemeChoice.dark);
-      expect(paletteOf(tester), same(palette));
-      expect(find.byKey(const ValueKey('theme-light')), choice == PaletteChoice.basic ? findsOneWidget : findsNothing);
-      expect(find.byKey(const ValueKey('pet-scenery')), choice == PaletteChoice.basic ? findsNothing : findsOneWidget);
+      expect(paletteOf(tester).brightness.name, mode);
+      expect(Look.current.family, 'Gowun Dodum');
+      expect(find.byKey(const ValueKey('sketchbook-art')), findsOneWidget);
+      expect(find.byKey(const ValueKey('sketchbook-sidebar')), findsOneWidget);
+      final friends = find.byKey(const ValueKey('sketchbook-friends'));
+      expect(tester.widget<Semantics>(friends).properties.label, 'My Best Friends — Elizabeth, Daizy, Lima, Olivia');
+      expect(find.byKey(const ValueKey('empty-new-session')), findsOneWidget);
     }
+    await theme.setArt(false);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('sketchbook-art')), findsNothing);
+    expect(find.byKey(const ValueKey('sketchbook-sidebar')), findsNothing);
+    expect(find.byKey(const ValueKey('sketchbook-friends')), findsNothing);
+    expect(theme.palette.wire, 'sketchbook');
   });
 
   testWidgets('일반: 스타일 [숲]을 누르면 색·모양이 바로 바뀌고, [기본]으로 돌아오면 모양도 돌아온다', (tester) async {
@@ -405,7 +398,6 @@ void main() {
     expect(paletteOf(tester), same(Palette.grandPrixDark));
     await tester.tap(find.byKey(const ValueKey('palette-forest')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('pet-scenery')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('theme-light')));
     await tester.pumpAndSettle();
     expect(paletteOf(tester), same(Palette.forestLight));
@@ -428,7 +420,7 @@ void main() {
     expect(hangulTexts(tester), ['한국어'], reason: '언어 이름 말고는 한글이 남지 않는다');
   });
 
-  testWidgets('스타일은 화면 모드 아래 두 열로 정렬한다', (tester) async {
+  testWidgets('스타일은 화면 모드 아래 세 열로 정렬한다', (tester) async {
     for (final size in const [Size(1400, 900), Size(640, 480)]) {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
