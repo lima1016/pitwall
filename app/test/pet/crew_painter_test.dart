@@ -48,6 +48,19 @@ Future<List<int>> pixels(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('쉬는 코니의 양쪽 귀와 뺨 사이에 투명한 틈이 없다', (tester) async {
+    await showPet(tester, BuiltinPet.bunny, PetMood.idle);
+    for (final ms in [0, 1460, 3240]) {
+      await tester.pump(Duration(milliseconds: ms));
+      final rgba = await pixels(tester);
+      for (var y = 61; y < 77; y++) {
+        for (var x = 30; x < 105; x++) {
+          expect(rgba[(136 * y + x) * 4 + 3], greaterThan(240), reason: '($x, $y)');
+        }
+      }
+    }
+  });
+
   // 시안과 같은 24fps 시계에서 볼 아래, 꼬리, 깃발 뒤쪽을 확인한다.
   for (final (pet, frame, x, y) in [
     (BuiltinPet.pit, 16, 310, 228),

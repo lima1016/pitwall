@@ -140,11 +140,6 @@ final _rigs = <(BuiltinPet, PetMood), _Rig>{
     flag: (pivot: const Offset(432, 296), mask: _path('M449 104L480 106L621 133V271L452 231L443 264L426 261Z')),
   ),
   (BuiltinPet.bunny, PetMood.idle): _Rig(
-    neck: const Offset(315, 384),
-    top: 'M32 0H612V438L483 462L402 379L355 384L295 378L233 401L161 474H0Z',
-    back: 'M70 481L215 392L308 365L404 370L431 414L520 528V627H45Z',
-    ear: (pivot: const Offset(161, 291), mask: _path('M0 294L181 237Q135 323 200 399L162 483H0Z')),
-    other: (pivot: const Offset(450, 245), mask: _path('M437 187L592 219V452L452 435L404 362Q461 310 437 187Z')),
     mark: 'M434 118L458 0H611V162H463Z',
   ),
 };

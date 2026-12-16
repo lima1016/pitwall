@@ -126,7 +126,18 @@ class _Frame {
     if (pet == BuiltinPet.nori && waiting) dot(176, 458, 29, 36, 0xffe98c32);
     if (pet == BuiltinPet.nori && mood == PetMood.done) dot(116, 414, 36, 42, 0xffe98c32);
     if (r.head == null) ears(t, q, look);
-    layer(r.body);
+    if (idle && bunny) {
+      // 귀와 뺨이 이어져 있어 발밑을 고정하고 원화 전체로 숨을 쉰다.
+      c.save();
+      c.translate(313, 598);
+      c.rotate(.009 * sin(2 * q));
+      c.scale(1, 1.009 - .018 * bob);
+      c.translate(-313, -598);
+      layer(r.body);
+      c.restore();
+    } else {
+      layer(r.body);
+    }
     if (pet == BuiltinPet.nori && working) dot(426, 390, 30, 25, 0xffdf7d26);
     if (r.head != null) {
       final (tilt, drop) = switch (mood) {
@@ -174,12 +185,10 @@ class _Frame {
       case PetMood.waiting:
         dot(191, 290, 30, 72, 0xfff4d1c6);
         dot(437, 250, 23, 63, 0xfff4d1c6);
-      case PetMood.idle:
-        dot(179, 329, 32, 77, 0xfff4d1c6);
-        dot(429, 290, 30, 78, 0xfff4d1c6);
       case PetMood.done:
         dot(164, 263, 25, 58, 0xfff4d1c6);
         dot(462, 292, 23, 64, 0xfff4d1c6);
+      case PetMood.idle:
       case PetMood.working:
         break;
     }
