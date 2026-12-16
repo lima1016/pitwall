@@ -385,6 +385,43 @@ fn parse_status_v2(out: &str) -> (Option<String>, usize) {
     (branch, changed)
 }
 
+/// 커밋 안 된 변경이 있는 파일(`status --porcelain=v2 -z --untracked-files=all`, `dir` 기준 `/` 경로).
+/// 이름 바뀐 것은 새 경로, 지워진 것은 뺀다. 파일 API용 (DESIGN.md 6.1).
+pub fn changed_paths(dir: &Path) -> Result<Vec<String>, GitError> {
+    git_readonly(
+        dir,
+        &["status", "--porcelain=v2", "-z", "--untracked-files=all"],
+    )
+    .map(|s| parse_changed_z(&s))
+}
+
+fn parse_changed_z(out: &str) -> Vec<String> {
+    let mut paths = Vec::new();
+    let mut tokens = out.split('\0');
+    while let Some(t) = tokens.next() {
+        // 줄 종류마다 경로 앞 칸 수가 다르다. `2`(이름 바뀜)는 다음 토큰이 옛 경로다.
+        let (fields, xy) = match t.as_bytes().first() {
+            Some(b'1') => (9, t.get(2..4)),
+            Some(b'2') => {
+                tokens.next();
+                (10, t.get(2..4))
+            }
+            Some(b'u') => (11, t.get(2..4)),
+            Some(b'?') => (2, None),
+            _ => continue,
+        };
+        if xy.is_some_and(|xy| xy.contains('D')) {
+            continue;
+        }
+        if let Some(path) = t.splitn(fields, ' ').nth(fields - 1)
+            && !path.is_empty()
+        {
+            paths.push(path.to_owned());
+        }
+    }
+    paths
+}
+
 /// 마지막 fetch 시각: `dir/.git`(연결된 worktree면 그 `commondir`)의 `FETCH_HEAD` 수정 시각.
 /// git을 띄우지 않고 fetch도 하지 않는다 (DESIGN.md 6장 `/git`). 못 찾으면 None
 /// (한 번도 fetch하지 않은 clone도 None: 오래됐다고 잘못 알리지 않는다).
@@ -1486,6 +1523,30 @@ pub(crate) mod tests {
             ],
         );
         assert_eq!(default_base(&repo).as_deref(), Some("origin/develop"));
+    }
+
+    #[test]
+    fn changed_z_lists_new_paths_without_deleted() {
+        let out = concat!(
+            "1 .M N... 100644 100644 100644 a b src/a b.rs\0",
+            "1 A. N... 000000 100644 100644 0 b added.txt\0",
+            "1 .D N... 100644 100644 000000 a b gone.txt\0",
+            "1 D. N... 100644 000000 000000 a 0 staged_gone.txt\0",
+            "2 R. N... 100644 100644 100644 a b R100 new/name.rs\0old/name.rs\0",
+            "u UU N... 100644 100644 100644 100644 a b c conflict.rs\0",
+            "? dir/untracked.txt\0",
+        );
+        assert_eq!(
+            parse_changed_z(out),
+            vec![
+                "src/a b.rs",
+                "added.txt",
+                "new/name.rs",
+                "conflict.rs",
+                "dir/untracked.txt"
+            ]
+        );
+        assert!(parse_changed_z("").is_empty());
     }
 
     #[test]
