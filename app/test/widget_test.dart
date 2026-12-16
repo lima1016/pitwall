@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data' show Uint8List;
 import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
@@ -118,6 +119,17 @@ class FakeController extends BoardController {
     contentCalls.add(path);
     final f = onFileContent;
     return f == null ? super.fetchFileContent(projectId, root, path) : f(root, path);
+  }
+
+  /// 있으면 그림 원본을 서버 대신 준다.
+  Future<Uint8List> Function(String path)? onFileRaw;
+  final rawCalls = <String>[];
+
+  @override
+  Future<Uint8List> fetchFileRaw(String projectId, String root, String path) {
+    rawCalls.add(path);
+    final f = onFileRaw;
+    return f == null ? super.fetchFileRaw(projectId, root, path) : f(path);
   }
 
   /// 세션 기록(M6.3-2): (프로젝트, 폴더) 요청을 기록한다. 없으면 빈 목록.

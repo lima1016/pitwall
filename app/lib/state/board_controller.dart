@@ -705,6 +705,13 @@ class BoardController extends ChangeNotifier {
     return api.fileContent(projectId, root, path);
   }
 
+  /// `GET /api/projects/:id/files/raw` (그림). 연결이 없으면 [StateError].
+  Future<Uint8List> fetchFileRaw(String projectId, String root, String path) {
+    final api = _api;
+    if (api == null) return Future.error(StateError('not connected'));
+    return api.fileRaw(projectId, root, path);
+  }
+
   /// [@ 세션에 넣기]: `@경로 `를 그 세션 터미널 입력으로 보내고 포커스를 옮긴다. Enter는 보내지 않는다.
   /// 누를 수 있는 상태인지([mentionState])는 부르는 쪽이 먼저 본다. 보냈으면 true.
   bool insertMention(Session s, String rel) {
