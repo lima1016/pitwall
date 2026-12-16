@@ -116,23 +116,6 @@ final _rigs = <(BuiltinPet, PetMood), _Rig>{
     back: 'M0 492L205 465L397 462L452 461L529 341H627V627H0Z',
     mark: 'M421 138L505 14H626V201H443Z',
   ),
-  (BuiltinPet.bunny, PetMood.working): _Rig(
-    eyes: (311, 244, 447, 201, 1.29, 1.12, -.31),
-    mark: 'M474 23H605V150L512 146L479 106Z',
-  ),
-  (BuiltinPet.bunny, PetMood.waiting): _Rig(
-    neck: const Offset(320, 357),
-    eyes: (246, 250, 387, 212, 1.39, 1.18, -.26),
-    top: 'M0 0H611V468L470 433L418 354L384 308L359 351L221 371L172 442L0 465Z',
-    back: 'M114 391L232 349L343 333L395 300L451 335L495 559V627H114Z',
-    ear: (pivot: const Offset(163, 247), mask: _path('M0 283L147 213L192 220Q168 280 214 368L161 473H0Z')),
-    other: (
-      pivot: const Offset(445, 217),
-      mask: _path('M406 158L483 189L603 341V448L442 403L424 292Q452 246 406 158Z'),
-    ),
-    paw: 'M365 347Q382 258 453 290L469 343L410 393L368 377Z',
-    mark: 'M459 20H592V177H460Z',
-  ),
   (BuiltinPet.bunny, PetMood.done): _Rig(
     ear: (pivot: const Offset(157, 265), mask: _path('M0 229L183 182L151 270L145 337L190 364L142 425H0Z')),
     other: (pivot: const Offset(454, 251), mask: _path('M469 212L548 268V412L432 365L448 289Z')),
