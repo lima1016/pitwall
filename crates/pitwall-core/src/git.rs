@@ -387,12 +387,25 @@ fn parse_status_v2(out: &str) -> (Option<String>, usize) {
 
 /// 커밋 안 된 변경이 있는 파일(`status --porcelain=v2 -z --untracked-files=all`, `dir` 기준 `/` 경로).
 /// 이름 바뀐 것은 새 경로, 지워진 것은 뺀다. 파일 API용 (DESIGN.md 6.1).
+/// porcelain 경로는 늘 저장소 맨 위 기준이라, `dir`이 하위 폴더면 `--show-prefix`를 떼고 밖은 버린다.
 pub fn changed_paths(dir: &Path) -> Result<Vec<String>, GitError> {
-    git_readonly(
+    let prefix = git_readonly(dir, &["rev-parse", "--show-prefix"])?;
+    let prefix = prefix.trim_end_matches(['\r', '\n']);
+    let out = git_readonly(
         dir,
-        &["status", "--porcelain=v2", "-z", "--untracked-files=all"],
-    )
-    .map(|s| parse_changed_z(&s))
+        &[
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "--untracked-files=all",
+            "--",
+            ".",
+        ],
+    )?;
+    Ok(parse_changed_z(&out)
+        .into_iter()
+        .filter_map(|p| p.strip_prefix(prefix).map(str::to_owned))
+        .collect())
 }
 
 fn parse_changed_z(out: &str) -> Vec<String> {
