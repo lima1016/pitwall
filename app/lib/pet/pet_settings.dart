@@ -12,7 +12,8 @@ import '../settings/app_settings.dart';
 enum BuiltinPet {
   pit(null),
   mong('@mong'),
-  bunny('@bunny');
+  bunny('@bunny'),
+  somi('@somi');
 
   const BuiltinPet(this.id);
   final String? id;

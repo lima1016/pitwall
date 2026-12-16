@@ -639,6 +639,7 @@ abstract class Strings {
   String get petList;
   String get petBuiltinName;
   String get petMong;
+  String get petSomi;
   String get petBunny;
   String get petInUse;
   String get petUse;

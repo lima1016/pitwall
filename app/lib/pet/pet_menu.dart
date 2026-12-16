@@ -133,6 +133,7 @@ class _PetSettingsPaneState extends State<PetSettingsPane> {
                     BuiltinPet.pit => L.petBuiltinName,
                     BuiltinPet.mong => L.petMong,
                     BuiltinPet.bunny => L.petBunny,
+                    BuiltinPet.somi => L.petSomi,
                   },
                   selected: s.builtin == option,
                   thumb: crewPicture(option, PetMood.working, _thumbSize),

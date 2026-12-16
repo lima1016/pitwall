@@ -48,6 +48,16 @@ Future<List<int>> pixels(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('솜이의 동작 줄이기는 점프를 건너뛰고 꽃을 안은 마지막 장면을 보여 준다', (tester) async {
+    await showPet(tester, BuiltinPet.somi, PetMood.done);
+    await tester.pump(const Duration(seconds: 2));
+    final end = await pixels(tester);
+    await showPet(tester, BuiltinPet.somi, PetMood.done, reduce: true);
+    expect(painter(tester).clock, isNull);
+    expect(await pixels(tester), equals(end));
+    expect(debugPetClocksRunning, 0);
+  });
+
   testWidgets('쉬는 코니의 양쪽 귀와 뺨 사이에 투명한 틈이 없다', (tester) async {
     await showPet(tester, BuiltinPet.bunny, PetMood.idle);
     for (final ms in [0, 1460, 3240]) {
