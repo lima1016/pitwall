@@ -390,6 +390,9 @@ void main() {
       expect(Look.current.family, 'Gowun Dodum');
       expect(find.byKey(const ValueKey('sketchbook-art')), findsOneWidget);
       expect(find.byKey(const ValueKey('sketchbook-sidebar')), findsOneWidget);
+      final preview = find.byKey(const ValueKey('settings-sketchbook-preview'));
+      expect(preview, findsOneWidget);
+      expect(tester.getCenter(preview).dx, greaterThan(tester.getCenter(find.byKey(const ValueKey('settings-header'))).dx));
       final friends = find.byKey(const ValueKey('sketchbook-friends'));
       expect(tester.widget<Semantics>(friends).properties.label, 'My Best Friends — Elizabeth, Daizy, Lima, Olivia');
       expect(find.byKey(const ValueKey('empty-new-session')), findsOneWidget);
@@ -398,6 +401,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('sketchbook-art')), findsNothing);
     expect(find.byKey(const ValueKey('sketchbook-sidebar')), findsNothing);
+    expect(find.byKey(const ValueKey('settings-sketchbook-preview')), findsNothing);
     expect(find.byKey(const ValueKey('sketchbook-friends')), findsNothing);
     expect(theme.palette.wire, 'sketchbook');
   });

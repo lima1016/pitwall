@@ -507,6 +507,7 @@ class Palette extends ThemeExtension<Palette> {
     Look.basic when panorama != null => .93,
     Look.grandPrix => brightness == Brightness.dark ? .90 : .92,
     Look.forest => brightness == Brightness.dark ? .91 : .92,
+    Look.sketchbook => .98,
     _ => 1,
   };
 

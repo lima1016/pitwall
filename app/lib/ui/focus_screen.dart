@@ -31,8 +31,9 @@ import 'right_panel.dart';
 import 'agent_logo.dart';
 import 'session_card.dart' show promptSnippet;
 import 'session_rename_dialog.dart';
+import 'sketchbook.dart';
 import 'slop_draggable.dart';
-import 'terminal_pane.dart' show tabShortcutDigit;
+import 'terminal_pane.dart' show TerminalFontScope, tabShortcutDigit;
 import 'title_bar.dart' show WindowDragArea;
 import 'top_bar.dart' show WindowStripScope, WindowStripTrailing;
 
@@ -172,7 +173,14 @@ class _FocusScreenState extends State<FocusScreen> {
           Expanded(
             child: Padding(
               padding: EdgeInsets.all(_layout.isSplit ? S.s2 : 0),
-              child: _root(),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (context.pal.look == Look.sketchbook && (TerminalFontScope.maybeOf(context)?.showArt ?? true))
+                    IgnorePointer(child: SketchbookFriends(dark: context.pal.brightness == Brightness.dark)),
+                  _root(),
+                ],
+              ),
             ),
           ),
           // 아래 세션 정보 줄. 활성 칸의 활성 탭 세션.

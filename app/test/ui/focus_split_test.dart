@@ -468,6 +468,33 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    testWidgets('낙서장 터미널 뒤에는 네 친구가 보이고 투명도를 바꿔도 연결이 유지된다', (tester) async {
+      windows();
+      final theme = ThemeController(SettingsStore(null));
+      await theme.setPalette(PaletteChoice.sketchbook);
+      final c = await pumpApp(tester, theme: theme, sessions: [owned('taga1111')]);
+      final sent = connectFakeSocket(c);
+      c.openSession(c.board.byKey('taga1111')!);
+      await tester.pump();
+      final friends = find.byKey(const ValueKey('sketchbook-friends'));
+      final terminal = find.byType(TerminalView);
+      final before = tester.state(terminal);
+      expect(friends, findsOneWidget);
+      await terminalSettings(tester);
+      final slider = find.byKey(const ValueKey('terminal-transparency'));
+      await tester.ensureVisible(slider);
+      await tester.tap(slider);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TerminalView>(terminal).backgroundOpacity, .5);
+      await theme.setArt(false);
+      await tester.pumpAndSettle();
+      expect(friends, findsNothing);
+      expect(tester.widget<TerminalView>(terminal).backgroundOpacity, 1);
+      expect(tester.widget<Slider>(slider).onChanged, isNull);
+      expect(tester.state(terminal), same(before));
+      expect(attaches(sent, 'taga1111'), 1);
+    });
+
     testWidgets('설정에서 배경 투명도만 조절하면 터미널을 다시 연결하지 않는다', (tester) async {
       windows();
       final theme = ThemeController(SettingsStore(null));
