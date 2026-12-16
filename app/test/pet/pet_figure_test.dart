@@ -1,6 +1,6 @@
 // 펫 그림과 움직임.
 // 상태 움직임 값(크기 비례, 눈에 보이는 idle), SVG 자체 애니메이션이 있으면 줄인 움직임,
-// 층 그리기와 시간에 따른 변환, 창 포커스를 잃어도(inactive) 3초까지 움직이고 그 뒤·숨김/최소화에서 멈춤,
+// 층 그리기와 시간에 따른 변환, 창 포커스를 잃거나(inactive) 숨김/최소화·입력 30초 없음이면 멈춤,
 // 애니메이션 줄이기면 정지.
 
 import 'dart:convert';
@@ -16,6 +16,7 @@ import 'package:pitwall_app/pet/pet_anim.dart';
 import 'package:pitwall_app/pet/pet_figure.dart';
 import 'package:pitwall_app/pet/pet_mood.dart';
 import 'package:pitwall_app/theme/tokens.dart';
+import 'package:pitwall_app/ui/beat.dart' show Beat;
 
 import 'pet_fixtures.dart';
 
@@ -413,16 +414,18 @@ void main() {
   });
 
   group('창 상태', () {
-    testWidgets('창이 포커스를 잃어도(inactive) 계속 움직이고, 숨김(hidden)이면 멈추고, 돌아오면 다시 움직인다', (tester) async {
+    testWidgets('창이 포커스를 잃으면(inactive) 멈추고, 숨김(hidden)이어도 멈추고, 돌아오면 다시 움직인다', (tester) async {
       addTearDown(() => setLife(tester, AppLifecycleState.resumed));
       await pumpFigure(tester, art: buildPetArt(animatedPetSvg));
+      await tester.pump(const Duration(milliseconds: 300));
       setLife(tester, AppLifecycleState.inactive);
       await tester.pump();
       final a = layerMatrix(tester, 1).clone();
       final pose = moodMatrix(tester).clone();
       await tester.pump(const Duration(milliseconds: 500));
-      expect(layerMatrix(tester, 1), isNot(a));
-      expect(moodMatrix(tester), isNot(pose));
+      expect(layerMatrix(tester, 1), a);
+      expect(moodMatrix(tester), pose);
+      expect(debugPetClocksRunning, 0);
 
       setLife(tester, AppLifecycleState.hidden);
       await tester.pump();
@@ -438,20 +441,33 @@ void main() {
       expect(layerMatrix(tester, 1), isNot(frozen));
     });
 
-    testWidgets('대기 30초가 지나거나 다른 창을 봐도 보이는 펫은 계속 움직인다', (tester) async {
-      addTearDown(() => setLife(tester, AppLifecycleState.resumed));
+    testWidgets('입력이 30초 없으면 다시 그리지 않고, 입력이 오면 다시 움직인다', (tester) async {
       await pumpFigure(tester, mood: PetMood.idle);
       await tester.pump(const Duration(seconds: 31));
-      expect(debugPetClocksRunning, greaterThan(0));
-      setLife(tester, AppLifecycleState.inactive);
-      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
       final before = moodMatrix(tester).clone();
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump();
-      expect(moodMatrix(tester), isNot(before));
-      setLife(tester, AppLifecycleState.hidden);
+      expect(moodMatrix(tester), before);
+      expect(Beat.debugRunning, isFalse);
+      Beat.input();
+      await tester.pump(const Duration(milliseconds: 300));
       await tester.pump();
-      expect(debugPetClocksRunning, 0);
+      expect(moodMatrix(tester), isNot(before));
+    });
+
+    testWidgets('포커스가 돌아오면 쉬던 박자도 다시 뛴다', (tester) async {
+      addTearDown(() => setLife(tester, AppLifecycleState.resumed));
+      await pumpFigure(tester, mood: PetMood.working);
+      setLife(tester, AppLifecycleState.inactive);
+      await tester.pump(const Duration(seconds: 31));
+      final before = moodMatrix(tester).clone();
+      setLife(tester, AppLifecycleState.resumed);
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(milliseconds: 150));
+        await tester.pump();
+      }
+      expect(moodMatrix(tester), isNot(before));
     });
 
     testWidgets('최소화(paused)여도 멈춘다 (내장 펫, 상태 움직임)', (tester) async {

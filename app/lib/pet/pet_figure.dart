@@ -3,8 +3,8 @@
 // 공용 박자(`Beat`, 초당 24번)에 맞춰 한 장을 그린다(움직이는 SVG 없는 idle은 고리와 같은 2박자마다, 초당 12장).
 // 무거운 PC(`FrameCost.heavy`)는 초당 6장·4장.
 // Windows Flutter는 프레임마다 창 전체를 다시 그리므로 고리와 같은 프레임에 모은다(orca처럼). 입력이 30초 없으면
-// 박자가 쉰다. 위치는 프레임 시각(실제 경과 시간)으로 계산한다.
-// 창이 숨겨지거나 최소화(hidden/paused/detached)면 둘 다 멈춘다. 포커스만 잃으면 초당 4장 이하로 줄인다.
+// 박자가 쉬고 펫은 마지막 자세로 멈춘다(사용자 PC 부담이 먼저, 2026-12-17). 위치는 프레임 시각(실제 경과 시간)으로 계산한다.
+// 창이 포커스를 잃거나 숨겨지거나 최소화되면(resumed가 아니면) 멈춘다. 포커스가 돌아오면 입력으로 보고 다시 뛴다.
 // 시스템이 애니메이션 줄이기를 켰으면 원래 그림 한 장으로 정지.
 // done은 한 번 뛰고 멈춘다.
 // 층 그림과 정지 그림(층 없는 SVG, 애니메이션 줄이기의 한 장)은 처음 한 번 비트맵으로 굽는다
@@ -255,9 +255,8 @@ class PetFigure extends StatefulWidget {
   State<PetFigure> createState() => _PetFigureState();
 }
 
-/// 숨김·최소화·종료 중이 아니면 움직인다.
-bool _visible(AppLifecycleState? s) =>
-    s == null || s == AppLifecycleState.resumed || s == AppLifecycleState.inactive;
+/// 포커스가 있는 창에서만 움직인다(포커스를 잃음·숨김·최소화·종료 중이면 멈춤).
+bool _visible(AppLifecycleState? s) => s == null || s == AppLifecycleState.resumed;
 
 class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
   late final AppLifecycleListener _life;
@@ -374,6 +373,7 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
     _life = AppLifecycleListener(
       onStateChange: (s) {
         _setLife(s);
+        if (s == AppLifecycleState.resumed) Beat.input();
         _sync(restart: false);
       },
     );
@@ -492,14 +492,11 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
   void _scheduleNext() {
     if (_onBeat) return;
     _onBeat = true;
-    Beat.add(_beatTick, keepAlive: true);
+    Beat.add(_beatTick);
   }
 
   void _beatTick(int beat) {
-    if (Beat.idle || _life0 == AppLifecycleState.inactive) {
-      if (Beat.idle || beat % 6 == 0) _requestFrame();
-      return;
-    }
+    if (Beat.idle) return;
     final heavy = FrameCost.heavy;
     // 내장 펫은 휴식 중 초당 24장, 활성 창의 동작 중에는 박자 사이에 한 장 더 그린다.
     if (widget.crew != null && !heavy) {

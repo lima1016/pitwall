@@ -158,7 +158,7 @@ void main() {
       }
     });
   }
-  testWidgets('활성 창에서만 작업 박자 사이에 한 장을 더 그리고 숨기면 멈춘다', (tester) async {
+  testWidgets('활성 창에서만 작업 박자 사이에 한 장을 더 그리고 포커스를 잃거나 숨기면 멈춘다', (tester) async {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
     Future<void> show(PetMood mood) => showPet(tester, BuiltinPet.bunny, mood);
@@ -178,7 +178,7 @@ void main() {
     await show(PetMood.working);
     expect(await count(), inInclusiveRange(46, 49));
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-    expect(await count(), inInclusiveRange(3, 5));
+    expect(await count(), 0);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     expect(await count(), 0);
     expect(debugPetClocksRunning, 0);
