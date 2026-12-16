@@ -405,10 +405,16 @@ void main() {
       expect(paletteOf(tester).brightness.name, mode);
       expect(Look.current.family, 'Gowun Dodum');
       expect(find.byKey(const ValueKey('sketchbook-art')), findsOneWidget);
+      expect(find.byKey(const ValueKey('sketchbook-sidebar')), findsOneWidget);
+      final friends = find.byKey(const ValueKey('sketchbook-friends'));
+      expect(tester.widget<Semantics>(friends).properties.label, 'My Best Friends — Daizy, Olivia, Elizabeth, Lima');
+      expect(find.byKey(const ValueKey('empty-new-session')), findsOneWidget);
     }
     await theme.setArt(false);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('sketchbook-art')), findsNothing);
+    expect(find.byKey(const ValueKey('sketchbook-sidebar')), findsNothing);
+    expect(find.byKey(const ValueKey('sketchbook-friends')), findsNothing);
     expect(theme.palette.wire, 'sketchbook');
   });
 

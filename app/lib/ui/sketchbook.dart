@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+part 'sketchbook_friends.dart';
+
 const _ink = Color(0xFF563945);
 const _paper = Color(0xFFFFF9E9);
 const _pink = Color(0xFFFF9FAD);
@@ -64,6 +66,124 @@ class SketchbookArt extends StatelessWidget {
       child: CustomPaint(painter: _Doodle(dark, compact), size: Size.infinite),
     ),
   );
+}
+
+class SketchbookMargin extends StatelessWidget {
+  const SketchbookMargin({super.key, required this.dark});
+  final bool dark;
+
+  @override
+  Widget build(BuildContext context) => SliverLayoutBuilder(
+    builder: (context, constraints) {
+      final room = constraints.viewportMainAxisExtent - constraints.precedingScrollExtent;
+      if (room < 90) return const SliverToBoxAdapter();
+      return SliverToBoxAdapter(
+        child: SizedBox(
+          height: room,
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            child: IgnorePointer(
+              child: RepaintBoundary(
+                child: CustomPaint(
+                  key: const ValueKey('sketchbook-sidebar'),
+                  size: Size(225, math.min(185, room)),
+                  painter: _MarginPainter(dark),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+class _MarginPainter extends CustomPainter {
+  const _MarginPainter(this.dark);
+  final bool dark;
+  @override
+  void paint(Canvas c, Size size) {
+    c.save();
+    final scale = math.min(size.width / 225, size.height / 185);
+    c.translate((size.width - 225 * scale) / 2, size.height - 185 * scale);
+    c.scale(scale);
+    final p = _Pencil(c, dark);
+    // 나비가 꽃밭으로 날아온 길.
+    for (int i = 0; i < 14; i++) {
+      final x = 14 + i * 9.0;
+      final y = 56 + 18 * math.sin(i * .42);
+      p.stroke(p.violet, [x, y, x + 3, y + 2 * math.cos(i * .42)], width: 2);
+    }
+    p.at(170, 37, () {
+      c.rotate(.32);
+      for (final s in [-1.0, 1.0]) {
+        p.stroke(p.pink, [
+          0,
+          0,
+          15 * s,
+          -22,
+          28 * s,
+          -21,
+          32 * s,
+          -10,
+          27 * s,
+          0,
+          15 * s,
+          6,
+          22 * s,
+          10,
+          22 * s,
+          20,
+          13 * s,
+          24,
+          1 * s,
+          12,
+        ], fill: true);
+        p.oval(p.gold, 20 * s, -9, 5, 5, fill: true);
+        p.stroke(p.ink, [0, -5, 7 * s, -16], width: 2);
+      }
+      p.stroke(p.ink, [0, -6, 1, 15], width: 5);
+    });
+    p.stroke(p.green, [7, 160, 47, 156, 106, 160, 166, 155, 216, 157, 148, 161, 36, 163], width: 4);
+    p.at(24, 126, p.flower);
+    p.at(185, 124, p.flower);
+    p.at(151, 135, p.flower);
+    p.stroke(p.gold, [47, 153, 97, 135, 111, 116, 128, 120, 130, 133, 119, 151, 102, 157, 48, 155], fill: true);
+    p.stroke(p.ink, [113, 117, 108, 102], width: 2.5);
+    p.stroke(p.ink, [124, 118, 133, 102], width: 2.5);
+    p.oval(p.ink, 108, 101, 2, 2, fill: true);
+    p.oval(p.ink, 133, 101, 2, 2, fill: true);
+    p.stroke(p.ink, [113, 129, 118, 134, 124, 130], width: 2.5);
+    p.oval(p.blue, 79, 126, 26, 25, fill: true);
+    p.stroke(p.violet, [
+      90,
+      145,
+      99,
+      132,
+      92,
+      115,
+      77,
+      110,
+      64,
+      120,
+      65,
+      135,
+      79,
+      140,
+      88,
+      132,
+      84,
+      121,
+      74,
+      122,
+      76,
+      129,
+    ]);
+    c.restore();
+  }
+
+  @override
+  bool shouldRepaint(_MarginPainter old) => old.dark != dark;
 }
 
 class _Doodle extends CustomPainter {

@@ -28,6 +28,7 @@ import '../state/session_groups.dart';
 import '../state/sidebar_tree.dart';
 import '../theme/project_color.dart';
 import '../theme/tokens.dart';
+import 'sketchbook.dart';
 import '../update/update_controller.dart';
 import 'add_project_dialog.dart';
 import 'common.dart';
@@ -756,7 +757,11 @@ class _SidebarState extends State<Sidebar> {
             child: body ?? CustomScrollView(
               key: _listKey,
               controller: _scroll,
-              slivers: [menu],
+              slivers: [
+                menu,
+                if (widget.showArt && p.look == Look.sketchbook)
+                  SketchbookMargin(dark: p.brightness == Brightness.dark),
+              ],
             ),
           ),
           // 아래쪽: 연결 상태 한 줄 + 오른쪽 끝 펫 버튼(빠른 패널, #30). 펫은 이 줄 위에 배경 없이 얹힌다(펫 오버레이).
