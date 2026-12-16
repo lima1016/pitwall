@@ -81,43 +81,31 @@ extension _Night on _Pencil {
     });
   }
 
-  void owl() {
-    stroke(ink, [-93, 50, -54, 45, 22, 49, 93, 40, 71, 46, -42, 53], width: 5);
-    stroke(violet, [
-      -43,
-      -50,
-      -17,
-      -35,
-      11,
-      -36,
-      41,
-      -52,
-      38,
-      -17,
-      46,
-      9,
-      35,
-      33,
-      13,
-      44,
-      -20,
-      43,
-      -44,
-      24,
-      -43,
-      -6,
-      -37,
-      -21,
-      -43,
-      -50,
-    ], fill: true);
+  void saucer() {
+    c.rotate(-.18);
+    // 유리 돔 안에서 별을 보며 웃는 조종사.
+    stroke(blue, [-47, 1, -44, -23, -32, -43, -14, -51, 9, -53, 30, -44, 42, -27, 47, 1], fill: true);
+    stroke(ink, [-36, -23, -30, -34, -22, -39], width: 4);
     for (final side in [-1.0, 1.0]) {
-      oval(ink, side * 17, -9, 15, 16, fill: true);
-      stroke(_ink, [side * 24, -7, side * 18, -13, side * 11, -7]);
-      stroke(gold, [side * 11, 40, side * 10, 50, side * 15, 42, side * 18, 50]);
-      stroke(green, [side * 62, 47, side * 80, 23, side * 85, 34, side * 62, 47], fill: true);
+      stroke(green, [side * 11, -23, side * 19, -35]);
+      oval(gold, side * 19, -35, 3, 3, fill: true);
     }
-    stroke(gold, [-7, 4, 8, 4, 1, 14, -7, 4], fill: true);
-    stroke(pink, [-10, 23, 0, 28, 10, 22]);
+    c.save();
+    c.clipRect(const Rect.fromLTRB(-30, -30, 30, 1));
+    c.drawOval(const Rect.fromLTWH(-27, -27, 54, 42), Paint()..color = green);
+    oval(green, 0, -6, 27, 21);
+    smile(0, -16, color: _ink);
+    stroke(pink, [-20, -8, -16, -8], width: 5);
+    stroke(pink, [16, -8, 20, -8], width: 5);
+    c.restore();
+
+    stroke(violet, [-76, 12, -45, 0, 4, 2, 46, 0, 76, 12, 68, 25, 37, 36, -28, 36, -63, 27], fill: true);
+    stroke(ink, [-74, 13, -42, 18, 0, 20, 44, 17, 75, 12], width: 3);
+    for (final x in [-40.0, 0.0, 40.0]) {
+      oval(gold, x, x == 0 ? 28 : 25, 5, 4, fill: true);
+    }
+    stroke(blue, [-26, 46, -37, 59], width: 4);
+    stroke(blue, [0, 48, -3, 68], width: 4);
+    stroke(blue, [23, 47, 30, 59], width: 4);
   }
 }

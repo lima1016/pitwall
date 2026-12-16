@@ -110,7 +110,7 @@ class _MarginPainter extends CustomPainter {
     c.scale(scale);
     final p = _Pencil(c, dark);
     if (dark) {
-      p.at(114, 104, p.owl);
+      p.at(112, 99, p.saucer);
       p.star(36, 39, p.gold);
       p.star(163, 23, p.pink);
       p.star(197, 69, p.blue);

@@ -12,6 +12,41 @@ import 'package:pitwall_app/ui/theme_art.dart';
 import 'package:pitwall_app/ui/sketchbook.dart';
 
 void main() {
+  testWidgets('낙서장 밤 사이드바의 비행접시 안에 연두색 외계인이 보인다', (tester) async {
+    final key = GlobalKey();
+    await tester.pumpWidget(Directionality(
+      textDirection: TextDirection.ltr,
+      child: Center(
+        child: RepaintBoundary(
+          key: key,
+          child: const SizedBox(
+            width: 225,
+            height: 185,
+            child: CustomScrollView(slivers: [SketchbookMargin(dark: true)]),
+          ),
+        ),
+      ),
+    ));
+    final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(key));
+    await tester.runAsync(() async {
+      final image = await boundary.toImage();
+      try {
+        final data = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+        var green = 0;
+        for (var y = 50; y < 100; y++) {
+          for (var x = 80; x < 145; x++) {
+            final i = (y * image.width + x) * 4;
+            if (data.getUint8(i + 1) - data.getUint8(i) > 30) green++;
+          }
+        }
+        expect(green, greaterThan(250));
+      } finally {
+        image.dispose();
+      }
+    });
+  });
+
+
   for (final dark in [false, true]) {
     testWidgets('낙서장 밝기 모드(dark=$dark)에서 네 얼굴 모두 배경이 비치지 않는다', (tester) async {
       final key = GlobalKey();
