@@ -41,41 +41,60 @@ void main() {
     });
   }
 
-  testWidgets('낙서장은 사이드바를 뺀 종이 네 귀퉁이에 색연필 그림을 그린다', (tester) async {
-    final key = GlobalKey();
-    await tester.pumpWidget(MaterialApp(
-      theme: themeFor(Palette.sketchbookLight),
-      home: RepaintBoundary(
-        key: key,
-        child: ColoredBox(color: Palette.sketchbookLight.bg, child: const ThemeArt(sidebarWidth: 200)),
-      ),
-    ));
-    final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(key));
-    await tester.runAsync(() async {
-      final image = await boundary.toImage();
-      try {
-        final data = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
-        int strokes(int left, int top) {
-          var count = 0;
-          for (var y = top; y < top + 180; y++) {
-            for (var x = left; x < left + 180; x++) {
-              final i = (y * image.width + x) * 4;
-              if ((data.getUint8(i) - data.getUint8(i + 2)).abs() > 50) count++;
+  for (final palette in [Palette.sketchbookLight, Palette.sketchbookDark]) {
+    testWidgets('낙서장 ${palette.brightness.name} 모드에서 빨간 지붕을 유지하고 밤에만 창문을 밝힌다', (tester) async {
+      final key = GlobalKey();
+      await tester.pumpWidget(MaterialApp(
+        theme: themeFor(palette),
+        home: RepaintBoundary(
+          key: key,
+          child: ColoredBox(color: palette.bg, child: const ThemeArt(sidebarWidth: 200)),
+        ),
+      ));
+      final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(key));
+      await tester.runAsync(() async {
+        final image = await boundary.toImage();
+        try {
+          final data = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+          int strokes(int left, int top) {
+            var count = 0;
+            for (var y = top; y < top + 180; y++) {
+              for (var x = left; x < left + 180; x++) {
+                final i = (y * image.width + x) * 4;
+                if ((data.getUint8(i) - data.getUint8(i + 2)).abs() > 50) count++;
+              }
+            }
+            return count;
+          }
+          for (final x in [200, 620]) {
+            for (final y in [0, 420]) {
+              expect(strokes(x, y), greaterThan(100), reason: '$x, $y');
             }
           }
-          return count;
-        }
-        for (final x in [200, 620]) {
-          for (final y in [0, 420]) {
-            expect(strokes(x, y), greaterThan(100), reason: '$x, $y');
+          expect(strokes(410, 210), 0);
+          // 800×600 창에서 왼쪽 아래 집의 창문 안쪽을 검사한다.
+          var roof = 0;
+          for (var y = 505; y < 520; y++) {
+            for (var x = 272; x < 296; x++) {
+              final i = (y * image.width + x) * 4;
+              if (data.getUint8(i) - data.getUint8(i + 1) > 32) roof++;
+            }
           }
+          expect(roof, greaterThan(60));
+          var lit = 0;
+          for (var y = 542; y < 553; y++) {
+            for (var x = 263; x < 277; x++) {
+              final i = (y * image.width + x) * 4;
+              if (data.getUint8(i) > 200 && data.getUint8(i + 2) < 160) lit++;
+            }
+          }
+          expect(lit, palette.brightness == Brightness.dark ? greaterThan(50) : isZero);
+        } finally {
+          image.dispose();
         }
-        expect(strokes(410, 210), 0);
-      } finally {
-        image.dispose();
-      }
+      });
     });
-  });
+  }
 
   testWidgets('노을이 반 픽셀에 걸려도 하늘 경계에 밝은 줄이 생기지 않는다', (tester) async {
     tester.view.devicePixelRatio = 1;

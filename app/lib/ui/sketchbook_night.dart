@@ -73,77 +73,12 @@ extension _Night on _Pencil {
     star(-16, 104, pink);
   }
 
-  void pine() {
-    stroke(ink, [0, 112, 1, 136], width: 5);
-    stroke(green, [
-      0,
-      0,
-      -25,
-      45,
-      -14,
-      42,
-      -36,
-      80,
-      -18,
-      75,
-      -44,
-      117,
-      43,
-      114,
-      20,
-      76,
-      36,
-      78,
-      14,
-      43,
-      26,
-      46,
-      0,
-      0,
-    ], fill: true);
-  }
-
-  void camp() {
-    stroke(green, [2, 151, 73, 143, 158, 148, 260, 145, 218, 153, 65, 152], width: 4);
-    at(205, 6, pine);
-    at(11, 20, () {
-      stroke(blue, [19, 124, 80, 27, 145, 31, 184, 121, 19, 124], fill: true);
-      stroke(gold, [19, 124, 80, 27, 126, 121, 19, 124], fill: true);
-      stroke(violet, [48, 122, 79, 71, 100, 122, 48, 122], fill: true);
-      stroke(ink, [80, 28, 79, -5], width: 3);
-      stroke(pink, [79, -5, 113, 4, 80, 15], fill: true);
-      stroke(ink, [145, 31, 204, 123]);
-      stroke(ink, [81, 30, 1, 126]);
+  void sleepyFace(double x, double y, Color pen) {
+    at(x, y, () {
+      stroke(pen, [-18, -2, -13, 2, -9, 2, -5, -2], width: 2.8);
+      stroke(pen, [5, -2, 10, 2, 14, 1, 18, -3], width: 2.8);
+      stroke(pen, [-5, 9, 0, 12, 6, 8], width: 2.5);
     });
-    star(36, 32, gold);
-    star(150, 10, violet);
-  }
-
-  void fire() {
-    stroke(ink, [-32, 79, 36, 63, -28, 66, 29, 81], width: 5);
-    stroke(red, [-17, 60, -29, 42, -23, 19, -13, 32, 3, 1, 15, 31, 24, 21, 27, 42, 16, 61, -17, 60], fill: true);
-    stroke(gold, [-10, 60, -14, 47, -4, 33, 2, 44, 10, 28, 16, 52, 9, 61, -10, 60], fill: true);
-    stroke(gold, [-36, 17, -41, 9]);
-    stroke(gold, [25, 7, 29, 1]);
-  }
-
-  void bear() {
-    // 별 이불을 덮고 잠든 곰.
-    oval(ink, 62, 56, 15, 15, fill: true);
-    oval(ink, 140, 54, 16, 15, fill: true);
-    oval(ink, 102, 80, 51, 39, fill: true);
-    stroke(_ink, [66, 77, 73, 82, 82, 78]);
-    stroke(_ink, [120, 76, 129, 81, 137, 75]);
-    stroke(_ink, [95, 84, 107, 84, 101, 90, 95, 84], fill: true);
-    stroke(pink, [66, 90, 77, 89], width: 5);
-    stroke(pink, [130, 89, 140, 88], width: 5);
-    stroke(violet, [16, 143, 32, 115, 70, 100, 127, 105, 181, 111, 208, 142, 16, 143], fill: true);
-    oval(ink, 67, 107, 14, 10, fill: true);
-    oval(ink, 139, 106, 14, 10, fill: true);
-    star(102, 124, gold);
-    star(166, 126, blue);
-    stroke(blue, [152, 26, 166, 24, 156, 37, 170, 35]);
-    stroke(blue, [178, 4, 198, 1, 184, 18, 205, 15]);
   }
 
   void owl() {

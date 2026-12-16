@@ -215,12 +215,12 @@ class _Doodle extends CustomPainter {
     c.scale(scale);
     final w = size.width / scale, h = size.height / scale;
     final pencil = _Pencil(c, dark);
-    if (dark) {
-      if (compact) {
-        pencil.at(w * .30, 26, pencil.moon);
-        pencil.at(w * .34, h - 176, pencil.camp);
-        pencil.at(w - 153, 24, pencil.planet);
-      } else {
+    if (compact) {
+      pencil.at(w * .30, dark ? 26 : 22, dark ? pencil.moon : pencil.sun);
+      pencil.at(w * .31, h - 180, pencil.house);
+      pencil.at(w - (dark ? 153 : 125), dark ? 24 : 20, dark ? pencil.planet : pencil.rocket);
+    } else {
+      if (dark) {
         pencil.at(36, 25, pencil.moon);
         pencil.at(w * .34, 42, pencil.comet);
         pencil.at(w - 148, 78, pencil.planet);
@@ -229,22 +229,14 @@ class _Doodle extends CustomPainter {
           pencil.star(w - 90, h * .46, pencil.gold);
           pencil.star(w - 61, h * .56, pencil.violet);
         }
-        pencil.at(20, h - 175, pencil.camp);
-        if (size.height >= 480) pencil.at(w * .47, h - 98, pencil.fire);
-        pencil.at(w - 245, h - 165, pencil.bear);
-      }
-    } else if (compact) {
-      pencil.at(w * .30, 22, pencil.sun);
-      pencil.at(w * .31, h - 180, pencil.house);
-      pencil.at(w - 125, 20, pencil.rocket);
-    } else {
-      pencil.at(31, 18, pencil.sun);
-      pencil.at(w * .32, 48, pencil.rainbow);
-      pencil.at(w - 165, 36, pencil.rocket);
-      // 좁은 창에서는 가운데 안내 문구 양옆을 비운다.
-      if (size.width >= 700) {
-        pencil.at(w - 140, h * .45, pencil.planet);
-        pencil.at(40, h * .43, pencil.kite);
+      } else {
+        pencil.at(31, 18, pencil.sun);
+        pencil.at(w * .32, 48, pencil.rainbow);
+        pencil.at(w - 165, 36, pencil.rocket);
+        if (size.width >= 700) {
+          pencil.at(w - 140, h * .45, pencil.planet);
+          pencil.at(40, h * .43, pencil.kite);
+        }
       }
       pencil.at(20, h - 182, pencil.house);
       if (size.height >= 480) pencil.at(w * .43, h - 100, pencil.cat);
@@ -472,9 +464,16 @@ class _Pencil {
     stroke(ink, [53, 76, 56, 150, 155, 149, 151, 73], fill: false);
     stroke(ink, [122, 45, 120, 14, 138, 16, 138, 58]);
     stroke(red, [33, 79, 98, 20, 168, 74, 111, 78, 36, 77], fill: true);
-    stroke(blue, [66, 96, 89, 94, 90, 117, 66, 119, 66, 95, 78, 95, 78, 118]);
-    stroke(blue, [66, 106, 89, 105]);
-    stroke(gold, [108, 149, 108, 101, 139, 102, 141, 149], fill: true);
+    if (dark) {
+      const center = Offset(78, 106);
+      final glow = const RadialGradient(colors: [Color(0x88FFB247), Color(0x00FFB247)]);
+      c.drawCircle(center, 39, Paint()..shader = glow.createShader(Rect.fromCircle(center: center, radius: 39)));
+      c.drawRect(const Rect.fromLTWH(66, 95, 23, 23), Paint()..color = gold);
+    }
+    final frame = dark ? _ink : blue;
+    stroke(frame, [66, 96, 89, 94, 90, 117, 66, 119, 66, 95, 78, 95, 78, 118]);
+    stroke(frame, [66, 106, 89, 105]);
+    stroke(dark ? blue : gold, [108, 149, 108, 101, 139, 102, 141, 149], fill: true);
     stroke(ink, [115, 125, 118, 125]);
     stroke(ink, [133, 8, 127, 0, 145, -7, 137, -15], width: 2);
     stroke(ink, [211, 148, 215, 95, 228, 92, 233, 149], fill: true);
@@ -531,7 +530,11 @@ class _Pencil {
 
   void cat() {
     stroke(ink, [1, 33, -1, 0, 16, 13, 39, 11, 53, -3, 56, 38, 48, 54, 25, 59, 6, 51, 0, 32]);
-    smile(27, 30);
+    if (dark) {
+      sleepyFace(27, 30, ink);
+    } else {
+      smile(27, 30);
+    }
     stroke(ink, [-12, 33, 10, 35, -12, 43], width: 2);
     stroke(ink, [67, 29, 47, 35, 71, 39], width: 2);
     stroke(red, [81, 21, 68, 7, 69, -1, 74, -4, 80, 2, 88, -7, 95, -2, 93, 6, 80, 21], fill: true);
@@ -591,7 +594,13 @@ class _Pencil {
       65,
       18,
     ], fill: true);
-    smile(42, 35);
+    if (dark) {
+      sleepyFace(42, 35, _ink);
+      stroke(blue, [74, 6, 87, 4, 78, 17, 91, 15]);
+      stroke(violet, [98, -12, 116, -14, 102, 2, 120, 0]);
+    } else {
+      smile(42, 35);
+    }
     stroke(pink, [22, 42, 27, 42]);
     oval(blue, 89, 85, 5, 5, fill: true);
     oval(blue, 118, 94, 7, 6, fill: true);
