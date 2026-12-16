@@ -1096,7 +1096,7 @@ class EnStrings extends Strings {
     DiskItemId.claudeCheckpoints => 'File backups for rewind',
     DiskItemId.claudeTranscripts => 'Past Claude Code conversations',
     DiskItemId.codexTranscripts => 'Past Codex conversations',
-    DiskItemId.temp => 'Windows temp folder',
+    DiskItemId.temp => isMac ? 'macOS temp folder' : 'Windows temp folder',
     DiskItemId.pitwallBackups => 'Claude Code settings backups',
   };
   @override
@@ -1107,7 +1107,7 @@ class EnStrings extends Strings {
       'Originals saved before Claude edits a file. Deleting them ends /rewind for that session',
     DiskItemId.claudeTranscripts => 'Deleting them means that conversation can no longer be resumed',
     DiskItemId.codexTranscripts => 'Deleting them means that Codex conversation can no longer be resumed',
-    DiskItemId.temp => '%TEMP%, shared by every app, not just Claude Code',
+    DiskItemId.temp => '${isMac ? r'$TMPDIR' : '%TEMP%'}, shared by every app, not just Claude Code',
     DiskItemId.pitwallBackups => 'settings.json backups pitwall made when connecting hooks. The newest 3 are kept',
   };
   @override

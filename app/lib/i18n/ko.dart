@@ -1081,7 +1081,7 @@ class KoStrings extends Strings {
     DiskItemId.claudeCheckpoints => '되돌리기용 파일 백업',
     DiskItemId.claudeTranscripts => 'Claude Code 지난 대화 기록',
     DiskItemId.codexTranscripts => 'Codex 지난 대화 기록',
-    DiskItemId.temp => 'Windows 임시 폴더',
+    DiskItemId.temp => isMac ? 'macOS 임시 폴더' : 'Windows 임시 폴더',
     DiskItemId.pitwallBackups => 'Claude Code 설정 백업',
   };
   @override
@@ -1091,7 +1091,7 @@ class KoStrings extends Strings {
     DiskItemId.claudeCheckpoints => 'Claude가 파일을 고치기 전 원본. 지우면 그 세션은 되돌리기(/rewind)를 못 함',
     DiskItemId.claudeTranscripts => '지우면 그 대화를 이어서 하기(resume)를 못 함',
     DiskItemId.codexTranscripts => '지우면 그 Codex 대화를 이어서 하기(codex resume)를 못 함',
-    DiskItemId.temp => '%TEMP%. 모든 프로그램이 함께 쓰는 임시 폴더',
+    DiskItemId.temp => '${isMac ? r'$TMPDIR' : '%TEMP%'}. 모든 프로그램이 함께 쓰는 임시 폴더',
     DiskItemId.pitwallBackups => 'pitwall이 hook을 연결할 때 만든 settings.json 백업. 최근 3개는 남김',
   };
   @override
