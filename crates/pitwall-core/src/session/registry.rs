@@ -145,6 +145,8 @@ struct Rebind {
     clearing: bool,
     /// `resume` SessionStart. 아직 지시를 받지 않은 세션만(대화 고르기).
     resuming: bool,
+    /// 그 터미널의 claude가 세션 hook으로 보낸 SessionStart. source·지시 여부와 상관없이 탭이 따라간다.
+    terminal: bool,
 }
 
 /// 서버가 남기는 끝난 observed 세션 개수 (DESIGN.md 2.1). 넘으면 오래된 것부터 뺀다.
@@ -297,6 +299,7 @@ impl Board {
     /// `tag`가 있으면 owned 세션과 묶는다 (DESIGN.md 4.5).
     /// - 그 tag의 세션이 아직 안 묶였거나(id가 tag) 끝난 상태면 id를 `session_id`로 바꾼다.
     /// - 이미 묶인 Codex 탭의 다른 id는 무시하고, Claude 하위 세션이나 모르는 tag는 observed로 처리한다.
+    /// - 세션 hook에서 온 것은 [`Board::handle_terminal_hook`]을 쓴다.
     pub fn handle_hook_tagged(
         &self,
         kind: HookKind,
@@ -304,7 +307,32 @@ impl Board {
         tag: Option<Uuid>,
         now: Timestamp,
     ) -> Option<SessionId> {
-        self.ingest(kind, payload, tag, payload.to_event(kind), None, now)
+        self.ingest(kind, payload, tag, payload.to_event(kind), None, false, now)
+    }
+
+    /// owned 터미널의 claude가 세션 hook(`--session`)으로 보낸 hook. 그 claude만 세션 hook을 가지므로
+    /// 새 id의 `SessionStart`는 source(`resume`·`fork` 포함)·지시 여부와 상관없이 그 탭을 옮긴다.
+    /// 터미널이 세션의 기준이고 대화 id는 따라 바뀐다 (DESIGN.md 4.5).
+    pub fn handle_terminal_hook(
+        &self,
+        kind: HookKind,
+        payload: &HookPayload,
+        tag: Uuid,
+        agent: Agent,
+        now: Timestamp,
+    ) -> Option<SessionId> {
+        let terminal = kind == HookKind::SessionStart;
+        let id = self.ingest(
+            kind,
+            payload,
+            Some(tag),
+            payload.to_event(kind),
+            None,
+            terminal,
+            now,
+        )?;
+        self.set_observed_agent(&id, agent);
+        Some(id)
     }
 
     /// [`Board::handle_hook_tagged`]와 같고, 받은 hook의 에이전트를 observed 세션에 붙인다 (DESIGN.md 4.8).
@@ -401,6 +429,7 @@ impl Board {
             tag,
             event,
             Some((request_id, tx)),
+            false,
             now,
         )?;
         Some(PermissionWait::new(self.clone(), request_id, rx))
@@ -517,6 +546,7 @@ impl Board {
     }
 
     /// hook 하나를 반영한다. `waiter`는 그 요청이 실제로 대기 중이 됐을 때만 등록한다.
+    #[allow(clippy::too_many_arguments)]
     fn ingest(
         &self,
         kind: HookKind,
@@ -524,6 +554,7 @@ impl Board {
         tag: Option<Uuid>,
         event: Option<SessionEvent>,
         waiter: Option<(Uuid, oneshot::Sender<Decision>)>,
+        terminal: bool,
         now: Timestamp,
     ) -> Option<SessionId> {
         if payload.session_id.is_empty() {
@@ -541,6 +572,7 @@ impl Board {
             starting: kind == HookKind::SessionStart,
             clearing,
             resuming,
+            terminal,
         };
         // 고른 id의 끝난 세션을 보드에서 뺐으면 그 id. 새 카드보다 먼저 removed를 보낸다.
         let mut replaced: Option<SessionId> = None;
@@ -591,7 +623,7 @@ impl Board {
                     return None;
                 }
             }
-            if resuming
+            if (resuming || terminal)
                 && let Some(tag) = tag
                 && Self::take_ended_for_resume(&mut inner, tag, &id, rebind_when)
             {
@@ -753,6 +785,7 @@ impl Board {
             .find(|s| s.origin.tag() == Some(tag))
             .filter(|s| {
                 when.clearing
+                    || when.terminal
                     || (when.starting && s.codex_conversation_ended)
                     || s.id == unbound
                     || s.status.is_terminal()
@@ -763,11 +796,14 @@ impl Board {
 
     /// 대화 고르기로 고른 id가 보드에 다른 **끝난** 세션으로 있고 tag의 세션이 그 id로 옮겨 갈 수 있으면
     /// 그 세션을 보드에서 뺀다(owned면 [지우기]처럼 tag 은퇴). 뺐으면 true. removed는 부른 쪽이 보낸다.
+    /// 터미널의 시작([`Rebind::terminal`])이면 살아 있는 observed 카드도 뺀다: 그 대화는 이제 이 터미널에 있다.
     fn take_ended_for_resume(inner: &mut Inner, tag: Uuid, id: &str, when: Rebind) -> bool {
         let Some(existing) = inner.sessions.get(id) else {
             return false;
         };
-        if !existing.status.is_terminal() || existing.origin.tag() == Some(tag) {
+        let takeable =
+            existing.status.is_terminal() || (when.terminal && existing.origin == Origin::Observed);
+        if !takeable || existing.origin.tag() == Some(tag) {
             return false;
         }
         let other_tag = existing.origin.tag();
@@ -2584,6 +2620,89 @@ mod tests {
         assert_eq!(b.session_id_for_tag(tag).as_deref(), Some("outer"));
         assert_eq!(session(&b, "inner").origin, Origin::Observed);
         assert_eq!(session(&b, "inner2").origin, Origin::Observed);
+    }
+
+    fn terminal_start(b: &Board, session: &str, cwd: &Path, tag: Uuid, source: &str) {
+        let mut p = payload(session, cwd);
+        p.source = Some(source.into());
+        b.handle_terminal_hook(
+            HookKind::SessionStart,
+            &p,
+            tag,
+            Agent::Claude,
+            Timestamp::now(),
+        );
+    }
+
+    /// 세션 hook(그 터미널의 claude)에서 온 시작은 지시를 받은 뒤의 `/resume`·fork여도 탭이 따라간다.
+    /// 터미널이 세션의 기준이다(herdr·orca와 같다, DESIGN.md 4.5).
+    #[test]
+    fn terminal_resume_after_prompt_follows_new_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
+        terminal_start(&b, "first", dir.path(), tag, "startup");
+        tagged(&b, HookKind::UserPromptSubmit, "first", dir.path(), tag);
+        terminal_start(&b, "second", dir.path(), tag, "resume");
+        let list = b.sessions(None);
+        assert_eq!(list.len(), 1, "{list:?}");
+        assert_eq!(list[0].id, "second");
+        assert_eq!(list[0].origin, Origin::Owned { tag });
+        // 옛 id의 늦은 hook은 버린다.
+        tagged(&b, HookKind::Stop, "first", dir.path(), tag);
+        assert_eq!(b.sessions(None).len(), 1);
+
+        terminal_start(&b, "third", dir.path(), tag, "fork");
+        assert_eq!(b.session_id_for_tag(tag).as_deref(), Some("third"));
+        assert_eq!(b.sessions(None).len(), 1);
+    }
+
+    /// 고른 대화가 보드에 observed 카드로 있으면(살아 있어도) 그 카드를 빼고 탭이 그 id를 가진다.
+    #[test]
+    fn terminal_resume_takes_over_observed_card_with_same_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        b.handle_hook(
+            HookKind::SessionStart,
+            &payload("old", dir.path()),
+            Timestamp::now(),
+        );
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
+        terminal_start(&b, "first", dir.path(), tag, "startup");
+        tagged(&b, HookKind::UserPromptSubmit, "first", dir.path(), tag);
+        let mut rx = b.subscribe();
+        terminal_start(&b, "old", dir.path(), tag, "resume");
+        let list = b.sessions(None);
+        assert_eq!(list.len(), 1, "{list:?}");
+        assert_eq!(list[0].id, "old");
+        assert_eq!(list[0].origin, Origin::Owned { tag });
+        let seen: Vec<String> = drain(&mut rx)
+            .into_iter()
+            .filter_map(|e| match e {
+                BoardEvent::SessionRemoved { session_id } => Some(format!("-{session_id}")),
+                BoardEvent::SessionUpserted { session } => Some(format!("+{}", session.id)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(seen, vec!["-old", "-first", "+old"]);
+    }
+
+    /// 다른 살아 있는 owned 탭의 대화는 가져가지 않는다.
+    #[test]
+    fn terminal_resume_leaves_other_live_owned_tab_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let other = Uuid::new_v4();
+        b.register_owned(other, dir.path().to_owned(), None, Timestamp::now());
+        terminal_start(&b, "theirs", dir.path(), other, "startup");
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
+        terminal_start(&b, "mine", dir.path(), tag, "startup");
+        terminal_start(&b, "theirs", dir.path(), tag, "resume");
+        assert_eq!(b.session_id_for_tag(other).as_deref(), Some("theirs"));
+        assert_eq!(b.session_id_for_tag(tag).as_deref(), Some("mine"));
     }
 
     #[test]
