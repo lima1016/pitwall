@@ -26,6 +26,7 @@ use pitwall_core::project::{AddProjectError, GroupError};
 use pitwall_core::session::registry::{
     BoardError, DismissError, RenameError, RespondError, SessionPatch, StopError,
 };
+use pitwall_core::worktree_include;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
@@ -522,6 +523,13 @@ pub struct RestoreTarget {
 struct Restored {
     path: PathBuf,
     branch: String,
+    /// `.worktreeinclude`에서 복사하지 못한 항목 수(0이면 키 없음, DESIGN.md 4.6).
+    #[serde(skip_serializing_if = "is_zero")]
+    include_skipped: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// 보관된 브랜치를 worktree로 되살린다 (DESIGN.md 6장 `worktrees/restore`).
@@ -536,7 +544,10 @@ pub async fn restore_worktree(
     let board = st.board.clone();
     let branch = body.branch.clone();
     let result = blocking(move || {
-        let r = git::restore_worktree(&project.path, &branch);
+        let r = git::restore_worktree(&project.path, &branch).map(|path| {
+            let skipped = worktree_include::copy_included(&project.path, &path).skipped;
+            (path, skipped)
+        });
         // 보드의 worktree 목록(cwd 매칭)도 그 프로젝트만 다시 읽는다.
         board.refresh_project(&project.id);
         r
@@ -544,11 +555,12 @@ pub async fn restore_worktree(
     .await;
     st.git_cache.clear();
     match result {
-        Some(Ok(path)) => (
+        Some(Ok((path, include_skipped))) => (
             StatusCode::CREATED,
             Json(Restored {
                 path,
                 branch: body.branch,
+                include_skipped,
             }),
         )
             .into_response(),
@@ -789,6 +801,8 @@ struct CreatedSession {
     #[serde(flatten)]
     session: pitwall_core::session::Session,
     launch_ms: serde_json::Value,
+    #[serde(skip_serializing_if = "is_zero")]
+    include_skipped: u32,
 }
 
 /// owned 세션 생성 (DESIGN.md 4.6). 실패하면 세션을 만들지 않는다.
@@ -820,11 +834,19 @@ pub async fn create_session(
             if let Some(ms) = t.worktree_add_ms {
                 launch_ms["worktree"] = ms.into();
             }
+            if let Some(ms) = t.include_ms {
+                launch_ms["include"] = ms.into();
+            }
+            let include_skipped = t.include_skipped;
             let session = match &team {
                 Some(team) => super::team::join_launched(&st, team, launched),
                 None => launched.session,
             };
-            CreatedSession { session, launch_ms }
+            CreatedSession {
+                session,
+                launch_ms,
+                include_skipped,
+            }
         })
     });
     match result {

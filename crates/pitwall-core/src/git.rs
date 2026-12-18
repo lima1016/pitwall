@@ -334,6 +334,22 @@ pub(crate) fn git_readonly(dir: &Path, args: &[&str]) -> Result<String, GitError
     )
 }
 
+/// [`git_readonly`]와 같고 시간 제한만 [`timeout`]. 세션 시작을 오래 붙잡으면 안 되는 조회에 쓴다.
+pub(crate) fn git_readonly_within(
+    dir: &Path,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<String, GitError> {
+    checked_output(
+        command("git")
+            .args(READONLY_FLAGS)
+            .arg("-C")
+            .arg(dir)
+            .args(args),
+        timeout,
+    )
+}
+
 fn panel_read(dir: &Path, args: &[&str]) -> Result<String, GitError> {
     in_panel(|| git_readonly(dir, args))
 }
@@ -490,6 +506,54 @@ pub fn ls_files(dir: &Path) -> Result<String, GitError> {
             "--exclude-standard",
         ],
     )
+}
+
+/// `rels`(`dir` 기준 상대 경로) 가운데 git 무시 대상인 것. 명령줄이 길어지지 않게 8천 자씩 `check-ignore`.
+/// `-z`는 `--stdin`과만 되므로 줄로 받는다. 따옴표로 감싸 나오는 이름(줄바꿈 등)은 받은 목록과 안 맞아 빠진다.
+pub(crate) fn ignored_among(
+    dir: &Path,
+    rels: &[String],
+    timeout: Duration,
+) -> Result<Vec<String>, GitError> {
+    let mut chunks: Vec<&[String]> = Vec::new();
+    let (mut start, mut len) = (0, 0);
+    for (i, r) in rels.iter().enumerate() {
+        if i > start && len + r.len() > 8000 {
+            chunks.push(&rels[start..i]);
+            (start, len) = (i, 0);
+        }
+        len += r.len() + 3;
+    }
+    if start < rels.len() {
+        chunks.push(&rels[start..]);
+    }
+    let mut out = Vec::new();
+    for chunk in chunks {
+        let res = run_git(
+            command("git")
+                .args(READONLY_FLAGS)
+                .args(["-c", "core.quotepath=false", "-C"])
+                .arg(dir)
+                .args(["check-ignore", "--"])
+                .args(chunk),
+            timeout,
+        )
+        .map_err(|e| GitError(format!("failed to run git: {e}")))?;
+        match res.status.code() {
+            Some(0) => {
+                let text = String::from_utf8_lossy(&res.stdout);
+                let hits: Vec<&str> = text.lines().collect();
+                out.extend(chunk.iter().filter(|r| hits.contains(&r.as_str())).cloned());
+            }
+            Some(1) => {}
+            _ => {
+                return Err(GitError(
+                    String::from_utf8_lossy(&res.stderr).trim().to_owned(),
+                ));
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// `rel`(`dir` 기준 상대 경로)이 git 무시 대상인지. 추적 중인 파일은 무시 대상이 아니다.

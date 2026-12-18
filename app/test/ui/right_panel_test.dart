@@ -271,6 +271,18 @@ void main() {
       expect(find.textContaining('already exists'), findsOneWidget);
     });
 
+    testWidgets('되살렸지만 .worktreeinclude 항목을 못 옮겼으면 말풍선에 함께', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+      c.onCleanableReport = (_) async => const CleanableReport(archived: ['wip']);
+      c.restoreSkipped = 2;
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      await hover(tester, find.byKey(const ValueKey('wt-archived-wip')));
+      await tester.tap(find.byKey(const ValueKey('wt-restore-wip')));
+      await settle(tester);
+      expect(find.textContaining(ko.includeSkipped(2)), findsOneWidget);
+    });
+
     testWidgets('보관됨이 없으면 묶음도 없다', (tester) async {
       await pumpWithGit(tester, sessions: [session('obsa1111')]);
       await open(tester, 'obsa1111');

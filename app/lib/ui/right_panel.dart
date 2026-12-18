@@ -767,8 +767,8 @@ class _RightPanelState extends State<RightPanel> {
     String message;
     var failed = false;
     try {
-      await c.restoreWorktree(pr.id, branch);
-      message = L.rpRestored(branch);
+      final skipped = await c.restoreWorktree(pr.id, branch);
+      message = skipped > 0 ? '${L.rpRestored(branch)} · ${L.includeSkipped(skipped)}' : L.rpRestored(branch);
     } on Object catch (e) {
       failed = true;
       message = L.rpOpFailed(c.errorText(e));

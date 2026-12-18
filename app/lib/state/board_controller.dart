@@ -802,7 +802,8 @@ class BoardController extends ChangeNotifier {
   }
 
   /// 보관된 브랜치를 worktree로 되살린다. 패널에서만 부른다. 연결이 없으면 [StateError].
-  Future<void> restoreWorktree(String projectId, String branch) {
+  /// 돌려주는 값은 `.worktreeinclude`에서 복사하지 못한 항목 수.
+  Future<int> restoreWorktree(String projectId, String branch) {
     final api = _api;
     if (api == null) return Future.error(StateError('not connected'));
     return api.restoreWorktree(projectId, branch);
@@ -2088,7 +2089,14 @@ class BoardController extends ChangeNotifier {
   /// 새 세션. 성공하면 보드에 넣고 크게 보기를 연다(팀원은 열지 않는다). 실패하면 던진다 (새 세션 창이 오류를 보여 준다).
   /// [intoPane]: 분할 새 칸에서 시작했으면 그 칸 id. 만든 세션이 그 칸에 열린다 ([openInPane]).
   Future<Session> createSession(CreateSessionRequest req, {int? intoPane}) async {
-    final s = await _launched(() => _requireApi().createSession(reviewedRequest(req)));
+    var skipped = 0;
+    final s = await _launched(() async {
+      final r = await _requireApi().createSessionResult(reviewedRequest(req));
+      skipped = r.includeSkipped;
+      return r.session;
+    });
+    // 새 worktree에 `.env` 같은 파일을 다 옮기지 못했다(DESIGN.md 4.6). 세션은 그대로 뜬다. 다른 오류는 덮지 않는다.
+    if (skipped > 0) sidebarError ??= L.includeSkipped(skipped);
     if (req.team != null && s.team == req.team) {
       _memberCreated(s);
     } else {

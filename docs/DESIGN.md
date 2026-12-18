@@ -113,6 +113,7 @@ M6.3·M6.9가 쓰는 위치:
 - 위치: 새 worktree = `git -C <project> worktree add -b <branch> -- <dir> [<base>]`, `<dir>` = `<project>-<branch 마지막 조각>`(있으면 오류). 기존 worktree = `git worktree list`에 있는 경로만. 메인 폴더 = 프로젝트 루트, 세션 이름은 서킷. 프로젝트가 git 맨 위 폴더가 아니면(저장소 아님, 더 큰 저장소의 하위 폴더) 새 worktree도 메인 폴더로 띄운다.
 - 브랜치: 공백 없음, `git check-ref-format --branch` 통과. 비면 `names.rs`의 서킷 이름(로컬 브랜치·폴더·세션 이름과 겹치면 빼고, 다 쓰면 `-2`, `-3`…). 이름은 고를 때 등록까지 잡아 두고(동시에 시작한 세션끼리 겹치지 않게), `worktree add`만 한 번에 하나(`.git/config` 잠금). 그 밖의 시작은 서로 기다리지 않는다.
 - 기준: `base` 없으면 `origin/HEAD` → `origin/main` → `origin/master` → `main` → `master` → 메인 폴더 HEAD(`fetch` 없음). `base`는 `-`로 시작하지 않고 `rev-parse --verify --quiet <base>^{commit}` 통과(아니면 400 `invalid base`).
+- 무시 파일 복사: 프로젝트가 저장소 맨 위이고 새 worktree를 만들면(되살리기 포함) claude를 띄우기 전에 메인 폴더 `.worktreeinclude`(Claude Code와 같은 파일, `.gitignore` 문법, 256 KiB 이하 일반 파일)에 맞고 git이 무시하는 추적 안 된 파일·폴더를 복사한다. 대상이 있으면 두고, 링크·정션(위 폴더 포함, 양쪽)은 따라가지 않고, 합계 256 MiB·항목 1만 개를 넘는 항목은 통째로 건너뛴다. 무시 파일 찾기 git이 10초를 넘거나 실패하면 1개 건너뜀으로 센다. 실패해도 시작은 막지 않고 건너뛴 수만 `include_skipped`로 돌려준다. 경로·이름은 로그에 남기지 않는다.
 - 응답 201 + 세션. 입력 400, 프로젝트 없음 404, git 실패 422(`error`에 stderr), 실행 실패 500.
 
 ### 4.10 차례 기록
@@ -200,7 +201,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | PATCH | `/api/projects/:id/groups/:group_id` | `{ name?, position? }`(둘 다 없으면 400) → 200 `{ id, name }`, 404 |
 | DELETE | `/api/projects/:id/groups/:group_id` | 그룹 풀기(세션 `group: null`). 204 / 404 |
 | GET | `/api/sessions` | `?project=` |
-| POST | `/api/sessions` | `{ project_id, location, branch?, base?, worktree?, prompt?, resume?, team?, member? }`(4.6, `team`은 4.9). `location` = `new_worktree`\|`existing_worktree`\|`main_folder`. 성공 응답에만 선택 필드 `launch_ms` `{ path, git, worktree?, spawn, total }`(밀리초) |
+| POST | `/api/sessions` | `{ project_id, location, branch?, base?, worktree?, prompt?, resume?, team?, member? }`(4.6, `team`은 4.9). `location` = `new_worktree`\|`existing_worktree`\|`main_folder`. 성공 응답에만 선택 필드 `launch_ms` `{ path, git, worktree?, include?, spawn, total }`(밀리초), `include_skipped?`(4.6, 0이면 없음) |
 | POST | `/api/sessions/:id/stop` | owned만, observed 400 |
 | DELETE | `/api/sessions/:id` | 끝난 세션·`stale` observed만(그 밖 400), 404, 204 + `session.removed` |
 | PATCH | `/api/sessions/:id` | `{ name?: string\|null, group?: string\|null }`. 키 없음 = 그대로, `null` = 지움. 이름 40자·제어 문자 400, 그 프로젝트 그룹만. 전부 아니면 무. 팀원 이름은 비우기·쉼표·`all` 400 `invalid_name`, 팀 안에서 겹치면 409 `duplicate_name`. 200 + `Session`, `updated_at` 그대로. id 또는 tag |
@@ -242,7 +243,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | GET | `/api/projects/:id/files/raw?root=&path=` | 그림 원본 바이트(png·jpg·gif·webp·bmp, 확장자와 앞 바이트가 맞아야 함)와 그 `Content-Type`. 경로 검사는 `content`와 같다. 다른 종류 415, 10 MiB 초과 413 |
 | GET | `/api/projects/:id/diff?root=&base=` | `{ root, base, auto, candidates, files: [{ path, status: "added"\|"modified"\|"deleted"\|"renamed", old_path?, added, removed, binary }], truncated }`. `base` 생략 = 자동(M6.2), `HEAD` = 커밋 안 한 것만, 응답 `base: null`이면 커밋 안 한 것만. 최대 2,000. 경로 검사는 `files`와 같다. base 위반 400, git 아님 422 |
 | GET | `/api/projects/:id/diff/file?root=&path=&base=&old_path=` | 이름이 바뀐 파일은 `old_path`를 함께. `{ path, old_path?, binary, too_large, hunks: [{ old_start, old_lines, new_start, new_lines, lines: [{ kind: "ctx"\|"add"\|"del", old_no?, new_no?, text }] }] }`. 2만 줄 넘으면 `too_large` |
-| POST | `/api/projects/:id/worktrees/restore` | `{ branch }` → 201 `{ path, branch }`: 보관된 브랜치를 `<project>-<branch 마지막 조각>`에 `git worktree add -- <dir> <branch>`로 되살린다(`-b` 없음). 브랜치 없음·`-`로 시작 400, 이미 worktree가 있음·폴더 있음 409, 404, git 422 |
+| POST | `/api/projects/:id/worktrees/restore` | `{ branch }` → 201 `{ path, branch, include_skipped? }`(4.6 무시 파일 복사): 보관된 브랜치를 `<project>-<branch 마지막 조각>`에 `git worktree add -- <dir> <branch>`로 되살린다(`-b` 없음). 브랜치 없음·`-`로 시작 400, 이미 worktree가 있음·폴더 있음 409, 404, git 422 |
 | POST | `/api/projects/:id/worktrees/remove` | `{ path, ignored_ok?, links_ok? }` → `{ branch, branch_deleted }`. 끝나지 않은 세션·커밋 안 된 변경 409. 안에 링크·정션이 있고 `links_ok`가 아니면 409 `{ error, links: [worktree 기준 경로, 최대 5개] }`: 앱이 한 번 더 묻고 `links_ok: true`로 다시 보내면 링크 자체만 지우고(따라가지 않는다) 다시 훑어 없을 때만 지운다. 다 훑지 못하면 409. 잠긴 worktree(`git worktree lock`)는 409 `{ error: "locked" }`(풀거나 강제로 지우지 않는다). git이 무시하는 파일(빌드 결과·캐시 제외)이 있고 `ignored_ok`가 아니면 409 `{ error, ignored: [경로, 최대 5개] }`: 앱이 한 번 더 묻고 `ignored_ok: true`로 다시 보낸다. 메인·bare·detached 400, 404, git 422 |
 | GET | `/api/projects/:id/worktrees/cleanable` | `{ paths, blocked: [{ path, reason }], archived: [{ branch, date }] }`. `archived` = 보관됨: 어느 worktree에도 없고 기준에 합쳐지지 않은 로컬 브랜치(기준 브랜치 제외), 최근 커밋 순 20개(`date` = 커밋 시각 RFC 3339). 저장하지 않고 읽을 때마다 git에서 본다. `blocked` = 메인 폴더·bare 말고 정리 못 하는 worktree와 첫 이유(`session`\|`locked`\|`base`\|`detached`\|`not_merged`\|`missing`\|`no_commits`\|`changes`\|`link`\|`ignored`, 이 순서로 보고 비싼 검사는 앞을 통과한 것만). 404, git 아님 422. 살아 있는 세션이 같으면 10초 캐시(git 요약과 함께 비움) |
 
@@ -421,6 +422,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-12 | Codex 컨텍스트는 터미널 제목으로 | hook에 없고, 대화 기록 파일을 읽지 않으려고 |
 | 2026-12-07 | npm `claude.cmd`는 안의 exe를 바로 띄운다 | cmd를 거치면 첫 지시에 흔한 문자(괄호·따옴표·줄바꿈)를 못 쓴다 |
 | 2026-12-08 | 새 worktree 준비 명령은 두지 않는다(#306 되돌림) | claude를 바로 띄우려면 따로 돌릴 칸이 필요하고, 없어도 Claude가 스스로 설치한다(사용자 결정) |
+| 2026-12-19 | 새 worktree에 프로젝트의 `.worktreeinclude` 무시 파일을 복사한다(목록은 저장소 파일, 준비 명령은 여전히 안 함) | `.env` 같은 비밀 값은 Claude가 만들 수 없고, Claude Code·orca와 같은 파일을 쓴다(사용자 결정) |
 | 2026-11-14 | 살아 있는 tag에 다른 id면 observed, 단 세션 hook의 `SessionStart`는 늘 다시 묶음(2026-12-18) | 하위 claude는 세션 hook이 없고, 터미널 안 `/resume`이 observed가 되면 터미널을 못 봄(herdr처럼 터미널이 기준) |
 | 2026-11-14 | 배치 `claude`에 cmd 특수 문자 인자 거부 | 명령 주입(BatBadBut) |
 | 2026-11-14 | 겹친 권한 요청은 앞 것을 결정 없이 터미널로 | 허용 경로를 만들지 않음 |

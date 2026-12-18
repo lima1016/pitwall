@@ -610,6 +610,8 @@ class KoStrings extends Strings {
   @override
   final diffAuto = '자동';
   @override
+  String includeSkipped(int n) => '.worktreeinclude 항목 $n개를 복사하지 못함';
+  @override
   final reviewHeader = '아래 리뷰 댓글대로 고쳐줘.';
   @override
   final reviewDeletedMark = '(지운 줄)';
