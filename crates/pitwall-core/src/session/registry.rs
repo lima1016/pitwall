@@ -1657,9 +1657,21 @@ fn turn_record(session: &mut Session, kind: HookKind, payload: &HookPayload) {
         return;
     }
     let tool = payload.tool_name.as_deref().unwrap_or_default();
-    if let Some(record) = turn::tool_record(
+    let response = payload.tool_response.as_ref();
+    let field = |key: &str| response.and_then(|r| r.get(key)).and_then(|v| v.as_str());
+    let output = match payload.error.as_deref() {
+        Some(error) => error.to_owned(),
+        None => format!(
+            "{}\n{}",
+            field("stdout").unwrap_or_default(),
+            field("stderr").unwrap_or_default()
+        ),
+    };
+    for record in turn::tool_records(
         tool,
         payload.tool_input.as_ref(),
+        response,
+        &output,
         outcome,
         &session.workspace,
     ) {

@@ -124,36 +124,137 @@ impl TurnLog {
     }
 }
 
-/// hook의 도구 이름·입력에서 기록거리를 뽑는다. 기록할 것이 없으면 None.
-/// `workspace` 안의 파일은 상대 경로(`/`)로 바꾼다.
-pub fn tool_record(
+/// hook의 도구 이름·입력·출력에서 기록거리를 뽑는다. `workspace` 안의 파일은 상대 경로(`/`)로 바꾼다.
+/// `output`은 명령의 출력(`PostToolUse`의 stdout·stderr, `PostToolUseFailure`의 `error`)이다.
+/// `response`는 `tool_response`(Bash가 바꾼 파일 `bashEditDiff.changedFiles`를 읽는다).
+pub fn tool_records(
     tool_name: &str,
     input: Option<&serde_json::Value>,
+    response: Option<&serde_json::Value>,
+    output: &str,
     outcome: Outcome,
     workspace: &Path,
-) -> Option<ToolRecord> {
-    let input = input?;
+) -> Vec<ToolRecord> {
+    let Some(input) = input else {
+        return Vec::new();
+    };
     let text = |key: &str| input.get(key).and_then(|v| v.as_str());
+    let file = |key: &str| text(key).map(|p| vec![ToolRecord::Files(vec![relative(p, workspace)])]);
     match tool_name {
         "Bash" | "PowerShell" | "shell" | "exec_command" => {
-            let command = one_line(text("command")?);
-            (!command.is_empty()).then_some(ToolRecord::Command { command, outcome })
-        }
-        "Edit" | "Write" | "MultiEdit" => Some(ToolRecord::Files(vec![relative(
-            text("file_path")?,
-            workspace,
-        )])),
-        "NotebookEdit" => Some(ToolRecord::Files(vec![relative(
-            text("notebook_path")?,
-            workspace,
-        )])),
-        "apply_patch" => {
-            let files: Vec<String> = patch_files(text("command")?)
+            let Some(full) = text("command").map(str::trim).filter(|c| !c.is_empty()) else {
+                return Vec::new();
+            };
+            let outcome = if is_test_command(full) {
+                test_outcome(full, outcome, output)
+            } else {
+                outcome
+            };
+            let mut out = vec![ToolRecord::Command {
+                command: one_line(full),
+                outcome,
+            }];
+            let changed: Vec<String> = response
+                .and_then(|r| r.get("bashEditDiff"))
+                .and_then(|d| d.get("changedFiles"))
+                .and_then(|v| v.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str())
                 .map(|p| relative(p, workspace))
                 .collect();
-            (!files.is_empty()).then_some(ToolRecord::Files(files))
+            if !changed.is_empty() {
+                out.push(ToolRecord::Files(changed));
+            }
+            out
         }
-        _ => None,
+        "Edit" | "Write" | "MultiEdit" => file("file_path").unwrap_or_default(),
+        "NotebookEdit" => file("notebook_path").unwrap_or_default(),
+        "apply_patch" => {
+            let files: Vec<String> = text("command")
+                .into_iter()
+                .flat_map(patch_files)
+                .map(|p| relative(p, workspace))
+                .collect();
+            if files.is_empty() {
+                Vec::new()
+            } else {
+                vec![ToolRecord::Files(files)]
+            }
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// 테스트 명령의 결과. 종료 코드는 마지막 조각의 것이라, 테스트가 마지막 조각일 때만 믿는다
+/// (`npm test; echo $?`, `cargo test | tail`은 뒤 명령의 코드). 아니면 출력의 결과 줄로 보고, 모르면 `Ran`.
+fn test_outcome(command: &str, outcome: Outcome, output: &str) -> Outcome {
+    if outcome == Outcome::Ran || is_test_part(last_segment(command).trim()) {
+        return outcome;
+    }
+    output_verdict(output).unwrap_or(Outcome::Ran)
+}
+
+/// `;`·`&&`·`||`·`|` 뒤 마지막 조각. 따옴표 안은 나누지 않는다. `2>&1`의 `&`는 나누지 않는다.
+fn last_segment(command: &str) -> &str {
+    let bytes = command.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match quote {
+            Some(q) if b == q => quote = None,
+            Some(_) => {}
+            None => match b {
+                b'\'' | b'"' => quote = Some(b),
+                b';' => start = i + 1,
+                b'|' => {
+                    // `||`는 두 글자 한 번.
+                    if bytes.get(i + 1) == Some(&b'|') {
+                        i += 1;
+                    }
+                    start = i + 1;
+                }
+                b'&' if bytes.get(i + 1) == Some(&b'&') => {
+                    i += 1;
+                    start = i + 1;
+                }
+                _ => {}
+            },
+        }
+        i += 1;
+    }
+    &command[start..]
+}
+
+/// 흔한 테스트 실행기의 결과 줄. 실패 표시를 먼저 본다.
+fn output_verdict(output: &str) -> Option<Outcome> {
+    const FAIL: [&str; 9] = [
+        "test result: FAILED",
+        "error: test failed",
+        "Some tests failed",
+        "npm error",
+        "npm ERR!",
+        "Tests failed",
+        " failed,",
+        " failed in ",
+        "\nFAIL",
+    ];
+    const PASS: [&str; 6] = [
+        "test result: ok",
+        "All tests passed",
+        " passed in ",
+        "Tests:  ",
+        "\nok  ",
+        "Test Files  ",
+    ];
+    if FAIL.iter().any(|m| output.contains(m)) {
+        Some(Outcome::Fail)
+    } else if PASS.iter().any(|m| output.contains(m)) {
+        Some(Outcome::Pass)
+    } else {
+        None
     }
 }
 
@@ -323,6 +424,94 @@ mod tests {
         }
         assert_eq!(log.denied.len(), DENIED_MAX);
         assert!(log.truncated);
+    }
+
+    fn tool_record(
+        tool: &str,
+        input: Option<&serde_json::Value>,
+        outcome: Outcome,
+        ws: &Path,
+    ) -> Option<ToolRecord> {
+        tool_records(tool, input, None, "", outcome, ws)
+            .into_iter()
+            .next()
+    }
+
+    #[test]
+    fn wrapped_test_trusts_output_not_the_last_exit_code() {
+        let ws = Path::new("/");
+        let run = |command: &str, outcome, output: &str| {
+            tool_records(
+                "Bash",
+                Some(&json!({ "command": command })),
+                None,
+                output,
+                outcome,
+                ws,
+            )
+            .into_iter()
+            .next()
+            .unwrap()
+        };
+        // 마지막 조각이 테스트면 종료 코드를 믿는다.
+        assert_eq!(
+            run("cd x && npm test", Outcome::Fail, ""),
+            cmd("cd x && npm test", Outcome::Fail)
+        );
+        // `; echo`가 코드를 덮었다: 출력에 결과 줄이 없으면 모른다.
+        assert_eq!(
+            run("npm test; echo \"exit=$?\"", Outcome::Pass, "exit=1"),
+            cmd("npm test; echo \"exit=$?\"", Outcome::Ran)
+        );
+        assert_eq!(
+            run(
+                "cargo test 2>&1 | tail -5",
+                Outcome::Pass,
+                "test result: FAILED. 3 passed; 1 failed"
+            ),
+            cmd("cargo test 2>&1 | tail -5", Outcome::Fail)
+        );
+        assert_eq!(
+            run(
+                "cargo test 2>&1 | tail -5",
+                Outcome::Pass,
+                "test result: ok. 4 passed"
+            ),
+            cmd("cargo test 2>&1 | tail -5", Outcome::Pass)
+        );
+        // 따옴표 안의 `|`는 나누지 않는다.
+        assert_eq!(
+            run("pytest -k \"a|b\"", Outcome::Pass, ""),
+            cmd("pytest -k \"a|b\"", Outcome::Pass)
+        );
+    }
+
+    #[test]
+    fn bash_changed_files_come_from_edit_diff() {
+        let (ws, a, b) = if cfg!(windows) {
+            (
+                "C:\\w\\proj",
+                "C:\\w\\proj\\README.md",
+                "C:\\w\\proj\\src\\b.rs",
+            )
+        } else {
+            ("/w/proj", "/w/proj/README.md", "/w/proj/src/b.rs")
+        };
+        let response = json!({ "stdout": "", "bashEditDiff": { "changedFiles": [a, b] } });
+        assert_eq!(
+            tool_records(
+                "Bash",
+                Some(&json!({ "command": "echo hi >> README.md" })),
+                Some(&response),
+                "",
+                Outcome::Pass,
+                Path::new(ws)
+            ),
+            vec![
+                cmd("echo hi >> README.md", Outcome::Pass),
+                ToolRecord::Files(vec!["README.md".into(), "src/b.rs".into()])
+            ]
+        );
     }
 
     #[test]

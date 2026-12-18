@@ -59,3 +59,4 @@ curl -fsSL https://raw.githubusercontent.com/lima1016/pitwall/main/install.sh | 
 Connect your CLI in **Settings → Agents & accounts**. For Codex, approve the hooks in `/hooks`, then start a new session.
 
 [Setup & privacy](docs/setup.md) · [Build](docs/building.md) · [CLI](docs/cli.md) · [Report an issue](https://github.com/lima1016/pitwall/issues/new) · [MIT](LICENSE)
+

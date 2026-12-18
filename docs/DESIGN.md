@@ -117,8 +117,8 @@ M6.3·M6.9가 쓰는 위치:
 
 ### 4.10 차례 기록
 - 한 차례(지시 → `Stop`) 동안 에이전트가 한 일을 서버 메모리에만 모은다. 디스크·로그에 쓰지 않는다(7장 5). `UserPromptSubmit`·`SessionStart`에 비운다. 늦게 온 도구 hook(state.rs가 상태에서는 무시하는 것)도 기록에는 넣는다.
-- 모으는 것: 명령(`Bash`·`PowerShell`의 `tool_input.command`, 200자), 고친 파일(`Edit`·`Write`·`MultiEdit`의 `file_path`, `NotebookEdit`의 `notebook_path`, Codex `apply_patch`의 `*** Add/Update/Delete File:`·`*** Move to:` 줄. workspace 안이면 상대 경로), 보드에서 거부한 권한 요청의 요약. 하위 에이전트 것도 넣는다. 상한: 명령 30개, 파일 200개, 거부 10개(넘으면 `truncated`).
-- 명령 결과: `PostToolUse` = `pass`, `PostToolUseFailure` = `fail`(`is_interrupt`면 `ran`), Codex는 실패 이벤트가 없어 늘 `ran`.
+- 모으는 것: 명령(`Bash`·`PowerShell`의 `tool_input.command`, 200자), 고친 파일(`Edit`·`Write`·`MultiEdit`의 `file_path`, `NotebookEdit`의 `notebook_path`, Codex `apply_patch`의 `*** Add/Update/Delete File:`·`*** Move to:` 줄, Bash가 바꾼 파일 `tool_response.bashEditDiff.changedFiles`(Claude Code가 줄 때만, 베타). workspace 안이면 상대 경로), 보드에서 거부한 권한 요청의 요약. 하위 에이전트 것도 넣는다. 상한: 명령 30개, 파일 200개, 거부 10개(넘으면 `truncated`).
+- 명령 결과: `PostToolUse` = `pass`, `PostToolUseFailure` = `fail`(`is_interrupt`면 `ran`), Codex는 실패 이벤트가 없어 늘 `ran`. 종료 코드는 마지막 조각의 것이라, 테스트 명령인데 테스트가 마지막 조각이 아니면(`npm test; echo $?`, `cargo test | tail`) 출력(stdout·stderr, `error`)의 흔한 결과 줄(`test result: FAILED`·`test result: ok` 등)로 정하고 없으면 `ran`. 출력은 읽기만 하고 남기지 않는다.
 - 테스트 명령: 명령 앞부분(`&&`·`;`·`|`로 나눈 조각마다)이 알려진 테스트 실행기(`cargo test`·`cargo nextest`·`flutter test`·`dart test`·`npm`/`pnpm`/`yarn`/`bun` `test`·`npm run test`·`jest`·`vitest`·`pytest`·`go test`·`gradlew test`·`mvn test`·`dotnet test`·`rspec`·`phpunit`·`ctest`·`mix test`)이면 테스트.
 - 요약 `Session.turn` = `{ test: "pass"|"fail"|"ran"|"none", files }`: `idle`·끝난 상태이고 테스트나 고친 파일이 있을 때만. `test`는 마지막 테스트 명령의 결과, 테스트 없이 파일만 고쳤으면 `none`. 요약이 바뀔 때만 upsert(대개 `Stop`에 한 번).
 - 자세히는 앱이 열 때만 `GET /api/sessions/:id/turn`으로 읽는다(`/ws`로 보내지 않는다).

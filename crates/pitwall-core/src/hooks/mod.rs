@@ -94,6 +94,10 @@ pub struct HookPayload {
     pub turn_id: Option<String>,
     /// `PostToolUseFailure`: 도구가 스스로 실패한 게 아니라 중단됐다.
     pub is_interrupt: Option<bool>,
+    /// `PostToolUse`: 도구 결과. 차례 기록이 Bash 출력의 테스트 결과 줄과 바뀐 파일(`bashEditDiff`)만 본다(DESIGN.md 4.10).
+    pub tool_response: Option<serde_json::Value>,
+    /// `PostToolUseFailure`: 실패 내용(`Exit code N` + 출력).
+    pub error: Option<String>,
 }
 
 impl HookPayload {
