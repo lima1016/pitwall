@@ -259,6 +259,11 @@ void main() {
     await c.createSession(const CreateSessionRequest(projectId: 'p1', location: LaunchLocation.newWorktree));
     expect(c.sidebarError, L.includeSkipped(2));
 
+    c.sidebarError = 'boom';
+    server.onWrite = (m, p, b) => (status: 201, body: {...owned('tag-k', 'tag-k'), 'include_skipped': 1});
+    await c.createSession(const CreateSessionRequest(projectId: 'p1', location: LaunchLocation.newWorktree));
+    expect(c.sidebarError, 'boom', reason: '이미 있는 오류는 덮지 않는다');
+
     c.sidebarError = null;
     server.onWrite = (m, p, b) => (status: 201, body: owned('tag-m', 'tag-m'));
     await c.createSession(const CreateSessionRequest(projectId: 'p1', location: LaunchLocation.newWorktree));

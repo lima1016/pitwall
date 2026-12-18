@@ -2095,8 +2095,8 @@ class BoardController extends ChangeNotifier {
       skipped = r.includeSkipped;
       return r.session;
     });
-    // 새 worktree에 `.env` 같은 파일을 다 옮기지 못했다(DESIGN.md 4.6). 세션은 그대로 뜬다.
-    if (skipped > 0) sidebarError = L.includeSkipped(skipped);
+    // 새 worktree에 `.env` 같은 파일을 다 옮기지 못했다(DESIGN.md 4.6). 세션은 그대로 뜬다. 다른 오류는 덮지 않는다.
+    if (skipped > 0) sidebarError ??= L.includeSkipped(skipped);
     if (req.team != null && s.team == req.team) {
       _memberCreated(s);
     } else {
