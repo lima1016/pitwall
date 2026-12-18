@@ -638,6 +638,11 @@ impl Board {
             }
             let creates = !inner.sessions.contains_key(&id)
                 && tag.is_none_or(|tag| Self::rebind_source(&inner, tag, rebind_when).is_none());
+            // 보드에 없는 대화의 끝: 보여 줄 것이 없다. 카드를 만들면 지운 세션이 끝난 채로 다시 생긴다
+            // (지운 뒤 늦게 온 hook, Codex가 쉰 지 30분 뒤 보내는 SessionEnd).
+            if creates && kind == HookKind::SessionEnd {
+                return None;
+            }
             // 이미 대화에 묶인 Codex 탭에서 다른 id로 온 hook은 별도 터미널이 아니다.
             // 다시 묶을 수 있는 경우는 위에서 제외했다. 권한 대기도 등록하지 않는다.
             if creates
@@ -2224,7 +2229,8 @@ mod tests {
             Agent::Codex,
             Timestamp::now(),
         );
-        assert_eq!(session(&b, "old").status, Status::Ended);
+        // 보드에 없는 대화의 끝은 카드를 만들지 않는다.
+        assert!(b.sessions(None).iter().all(|s| s.id != "old"));
         b.stop("main", Timestamp::now()).unwrap();
         assert_eq!(session(&b, "main").status, Status::Stopped);
     }
@@ -2715,6 +2721,20 @@ mod tests {
         assert_eq!(list[0].origin, Origin::Owned { tag });
     }
 
+    /// 보드에 없는 대화의 `SessionEnd`(지운 뒤 늦게 온 것, Codex가 30분 뒤 보내는 것)는 끝난 카드를 새로 만들지 않는다.
+    #[test]
+    fn end_for_unknown_session_does_not_create_a_card() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let now = Timestamp::now();
+        b.handle_hook(HookKind::SessionStart, &payload("gone", dir.path()), now);
+        b.handle_hook(HookKind::SessionEnd, &payload("gone", dir.path()), now);
+        b.dismiss("gone").unwrap();
+        b.handle_hook(HookKind::SessionEnd, &payload("gone", dir.path()), now);
+        b.handle_hook(HookKind::SessionEnd, &payload("never", dir.path()), now);
+        assert!(b.sessions(None).is_empty(), "{:?}", b.sessions(None));
+    }
+
     /// 다른 살아 있는 owned 탭의 대화는 가져가지 않는다.
     #[test]
     fn terminal_resume_leaves_other_live_owned_tab_alone() {
@@ -2795,6 +2815,7 @@ mod tests {
         let b = board(dir.path());
         let now = Timestamp::now();
         // ended (hook), failed/stopped (owned)
+        b.handle_hook(HookKind::SessionStart, &payload("ended", dir.path()), now);
         b.handle_hook(HookKind::SessionEnd, &payload("ended", dir.path()), now);
         let failed = Uuid::new_v4();
         b.register_owned(failed, dir.path().to_owned(), None, now);
@@ -2909,6 +2930,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
         let now = Timestamp::now();
+        b.handle_hook(HookKind::SessionStart, &payload("s1", dir.path()), now);
         b.handle_hook(HookKind::SessionEnd, &payload("s1", dir.path()), now);
         b.dismiss("s1").unwrap();
         b.handle_hook(HookKind::SessionStart, &payload("s1", dir.path()), now);
@@ -2950,6 +2972,11 @@ mod tests {
         for i in 0..KEEP_ENDED_OBSERVED {
             let id = format!("e{i}");
             b.handle_hook(
+                HookKind::SessionStart,
+                &payload(&id, dir.path()),
+                at(i as i64),
+            );
+            b.handle_hook(
                 HookKind::SessionEnd,
                 &payload(&id, dir.path()),
                 at(i as i64),
@@ -2960,6 +2987,7 @@ mod tests {
         let mut rx = b.subscribe();
 
         // 하나 더 끝나면 가장 오래된 것이 빠지고 removed가 나간다.
+        b.handle_hook(HookKind::SessionStart, &payload("new", dir.path()), at(100));
         b.handle_hook(HookKind::SessionEnd, &payload("new", dir.path()), at(100));
         assert_eq!(
             drain(&mut rx),
@@ -3003,6 +3031,7 @@ mod tests {
         let b = board(dir.path());
         let t0 = Timestamp::now();
         b.handle_hook(HookKind::SessionStart, &payload("old", dir.path()), t0);
+        b.handle_hook(HookKind::SessionStart, &payload("ended", dir.path()), t0);
         b.handle_hook(HookKind::SessionEnd, &payload("ended", dir.path()), t0);
         let owned = Uuid::new_v4();
         b.register_owned(owned, dir.path().to_owned(), None, t0);
@@ -3375,11 +3404,9 @@ mod tests {
     async fn ended_session_cannot_be_asked() {
         let dir = tempfile::tempdir().unwrap();
         let b = arc_board(dir.path());
-        b.handle_hook(
-            HookKind::SessionEnd,
-            &payload("s1", dir.path()),
-            Timestamp::now(),
-        );
+        for kind in [HookKind::SessionStart, HookKind::SessionEnd] {
+            b.handle_hook(kind, &payload("s1", dir.path()), Timestamp::now());
+        }
         let wait = ask(&b, "s1", dir.path());
         assert_eq!(wait.wait(LONG).await, None);
         assert_eq!(session(&b, "s1").status, Status::Ended);
