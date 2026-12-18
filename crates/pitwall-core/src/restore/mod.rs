@@ -381,6 +381,8 @@ fn parse_entries(text: &str) -> Option<Vec<serde_json::Value>> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Resumable {
     pub session_id: String,
+    /// 끊긴 owned 세션의 tag. 앱 분할 배치의 탭 key다 (DESIGN.md M6.3 잠든 탭).
+    pub tag: Uuid,
     pub project_id: ProjectId,
     pub workspace: PathBuf,
     pub location: LocationKind,
@@ -1076,6 +1078,7 @@ fn resumable(r: &SessionRecord, board: &Board) -> Option<Resumable> {
     }
     Some(Resumable {
         session_id,
+        tag: r.tag,
         project_id,
         workspace: r.workspace.clone(),
         location: r.location,
