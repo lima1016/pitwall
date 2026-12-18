@@ -69,6 +69,12 @@ abstract interface class SplitLayoutsStore {
   static const unsortedKey = '_';
   Map<String, Object?> loadSplitLayouts();
   Future<void> saveSplitLayouts(Map<String, Object?> byProject);
+
+  /// 마지막 크게 보기 프로젝트 key (`last_focus_project`). 앱을 켜면 그 배치로 연다. 없으면 null.
+  String? loadLastFocusProject();
+
+  /// null이면 지운다(보드로 나감).
+  Future<void> saveLastFocusProject(String? key);
 }
 
 class SplitLayout extends ChangeNotifier {
