@@ -492,6 +492,38 @@ pub fn ls_files(dir: &Path) -> Result<String, GitError> {
     )
 }
 
+/// `rels`(`dir` 기준 상대 경로) 가운데 git 무시 대상인 것. 한 번에 200개씩 `check-ignore`.
+/// `-z`는 `--stdin`과만 되므로 줄로 받는다. 따옴표로 감싸 나오는 이름(줄바꿈 등)은 받은 목록과 안 맞아 빠진다.
+pub(crate) fn ignored_among(dir: &Path, rels: &[String]) -> Result<Vec<String>, GitError> {
+    let mut out = Vec::new();
+    for chunk in rels.chunks(200) {
+        let res = run_git(
+            command("git")
+                .args(READONLY_FLAGS)
+                .args(["-c", "core.quotepath=false", "-C"])
+                .arg(dir)
+                .args(["check-ignore", "--"])
+                .args(chunk),
+            GIT_TIMEOUT,
+        )
+        .map_err(|e| GitError(format!("failed to run git: {e}")))?;
+        match res.status.code() {
+            Some(0) => {
+                let text = String::from_utf8_lossy(&res.stdout);
+                let hits: Vec<&str> = text.lines().collect();
+                out.extend(chunk.iter().filter(|r| hits.contains(&r.as_str())).cloned());
+            }
+            Some(1) => {}
+            _ => {
+                return Err(GitError(
+                    String::from_utf8_lossy(&res.stderr).trim().to_owned(),
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// `rel`(`dir` 기준 상대 경로)이 git 무시 대상인지. 추적 중인 파일은 무시 대상이 아니다.
 pub fn is_ignored(dir: &Path, rel: &str) -> Result<bool, GitError> {
     let out = run_git(

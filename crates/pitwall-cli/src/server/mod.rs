@@ -1047,6 +1047,40 @@ mod tests {
         assert_eq!(send(&st, r).await.0, StatusCode::UNAUTHORIZED);
     }
 
+    /// `.worktreeinclude`에서 복사하지 못한 항목(여기서는 링크)은 `include_skipped`로 알린다.
+    #[tokio::test]
+    async fn create_session_reports_skipped_include_items() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (repo, project_id) = repo_project(&st, dir.path());
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, repo.join("linked")).unwrap();
+        #[cfg(windows)]
+        assert!(
+            std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(repo.join("linked"))
+                .arg(&outside)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        std::fs::write(repo.join(".git").join("info").join("exclude"), "linked\n").unwrap();
+        std::fs::write(repo.join(".worktreeinclude"), "linked\n").unwrap();
+        let (s, _, body) = send(
+            &st,
+            create(
+                json!({"project_id": project_id, "location": "new_worktree", "branch": "feat/inc"}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{body}");
+        assert_eq!(parse(&body)["include_skipped"], 1);
+    }
+
     #[tokio::test]
     async fn create_owned_session_then_stop() {
         let dir = tempfile::tempdir().unwrap();
@@ -1063,9 +1097,13 @@ mod tests {
         assert_eq!(s, StatusCode::CREATED, "{body}");
         let v = parse(&body);
 
-        for stage in ["path", "git", "spawn", "total", "worktree"] {
+        for stage in ["path", "git", "spawn", "total", "worktree", "include"] {
             assert!(v["launch_ms"][stage].is_u64(), "{stage}");
         }
+        assert!(
+            v.get("include_skipped").is_none(),
+            "건너뛴 게 없으면 키도 없다"
+        );
         assert_eq!(v["origin"]["kind"], "owned");
         assert_eq!(v["status"], "starting");
         assert_eq!(v["branch"], "feat/a");
@@ -3538,10 +3576,16 @@ trusted_hash = \"sha256:x\"
                 .body(json_body(json!({ "branch": branch })))
                 .unwrap()
         };
+        // 되살릴 때도 `.worktreeinclude` 무시 파일을 옮긴다 (DESIGN.md 4.6).
+        std::fs::write(repo.join(".git").join("info").join("exclude"), ".env\n").unwrap();
+        std::fs::write(repo.join(".env"), "K=1").unwrap();
+        std::fs::write(repo.join(".worktreeinclude"), ".env\n").unwrap();
         let (s, _, body) = send(&st, restore("wip")).await;
         assert_eq!(s, StatusCode::CREATED, "{body}");
         assert_eq!(parse(&body)["branch"], "wip");
+        assert!(parse(&body).get("include_skipped").is_none(), "{body}");
         assert!(wip.join("w.txt").is_file());
+        assert_eq!(std::fs::read_to_string(wip.join(".env")).unwrap(), "K=1");
         // 되살린 직후 목록은 캐시가 아니라 새로 읽은 것이다.
         let (_, _, body) = send(&st, get(&url)).await;
         assert!(

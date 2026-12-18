@@ -290,6 +290,8 @@ impl Launcher {
             git_ms = t.git_ms,
             git_calls = t.git_calls,
             worktree_add_ms = t.worktree_add_ms,
+            include_ms = t.include_ms,
+            include_skipped = t.include_skipped,
             spawn_ms = t.spawn_ms,
             total_ms = t.total_ms,
             "session launch timing"
@@ -927,6 +929,10 @@ pub struct LaunchTiming {
     pub git_calls: u32,
     /// 새 worktree의 `git worktree add`(체크아웃).
     pub worktree_add_ms: Option<u64>,
+    /// 새 worktree에 `.worktreeinclude` 무시 파일 복사(목록 파일이 없어도 잰다).
+    pub include_ms: Option<u64>,
+    /// 복사하지 못하거나 상한을 넘어 건너뛴 항목 수. 앱이 한 줄 알린다.
+    pub include_skipped: u32,
     /// 보드 등록과 PTY로 claude 띄우기.
     pub spawn_ms: u64,
     pub total_ms: u64,
@@ -967,6 +973,11 @@ fn resolve_workspace(
             let add = Instant::now();
             git::add_worktree_from(&project.path, &dir, &branch, base.as_deref())?;
             t.worktree_add_ms = Some(ms(add));
+            drop(_one);
+            // claude를 띄우기 전에 `.env` 같은 무시 파일을 옮긴다 (DESIGN.md 4.6). 실패해도 시작은 막지 않는다.
+            let copy = Instant::now();
+            t.include_skipped = crate::worktree_include::copy_included(&project.path, &dir).skipped;
+            t.include_ms = Some(ms(copy));
             Ok((paths::normalize(&dir), Some(branch)))
         }
         Location::ExistingWorktree => {
@@ -1258,6 +1269,29 @@ mod tests {
         assert_eq!(t.location, "main_folder");
         assert!(t.git_calls >= 1, "{}", t.git_calls);
         assert_eq!(t.worktree_add_ms, None);
+    }
+
+    #[test]
+    fn new_worktree_copies_worktreeinclude_files_before_start() {
+        let f = fixture(shell());
+        std::fs::write(f.repo.join(".gitignore"), ".env\n").unwrap();
+        std::fs::write(f.repo.join(".env"), "KEY=1\n").unwrap();
+        std::fs::write(f.repo.join(crate::worktree_include::INCLUDE_FILE), ".env\n").unwrap();
+        let mut r = req(&f, Location::NewWorktree);
+        r.branch = Some("feat/env".into());
+        let (s, t) = f.launcher.launch_timed(&r).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(std::path::Path::new(&s.workspace).join(".env")).unwrap(),
+            "KEY=1\n"
+        );
+        assert_eq!(t.include_skipped, 0);
+
+        // 메인 폴더·기존 worktree는 복사하지 않는다.
+        let (_, t) = f
+            .launcher
+            .launch_timed(&req(&f, Location::MainFolder))
+            .unwrap();
+        assert_eq!(t.include_ms, None);
     }
 
     #[test]
