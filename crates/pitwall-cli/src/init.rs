@@ -65,10 +65,14 @@ pub fn hook_command_for(exe: &Path, kind: HookKind, agent: Agent) -> String {
     }
 }
 
-/// Claude Code가 끝나기를 기다리지 않는 hook: 도구 전·후(세션·전역 모두, DESIGN.md 4.1·4.5).
+/// Claude Code가 끝나기를 기다리지 않는 hook: 도구 전·후·실패(세션·전역 모두, DESIGN.md 4.1·4.5).
 /// 도구마다 기다렸다. 늦게 와도 state.rs가 거른다. Codex는 기다리지 않는 hook이 없다.
 fn is_async(kind: HookKind, agent: Agent) -> bool {
-    agent == Agent::Claude && matches!(kind, HookKind::PreToolUse | HookKind::PostToolUse)
+    agent == Agent::Claude
+        && matches!(
+            kind,
+            HookKind::PreToolUse | HookKind::PostToolUse | HookKind::PostToolUseFailure
+        )
 }
 
 fn kinds(agent: Agent) -> &'static [HookKind] {
@@ -909,7 +913,10 @@ mod tests {
         let v = session_settings(&exe());
         for kind in HookKind::ALL {
             let hook = &v["hooks"][kind.as_str()][0]["hooks"][0];
-            let tool = matches!(kind, HookKind::PreToolUse | HookKind::PostToolUse);
+            let tool = matches!(
+                kind,
+                HookKind::PreToolUse | HookKind::PostToolUse | HookKind::PostToolUseFailure
+            );
             assert_eq!(
                 hook.get("async").and_then(Value::as_bool),
                 tool.then_some(true),
@@ -1062,7 +1069,10 @@ mod tests {
         let mut v = json!({});
         install(&mut v, &exe()).unwrap();
         for k in HookKind::ALL {
-            let tool = matches!(k, HookKind::PreToolUse | HookKind::PostToolUse);
+            let tool = matches!(
+                k,
+                HookKind::PreToolUse | HookKind::PostToolUse | HookKind::PostToolUseFailure
+            );
             assert_eq!(
                 v["hooks"][k.as_str()][0]["hooks"][0]
                     .get("async")

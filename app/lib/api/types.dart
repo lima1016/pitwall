@@ -9,8 +9,10 @@ import 'dart:convert';
 import 'agent.dart';
 import 'jira_types.dart';
 import 'team_types.dart';
+import 'turn_types.dart';
 
 export 'agent.dart';
+export 'turn_types.dart';
 
 T? _as<T>(Object? v) => v is T ? v : null;
 
@@ -121,6 +123,7 @@ class Session {
     required this.updatedAt,
     this.statusSince,
     this.lastReply,
+    this.turn,
     this.contextPercent,
     this.customName,
     this.group,
@@ -155,6 +158,9 @@ class Session {
 
   /// 마지막 차례 답의 첫 줄 (서버 `last_reply`, 120자). 알림에는 쓰지 않는다 (DESIGN.md 2026-12-16).
   final String? lastReply;
+
+  /// 이번 차례 요약 (서버 `turn`, DESIGN.md 4.10). 쉬거나 끝났고 테스트·고친 파일이 있을 때만.
+  final TurnSummary? turn;
 
   /// 컨텍스트 창 사용률 0~100. owned 세션의 statusLine에서만 온다. 모르면 null.
   final int? contextPercent;
@@ -194,6 +200,7 @@ class Session {
       updatedAt: _date(m['updated_at']),
       statusSince: _date(m['status_since']),
       lastReply: _nonEmpty(_as<String>(m['last_reply'])),
+      turn: TurnSummary.parse(m['turn']),
       contextPercent: _as<int>(m['context_percent']),
       customName: custom == null || custom.isEmpty ? null : custom,
       group: _nonEmpty(_as<String>(m['group'])),
