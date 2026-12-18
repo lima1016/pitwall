@@ -16,6 +16,8 @@ pub enum HookKind {
     UserPromptSubmit,
     PreToolUse,
     PostToolUse,
+    /// 도구가 실패로 끝남(Bash 종료 코드 0 아님 등). 상태는 `PostToolUse`와 같고 차례 기록에 실패로 (DESIGN.md 4.10).
+    PostToolUseFailure,
     Notification,
     Stop,
     /// API 오류로 끝난 차례. 이때는 `Stop`이 오지 않는다.
@@ -24,12 +26,13 @@ pub enum HookKind {
 }
 
 impl HookKind {
-    pub const ALL: [HookKind; 9] = [
+    pub const ALL: [HookKind; 10] = [
         HookKind::SessionStart,
         HookKind::SessionEnd,
         HookKind::UserPromptSubmit,
         HookKind::PreToolUse,
         HookKind::PostToolUse,
+        HookKind::PostToolUseFailure,
         HookKind::Notification,
         HookKind::Stop,
         HookKind::StopFailure,
@@ -43,6 +46,7 @@ impl HookKind {
             HookKind::UserPromptSubmit => "UserPromptSubmit",
             HookKind::PreToolUse => "PreToolUse",
             HookKind::PostToolUse => "PostToolUse",
+            HookKind::PostToolUseFailure => "PostToolUseFailure",
             HookKind::Notification => "Notification",
             HookKind::Stop => "Stop",
             HookKind::StopFailure => "StopFailure",
@@ -88,6 +92,8 @@ pub struct HookPayload {
     pub agent_id: Option<String>,
     /// Codex만 보내는 턴 id. 표시 없는 hook이 Codex에서 왔는지 가리는 데만 쓴다 (DESIGN.md 4.8).
     pub turn_id: Option<String>,
+    /// `PostToolUseFailure`: 도구가 스스로 실패한 게 아니라 중단됐다.
+    pub is_interrupt: Option<bool>,
 }
 
 impl HookPayload {
@@ -114,7 +120,7 @@ impl HookPayload {
                 activity: tool_summary(&tool(), self.tool_input.as_ref()),
                 agent_id: self.agent_id.clone(),
             },
-            HookKind::PostToolUse => SessionEvent::ToolFinished {
+            HookKind::PostToolUse | HookKind::PostToolUseFailure => SessionEvent::ToolFinished {
                 agent_id: self.agent_id.clone(),
             },
             HookKind::PermissionRequest if self.is_question() => SessionEvent::InputRequested {

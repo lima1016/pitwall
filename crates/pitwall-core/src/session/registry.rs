@@ -448,6 +448,13 @@ impl Board {
         (!terminal).then(|| PermissionWait::new(self.clone(), request_id, rx))
     }
 
+    /// 세션의 이번 차례 기록 (DESIGN.md 4.10). id 또는 tag. 없으면 None.
+    pub fn turn_log(&self, id_or_tag: &str) -> Option<super::turn::TurnLog> {
+        let inner = self.lock();
+        let key = Self::find_key(&inner, id_or_tag)?;
+        Some(inner.sessions.get(&key)?.turn_log.clone())
+    }
+
     /// 보드에서 받은 사용자 결정을 기다리는 hook에 보낸다. 결정은 한 번만 전달된다.
     pub fn respond(
         &self,
@@ -468,9 +475,17 @@ impl Board {
                 .remove(&request_id)
                 .ok_or(RespondError::NotFound)?;
             let resolution = decision.resolution();
+            let denied = matches!(decision, Decision::Deny { .. });
             if tx.send(decision).is_err() {
                 // 기다리던 쪽이 막 떠났다. 그쪽 Drop이 만료 처리한다.
                 return Err(RespondError::NotFound);
+            }
+            if denied
+                && let Some(s) = inner.sessions.get_mut(&key)
+                && let Some(PendingRequest::Permission { summary, .. }) = &s.pending
+            {
+                let summary = summary.clone();
+                s.turn_log.record_denied(&summary);
             }
             Self::apply_event(
                 &mut inner,
@@ -708,6 +723,8 @@ impl Board {
         }
 
         inner.sessions.get_mut(&id)?.codex_conversation_ended = false;
+        // 늦게 온 도구 hook은 상태에서는 무시돼도 차례 기록에는 넣는다 (DESIGN.md 4.10).
+        turn_record(inner.sessions.get_mut(&id)?, kind, payload);
         match &event {
             // 터미널에서 먼저 답했거나 같은 세션에 새 요청이 오면 앞 요청은 여기서 정리된다.
             Some(event) => {
@@ -725,6 +742,9 @@ impl Board {
                 session.stale = false;
             }
         }
+
+        let session = inner.sessions.get_mut(&id)?;
+        session.turn = turn_summary(session);
 
         // 끝난 세션처럼 요청이 대기 상태가 되지 못했으면 tx를 버린다 → 바로 "결정 없음".
         if let Some((request_id, tx)) = waiter
@@ -1618,6 +1638,42 @@ impl Board {
     }
 }
 
+/// 도구·지시 hook을 차례 기록에 반영한다 (DESIGN.md 4.10). 상태 전환이 아니다.
+fn turn_record(session: &mut Session, kind: HookKind, payload: &HookPayload) {
+    use super::turn::{self, Outcome};
+    let outcome = match kind {
+        HookKind::SessionStart | HookKind::UserPromptSubmit => {
+            session.turn_log.clear();
+            return;
+        }
+        // Codex는 실패 이벤트가 없어 결과를 모른다(`turn_id`는 Codex만 보낸다).
+        _ if session.agent == Agent::Codex || payload.turn_id.is_some() => Outcome::Ran,
+        HookKind::PostToolUse => Outcome::Pass,
+        HookKind::PostToolUseFailure if payload.is_interrupt == Some(true) => Outcome::Ran,
+        HookKind::PostToolUseFailure => Outcome::Fail,
+        _ => return,
+    };
+    if !matches!(kind, HookKind::PostToolUse | HookKind::PostToolUseFailure) {
+        return;
+    }
+    let tool = payload.tool_name.as_deref().unwrap_or_default();
+    if let Some(record) = turn::tool_record(
+        tool,
+        payload.tool_input.as_ref(),
+        outcome,
+        &session.workspace,
+    ) {
+        session.turn_log.record(record);
+    }
+}
+
+/// 세션 카드의 차례 요약. 쉬거나 끝난 세션만.
+fn turn_summary(session: &Session) -> Option<super::turn::TurnSummary> {
+    (session.status == state::Status::Idle || session.status.is_terminal())
+        .then(|| session.turn_log.summary())
+        .flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1633,6 +1689,91 @@ mod tests {
             cwd: Some(cwd.to_owned()),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn turn_log_collects_tools_and_summarizes_when_idle() {
+        use crate::session::turn::{Outcome, TestState, TurnSummary};
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let ws = dir.path().to_owned();
+        let now = Timestamp::now();
+        let tool = |name: &str, input: serde_json::Value| HookPayload {
+            tool_name: Some(name.into()),
+            tool_input: Some(input),
+            ..payload("s1", &ws)
+        };
+        b.handle_hook(HookKind::UserPromptSubmit, &payload("s1", &ws), now);
+        let file = ws.join("src").join("a.rs");
+        b.handle_hook(
+            HookKind::PostToolUse,
+            &tool("Edit", serde_json::json!({ "file_path": file })),
+            now,
+        );
+        b.handle_hook(
+            HookKind::PostToolUseFailure,
+            &tool("Bash", serde_json::json!({ "command": "cargo test" })),
+            now,
+        );
+        assert_eq!(b.sessions(None)[0].turn, None, "작업 중에는 요약 없음");
+        b.handle_hook(HookKind::Stop, &payload("s1", &ws), now);
+        assert_eq!(
+            b.sessions(None)[0].turn,
+            Some(TurnSummary {
+                test: TestState::Fail,
+                files: 1
+            })
+        );
+        // Stop 뒤 늦게 온 도구 hook도 기록에 들어간다.
+        b.handle_hook(
+            HookKind::PostToolUse,
+            &tool("Bash", serde_json::json!({ "command": "cargo test" })),
+            now,
+        );
+        assert_eq!(b.sessions(None)[0].turn.unwrap().test, TestState::Pass);
+        let log = b.turn_log("s1").unwrap();
+        assert_eq!(log.files, vec!["src/a.rs".to_owned()]);
+        assert_eq!(log.tests.len(), 2);
+        assert_eq!(log.tests[0].result, Outcome::Fail);
+        // 새 지시는 기록을 비운다.
+        b.handle_hook(HookKind::UserPromptSubmit, &payload("s1", &ws), now);
+        assert_eq!(b.turn_log("s1").unwrap(), Default::default());
+        assert_eq!(b.sessions(None)[0].turn, None);
+        assert!(b.turn_log("nope").is_none());
+    }
+
+    #[test]
+    fn codex_tool_results_are_unknown() {
+        use crate::session::turn::Outcome;
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let p = HookPayload {
+            tool_name: Some("Bash".into()),
+            tool_input: Some(serde_json::json!({ "command": "cargo test" })),
+            turn_id: Some("t1".into()),
+            ..payload("c1", dir.path())
+        };
+        b.handle_hook(HookKind::PostToolUse, &p, Timestamp::now());
+        assert_eq!(b.turn_log("c1").unwrap().tests[0].result, Outcome::Ran);
+    }
+
+    #[test]
+    fn denied_permission_goes_to_turn_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = Arc::new(board(dir.path()));
+        let (_tx, _rx) = tokio::sync::broadcast::channel::<()>(1);
+        let p = HookPayload {
+            tool_name: Some("Bash".into()),
+            tool_input: Some(serde_json::json!({ "command": "git push" })),
+            ..payload("s1", dir.path())
+        };
+        let _wait = b.request_permission(&p, None, Timestamp::now()).unwrap();
+        let id = state::pending_request_id(&b.sessions(None)[0]).unwrap();
+        b.respond("s1", id, Decision::Deny { message: None }, Timestamp::now())
+            .unwrap();
+        let log = b.turn_log("s1").unwrap();
+        assert_eq!(log.denied.len(), 1);
+        assert!(log.denied[0].contains("git push"), "{:?}", log.denied);
     }
 
     #[test]

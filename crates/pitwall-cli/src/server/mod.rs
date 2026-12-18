@@ -335,6 +335,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/sessions/{id}/stop", post(api::stop_session))
         .route("/api/sessions/{id}/pr", get(pr_chip::get_session_pr))
+        .route("/api/sessions/{id}/turn", get(api::session_turn))
         .route(
             "/api/sessions/{id}/permission",
             post(api::answer_permission),
@@ -1219,6 +1220,47 @@ mod tests {
             .header("content-type", "application/json")
             .body(Body::from(body.to_string()))
             .unwrap()
+    }
+
+    /// 차례 기록: 실패한 명령은 `PostToolUseFailure` hook으로 들어와 `fail`, 없는 세션 404 (DESIGN.md 4.10).
+    #[tokio::test]
+    async fn turn_log_route_reports_failed_test() {
+        use pitwall_core::hooks::HookKind;
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        session_hook(&st, HookKind::UserPromptSubmit, "live");
+        let hook = json_req(
+            "POST",
+            "/hooks/PostToolUseFailure",
+            json!({
+                "session_id": "live",
+                "cwd": dir.path(),
+                "tool_name": "Bash",
+                "tool_input": { "command": "cargo test" },
+                "error": "Exit code 1",
+                "is_interrupt": false
+            }),
+        );
+        assert!(send(&st, hook).await.0.is_success());
+        let (s, _, body) = send(
+            &st,
+            authed("GET", "/api/sessions/live/turn")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let v = parse(&body);
+        assert_eq!(v["tests"][0]["command"], "cargo test");
+        assert_eq!(v["tests"][0]["result"], "fail");
+        let (s, _, _) = send(
+            &st,
+            authed("GET", "/api/sessions/nope/turn")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
     }
 
     /// 탭 이름 바꾸기: 200과 바뀐 세션, 비우면 자동 이름(null), 오류는 400/404, 토큰 필요.

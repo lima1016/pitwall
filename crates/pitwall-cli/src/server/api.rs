@@ -778,6 +778,14 @@ pub async fn stop_session(State(st): State<AppState>, Path(id): Path<String>) ->
     }
 }
 
+/// 세션의 이번 차례 기록 (DESIGN.md 4.10). 앱이 열 때만 읽는다. 없는 세션 404.
+pub async fn session_turn(State(st): State<AppState>, Path(id): Path<String>) -> Response {
+    match st.board.turn_log(&id) {
+        Some(log) => Json(log).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 /// 끝난 세션을 보드에서 지운다(owned면 PTY도). 살아 있는 세션 400, 없는 세션 404.
 pub async fn dismiss_session(State(st): State<AppState>, Path(id): Path<String>) -> Response {
     match st.launcher.dismiss(&id) {
