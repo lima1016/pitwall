@@ -485,6 +485,7 @@ mod tests {
             !wt.join("keep/inner").exists(),
             "폴더 안 링크도 따라가지 않는다"
         );
+        assert_eq!(r.copied, 2, ".env와 keep/");
         // unix git은 링크를 파일로 봐 `linked/` 규칙에 걸리지 않는다(애초에 후보가 아니다).
         #[cfg(windows)]
         assert_eq!(r.skipped, 1);
