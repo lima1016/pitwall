@@ -14,8 +14,9 @@ import 'package:pitwall_app/state/board_controller.dart';
 const token = 'panel-token-0123456789';
 
 class _Req {
-  _Req(this.method, this.path, this.auth, this.body);
+  _Req(this.method, this.path, this.auth, this.body, [this.query = const {}]);
   final String method;
+  final Map<String, String> query;
   final String path;
   final String? auth;
   final Object? body;
@@ -44,7 +45,7 @@ class _Server {
     final text = await utf8.decoder.bind(r).join();
     // 인코딩된 경로 그대로 본다 (프로젝트 id에 공백이 있을 때).
     requests.add(_Req(r.method, r.requestedUri.path, r.headers.value(HttpHeaders.authorizationHeader),
-        text.isEmpty ? null : jsonDecode(text)));
+        text.isEmpty ? null : jsonDecode(text), r.uri.queryParameters));
     final Object? out = switch (r.uri.path) {
       '/api/projects' => [
         {'id': 'p1', 'name': 'app', 'path': r'C:\git\app'},
@@ -268,6 +269,16 @@ void main() {
       final err = await api.git('p1').then<Object?>((_) => null, onError: (Object e) => e);
       expect((err! as ApiException).statusCode, 422);
       expect(err.toString(), 'fatal: not a git repository');
+    });
+
+    test('GET diff·diff/file: root·base·path를 쿼리로 보내고 읽는다 (M6.2)', () async {
+      server.body = {'root': 'C:/w', 'base': 'origin/develop', 'auto': true, 'candidates': [], 'files': [], 'truncated': false};
+      expect((await api.diff('p1', 'C:/w', base: 'main')).base, 'origin/develop');
+      server.body = {'path': 'a.rs', 'binary': false, 'too_large': false, 'hunks': []};
+      expect((await api.fileDiff('p1', 'C:/w', 'a.rs')).path, 'a.rs');
+      expect(server.requests.map((r) => r.path), ['/api/projects/p1/diff', '/api/projects/p1/diff/file']);
+      expect(server.requests[0].query, {'root': 'C:/w', 'base': 'main'});
+      expect(server.requests[1].query, {'root': 'C:/w', 'path': 'a.rs'});
     });
 
     test('GET worktrees/cleanable: 경로 목록과 정리 못 하는 이유. 이상한 값은 건너뛴다 (M6.1 정리 가능)', () async {

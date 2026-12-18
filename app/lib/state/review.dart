@@ -1,0 +1,144 @@
+// diff 줄 댓글 (DESIGN.md M6.2). 앱 메모리에만 둔다: 보내거나 앱을 끄면 사라진다.
+
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+
+import '../api/diff_types.dart';
+
+/// 댓글을 단 쪽. [removed]는 지운 줄(옛 번호).
+enum Side { added, removed }
+
+class ReviewComment {
+  ReviewComment({
+    required this.path,
+    required this.start,
+    required this.end,
+    required this.side,
+    required this.text,
+    required this.quoted,
+  });
+  final String path;
+  final int start;
+  final int end;
+  final Side side;
+  String text;
+
+  /// 댓글을 달 때 그 줄([start]) 글자. 줄이 밀려도 에이전트가 찾게 보내는 글에 넣는다.
+  final String quoted;
+
+  /// 다시 읽은 diff에서 그 줄 글자가 [quoted]와 다르다.
+  bool stale = false;
+}
+
+/// 보내는 글 상한(팀 메시지와 같은 값).
+const reviewMaxBytes = 8192;
+
+/// 보내는 글에 넣는 줄 글자 길이.
+const reviewQuoteMax = 120;
+
+/// worktree 루트별 댓글과 고른 비교 기준.
+class ReviewState extends ChangeNotifier {
+  final _comments = <String, List<ReviewComment>>{};
+  final _base = <String, String>{};
+
+  List<ReviewComment> comments(String root) => List.unmodifiable(_comments[root] ?? const []);
+
+  int count(String root, {String? path}) =>
+      (_comments[root] ?? const []).where((c) => path == null || c.path == path).length;
+
+  void add(String root, ReviewComment c) {
+    (_comments[root] ??= []).add(c);
+    notifyListeners();
+  }
+
+  void edit(String root, ReviewComment c, String text) {
+    if (!(_comments[root]?.contains(c) ?? false)) return;
+    c.text = text;
+    notifyListeners();
+  }
+
+  void remove(String root, ReviewComment c) {
+    if (_comments[root]?.remove(c) ?? false) notifyListeners();
+  }
+
+  void clear(String root) {
+    if (_comments.remove(root) != null) notifyListeners();
+  }
+
+  /// 사용자가 고른 기준. null = 자동.
+  String? baseOverride(String root) => _base[root];
+
+  void setBase(String root, String? base) {
+    if (base == null) {
+      _base.remove(root);
+    } else {
+      _base[root] = base;
+    }
+    notifyListeners();
+  }
+
+  /// 다시 읽은 [diff]에서 [path] 댓글의 줄 글자가 바뀌었는지 표시한다.
+  void reanchor(String root, String path, FileDiff diff) {
+    var changed = false;
+    for (final c in _comments[root] ?? const <ReviewComment>[]) {
+      if (c.path != path) continue;
+      final line = _lineAt(diff, c.side, c.start);
+      final stale = line == null || line.text != c.quoted;
+      if (stale != c.stale) {
+        c.stale = stale;
+        changed = true;
+      }
+    }
+    if (changed) notifyListeners();
+  }
+
+  /// 프로젝트·worktree가 사라진 루트를 지운다.
+  void forgetRoots(Set<String> alive) {
+    final before = _comments.length + _base.length;
+    _comments.removeWhere((k, _) => !alive.contains(k));
+    _base.removeWhere((k, _) => !alive.contains(k));
+    if (_comments.length + _base.length != before) notifyListeners();
+  }
+}
+
+DiffLine? _lineAt(FileDiff diff, Side side, int no) {
+  for (final h in diff.hunks) {
+    for (final l in h.lines) {
+      if (side == Side.added ? (l.kind != LineKind.del && l.newNo == no) : (l.kind == LineKind.del && l.oldNo == no)) {
+        return l;
+      }
+    }
+  }
+  return null;
+}
+
+/// 붙여넣기 끝 표시와 제어 문자(탭·줄바꿈 빼고)를 지운다.
+String _clean(String s) => s
+    .replaceAll('\x1b[201~', '')
+    .replaceAll('\x1b[200~', '')
+    .replaceAll(RegExp(r'[\x00-\x08\x0b-\x1f\x7f]'), '');
+
+/// 세션에 보내는 글. 파일 → 줄 순서.
+String reviewMessage(List<ReviewComment> comments, {required String header, required String deletedMark}) {
+  final sorted = [...comments]..sort((a, b) {
+    final p = a.path.compareTo(b.path);
+    return p != 0 ? p : a.start.compareTo(b.start);
+  });
+  final parts = [
+    for (final c in sorted)
+      [
+        '${_clean(c.path)}:${c.start}${c.end > c.start ? '-${c.end}' : ''}${c.side == Side.removed ? ' $deletedMark' : ''}',
+        '  > ${_quote(c.quoted)}',
+        for (final l in _clean(c.text).split('\n')) '  $l',
+      ].join('\n'),
+  ];
+  return [header, ...parts].join('\n\n');
+}
+
+String _quote(String q) {
+  final first = _clean(q).split('\n').first;
+  return first.length > reviewQuoteMax ? first.substring(0, reviewQuoteMax) : first;
+}
+
+int reviewBytes(String message) => utf8.encode(message).length;

@@ -15,6 +15,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 
 import '../api/client.dart';
+import '../api/diff_types.dart';
 import '../api/file_types.dart';
 import '../api/hooks_types.dart';
 import '../api/jira_types.dart' show JiraWorkspaceApi;
@@ -38,6 +39,7 @@ import 'focus_nav.dart';
 import 'maintenance_loader.dart';
 import 'memory_revisions.dart';
 import 'project_nav.dart';
+import 'review.dart';
 import 'split_layout.dart';
 import 'status_groups.dart';
 import 'team_state.dart';
@@ -96,6 +98,9 @@ class BoardController extends ChangeNotifier {
   final Duration Function(int) _backoff;
 
   final board = BoardState();
+
+  /// diff 줄 댓글(M6.2). 메모리에만.
+  final review = ReviewState();
 
   /// owned 세션 터미널 입출력. 보드와 같은 `/ws` 연결을 쓴다.
   late final pty = PtyHub(
@@ -710,6 +715,20 @@ class BoardController extends ChangeNotifier {
     final api = _api;
     if (api == null) return Future.error(StateError('not connected'));
     return api.fileContent(projectId, root, path);
+  }
+
+  /// `GET /api/projects/:id/diff` (M6.2). 연결이 없으면 [StateError].
+  Future<DiffList> fetchDiff(String projectId, String root, {String? base}) {
+    final api = _api;
+    if (api == null) return Future.error(StateError('not connected'));
+    return api.diff(projectId, root, base: base);
+  }
+
+  /// `GET /api/projects/:id/diff/file` (M6.2). 연결이 없으면 [StateError].
+  Future<FileDiff> fetchFileDiff(String projectId, String root, String path, {String? base}) {
+    final api = _api;
+    if (api == null) return Future.error(StateError('not connected'));
+    return api.fileDiff(projectId, root, path, base: base);
   }
 
   /// `GET /api/projects/:id/files/raw` (그림). 연결이 없으면 [StateError].
@@ -2284,6 +2303,7 @@ class BoardController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    review.dispose();
     _releaseTimer?.cancel();
     _resumableReload?.cancel();
     if (_saveTimer?.isActive ?? false) _saveLayouts();
