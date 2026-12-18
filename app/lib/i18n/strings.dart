@@ -285,6 +285,7 @@ abstract class Strings {
   String get diffUncommitted;
   String get diffCompareWith;
   String get diffAuto;
+  String includeSkipped(int n);
   String get reviewHeader;
   String get reviewDeletedMark;
   String get reviewSend;

@@ -225,10 +225,14 @@ class FakeController extends BoardController {
   final restores = <(String, String)>[];
   Future<void> Function(String branch)? onRestore;
 
+  /// 되살린 뒤 `.worktreeinclude`에서 복사하지 못했다고 돌려줄 수.
+  int restoreSkipped = 0;
+
   @override
-  Future<void> restoreWorktree(String projectId, String branch) async {
+  Future<int> restoreWorktree(String projectId, String branch) async {
     restores.add((projectId, branch));
     if (onRestore case final f?) await f(branch);
+    return restoreSkipped;
   }
 
   @override

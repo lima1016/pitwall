@@ -11,6 +11,7 @@ import 'package:pitwall_app/api/launch_types.dart';
 import 'package:pitwall_app/api/runtime.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/board_state.dart';
+import 'package:pitwall_app/i18n/strings.dart';
 
 const token = 'test-token-0123456789abcdef';
 
@@ -250,6 +251,26 @@ void main() {
     expect(s.key, 'tag-n');
     expect(c.board.byKey('tag-n'), isNotNull);
     expect(c.focused?.key, 'tag-n');
+  });
+
+  test('createSession: .worktreeinclude에서 복사 못 한 항목이 있으면 사이드바에 한 줄', () async {
+    final c = await connected();
+    server.onWrite = (m, p, b) => (status: 201, body: {...owned('tag-n', 'tag-n'), 'include_skipped': 2});
+    await c.createSession(const CreateSessionRequest(projectId: 'p1', location: LaunchLocation.newWorktree));
+    expect(c.sidebarError, L.includeSkipped(2));
+
+    c.sidebarError = null;
+    server.onWrite = (m, p, b) => (status: 201, body: owned('tag-m', 'tag-m'));
+    await c.createSession(const CreateSessionRequest(projectId: 'p1', location: LaunchLocation.newWorktree));
+    expect(c.sidebarError, isNull);
+  });
+
+  test('restoreWorktree: 복사 못 한 항목 수를 돌려준다', () async {
+    final c = await connected();
+    server.onWrite = (m, p, b) => (status: 201, body: {'path': 'C:/w', 'branch': 'wip', 'include_skipped': 1});
+    expect(await c.restoreWorktree('p1', 'wip'), 1);
+    server.onWrite = (m, p, b) => (status: 201, body: {'path': 'C:/w', 'branch': 'wip'});
+    expect(await c.restoreWorktree('p1', 'wip'), 0);
   });
 
   test('createSession: 팀원은 보드에만 넣고 열지 않는다, 팀에 못 들어갔으면 연다', () async {

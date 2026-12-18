@@ -617,6 +617,8 @@ class EnStrings extends Strings {
   @override
   final diffAuto = 'auto';
   @override
+  String includeSkipped(int n) => "Couldn't copy $n .worktreeinclude ${n == 1 ? 'item' : 'items'}";
+  @override
   final reviewHeader = 'Please address these review comments.';
   @override
   final reviewDeletedMark = '(deleted line)';
