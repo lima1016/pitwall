@@ -996,7 +996,14 @@ pub async fn receive_hook(
             }
         };
         let now = jiff::Timestamp::now();
-        let id = board.handle_hook_agent(kind, &payload, tag, agent_of(&payload), now);
+        let agent = agent_of(&payload);
+        // 세션 hook은 그 터미널의 claude만 가진다: 새 대화 id로 시작하면 탭이 따라간다 (DESIGN.md 4.5).
+        let id = match tag {
+            Some(tag) if from_session && !codex => {
+                board.handle_terminal_hook(kind, &payload, tag, agent, now)
+            }
+            tag => board.handle_hook_agent(kind, &payload, tag, agent, now),
+        };
         if codex && id.is_none() {
             IGNORED.fetch_add(1, COUNT);
         }

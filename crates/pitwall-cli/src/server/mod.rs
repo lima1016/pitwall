@@ -821,6 +821,65 @@ mod tests {
         assert_eq!(v.as_array().unwrap().len(), 2);
     }
 
+    /// 지시를 받은 owned 탭에서 `/resume`으로 다른 대화를 고르면(세션 hook) 탭이 새 id를 따라간다.
+    /// observed 카드를 새로 만들지 않는다 (DESIGN.md 4.5).
+    #[tokio::test]
+    async fn session_hook_resume_after_prompt_keeps_the_owned_tab() {
+        let dir = tempfile::tempdir().unwrap();
+        let board = Arc::new(Board::load(dir.path().join("config.toml")).unwrap());
+        let launcher = session_hooked(
+            Launcher::with_program(board.clone(), TEST_PROGRAM),
+            Some(dir.path()),
+            Some(std::path::Path::new(r"C:\tools\pitwall.exe")),
+        );
+        let st = AppState::new(board, launcher, TOKEN.into(), 7311);
+        let tag = uuid::Uuid::new_v4();
+        st.board
+            .register_owned(tag, dir.path().to_owned(), None, jiff::Timestamp::now());
+        let hook = |event: &str, body: serde_json::Value| {
+            authed("POST", &format!("/hooks/{event}"))
+                .header(TAG_HEADER, tag.to_string())
+                .header(SOURCE_HEADER, SOURCE_SESSION)
+                .body(json_body(body))
+                .unwrap()
+        };
+        let cwd = dir.path();
+        send(
+            &st,
+            hook(
+                "SessionStart",
+                json!({"session_id": "c1", "cwd": cwd, "source": "startup"}),
+            ),
+        )
+        .await;
+        send(
+            &st,
+            hook(
+                "UserPromptSubmit",
+                json!({"session_id": "c1", "cwd": cwd, "prompt": "hi"}),
+            ),
+        )
+        .await;
+        send(
+            &st,
+            hook(
+                "SessionStart",
+                json!({"session_id": "c2", "cwd": cwd, "source": "resume"}),
+            ),
+        )
+        .await;
+
+        let (_, _, body) = send(
+            &st,
+            authed("GET", "/api/sessions").body(Body::empty()).unwrap(),
+        )
+        .await;
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v.as_array().unwrap().len(), 1, "{v}");
+        assert_eq!(v[0]["id"], "c2");
+        assert_eq!(v[0]["origin"]["kind"], "owned");
+    }
+
     #[test]
     fn session_hooks_stay_off_without_exe_or_writable_dir() {
         let dir = tempfile::tempdir().unwrap();

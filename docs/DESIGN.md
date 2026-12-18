@@ -93,7 +93,8 @@ M6.3·M6.9가 쓰는 위치:
 - **출력**: 바이트 그대로 `pty.output`. 서버가 화면을 그려 두고(`term_screen`, 밀려난 줄 1 MiB) attach 때 `reset`으로 보낸다. **입력**: PTY마다 큐 256조각·16 MiB, 차면 버린다. 쓰기가 한 번 실패하면 그 PTY 입력은 닫힌다. 큐에 넣지 못한 입력은 보낸 연결에 `pty.input_failed`로 알린다.
 - **종료**: 중지는 `stopped`로 바꾼 뒤 직접 자식과, Windows는 띄울 때 넣은 Job Object(`BREAKAWAY_OK`만, 빠져나간 프로세스는 안 끝냄) 안의 창 없는 프로세스를 끝낸다. unix는 직접 자식에 SIGHUP, 2초 뒤에도 살아 있으면 SIGKILL. 보이는 최상위 창이 있는 프로세스와 그 자식은 남긴다. 서버 정상 종료는 세션마다 같은 종료(`Launcher::end_all`, 상태도 종료도 보드에 안 알려 다음 실행 [이어서 하기]는 그냥 죽었을 때와 같음), 크래시면 창 없는 손자도 남는다. 스스로 끝나면 아무것도 더 끝내지 않는다. 끝난 PTY는 최근 16개. 세션을 지우면 PTY도 지운다.
 - **묶기**: `pitwall hook`은 tag를 헤더 `X-Pitwall-Session-Tag`로 보낸다(uuid 아님·모르는 tag는 observed). 첫 hook 전 id는 tag 문자열, 첫 hook에서 `session.removed`(옛 id) + `session.upserted`(새 id). 클라이언트는 `origin.tag`로 잇는다.
-  - 끝난 뒤 같은 tag의 새 id는 다시 묶고, 살아 있는데 다른 id면(하위 claude) observed. `source: clear`는 살아 있어도 다시 묶고 옛 id hook은 버린다. `source: resume`이고 `last_prompt`가 없으면 다시 묶는다 [확인 필요].
+  - 세션의 기준은 터미널이다. 세션 hook에서 온 새 id의 `SessionStart`는 source·지시 여부와 상관없이 다시 묶고(터미널 안 `/resume`·fork), 그 id의 observed 카드나 끝난 카드는 뺀다(살아 있는 다른 owned 탭은 그대로). 옛 id hook은 버린다.
+  - 세션 hook이 아니면: 끝난 뒤 같은 tag의 새 id와 `source: clear`는 다시 묶고, `source: resume`이고 `last_prompt`가 없으면 다시 묶는다. 그 밖에 살아 있는데 다른 id면(하위 claude) observed.
   - 지운 tag·옛 id는 최근 64개 기억하고 그 hook은 버린다. `pty.*`는 id와 tag를 둘 다 받는다.
 - **세션 hook**: `--session` hook은 `X-Pitwall-Hook-Source: session`을 붙이고, owned tag가 있는데 이 헤더가 없는 hook은 204로 버린다. `PITWALL_SESSION_HOOKS=1` + tag면 `--session` 없는 `pitwall hook`은 접속 없이 exit 0. 파일을 못 쓰면 세션 hook을 끄고 전역 hook에 기댄다. 세션 hook의 `PreToolUse`·`PostToolUse`는 `"async": true`(Claude Code가 끝나기를 기다리지 않는다, 출력도 없다).
 - **컨텍스트**: `pitwall statusline`이 stdin(최대 1 MB)에서 `session_id`, `context_window.used_percentage`만 꺼내 `POST /statusline`(300 ms, 실패 무시). 사용자 원래 statusLine을 같은 stdin으로 이어 실행한다(5초). 서버 `Session.context_percent`(0~100, owned만, 모르면 `null`), 바뀔 때만 upsert, 상태 전환 아님.
@@ -426,7 +427,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-12 | Codex hook 명령은 Windows에서 `& "…"`로 시작 | Codex가 PowerShell로 돌려 따옴표로 시작하면 실행되지 않는다 |
 | 2026-12-07 | npm `claude.cmd`는 안의 exe를 바로 띄운다 | cmd를 거치면 첫 지시에 흔한 문자(괄호·따옴표·줄바꿈)를 못 쓴다 |
 | 2026-12-08 | 새 worktree 준비 명령은 두지 않는다(#306 되돌림) | claude를 바로 띄우려면 따로 돌릴 칸이 필요하고, 없어도 Claude가 스스로 설치한다(사용자 결정) |
-| 2026-11-14 | 살아 있는 tag에 다른 id면 observed | 하위 claude가 카드를 가로채지 않게 |
+| 2026-11-14 | 살아 있는 tag에 다른 id면 observed, 단 세션 hook의 `SessionStart`는 늘 다시 묶음(2026-12-18) | 하위 claude는 세션 hook이 없고, 터미널 안 `/resume`이 observed가 되면 터미널을 못 봄(herdr처럼 터미널이 기준) |
 | 2026-11-14 | 배치 `claude`에 cmd 특수 문자 인자 거부 | 명령 주입(BatBadBut) |
 | 2026-11-14 | 기존 worktree는 `git worktree list` 경로만 | 임의 폴더 실행 방지 |
 | 2026-11-14 | 겹친 권한 요청은 앞 것을 결정 없이 터미널로 | 허용 경로를 만들지 않음 |
