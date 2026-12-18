@@ -936,6 +936,27 @@ void main() {
         await tester.pump();
         expect(traced().any((e) => e['k'] == 'out'), isFalse);
       });
+
+      testWidgets('포커스가 없던 동안 출력을 놓쳤으면 다시 포커스를 얻은 뒤 같은 칸 번호로 화면부터 다시 남긴다', (tester) async {
+        final hub = await pumpLive(tester);
+        hub.handleOutput('t1', base64Encode(utf8.encode('a')));
+        await tester.pump();
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pump();
+        hub.handleOutput('t1', base64Encode(utf8.encode('b')));
+        await tester.pump();
+        hub.focus('t1');
+        await tester.pump();
+        hub.handleOutput('t1', base64Encode(utf8.encode('c')));
+        await tester.pump();
+
+        final begins = traced().where((e) => e['k'] == 'begin').toList();
+        expect(begins, hasLength(2));
+        expect(begins.first.containsKey('again'), isFalse);
+        expect(begins.last['again'], 'focus');
+        expect(begins.last['p'], begins.first['p']);
+        expect((begins.last['screen'] as List).first, startsWith('ab'));
+      });
     });
 
     group('진단 기록 훅', () {

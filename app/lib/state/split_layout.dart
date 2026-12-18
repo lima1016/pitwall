@@ -69,6 +69,12 @@ abstract interface class SplitLayoutsStore {
   static const unsortedKey = '_';
   Map<String, Object?> loadSplitLayouts();
   Future<void> saveSplitLayouts(Map<String, Object?> byProject);
+
+  /// 마지막 크게 보기 프로젝트 key (`last_focus_project`). 앱을 켜면 그 배치로 연다. 없으면 null.
+  String? loadLastFocusProject();
+
+  /// null이면 지운다(보드로 나감).
+  Future<void> saveLastFocusProject(String? key);
 }
 
 class SplitLayout extends ChangeNotifier {
@@ -281,6 +287,23 @@ class SplitLayout extends ChangeNotifier {
       if (_panes[from]!.tabs.isEmpty && isSplit) _dropPane(from);
     }
     notifyListeners();
+  }
+
+  /// [from] 탭 자리(칸·순서·활성)에 [to]를 넣는다(잠든 탭을 깨운 새 세션). [to]가 다른 칸에 먼저 붙었으면
+  /// 거기서 빼고 빈 칸은 닫는다. [from]이 없으면 아무것도 바꾸지 않고 false.
+  bool replaceKey(String from, String to) {
+    if (from == to || paneOf(from) == null) return false;
+    if (paneOf(to) case final other?) {
+      _panes[other]!.drop(to);
+      if (_panes[other]!.tabs.isEmpty && isSplit) _dropPane(other);
+    }
+    final p = _panes[paneOf(from)!]!;
+    p.tabs[p.tabs.indexOf(from)] = to;
+    final r = p.recent.indexOf(from);
+    if (r >= 0) p.recent[r] = to;
+    if (p.active == from) p.active = to;
+    notifyListeners();
+    return true;
   }
 
   /// 경계선 드래그. 자르기(최소 크기)는 화면이 크기를 알고 [clampRatio]로 한다.

@@ -7,6 +7,7 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/api/diff_types.dart';
 import 'package:pitwall_app/api/file_types.dart';
 import 'package:pitwall_app/api/hooks_types.dart';
 import 'package:pitwall_app/api/launch_types.dart';
@@ -121,6 +122,28 @@ class FakeController extends BoardController {
     return f == null ? super.fetchFileContent(projectId, root, path) : f(root, path);
   }
 
+  /// 있으면 diff 목록·파일 diff를 서버 대신 준다(M6.2). 없으면 연결 없음으로 실패한다(옛 [바뀐 것만]으로 돌아간다).
+  Future<DiffList> Function(String root, String? base)? onDiff;
+  Future<FileDiff> Function(String root, String path, String? base)? onFileDiff;
+  final diffCalls = <(String, String?)>[];
+  final fileDiffCalls = <({String path, String? oldPath, String? base})>[];
+
+  @override
+  Future<DiffList> fetchDiff(String projectId, String root, {String? base}) {
+    diffCalls.add((root, base));
+    final f = onDiff;
+    return f == null ? super.fetchDiff(projectId, root, base: base) : f(root, base);
+  }
+
+  @override
+  Future<FileDiff> fetchFileDiff(String projectId, String root, String path, {String? base, String? oldPath}) {
+    fileDiffCalls.add((path: path, oldPath: oldPath, base: base));
+    final f = onFileDiff;
+    return f == null
+        ? super.fetchFileDiff(projectId, root, path, base: base, oldPath: oldPath)
+        : f(root, path, base);
+  }
+
   /// 있으면 그림 원본을 서버 대신 준다.
   Future<Uint8List> Function(String path)? onFileRaw;
   final rawCalls = <String>[];
@@ -202,10 +225,14 @@ class FakeController extends BoardController {
   final restores = <(String, String)>[];
   Future<void> Function(String branch)? onRestore;
 
+  /// 되살린 뒤 `.worktreeinclude`에서 복사하지 못했다고 돌려줄 수.
+  int restoreSkipped = 0;
+
   @override
-  Future<void> restoreWorktree(String projectId, String branch) async {
+  Future<int> restoreWorktree(String projectId, String branch) async {
     restores.add((projectId, branch));
     if (onRestore case final f?) await f(branch);
+    return restoreSkipped;
   }
 
   @override

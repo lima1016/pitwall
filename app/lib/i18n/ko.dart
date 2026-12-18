@@ -602,6 +602,58 @@ class KoStrings extends Strings {
   @override
   final filesChangedOnly = '바뀐 것만';
   @override
+  String diffVsBase(String base) => '비교: $base';
+  @override
+  final diffUncommitted = '커밋 안 한 것만';
+  @override
+  final diffCompareWith = '비교 기준';
+  @override
+  final diffAuto = '자동';
+  @override
+  String includeSkipped(int n) => '.worktreeinclude 항목 $n개를 복사하지 못함';
+  @override
+  final reviewHeader = '아래 리뷰 댓글대로 고쳐줘.';
+  @override
+  final reviewDeletedMark = '(지운 줄)';
+  @override
+  final reviewSend = '세션에 보내기';
+  @override
+  final reviewClearAll = '모두 지우기';
+  @override
+  final reviewClose = '터미널로';
+  @override
+  final reviewAddComment = '댓글 달기';
+  @override
+  final reviewCancel = '취소';
+  @override
+  final reviewEdit = '고치기';
+  @override
+  final reviewDelete = '지우기';
+  @override
+  final reviewStale = '바뀜';
+  @override
+  final reviewTyping = '입력칸에 쓰던 글이 있어요';
+  @override
+  final reviewWaiting = '응답을 기다리는 중';
+  @override
+  final reviewStarting = '시작 중';
+  @override
+  final reviewNoSession = '보낼 세션 없음';
+  @override
+  final reviewBinary = '바이너리 파일';
+  @override
+  final reviewTooLarge = '너무 커서 못 보여요';
+  @override
+  final reviewSendTo = '보낼 세션';
+  @override
+  final reviewFiles = '리뷰 중';
+  @override
+  String reviewCount(int n, int files) => '댓글 $n개 · 파일 $files개';
+  @override
+  String reviewTooLong(int n) => '너무 김 ($n/8192)';
+  @override
+  String reviewLine(String range) => '$range번 줄';
+  @override
   final fileChanged = '바뀜';
   @override
   final fileImageTooLarge = '10 MiB가 넘어 보여 주지 않습니다.';
@@ -692,6 +744,8 @@ class KoStrings extends Strings {
   @override
   final hooksCardTitleOutdated = 'Claude Code 연결 다시 하기';
   @override
+  final codexCardTitleOutdated = 'Codex 연결 다시 하기';
+  @override
   final hooksCardBody = '세션 상태와 권한 요청을 받으려면 Claude Code 설정에 pitwall hook을 한 번 추가해야 합니다. 기존 설정은 백업하고 다른 항목은 바꾸지 않습니다.';
   @override
   final hooksCardOutdated = 'hook 설정이 지금 pitwall과 달라 다시 연결해야 합니다.';
@@ -725,6 +779,8 @@ class KoStrings extends Strings {
   final hooksSettingsHint = '세션 상태와 권한 요청을 받는 hook';
   @override
   final hooksStateInstalled = '연결됨';
+  @override
+  final hooksStateOtherCopy = '연결됨 · 다른 pitwall';
   @override
   final hooksStateMissing = '연결 안 됨';
   @override
@@ -885,7 +941,8 @@ class KoStrings extends Strings {
   @override
   final projectsRemove = '등록 해제';
   @override
-  String projectsRemoveConfirm(String name) => '"$name"을(를) pitwall에서 등록 해제할까요? 파일은 건드리지 않습니다.';
+  String projectsRemoveConfirm(String name, int running) =>
+      '"$name"을(를) pitwall에서 등록 해제할까요? ${running > 0 ? '돌고 있는 세션 $running개를 종료합니다. ' : ''}파일은 건드리지 않습니다.';
   @override
   String projectsRemoveFailed(String m) => '프로젝트를 등록 해제하지 못했습니다: $m';
   @override
@@ -902,6 +959,10 @@ class KoStrings extends Strings {
   String resumeFailed(String error) => '이어서 열지 못했습니다: $error';
   @override
   final resumeNoConversation = '이어갈 대화가 없습니다';
+  @override
+  final tabSleeping = '잠듦';
+  @override
+  final sleepingWaking = '이어서 여는 중';
   @override
   final adopt = 'pitwall로 가져오기';
   @override
@@ -2240,6 +2301,16 @@ class KoStrings extends Strings {
   final unseenDone = '새로 끝남 (아직 열어 보지 않음)';
   @override
   final unseenChip = '새 답변';
+  @override
+  final turnTestPass = '통과';
+  @override
+  final turnTestFail = '실패';
+  @override
+  final turnTestRan = '실행함';
+  @override
+  final turnTestNone = '안 돌림';
+  @override
+  String turnChipTip(String test, int files) => '테스트 $test · 고친 파일 $files';
   @override
   final clearFinished = '끝난 세션 지우기';
   @override

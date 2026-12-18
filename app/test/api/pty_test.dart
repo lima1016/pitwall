@@ -80,6 +80,15 @@ Session owned(String id, String tag) => Session(
 );
 
 void main() {
+  test('답이 없을 수 있는 키: 글자 없는 제어 키와 ESC 키. 글자·Enter·붙여넣기는 아니다', () {
+    for (final k in ['\x7f', '\x08', '\t', '\x1b', '\x1b[A', '\x1b[3~', '\x15']) {
+      expect(PtyHub.maySilent(k), isTrue, reason: jsonEncode(k));
+    }
+    for (final k in ['', 'a', '가', '\r', '\x7fa', '\x1b[200~x\x1b[201~']) {
+      expect(PtyHub.maySilent(k), isFalse, reason: jsonEncode(k));
+    }
+  });
+
   test('복원 데이터가 바이트 상한을 초과해도 화면 초기화는 잊지 않는다', () {
     final hub = PtyHub(maxPendingBytes: 4);
     hub.connected(Wire().send);

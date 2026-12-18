@@ -4,6 +4,7 @@ pub mod accounts;
 pub mod agent;
 pub mod atomic_file;
 pub(crate) mod conpty;
+pub mod diff;
 pub mod discover;
 pub mod events;
 pub mod files;
@@ -27,6 +28,7 @@ pub mod session;
 pub mod team;
 pub mod term_modes;
 pub mod term_screen;
+pub mod worktree_include;
 
 /// pitwall 버전 (Cargo 패키지 버전).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/api/agent.dart';
 import 'package:pitwall_app/api/pty.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/theme/tokens.dart';
@@ -14,7 +15,7 @@ void main() {
   late List<Map<String, Object?>> sent;
   late ValueNotifier<bool> readOnly;
 
-  Future<ThemeController?> pump(WidgetTester tester, {bool scoped = true}) async {
+  Future<ThemeController?> pump(WidgetTester tester, {bool scoped = true, Agent agent = Agent.claude}) async {
     sent = [];
     readOnly = ValueNotifier(true);
     addTearDown(readOnly.dispose);
@@ -26,7 +27,7 @@ void main() {
     final theme = scoped ? ThemeController(SettingsStore(null)) : null;
     Widget pane = ValueListenableBuilder<bool>(
       valueListenable: readOnly,
-      builder: (_, locked, _) => TerminalPane(hub: hub, tag: 't1', readOnly: locked),
+      builder: (_, locked, _) => TerminalPane(hub: hub, tag: 't1', readOnly: locked, agent: agent),
     );
     if (theme != null) pane = TerminalFontScope(theme: theme, child: pane);
     await tester.pumpWidget(
@@ -53,6 +54,30 @@ void main() {
     await tester.sendEventToBinding(pointer.scroll(Offset(0, dy)));
     await tester.pumpAndSettle(); // 휠 스크롤은 애니메이션으로 움직인다.
   }
+
+  testWidgets('Codex가 휠을 요청하면 이전 기록 한 줄이 있어도 연속으로 전달한다', (tester) async {
+    await pump(tester, agent: Agent.codex);
+    readOnly.value = false;
+    await tester.pumpAndSettle();
+    final terminal = view(tester).terminal;
+    terminal.write('line\r\n' * terminal.viewHeight);
+    terminal.write('\x1b[?1003h\x1b[?1006h');
+    await tester.pumpAndSettle();
+    expect(terminal.buffer.scrollBack, 1);
+    for (var i = 0; i < 2; i++) {
+      sent.clear();
+      await wheel(tester, -120);
+      expect(sent.where((m) => m['type'] == 'pty.input').map((m) => m['data']), contains(startsWith('\x1b[<64;')));
+    }
+    readOnly.value = true;
+    await tester.pumpAndSettle();
+    final pos = view(tester).scrollController!.position;
+    pos.jumpTo(pos.maxScrollExtent);
+    sent.clear();
+    await wheel(tester, -120);
+    expect(pos.pixels, lessThan(pos.maxScrollExtent));
+    expect(sent.where((m) => m['type'] == 'pty.input'), isEmpty);
+  });
 
   testWidgets('일반 화면에 기록이 있으면 연결 여부와 관계없이 휠로 올리고 내린다', (tester) async {
     await pump(tester);

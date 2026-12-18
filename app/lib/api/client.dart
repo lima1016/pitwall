@@ -10,6 +10,7 @@ import 'dart:typed_data' show BytesBuilder, Uint8List;
 
 import '../diag/diag_recorder.dart';
 import 'accounts_types.dart';
+import 'diff_types.dart';
 import 'file_types.dart';
 import 'hooks_types.dart';
 import 'jira_types.dart';
@@ -241,7 +242,10 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   Future<void> removeProject(String id) => _write('DELETE', '/api/projects/${_seg(id)}');
 
   /// 새 owned 세션. 응답은 201 + Session. 못 읽으면 [FormatException].
-  Future<Session> createSession(CreateSessionRequest req) async {
+  Future<Session> createSession(CreateSessionRequest req) async => (await createSessionResult(req)).session;
+
+  /// [createSession]과 같고, 새 worktree에 `.worktreeinclude`로 복사하지 못한 항목 수(DESIGN.md 4.6)도 준다.
+  Future<({Session session, int includeSkipped})> createSessionResult(CreateSessionRequest req) async {
     final recording = diag.current;
     final json = await _send('POST', '/api/sessions', req.toJson(), const Duration(seconds: 60));
     if (recording != null && identical(recording, diag.current) && json is Map) {
@@ -249,8 +253,14 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
         recording.timeline.stage('launch.${e.key}', e.value * 1000);
       }
     }
-    return Session.fromJson(json) ?? (throw const FormatException('session'));
+    final session = Session.fromJson(json) ?? (throw const FormatException('session'));
+    return (session: session, includeSkipped: _includeSkipped(json));
   }
+
+  static int _includeSkipped(Object? json) => switch (json) {
+    {'include_skipped': final int n} when n > 0 => n,
+    _ => 0,
+  };
 
   // ---- 팀 (DESIGN.md 4.9, 6.1 "팀"). 모두 사용자가 누른 버튼에서만 부른다. 오류 코드는 [ApiException.serverMessage]
   // (`invalid_name`·`duplicate_name`·`too_many`·`in_other_team`·`not_owned`·`ended`·`not_in_team`·`invalid_text`·`team_paused`, 팀으로 세션 띄우기(`createSession`의 `team`)는 400 `unknown_team`). ----
@@ -446,6 +456,22 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
     await _json('GET', '/api/projects/${_seg(projectId)}/files/content', null, {'root': root, 'path': path}),
   );
 
+  /// 기준 대비 바뀐 파일 (M6.2). [base] null = 자동, `HEAD` = 커밋 안 한 것만.
+  Future<DiffList> diff(String projectId, String root, {String? base}) async => DiffList.parse(
+    await _json('GET', '/api/projects/${_seg(projectId)}/diff', null, {'root': root, 'base': ?base}),
+  );
+
+  /// 파일 하나의 diff (M6.2).
+  Future<FileDiff> fileDiff(String projectId, String root, String path, {String? base, String? oldPath}) async =>
+      FileDiff.parse(
+        await _json('GET', '/api/projects/${_seg(projectId)}/diff/file', null, {
+          'root': root,
+          'path': path,
+          'base': ?base,
+          'old_path': ?oldPath,
+        }),
+      );
+
   /// 그림 파일 원본(png·jpg·gif·webp·bmp). 다른 종류 415, 10 MiB 초과 413 [ApiException].
   Future<Uint8List> fileRaw(String projectId, String root, String path) async {
     final req = await _http.getUrl(
@@ -464,9 +490,9 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
       parseCleanable(await _json('GET', '/api/projects/${_seg(projectId)}/worktrees/cleanable'));
 
   /// 보관된 브랜치를 worktree로 되살린다 (DESIGN.md 6장 `worktrees/restore`). 실패하면 [ApiException].
-  Future<void> restoreWorktree(String projectId, String branch) async {
-    await _json('POST', '/api/projects/${_seg(projectId)}/worktrees/restore', {'branch': branch});
-  }
+  /// 돌려주는 값은 `.worktreeinclude`에서 복사하지 못한 항목 수(DESIGN.md 4.6).
+  Future<int> restoreWorktree(String projectId, String branch) async =>
+      _includeSkipped(await _json('POST', '/api/projects/${_seg(projectId)}/worktrees/restore', {'branch': branch}));
 
   /// git이 무시하는 파일이 있으면 409([ignoredFiles]): 사용자가 확인하면 [ignoredOk]로 다시 보낸다.
   /// 링크·정션이 있으면 409([linkPaths]): 확인하면 [linksOk]로 다시 보내 링크만 지우고 정리한다.

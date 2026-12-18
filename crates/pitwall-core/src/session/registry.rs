@@ -107,6 +107,8 @@ struct Inner {
     /// owned 세션이 다른 id로 옮겨 가며 놓은 옛 Claude `session_id`. 이 id의 늦은 hook은 버린다.
     /// 최근 [`RELEASED_IDS`]개.
     released: VecDeque<SessionId>,
+    /// 보드의 답을 무시하고 터미널이 다시 물은 MCP 도구(`requiresUserInteraction`). 메모리에만 둔다 (DESIGN.md 4.4).
+    terminal_tools: HashSet<String>,
 }
 
 /// 보낼 변경 목록. 넣을 때마다 flush 쪽을 깨운다([`Board::changes`]).
@@ -137,6 +139,9 @@ const RETIRED_TAGS: usize = 64;
 /// 기억하는 옛 owned 세션 id 개수.
 const RELEASED_IDS: usize = 64;
 
+/// 기억하는 터미널 전용 MCP 도구 개수.
+const TERMINAL_TOOLS: usize = 64;
+
 /// 묶인 owned 세션이 살아 있어도 새 `session_id`로 옮기는 경우 (DESIGN.md 4.5).
 #[derive(Clone, Copy)]
 struct Rebind {
@@ -145,6 +150,8 @@ struct Rebind {
     clearing: bool,
     /// `resume` SessionStart. 아직 지시를 받지 않은 세션만(대화 고르기).
     resuming: bool,
+    /// 그 터미널의 claude가 세션 hook으로 보낸 SessionStart. source·지시 여부와 상관없이 탭이 따라간다.
+    terminal: bool,
 }
 
 /// 서버가 남기는 끝난 observed 세션 개수 (DESIGN.md 2.1). 넘으면 오래된 것부터 뺀다.
@@ -256,6 +263,7 @@ impl Board {
                 waiters: HashMap::new(),
                 retired: VecDeque::new(),
                 released: VecDeque::new(),
+                terminal_tools: HashSet::new(),
             }),
             bus: EventBus::default(),
         })
@@ -297,6 +305,7 @@ impl Board {
     /// `tag`가 있으면 owned 세션과 묶는다 (DESIGN.md 4.5).
     /// - 그 tag의 세션이 아직 안 묶였거나(id가 tag) 끝난 상태면 id를 `session_id`로 바꾼다.
     /// - 이미 묶인 Codex 탭의 다른 id는 무시하고, Claude 하위 세션이나 모르는 tag는 observed로 처리한다.
+    /// - 세션 hook에서 온 것은 [`Board::handle_terminal_hook`]을 쓴다.
     pub fn handle_hook_tagged(
         &self,
         kind: HookKind,
@@ -304,7 +313,32 @@ impl Board {
         tag: Option<Uuid>,
         now: Timestamp,
     ) -> Option<SessionId> {
-        self.ingest(kind, payload, tag, payload.to_event(kind), None, now)
+        self.ingest(kind, payload, tag, payload.to_event(kind), None, false, now)
+    }
+
+    /// owned 터미널의 claude가 세션 hook(`--session`)으로 보낸 hook. 그 claude만 세션 hook을 가지므로
+    /// 새 id의 `SessionStart`는 source(`resume`·`fork` 포함)·지시 여부와 상관없이 그 탭을 옮긴다.
+    /// 터미널이 세션의 기준이고 대화 id는 따라 바뀐다 (DESIGN.md 4.5).
+    pub fn handle_terminal_hook(
+        &self,
+        kind: HookKind,
+        payload: &HookPayload,
+        tag: Uuid,
+        agent: Agent,
+        now: Timestamp,
+    ) -> Option<SessionId> {
+        let terminal = kind == HookKind::SessionStart;
+        let id = self.ingest(
+            kind,
+            payload,
+            Some(tag),
+            payload.to_event(kind),
+            None,
+            terminal,
+            now,
+        )?;
+        self.set_observed_agent(&id, agent);
+        Some(id)
     }
 
     /// [`Board::handle_hook_tagged`]와 같고, 받은 hook의 에이전트를 observed 세션에 붙인다 (DESIGN.md 4.8).
@@ -392,7 +426,14 @@ impl Board {
         let request_id = Uuid::new_v4();
         let (tx, rx) = oneshot::channel();
         let mut event = payload.to_event(HookKind::PermissionRequest);
-        if let Some(SessionEvent::PermissionRequested { request_id: id, .. }) = &mut event {
+        // 보드의 답이 먹지 않는 도구면 기다리지 않는다. 요청은 터미널에서 답할 대기로만 보인다.
+        let terminal = payload
+            .tool_name
+            .as_ref()
+            .is_some_and(|t| self.lock().terminal_tools.contains(t));
+        if !terminal
+            && let Some(SessionEvent::PermissionRequested { request_id: id, .. }) = &mut event
+        {
             *id = Some(request_id);
         }
         self.ingest(
@@ -400,10 +441,18 @@ impl Board {
             payload,
             tag,
             event,
-            Some((request_id, tx)),
+            (!terminal).then_some((request_id, tx)),
+            false,
             now,
         )?;
-        Some(PermissionWait::new(self.clone(), request_id, rx))
+        (!terminal).then(|| PermissionWait::new(self.clone(), request_id, rx))
+    }
+
+    /// 세션의 이번 차례 기록 (DESIGN.md 4.10). id 또는 tag. 없으면 None.
+    pub fn turn_log(&self, id_or_tag: &str) -> Option<super::turn::TurnLog> {
+        let inner = self.lock();
+        let key = Self::find_key(&inner, id_or_tag)?;
+        Some(inner.sessions.get(&key)?.turn_log.clone())
     }
 
     /// 보드에서 받은 사용자 결정을 기다리는 hook에 보낸다. 결정은 한 번만 전달된다.
@@ -498,8 +547,18 @@ impl Board {
         now: Timestamp,
     ) -> Option<Uuid> {
         let session = inner.sessions.get_mut(key)?;
+        let ignored = state::ignored_answer(session, event)
+            .filter(|t| t.starts_with("mcp__"))
+            .map(str::to_owned);
         let before = state::pending_request_id(session);
         state::apply(session, event, now);
+        if let Some(tool) = ignored
+            && inner.terminal_tools.len() < TERMINAL_TOOLS
+        {
+            tracing::info!(tool = %tool, "permission answer ignored by terminal; answering there from now on");
+            inner.terminal_tools.insert(tool);
+        }
+        let session = inner.sessions.get_mut(key)?;
         let after = state::pending_request_id(session);
         let gone = before.filter(|b| after != Some(*b))?;
         inner.waiters.remove(&gone);
@@ -517,6 +576,7 @@ impl Board {
     }
 
     /// hook 하나를 반영한다. `waiter`는 그 요청이 실제로 대기 중이 됐을 때만 등록한다.
+    #[allow(clippy::too_many_arguments)]
     fn ingest(
         &self,
         kind: HookKind,
@@ -524,6 +584,7 @@ impl Board {
         tag: Option<Uuid>,
         event: Option<SessionEvent>,
         waiter: Option<(Uuid, oneshot::Sender<Decision>)>,
+        terminal: bool,
         now: Timestamp,
     ) -> Option<SessionId> {
         if payload.session_id.is_empty() {
@@ -541,6 +602,7 @@ impl Board {
             starting: kind == HookKind::SessionStart,
             clearing,
             resuming,
+            terminal,
         };
         // 고른 id의 끝난 세션을 보드에서 뺐으면 그 id. 새 카드보다 먼저 removed를 보낸다.
         let mut replaced: Option<SessionId> = None;
@@ -591,7 +653,7 @@ impl Board {
                     return None;
                 }
             }
-            if resuming
+            if (resuming || terminal)
                 && let Some(tag) = tag
                 && Self::take_ended_for_resume(&mut inner, tag, &id, rebind_when)
             {
@@ -606,6 +668,11 @@ impl Board {
             }
             let creates = !inner.sessions.contains_key(&id)
                 && tag.is_none_or(|tag| Self::rebind_source(&inner, tag, rebind_when).is_none());
+            // 보드에 없는 대화의 끝: 보여 줄 것이 없다. 카드를 만들면 지운 세션이 끝난 채로 다시 생긴다
+            // (지운 뒤 늦게 온 hook, Codex가 쉰 지 30분 뒤 보내는 SessionEnd).
+            if creates && kind == HookKind::SessionEnd {
+                return None;
+            }
             // 이미 대화에 묶인 Codex 탭에서 다른 id로 온 hook은 별도 터미널이 아니다.
             // 다시 묶을 수 있는 경우는 위에서 제외했다. 권한 대기도 등록하지 않는다.
             if creates
@@ -648,6 +715,8 @@ impl Board {
         }
 
         inner.sessions.get_mut(&id)?.codex_conversation_ended = false;
+        // 늦게 온 도구 hook은 상태에서는 무시돼도 차례 기록에는 넣는다 (DESIGN.md 4.10).
+        turn_record(inner.sessions.get_mut(&id)?, kind, payload);
         match &event {
             // 터미널에서 먼저 답했거나 같은 세션에 새 요청이 오면 앞 요청은 여기서 정리된다.
             Some(event) => {
@@ -665,6 +734,9 @@ impl Board {
                 session.stale = false;
             }
         }
+
+        let session = inner.sessions.get_mut(&id)?;
+        session.turn = turn_summary(session);
 
         // 끝난 세션처럼 요청이 대기 상태가 되지 못했으면 tx를 버린다 → 바로 "결정 없음".
         if let Some((request_id, tx)) = waiter
@@ -753,6 +825,7 @@ impl Board {
             .find(|s| s.origin.tag() == Some(tag))
             .filter(|s| {
                 when.clearing
+                    || when.terminal
                     || (when.starting && s.codex_conversation_ended)
                     || s.id == unbound
                     || s.status.is_terminal()
@@ -763,11 +836,14 @@ impl Board {
 
     /// 대화 고르기로 고른 id가 보드에 다른 **끝난** 세션으로 있고 tag의 세션이 그 id로 옮겨 갈 수 있으면
     /// 그 세션을 보드에서 뺀다(owned면 [지우기]처럼 tag 은퇴). 뺐으면 true. removed는 부른 쪽이 보낸다.
+    /// 터미널의 시작([`Rebind::terminal`])이면 살아 있는 observed 카드도 뺀다: 그 대화는 이제 이 터미널에 있다.
     fn take_ended_for_resume(inner: &mut Inner, tag: Uuid, id: &str, when: Rebind) -> bool {
         let Some(existing) = inner.sessions.get(id) else {
             return false;
         };
-        if !existing.status.is_terminal() || existing.origin.tag() == Some(tag) {
+        let takeable =
+            existing.status.is_terminal() || (when.terminal && existing.origin == Origin::Observed);
+        if !takeable || existing.origin.tag() == Some(tag) {
             return false;
         }
         let other_tag = existing.origin.tag();
@@ -1554,6 +1630,54 @@ impl Board {
     }
 }
 
+/// 도구·지시 hook을 차례 기록에 반영한다 (DESIGN.md 4.10). 상태 전환이 아니다.
+fn turn_record(session: &mut Session, kind: HookKind, payload: &HookPayload) {
+    use super::turn::{self, Outcome};
+    let outcome = match kind {
+        HookKind::SessionStart | HookKind::UserPromptSubmit => {
+            session.turn_log.clear();
+            return;
+        }
+        // Codex는 실패 이벤트가 없어 결과를 모른다(`turn_id`는 Codex만 보낸다).
+        _ if session.agent == Agent::Codex || payload.turn_id.is_some() => Outcome::Ran,
+        HookKind::PostToolUse => Outcome::Pass,
+        HookKind::PostToolUseFailure if payload.is_interrupt == Some(true) => Outcome::Ran,
+        HookKind::PostToolUseFailure => Outcome::Fail,
+        _ => return,
+    };
+    if !matches!(kind, HookKind::PostToolUse | HookKind::PostToolUseFailure) {
+        return;
+    }
+    let tool = payload.tool_name.as_deref().unwrap_or_default();
+    let response = payload.tool_response.as_ref();
+    let field = |key: &str| response.and_then(|r| r.get(key)).and_then(|v| v.as_str());
+    let output = match payload.error.as_deref() {
+        Some(error) => error.to_owned(),
+        None => format!(
+            "{}\n{}",
+            field("stdout").unwrap_or_default(),
+            field("stderr").unwrap_or_default()
+        ),
+    };
+    for record in turn::tool_records(
+        tool,
+        payload.tool_input.as_ref(),
+        response,
+        &output,
+        outcome,
+        &session.workspace,
+    ) {
+        session.turn_log.record(record);
+    }
+}
+
+/// 세션 카드의 차례 요약. 쉬거나 끝난 세션만.
+fn turn_summary(session: &Session) -> Option<super::turn::TurnSummary> {
+    (session.status == state::Status::Idle || session.status.is_terminal())
+        .then(|| session.turn_log.summary())
+        .flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1569,6 +1693,71 @@ mod tests {
             cwd: Some(cwd.to_owned()),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn turn_log_collects_tools_and_summarizes_when_idle() {
+        use crate::session::turn::{TestState, TurnSummary};
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let ws = dir.path().to_owned();
+        let now = Timestamp::now();
+        let tool = |name: &str, input: serde_json::Value| HookPayload {
+            tool_name: Some(name.into()),
+            tool_input: Some(input),
+            ..payload("s1", &ws)
+        };
+        b.handle_hook(HookKind::UserPromptSubmit, &payload("s1", &ws), now);
+        let file = ws.join("src").join("a.rs");
+        b.handle_hook(
+            HookKind::PostToolUse,
+            &tool("Edit", serde_json::json!({ "file_path": file })),
+            now,
+        );
+        b.handle_hook(
+            HookKind::PostToolUseFailure,
+            &tool("Bash", serde_json::json!({ "command": "cargo test" })),
+            now,
+        );
+        assert_eq!(b.sessions(None)[0].turn, None, "작업 중에는 요약 없음");
+        b.handle_hook(HookKind::Stop, &payload("s1", &ws), now);
+        assert_eq!(
+            b.sessions(None)[0].turn,
+            Some(TurnSummary {
+                test: TestState::Fail,
+                files: 1
+            })
+        );
+        // Stop 뒤 늦게 온 도구 hook도 기록에 들어간다.
+        b.handle_hook(
+            HookKind::PostToolUse,
+            &tool("Bash", serde_json::json!({ "command": "cargo test" })),
+            now,
+        );
+        assert_eq!(b.sessions(None)[0].turn.unwrap().test, TestState::Pass);
+        assert_eq!(
+            b.sessions(None)[0].turn_log.files,
+            vec!["src/a.rs".to_owned()]
+        );
+        // 새 지시는 기록을 비운다.
+        b.handle_hook(HookKind::UserPromptSubmit, &payload("s1", &ws), now);
+        assert_eq!(b.sessions(None)[0].turn_log, Default::default());
+        assert_eq!(b.sessions(None)[0].turn, None);
+    }
+
+    #[test]
+    fn codex_tool_results_are_unknown() {
+        use crate::session::turn::Outcome;
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let p = HookPayload {
+            tool_name: Some("Bash".into()),
+            tool_input: Some(serde_json::json!({ "command": "cargo test" })),
+            turn_id: Some("t1".into()),
+            ..payload("c1", dir.path())
+        };
+        b.handle_hook(HookKind::PostToolUse, &p, Timestamp::now());
+        assert_eq!(b.sessions(None)[0].turn_log.test, Some(Outcome::Ran));
     }
 
     #[test]
@@ -2188,7 +2377,8 @@ mod tests {
             Agent::Codex,
             Timestamp::now(),
         );
-        assert_eq!(session(&b, "old").status, Status::Ended);
+        // 보드에 없는 대화의 끝은 카드를 만들지 않는다.
+        assert!(b.sessions(None).iter().all(|s| s.id != "old"));
         b.stop("main", Timestamp::now()).unwrap();
         assert_eq!(session(&b, "main").status, Status::Stopped);
     }
@@ -2586,6 +2776,129 @@ mod tests {
         assert_eq!(session(&b, "inner2").origin, Origin::Observed);
     }
 
+    fn terminal_start(b: &Board, session: &str, cwd: &Path, tag: Uuid, source: &str) {
+        let mut p = payload(session, cwd);
+        p.source = Some(source.into());
+        b.handle_terminal_hook(
+            HookKind::SessionStart,
+            &p,
+            tag,
+            Agent::Claude,
+            Timestamp::now(),
+        );
+    }
+
+    /// 세션 hook(그 터미널의 claude)에서 온 시작은 지시를 받은 뒤의 `/resume`·fork여도 탭이 따라간다.
+    /// 터미널이 세션의 기준이다(herdr·orca와 같다, DESIGN.md 4.5).
+    #[test]
+    fn terminal_resume_after_prompt_follows_new_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
+        terminal_start(&b, "first", dir.path(), tag, "startup");
+        tagged(&b, HookKind::UserPromptSubmit, "first", dir.path(), tag);
+        terminal_start(&b, "second", dir.path(), tag, "resume");
+        let list = b.sessions(None);
+        assert_eq!(list.len(), 1, "{list:?}");
+        assert_eq!(list[0].id, "second");
+        assert_eq!(list[0].origin, Origin::Owned { tag });
+        // 옛 id의 늦은 hook은 버린다.
+        tagged(&b, HookKind::Stop, "first", dir.path(), tag);
+        assert_eq!(b.sessions(None).len(), 1);
+
+        terminal_start(&b, "third", dir.path(), tag, "fork");
+        assert_eq!(b.session_id_for_tag(tag).as_deref(), Some("third"));
+        assert_eq!(b.sessions(None).len(), 1);
+    }
+
+    /// 고른 대화가 보드에 observed 카드로 있으면(살아 있어도) 그 카드를 빼고 탭이 그 id를 가진다.
+    #[test]
+    fn terminal_resume_takes_over_observed_card_with_same_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        b.handle_hook(
+            HookKind::SessionStart,
+            &payload("old", dir.path()),
+            Timestamp::now(),
+        );
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
+        terminal_start(&b, "first", dir.path(), tag, "startup");
+        tagged(&b, HookKind::UserPromptSubmit, "first", dir.path(), tag);
+        let mut rx = b.subscribe();
+        terminal_start(&b, "old", dir.path(), tag, "resume");
+        let list = b.sessions(None);
+        assert_eq!(list.len(), 1, "{list:?}");
+        assert_eq!(list[0].id, "old");
+        assert_eq!(list[0].origin, Origin::Owned { tag });
+        let seen: Vec<String> = drain(&mut rx)
+            .into_iter()
+            .filter_map(|e| match e {
+                BoardEvent::SessionRemoved { session_id } => Some(format!("-{session_id}")),
+                BoardEvent::SessionUpserted { session } => Some(format!("+{}", session.id)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(seen, vec!["-old", "-first", "+old"]);
+    }
+
+    /// hook 순서는 보장되지 않는다: 새 id의 지시가 `SessionStart`보다 먼저 와 observed가 잠깐 생겨도
+    /// 시작이 오면 탭이 그 카드를 가져간다.
+    #[test]
+    fn terminal_resume_absorbs_early_event_for_new_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
+        terminal_start(&b, "first", dir.path(), tag, "startup");
+        tagged(&b, HookKind::UserPromptSubmit, "first", dir.path(), tag);
+        let mut p = payload("second", dir.path());
+        p.prompt = Some("다음".into());
+        b.handle_terminal_hook(
+            HookKind::UserPromptSubmit,
+            &p,
+            tag,
+            Agent::Claude,
+            Timestamp::now(),
+        );
+        terminal_start(&b, "second", dir.path(), tag, "resume");
+        let list = b.sessions(None);
+        assert_eq!(list.len(), 1, "{list:?}");
+        assert_eq!(list[0].id, "second");
+        assert_eq!(list[0].origin, Origin::Owned { tag });
+    }
+
+    /// 보드에 없는 대화의 `SessionEnd`(지운 뒤 늦게 온 것, Codex가 30분 뒤 보내는 것)는 끝난 카드를 새로 만들지 않는다.
+    #[test]
+    fn end_for_unknown_session_does_not_create_a_card() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let now = Timestamp::now();
+        b.handle_hook(HookKind::SessionStart, &payload("gone", dir.path()), now);
+        b.handle_hook(HookKind::SessionEnd, &payload("gone", dir.path()), now);
+        b.dismiss("gone").unwrap();
+        b.handle_hook(HookKind::SessionEnd, &payload("gone", dir.path()), now);
+        b.handle_hook(HookKind::SessionEnd, &payload("never", dir.path()), now);
+        assert!(b.sessions(None).is_empty(), "{:?}", b.sessions(None));
+    }
+
+    /// 다른 살아 있는 owned 탭의 대화는 가져가지 않는다.
+    #[test]
+    fn terminal_resume_leaves_other_live_owned_tab_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let other = Uuid::new_v4();
+        b.register_owned(other, dir.path().to_owned(), None, Timestamp::now());
+        terminal_start(&b, "theirs", dir.path(), other, "startup");
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
+        terminal_start(&b, "mine", dir.path(), tag, "startup");
+        terminal_start(&b, "theirs", dir.path(), tag, "resume");
+        assert_eq!(b.session_id_for_tag(other).as_deref(), Some("theirs"));
+        assert_eq!(b.session_id_for_tag(tag).as_deref(), Some("mine"));
+    }
+
     #[test]
     fn stop_only_owned_sessions() {
         let dir = tempfile::tempdir().unwrap();
@@ -2650,6 +2963,7 @@ mod tests {
         let b = board(dir.path());
         let now = Timestamp::now();
         // ended (hook), failed/stopped (owned)
+        b.handle_hook(HookKind::SessionStart, &payload("ended", dir.path()), now);
         b.handle_hook(HookKind::SessionEnd, &payload("ended", dir.path()), now);
         let failed = Uuid::new_v4();
         b.register_owned(failed, dir.path().to_owned(), None, now);
@@ -2764,6 +3078,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
         let now = Timestamp::now();
+        b.handle_hook(HookKind::SessionStart, &payload("s1", dir.path()), now);
         b.handle_hook(HookKind::SessionEnd, &payload("s1", dir.path()), now);
         b.dismiss("s1").unwrap();
         b.handle_hook(HookKind::SessionStart, &payload("s1", dir.path()), now);
@@ -2805,6 +3120,11 @@ mod tests {
         for i in 0..KEEP_ENDED_OBSERVED {
             let id = format!("e{i}");
             b.handle_hook(
+                HookKind::SessionStart,
+                &payload(&id, dir.path()),
+                at(i as i64),
+            );
+            b.handle_hook(
                 HookKind::SessionEnd,
                 &payload(&id, dir.path()),
                 at(i as i64),
@@ -2815,6 +3135,7 @@ mod tests {
         let mut rx = b.subscribe();
 
         // 하나 더 끝나면 가장 오래된 것이 빠지고 removed가 나간다.
+        b.handle_hook(HookKind::SessionStart, &payload("new", dir.path()), at(100));
         b.handle_hook(HookKind::SessionEnd, &payload("new", dir.path()), at(100));
         assert_eq!(
             drain(&mut rx),
@@ -2858,6 +3179,7 @@ mod tests {
         let b = board(dir.path());
         let t0 = Timestamp::now();
         b.handle_hook(HookKind::SessionStart, &payload("old", dir.path()), t0);
+        b.handle_hook(HookKind::SessionStart, &payload("ended", dir.path()), t0);
         b.handle_hook(HookKind::SessionEnd, &payload("ended", dir.path()), t0);
         let owned = Uuid::new_v4();
         b.register_owned(owned, dir.path().to_owned(), None, t0);
@@ -3185,6 +3507,69 @@ mod tests {
         assert_eq!(b.expire_waiting_permissions(Timestamp::now()), 0);
     }
 
+    fn prompt_payload(session: &str, cwd: &Path) -> HookPayload {
+        let mut p = payload(session, cwd);
+        p.notification_type = Some("permission_prompt".into());
+        p.message = Some("Claude needs your permission".into());
+        p
+    }
+
+    /// 허용을 보냈는데 터미널이 다시 물으면(`requiresUserInteraction`) 터미널 대기로 두고,
+    /// MCP 도구면 다음 요청부터 보드에서 기다리지 않는다 (DESIGN.md 4.4).
+    #[tokio::test]
+    async fn ignored_answer_moves_mcp_tool_to_terminal() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = arc_board(dir.path());
+        let mut mcp = perm_payload("s1", dir.path());
+        mcp.tool_name = Some("mcp__m365__read_resource".into());
+
+        let wait = b
+            .request_permission(&mcp, None, Timestamp::now())
+            .expect("처음에는 보드에서 기다린다");
+        b.respond("s1", wait.request_id(), Decision::Allow, Timestamp::now())
+            .unwrap();
+        assert_eq!(wait.wait(LONG).await, Some(Decision::Allow));
+        b.handle_hook(
+            HookKind::Notification,
+            &prompt_payload("s1", dir.path()),
+            Timestamp::now(),
+        );
+        let s = session(&b, "s1");
+        assert_eq!(s.status, Status::NeedsPermission);
+        assert!(matches!(
+            &s.pending,
+            Some(PendingRequest::Permission { request_id: None, tool_name, .. })
+                if tool_name == "mcp__m365__read_resource"
+        ));
+
+        // 같은 도구의 다음 요청: 대기 없이 터미널로. 세션은 터미널에서 답할 대기를 보인다.
+        b.handle_hook(
+            HookKind::PostToolUse,
+            &payload("s1", dir.path()),
+            Timestamp::now(),
+        );
+        assert!(b.request_permission(&mcp, None, Timestamp::now()).is_none());
+        let s = session(&b, "s1");
+        assert_eq!(s.status, Status::NeedsPermission);
+        assert_eq!(state::pending_request_id(&s), None);
+
+        // 다른 세션도 같다. MCP가 아닌 도구는 입력에 따라 다르므로 기억하지 않는다.
+        mcp.session_id = "s2".into();
+        assert!(b.request_permission(&mcp, None, Timestamp::now()).is_none());
+        let bash = ask(&b, "s3", dir.path());
+        b.respond("s3", bash.request_id(), Decision::Allow, Timestamp::now())
+            .unwrap();
+        b.handle_hook(
+            HookKind::Notification,
+            &prompt_payload("s3", dir.path()),
+            Timestamp::now(),
+        );
+        assert!(
+            b.request_permission(&perm_payload("s4", dir.path()), None, Timestamp::now())
+                .is_some()
+        );
+    }
+
     #[tokio::test]
     async fn respond_requires_matching_session_and_request() {
         let dir = tempfile::tempdir().unwrap();
@@ -3230,11 +3615,9 @@ mod tests {
     async fn ended_session_cannot_be_asked() {
         let dir = tempfile::tempdir().unwrap();
         let b = arc_board(dir.path());
-        b.handle_hook(
-            HookKind::SessionEnd,
-            &payload("s1", dir.path()),
-            Timestamp::now(),
-        );
+        for kind in [HookKind::SessionStart, HookKind::SessionEnd] {
+            b.handle_hook(kind, &payload("s1", dir.path()), Timestamp::now());
+        }
         let wait = ask(&b, "s1", dir.path());
         assert_eq!(wait.wait(LONG).await, None);
         assert_eq!(session(&b, "s1").status, Status::Ended);

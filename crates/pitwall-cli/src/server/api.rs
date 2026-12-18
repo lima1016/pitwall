@@ -12,6 +12,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use pitwall_core::agent::Agent;
+use pitwall_core::diff;
 use pitwall_core::discover;
 use pitwall_core::files::{self, FilesError};
 use pitwall_core::git;
@@ -25,6 +26,7 @@ use pitwall_core::project::{AddProjectError, GroupError};
 use pitwall_core::session::registry::{
     BoardError, DismissError, RenameError, RespondError, SessionPatch, StopError,
 };
+use pitwall_core::worktree_include;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
@@ -179,8 +181,15 @@ pub(super) async fn team_blocker(st: &AppState, agent: Agent) -> Option<Response
     (state != "ready").then(|| error(StatusCode::CONFLICT, format!("codex_{state}")))
 }
 
-fn status_body(agent: Agent, path: &std::path::Path, state: init::HookState) -> serde_json::Value {
+fn status_body(
+    agent: Agent,
+    path: &std::path::Path,
+    (state, other_copy): (init::HookState, bool),
+) -> serde_json::Value {
     let mut v = json!({ "state": state, "settings_path": path });
+    if other_copy {
+        v["other_copy"] = json!(true);
+    }
     if agent == Agent::Codex {
         v["needs_trust"] = json!(codex_needs_trust(path, state));
     }
@@ -197,8 +206,8 @@ pub async fn hooks_status(State(st): State<AppState>, Query(q): Query<HooksQuery
         Err(r) => return *r,
     };
     match blocking(move || {
-        let state = init::status_for(&settings, &exe, agent)?;
-        Ok::<_, InitError>(status_body(agent, &settings, state))
+        let status = init::status_detail_for(&settings, &exe, agent)?;
+        Ok::<_, InitError>(status_body(agent, &settings, status))
     })
     .await
     {
@@ -228,8 +237,8 @@ async fn hooks_apply(st: AppState, agent: Agent, remove: bool) -> Response {
     };
     let done = blocking(move || {
         let applied = init::apply_for(&settings, &exe, remove, agent)?;
-        let state = init::status_for(&settings, &exe, agent)?;
-        let mut body = status_body(agent, &settings, state);
+        let status = init::status_detail_for(&settings, &exe, agent)?;
+        let mut body = status_body(agent, &settings, status);
         body["changed"] = json!(applied.changed);
         body["backup_path"] = json!(applied.backup);
         Ok::<_, InitError>(body)
@@ -311,8 +320,17 @@ pub async fn remove_project(State(st): State<AppState>, Path(id): Path<String>) 
     let project_id = id.clone();
     let s = st.clone();
     let result = blocking(move || {
+        // 해제하면 세션의 프로젝트가 지워지므로 그 전에 owned 세션을 모은다.
+        let owned: Vec<String> = s
+            .board
+            .sessions(Some(&id))
+            .into_iter()
+            .filter(|x| x.origin.tag().is_some())
+            .map(|x| x.id)
+            .collect();
         let r = s.board.remove_project(&id);
         if matches!(r, Ok(true)) {
+            s.launcher.end_and_dismiss(&owned);
             s.sync_memory_watch();
         }
         r
@@ -505,6 +523,13 @@ pub struct RestoreTarget {
 struct Restored {
     path: PathBuf,
     branch: String,
+    /// `.worktreeinclude`에서 복사하지 못한 항목 수(0이면 키 없음, DESIGN.md 4.6).
+    #[serde(skip_serializing_if = "is_zero")]
+    include_skipped: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// 보관된 브랜치를 worktree로 되살린다 (DESIGN.md 6장 `worktrees/restore`).
@@ -519,7 +544,10 @@ pub async fn restore_worktree(
     let board = st.board.clone();
     let branch = body.branch.clone();
     let result = blocking(move || {
-        let r = git::restore_worktree(&project.path, &branch);
+        let r = git::restore_worktree(&project.path, &branch).map(|path| {
+            let skipped = worktree_include::copy_included(&project.path, &path).skipped;
+            (path, skipped)
+        });
         // 보드의 worktree 목록(cwd 매칭)도 그 프로젝트만 다시 읽는다.
         board.refresh_project(&project.id);
         r
@@ -527,11 +555,12 @@ pub async fn restore_worktree(
     .await;
     st.git_cache.clear();
     match result {
-        Some(Ok(path)) => (
+        Some(Ok((path, include_skipped))) => (
             StatusCode::CREATED,
             Json(Restored {
                 path,
                 branch: body.branch,
+                include_skipped,
             }),
         )
             .into_response(),
@@ -594,7 +623,8 @@ fn files_error(e: FilesError) -> Response {
         | FilesError::NotWorktree
         | FilesError::Escapes
         | FilesError::NotAFile
-        | FilesError::Ignored => StatusCode::BAD_REQUEST,
+        | FilesError::Ignored
+        | FilesError::BadBase => StatusCode::BAD_REQUEST,
     };
     error(status, e)
 }
@@ -647,6 +677,65 @@ pub async fn get_file_content(
     .await;
     match result {
         Some(Ok(file)) => Json(file).into_response(),
+        Some(Err(e)) => files_error(e),
+        None => internal(),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct DiffQuery {
+    root: PathBuf,
+    base: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct FileDiffQuery {
+    root: PathBuf,
+    path: String,
+    base: Option<String>,
+    /// 이름이 바뀐 파일의 옛 경로(목록의 `old_path`).
+    old_path: Option<String>,
+}
+
+/// 기준 대비 바뀐 파일 (DESIGN.md M6.2). 읽기 전용, 경로 검사는 파일 API와 같다.
+pub async fn get_diff(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<DiffQuery>,
+) -> Response {
+    let Some(project) = st.board.project(&id) else {
+        return project_not_found();
+    };
+    let result = blocking(move || {
+        let root = files::find_worktree(&project.path, &q.root)?;
+        let base = diff::choose_base(&root, q.base.as_deref())?;
+        diff::list(&root, &base)
+    })
+    .await;
+    match result {
+        Some(Ok(list)) => Json(list).into_response(),
+        Some(Err(e)) => files_error(e),
+        None => internal(),
+    }
+}
+
+/// 파일 하나의 diff (DESIGN.md M6.2).
+pub async fn get_file_diff(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<FileDiffQuery>,
+) -> Response {
+    let Some(project) = st.board.project(&id) else {
+        return project_not_found();
+    };
+    let result = blocking(move || {
+        let root = files::find_worktree(&project.path, &q.root)?;
+        let base = diff::file_base(&root, q.base.as_deref())?;
+        diff::file(&root, &base, &q.path, q.old_path.as_deref())
+    })
+    .await;
+    match result {
+        Some(Ok(f)) => Json(f).into_response(),
         Some(Err(e)) => files_error(e),
         None => internal(),
     }
@@ -712,6 +801,8 @@ struct CreatedSession {
     #[serde(flatten)]
     session: pitwall_core::session::Session,
     launch_ms: serde_json::Value,
+    #[serde(skip_serializing_if = "is_zero")]
+    include_skipped: u32,
 }
 
 /// owned 세션 생성 (DESIGN.md 4.6). 실패하면 세션을 만들지 않는다.
@@ -743,11 +834,19 @@ pub async fn create_session(
             if let Some(ms) = t.worktree_add_ms {
                 launch_ms["worktree"] = ms.into();
             }
+            if let Some(ms) = t.include_ms {
+                launch_ms["include"] = ms.into();
+            }
+            let include_skipped = t.include_skipped;
             let session = match &team {
                 Some(team) => super::team::join_launched(&st, team, launched),
                 None => launched.session,
             };
-            CreatedSession { session, launch_ms }
+            CreatedSession {
+                session,
+                launch_ms,
+                include_skipped,
+            }
         })
     });
     match result {
@@ -996,7 +1095,14 @@ pub async fn receive_hook(
             }
         };
         let now = jiff::Timestamp::now();
-        let id = board.handle_hook_agent(kind, &payload, tag, agent_of(&payload), now);
+        let agent = agent_of(&payload);
+        // 세션 hook은 그 터미널의 claude만 가진다: 새 대화 id로 시작하면 탭이 따라간다 (DESIGN.md 4.5).
+        let id = match tag {
+            Some(tag) if from_session && !codex => {
+                board.handle_terminal_hook(kind, &payload, tag, agent, now)
+            }
+            tag => board.handle_hook_agent(kind, &payload, tag, agent, now),
+        };
         if codex && id.is_none() {
             IGNORED.fetch_add(1, COUNT);
         }

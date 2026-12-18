@@ -527,6 +527,21 @@ fn resumable_conditions() {
     assert_eq!(ids(&r.list(&f.board)), vec!["live", "ok-new", "ok-old"]);
 }
 
+#[test]
+fn resumable_carries_the_record_tag() {
+    // 앱이 분할 배치의 옛 탭(key = tag)을 찾는다 (DESIGN.md M6.3 잠든 탭).
+    let f = fixture();
+    let rec = rec_for(&f, Some("sid-a"), 1);
+    let tag = rec.tag;
+    seed(&f, &[rec]);
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let list = r.list(&f.board);
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].tag, tag);
+    let json = serde_json::to_value(&list[0]).unwrap();
+    assert_eq!(json["tag"], serde_json::json!(tag.to_string()));
+}
+
 fn prompt(f: &Fixture, sid: &str, tag: Uuid) {
     hook(
         &f.board,

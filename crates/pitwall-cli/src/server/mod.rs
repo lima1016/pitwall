@@ -325,6 +325,8 @@ pub fn router(state: AppState) -> Router {
             get(api::get_file_content),
         )
         .route("/api/projects/{id}/files/raw", get(api::get_file_raw))
+        .route("/api/projects/{id}/diff", get(api::get_diff))
+        .route("/api/projects/{id}/diff/file", get(api::get_file_diff))
         .route(
             "/api/sessions",
             get(api::list_sessions).post(api::create_session),
@@ -821,6 +823,65 @@ mod tests {
         assert_eq!(v.as_array().unwrap().len(), 2);
     }
 
+    /// 지시를 받은 owned 탭에서 `/resume`으로 다른 대화를 고르면(세션 hook) 탭이 새 id를 따라간다.
+    /// observed 카드를 새로 만들지 않는다 (DESIGN.md 4.5).
+    #[tokio::test]
+    async fn session_hook_resume_after_prompt_keeps_the_owned_tab() {
+        let dir = tempfile::tempdir().unwrap();
+        let board = Arc::new(Board::load(dir.path().join("config.toml")).unwrap());
+        let launcher = session_hooked(
+            Launcher::with_program(board.clone(), TEST_PROGRAM),
+            Some(dir.path()),
+            Some(std::path::Path::new(r"C:\tools\pitwall.exe")),
+        );
+        let st = AppState::new(board, launcher, TOKEN.into(), 7311);
+        let tag = uuid::Uuid::new_v4();
+        st.board
+            .register_owned(tag, dir.path().to_owned(), None, jiff::Timestamp::now());
+        let hook = |event: &str, body: serde_json::Value| {
+            authed("POST", &format!("/hooks/{event}"))
+                .header(TAG_HEADER, tag.to_string())
+                .header(SOURCE_HEADER, SOURCE_SESSION)
+                .body(json_body(body))
+                .unwrap()
+        };
+        let cwd = dir.path();
+        send(
+            &st,
+            hook(
+                "SessionStart",
+                json!({"session_id": "c1", "cwd": cwd, "source": "startup"}),
+            ),
+        )
+        .await;
+        send(
+            &st,
+            hook(
+                "UserPromptSubmit",
+                json!({"session_id": "c1", "cwd": cwd, "prompt": "hi"}),
+            ),
+        )
+        .await;
+        send(
+            &st,
+            hook(
+                "SessionStart",
+                json!({"session_id": "c2", "cwd": cwd, "source": "resume"}),
+            ),
+        )
+        .await;
+
+        let (_, _, body) = send(
+            &st,
+            authed("GET", "/api/sessions").body(Body::empty()).unwrap(),
+        )
+        .await;
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v.as_array().unwrap().len(), 1, "{v}");
+        assert_eq!(v[0]["id"], "c2");
+        assert_eq!(v[0]["origin"]["kind"], "owned");
+    }
+
     #[test]
     fn session_hooks_stay_off_without_exe_or_writable_dir() {
         let dir = tempfile::tempdir().unwrap();
@@ -986,6 +1047,40 @@ mod tests {
         assert_eq!(send(&st, r).await.0, StatusCode::UNAUTHORIZED);
     }
 
+    /// `.worktreeinclude`에서 복사하지 못한 항목(여기서는 링크)은 `include_skipped`로 알린다.
+    #[tokio::test]
+    async fn create_session_reports_skipped_include_items() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (repo, project_id) = repo_project(&st, dir.path());
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, repo.join("linked")).unwrap();
+        #[cfg(windows)]
+        assert!(
+            std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(repo.join("linked"))
+                .arg(&outside)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        std::fs::write(repo.join(".git").join("info").join("exclude"), "linked\n").unwrap();
+        std::fs::write(repo.join(".worktreeinclude"), "linked\n").unwrap();
+        let (s, _, body) = send(
+            &st,
+            create(
+                json!({"project_id": project_id, "location": "new_worktree", "branch": "feat/inc"}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{body}");
+        assert_eq!(parse(&body)["include_skipped"], 1);
+    }
+
     #[tokio::test]
     async fn create_owned_session_then_stop() {
         let dir = tempfile::tempdir().unwrap();
@@ -1002,9 +1097,13 @@ mod tests {
         assert_eq!(s, StatusCode::CREATED, "{body}");
         let v = parse(&body);
 
-        for stage in ["path", "git", "spawn", "total", "worktree"] {
+        for stage in ["path", "git", "spawn", "total", "worktree", "include"] {
             assert!(v["launch_ms"][stage].is_u64(), "{stage}");
         }
+        assert!(
+            v.get("include_skipped").is_none(),
+            "건너뛴 게 없으면 키도 없다"
+        );
         assert_eq!(v["origin"]["kind"], "owned");
         assert_eq!(v["status"], "starting");
         assert_eq!(v["branch"], "feat/a");
@@ -1125,6 +1224,7 @@ mod tests {
         let (st, port) = serve_on_random_port(dir.path()).await;
         let mut local = st.clone();
         local.port = 7311;
+        session_hook(&st, HookKind::SessionStart, "done");
         session_hook(&st, HookKind::SessionEnd, "done");
         st.board.flush();
         let mut ws = connect_ws(port).await;
@@ -1336,6 +1436,7 @@ mod tests {
         use pitwall_core::hooks::HookKind;
         let dir = tempfile::tempdir().unwrap();
         let st = state(dir.path());
+        session_hook(&st, HookKind::SessionStart, "done");
         session_hook(&st, HookKind::SessionEnd, "done");
         session_hook(&st, HookKind::UserPromptSubmit, "live");
 
@@ -1474,6 +1575,56 @@ mod tests {
         };
         assert_eq!(send(&st, del()).await.0, StatusCode::NO_CONTENT);
         assert_eq!(send(&st, del()).await.0, StatusCode::NOT_FOUND);
+    }
+
+    /// 프로젝트 해제: owned 세션은 중지하고 보드에서 지운다, observed는 미분류로 남는다 (DESIGN.md 6.1).
+    #[tokio::test]
+    async fn removing_project_ends_its_owned_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let proj = dir.path().join("app");
+        std::fs::create_dir_all(&proj).unwrap();
+        let st = state(dir.path());
+        let p = st.board.add_project(&proj).unwrap();
+        let now = jiff::Timestamp::now();
+        let live = st.board.register_owned_in(
+            &p.id,
+            uuid::Uuid::new_v4(),
+            proj.clone(),
+            None,
+            None,
+            pitwall_core::agent::Agent::Claude,
+            now,
+        );
+        let done = st.board.register_owned_in(
+            &p.id,
+            uuid::Uuid::new_v4(),
+            proj.clone(),
+            None,
+            None,
+            pitwall_core::agent::Agent::Claude,
+            now,
+        );
+        st.launcher.stop(&done.id).unwrap();
+        st.board.handle_hook(
+            pitwall_core::hooks::HookKind::SessionStart,
+            &pitwall_core::hooks::HookPayload {
+                session_id: "obs".into(),
+                cwd: Some(proj.clone()),
+                ..Default::default()
+            },
+            now,
+        );
+        assert_eq!(st.board.sessions(Some(&p.id)).len(), 3);
+
+        let del = authed("DELETE", &format!("/api/projects/{}", p.id))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(send(&st, del).await.0, StatusCode::NO_CONTENT);
+        let left = st.board.sessions(None);
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert_eq!(left[0].id, "obs");
+        assert_eq!(left[0].project_id, None);
+        assert!(st.board.owned_tag(&live.id).is_none());
     }
 
     /// 실제 소켓으로 WebSocket 연결: 토큰 프로토콜, 스냅샷, 실시간 upsert.
@@ -3425,10 +3576,16 @@ trusted_hash = \"sha256:x\"
                 .body(json_body(json!({ "branch": branch })))
                 .unwrap()
         };
+        // 되살릴 때도 `.worktreeinclude` 무시 파일을 옮긴다 (DESIGN.md 4.6).
+        std::fs::write(repo.join(".git").join("info").join("exclude"), ".env\n").unwrap();
+        std::fs::write(repo.join(".env"), "K=1").unwrap();
+        std::fs::write(repo.join(".worktreeinclude"), ".env\n").unwrap();
         let (s, _, body) = send(&st, restore("wip")).await;
         assert_eq!(s, StatusCode::CREATED, "{body}");
         assert_eq!(parse(&body)["branch"], "wip");
+        assert!(parse(&body).get("include_skipped").is_none(), "{body}");
         assert!(wip.join("w.txt").is_file());
+        assert_eq!(std::fs::read_to_string(wip.join(".env")).unwrap(), "K=1");
         // 되살린 직후 목록은 캐시가 아니라 새로 읽은 것이다.
         let (_, _, body) = send(&st, get(&url)).await;
         assert!(
@@ -3578,6 +3735,62 @@ trusted_hash = \"sha256:x\"
 
     fn raw_url(id: &str, root: &std::path::Path, path: &str) -> String {
         content_url(id, root, path).replacen("/files/content?", "/files/raw?", 1)
+    }
+
+    fn diff_url(id: &str, root: &std::path::Path, extra: &str) -> String {
+        format!(
+            "/api/projects/{id}/diff?root={}{extra}",
+            enc(&root.to_string_lossy())
+        )
+    }
+
+    #[tokio::test]
+    async fn diff_lists_changed_files_and_file_hunks() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (repo, id) = repo_project(&st, dir.path());
+        std::fs::write(repo.join("a.rs"), "one\ntwo\n").unwrap();
+
+        let (s, _, body) = send(&st, get(&diff_url(&id, &repo, ""))).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let v = parse(&body);
+        assert_eq!(v["files"][0]["path"], "a.rs");
+        assert_eq!(v["files"][0]["status"], "added");
+        assert_eq!(v["files"][0]["added"], 2);
+        assert_eq!(v["truncated"], false);
+        assert!(v.get("auto").is_some() && v.get("candidates").is_some());
+
+        let url = format!(
+            "/api/projects/{id}/diff/file?root={}&path=a.rs",
+            enc(&repo.to_string_lossy())
+        );
+        let (s, _, body) = send(&st, get(&url)).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let v = parse(&body);
+        assert_eq!(v["hunks"][0]["lines"][1]["text"], "two");
+        assert_eq!(v["hunks"][0]["lines"][1]["kind"], "add");
+        let (s, _, _) = send(&st, get(&format!("{url}&old_path=..%2Fx"))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "옛 경로도 같은 경로 검사");
+    }
+
+    #[tokio::test]
+    async fn diff_rejects_bad_root_base_and_non_git() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (repo, id) = repo_project(&st, dir.path());
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        let (s, _, _) = send(&st, get(&diff_url(&id, &outside, ""))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        let (s, _, _) = send(&st, get(&diff_url(&id, &repo, "&base=-x"))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        let (s, _, _) = send(&st, get("/api/projects/nope/diff?root=x")).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+
+        let plain_dir = tempfile::tempdir().unwrap();
+        let (root, pid) = plain_project(&st, plain_dir.path());
+        let (s, _, _) = send(&st, get(&diff_url(&pid, &root, ""))).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     #[tokio::test]

@@ -40,6 +40,11 @@ class MemStore implements SplitLayoutsStore {
     saves++;
     data = {...byProject};
   }
+
+  @override
+  String? loadLastFocusProject() => null;
+  @override
+  Future<void> saveLastFocusProject(String? key) async {}
 }
 
 BoardController controller(List<Session> sessions, {SplitLayoutsStore? store}) {

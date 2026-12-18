@@ -32,6 +32,7 @@ import 'agent_logo.dart';
 import 'session_card.dart' show promptSnippet;
 import 'session_rename_dialog.dart';
 import 'slop_draggable.dart';
+import 'terminal_keep.dart' show TerminalKeep;
 import 'terminal_pane.dart' show tabShortcutDigit;
 import 'title_bar.dart' show WindowDragArea;
 import 'top_bar.dart' show WindowStripScope, WindowStripTrailing;
@@ -846,6 +847,8 @@ class _PaneDropTargetState extends State<_PaneDropTarget> {
 /// owned 살아 있음 = 확인 없이 바로 중지(orca처럼, 2026-12-03), 끝남 = 보드에서 지우기, observed = 탭만 닫기.
 /// 닫은 탭은 다시 열 때([BoardController.openSession])까지 칸에 다시 붙지 않는다. 권한 응답은 보내지 않는다.
 Future<void> closeFocusTab(BuildContext context, BoardController c, Session s) async {
+  // 잠든 탭: 서버에 없는 세션이다. 탭만 닫고 [기록] 탭 [끊김] 줄에는 남긴다.
+  if (c.isSleeping(s.key)) return c.hideTab(s.key);
   if (s.canStop) {
     if (c.isStopping(s)) return;
     // stop이 실패했으면(오류 배너, 연결 없음 포함) 탭을 남겨 다시 시도할 수 있게 한다.
@@ -920,6 +923,7 @@ class _TabState extends State<_Tab> {
   /// 오른쪽 클릭 메뉴: 분할로 옮기기(탭이 둘 이상일 때) / 이름 바꾸기 / 경로 복사 / 그 탭 닫기. 단축키는 없다.
   List<Widget> _menuItems(BuildContext context) {
     final s = widget.session;
+    final asleep = _asleep;
     Widget dir(DropEdge edge, String label, IconData icon, bool can) => MenuItemButton(
       style: pwMenuItemStyle(context),
       leadingIcon: Icon(icon, size: 15),
@@ -949,7 +953,7 @@ class _TabState extends State<_Tab> {
         ),
         const Divider(height: 9),
       ],
-      if (widget.controller case final c?)
+      if (widget.controller case final c? when !asleep)
         MenuItemButton(
           style: pwMenuItemStyle(context),
           leadingIcon: const Icon(Icons.edit_outlined, size: 15),
@@ -967,10 +971,13 @@ class _TabState extends State<_Tab> {
         style: pwMenuItemStyle(context, danger: s.canStop),
         leadingIcon: Icon(s.canStop ? Icons.stop_circle_outlined : Icons.close, size: 15),
         onPressed: widget.onClose,
-        child: Text(_closeTip(s)),
+        child: Text(asleep ? L.tabClose : _closeTip(s)),
       ),
     ];
   }
+
+  /// 잠든 탭(서버에 아직 없는 끊긴 세션).
+  bool get _asleep => widget.controller?.isSleeping(widget.session.key) ?? false;
 
   /// × 누르는 자리. 아이콘(14)보다 넉넉하게 잡아 작은 표적을 놓치지 않게 한다 (2026-12-01).
   static const closeSize = 22.0;
@@ -981,10 +988,12 @@ class _TabState extends State<_Tab> {
     final s = widget.session;
     final current = widget.current;
     final waiting = s.status.isWaiting;
+    final asleep = _asleep;
+    final statusText = asleep ? L.tabSleeping : L.status(s.status);
     // 다른 탭의 ×는 자리만 차지한다(올렸을 때 탭 폭이 흔들리지 않게).
     final close = current || _hover
         ? Tooltip(
-            message: _closeTip(s),
+            message: asleep ? L.tabClose : _closeTip(s),
             child: HoverSurface(
               key: ValueKey('focus-tab-close-${s.key}'),
               onTap: widget.onClose,
@@ -1001,12 +1010,12 @@ class _TabState extends State<_Tab> {
     // 활성 칸의 활성 탭은 아래 2px 강조색 밑줄 (orca). 비활성 칸은 배경만.
     final underline = current && widget.accent;
     final tab = Tooltip(
-      message: [s.name, ?prompt, L.status(s.status)].join('\n'),
+      message: [s.name, ?prompt, statusText].join('\n'),
       waitDuration: const Duration(milliseconds: 600),
       child: Semantics(
         button: true,
         selected: current,
-        label: '${s.name}, ${L.status(s.status)}',
+        label: '${s.name}, $statusText',
         child: DecoratedBox(
           position: DecorationPosition.foreground,
           decoration: BoxDecoration(
@@ -1023,7 +1032,10 @@ class _TabState extends State<_Tab> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 // 상태 아이콘(움직이지 않음, 색만으로 구분하지 않는다).
-                StatusGlyph(key: ValueKey('focus-tab-status-${s.key}'), s.status, size: 12),
+                if (asleep)
+                  Icon(Icons.bedtime_outlined, key: ValueKey('focus-tab-asleep-${s.key}'), size: 12, color: p.muted)
+                else
+                  StatusGlyph(key: ValueKey('focus-tab-status-${s.key}'), s.status, size: 12),
                 const SizedBox(width: S.s1 + 2),
                 AgentLogo(s.agent, key: ValueKey('agent-logo-${s.key}'), size: 12),
                 const SizedBox(width: S.s1 + 1),
@@ -1202,9 +1214,13 @@ class SplitPaneView extends StatelessWidget {
                         allowV: canV,
                         isNoOpDrop: isNoOpDrop,
                         onDrop: onDropEdge,
-                        child: s == null
-                            ? const SizedBox.expand()
-                            : FocusView(controller: controller, session: s, autofocus: active, compact: split),
+                        child: _WarmTabs(
+                          controller: controller,
+                          tabs: tabs,
+                          session: s,
+                          active: active,
+                          split: split,
+                        ),
                       ),
                     ),
                   ),
@@ -1215,6 +1231,161 @@ class SplitPaneView extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// 칸 본문: 활성 탭과, 최근에 본 탭 몇 개([TerminalKeep.capacity])의 터미널을 뒤에 붙여 둔다.
+/// 탭을 바꿀 때 터미널 그리기 객체를 새로 만들면 글자 모양을 모두 다시 계산해 회사 PC에서 100ms 넘게 걸렸다
+/// (2026-12-18 진단, orca와 같은 방식). 숨은 것은 그리지 않고 포커스·애니메이션도 막는다([TerminalPane.hidden]).
+class _WarmTabs extends StatefulWidget {
+  const _WarmTabs({
+    required this.controller,
+    required this.tabs,
+    required this.session,
+    required this.active,
+    required this.split,
+  });
+  final BoardController controller;
+  final List<Session> tabs;
+  final Session? session;
+  final bool active;
+  final bool split;
+
+  @override
+  State<_WarmTabs> createState() => _WarmTabsState();
+}
+
+class _WarmTabsState extends State<_WarmTabs> {
+  /// 이 칸에서 본 탭 key, 뒤가 최근.
+  final _recent = <String>[];
+
+  /// 숨은 탭의 위젯. 같은 인스턴스를 넘겨 칸이 다시 빌드돼도 숨은 탭은 다시 빌드하지 않는다.
+  final _parked = <String, Widget>{};
+
+  bool _warmable(Session s) => s.origin is OwnedOrigin && !widget.controller.isSleeping(s.key);
+
+  ValueNotifier<int>? _capacity;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _listenCapacity();
+  }
+
+  @override
+  void didUpdateWidget(_WarmTabs old) {
+    super.didUpdateWidget(old);
+    _listenCapacity();
+  }
+
+  void _listenCapacity() {
+    final n = TerminalKeep.of(widget.controller.pty).capacityChanged;
+    if (identical(n, _capacity)) return;
+    _capacity?.removeListener(_capacityChanged);
+    _capacity = n..addListener(_capacityChanged);
+  }
+
+  void _capacityChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _capacity?.removeListener(_capacityChanged);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.controller;
+    final current = widget.session;
+    if (current != null && _warmable(current)) {
+      _recent
+        ..remove(current.key)
+        ..add(current.key);
+    }
+    final byKey = {for (final t in widget.tabs) t.key: t};
+    _recent.removeWhere((k) => byKey[k] == null);
+    final hidden = [
+      for (final k in _recent)
+        if (k != current?.key && _warmable(byKey[k]!)) k,
+    ];
+    final capacity = TerminalKeep.of(c.pty).capacity;
+    if (hidden.length > capacity) hidden.removeRange(0, hidden.length - capacity);
+    _parked.removeWhere((k, _) => !hidden.contains(k));
+
+    Widget slot(String key, {required bool show, required Widget child}) => KeyedSubtree(
+      key: ValueKey('warm-$key'),
+      child: Offstage(
+        offstage: !show,
+        child: TickerMode(
+          enabled: show,
+          child: ExcludeFocus(excluding: !show, child: child),
+        ),
+      ),
+    );
+
+    final Widget visible = switch (current) {
+      null => const SizedBox.expand(),
+      final s when c.isSleeping(s.key) => _SleepingPane(controller: c, sessionKey: s.key),
+      final s => FocusView(controller: c, session: s, autofocus: widget.active, compact: widget.split),
+    };
+    // 붙여 둔 탭이 없어도 늘 같은 Stack 아래에 둔다. 부모가 바뀌면 터미널이 새로 만들어진다.
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        for (final k in hidden)
+          slot(
+            k,
+            show: false,
+            child: _parked[k] ??= FocusView(
+              controller: c,
+              session: byKey[k]!,
+              autofocus: false,
+              compact: widget.split,
+              hidden: true,
+            ),
+          ),
+        if (current != null && _warmable(current))
+          slot(current.key, show: true, child: visible)
+        else
+          KeyedSubtree(key: const ValueKey('warm-none'), child: visible),
+      ],
+    );
+  }
+}
+
+/// 잠든 탭 칸 (DESIGN.md M6.3): 보이면 컨트롤러가 바로 깨운다. 그동안 한 줄, 실패하면 이유 한 줄과 [다시 시도].
+class _SleepingPane extends StatelessWidget {
+  const _SleepingPane({required this.controller, required this.sessionKey});
+  final BoardController controller;
+  final String sessionKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final error = controller.wakeError(sessionKey);
+    return Center(
+      key: ValueKey('sleeping-pane-$sessionKey'),
+      child: Padding(
+        padding: const EdgeInsets.all(S.s4),
+        child: error == null
+            ? Text(L.sleepingWaking, style: F.text(size: 12.5, color: p.muted))
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(error, textAlign: TextAlign.center, style: F.text(size: 12.5, color: p.bad)),
+                  const SizedBox(height: S.s2),
+                  PwButton(
+                    key: ValueKey('sleeping-retry-$sessionKey'),
+                    label: L.retry,
+                    icon: Icons.refresh,
+                    onPressed: () => controller.retryWake(sessionKey),
+                  ),
+                ],
+              ),
+      ),
     );
   }
 }

@@ -281,6 +281,32 @@ abstract class Strings {
   String get fileSkippedBinary;
   String get fileSkippedTooLarge;
   String get filesChangedOnly;
+  String diffVsBase(String base);
+  String get diffUncommitted;
+  String get diffCompareWith;
+  String get diffAuto;
+  String includeSkipped(int n);
+  String get reviewHeader;
+  String get reviewDeletedMark;
+  String get reviewSend;
+  String get reviewClearAll;
+  String get reviewClose;
+  String get reviewAddComment;
+  String get reviewCancel;
+  String get reviewEdit;
+  String get reviewDelete;
+  String get reviewStale;
+  String get reviewTyping;
+  String get reviewWaiting;
+  String get reviewStarting;
+  String get reviewNoSession;
+  String get reviewBinary;
+  String get reviewTooLarge;
+  String get reviewSendTo;
+  String get reviewFiles;
+  String reviewCount(int n, int files);
+  String reviewTooLong(int n);
+  String reviewLine(String range);
   String get fileChanged;
   String get fileImageTooLarge;
   String get fileViewRendered;
@@ -338,6 +364,9 @@ abstract class Strings {
   // Claude Code hook 연결 (#40)
   String get hooksCardTitle;
   String get hooksCardTitleOutdated;
+
+  /// Codex hook이 낡았을 때 보드 위 카드 제목.
+  String get codexCardTitleOutdated;
   String get hooksCardBody;
   String get hooksCardOutdated;
   String get hooksConnect;
@@ -355,6 +384,9 @@ abstract class Strings {
   String get settingsClaude;
   String get hooksSettingsHint;
   String get hooksStateInstalled;
+
+  /// 다른 pitwall(설치본·개발 빌드)의 hook으로 연결됨.
+  String get hooksStateOtherCopy;
   String get hooksStateMissing;
   String get hooksStateOutdated;
   String get hooksStateUnknown;
@@ -439,7 +471,7 @@ abstract class Strings {
   String get projectsAddPlaceholder;
   String get projectsAddSubmit;
   String get projectsRemove;
-  String projectsRemoveConfirm(String name);
+  String projectsRemoveConfirm(String name, int running);
   String projectsRemoveFailed(String m);
   String projectsMore(String name);
   String get projectsNewSessionMenu;
@@ -449,6 +481,10 @@ abstract class Strings {
   // 세션 복원 (M6.3)
   String resumeFailed(String error);
   String get resumeNoConversation;
+
+  /// 잠든 탭 (DESIGN.md M6.3): 서버가 다시 켜진 뒤 아직 이어서 띄우지 않은 탭. 상태 툴팁과 칸 안 한 줄.
+  String get tabSleeping;
+  String get sleepingWaking;
 
   /// 끝난 observed 세션을 pitwall 안에서 이어서 열기 (DESIGN.md 6.1 adopt).
   String get adopt;
@@ -1226,6 +1262,13 @@ abstract class Strings {
 
   /// 세션 목록 줄의 안 본 완료 칩. 짧게.
   String get unseenChip;
+
+  /// 차례 기록 칩·창 (DESIGN.md 4.10). 테스트 결과는 한 단어.
+  String get turnTestPass;
+  String get turnTestFail;
+  String get turnTestRan;
+  String get turnTestNone;
+  String turnChipTip(String test, int files);
   String get clearFinished;
   String get clearFinishedTitle;
   String clearFinishedBody(int n);

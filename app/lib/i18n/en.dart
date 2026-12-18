@@ -609,6 +609,58 @@ class EnStrings extends Strings {
   @override
   final filesChangedOnly = 'Changed only';
   @override
+  String diffVsBase(String base) => 'vs $base';
+  @override
+  final diffUncommitted = 'Uncommitted only';
+  @override
+  final diffCompareWith = 'Compare with';
+  @override
+  final diffAuto = 'auto';
+  @override
+  String includeSkipped(int n) => "Couldn't copy $n .worktreeinclude ${n == 1 ? 'item' : 'items'}";
+  @override
+  final reviewHeader = 'Please address these review comments.';
+  @override
+  final reviewDeletedMark = '(deleted line)';
+  @override
+  final reviewSend = 'Send to session';
+  @override
+  final reviewClearAll = 'Clear all';
+  @override
+  final reviewClose = 'Back to terminal';
+  @override
+  final reviewAddComment = 'Comment';
+  @override
+  final reviewCancel = 'Cancel';
+  @override
+  final reviewEdit = 'Edit';
+  @override
+  final reviewDelete = 'Delete';
+  @override
+  final reviewStale = 'Changed';
+  @override
+  final reviewTyping = 'Text in the input line';
+  @override
+  final reviewWaiting = 'Waiting for an answer';
+  @override
+  final reviewStarting = 'Starting';
+  @override
+  final reviewNoSession = 'No session to send to';
+  @override
+  final reviewBinary = 'Binary file';
+  @override
+  final reviewTooLarge = 'Too large to show';
+  @override
+  final reviewSendTo = 'Send to';
+  @override
+  final reviewFiles = 'Reviewing';
+  @override
+  String reviewCount(int n, int files) => '$n comments · $files files';
+  @override
+  String reviewTooLong(int n) => 'Too long ($n/8192)';
+  @override
+  String reviewLine(String range) => 'line $range';
+  @override
   final fileChanged = 'Changed';
   @override
   final fileImageTooLarge = 'Larger than 10 MiB: not shown.';
@@ -702,6 +754,8 @@ class EnStrings extends Strings {
   @override
   final hooksCardTitleOutdated = 'Reconnect Claude Code';
   @override
+  final codexCardTitleOutdated = 'Reconnect Codex';
+  @override
   final hooksCardBody =
       'To get session status and permission requests, add the pitwall hooks to your Claude Code settings once. Your settings are backed up and nothing else is changed.';
   @override
@@ -736,6 +790,8 @@ class EnStrings extends Strings {
   final hooksSettingsHint = 'Hooks that report session status and permission requests';
   @override
   final hooksStateInstalled = 'Connected';
+  @override
+  final hooksStateOtherCopy = 'Connected · another pitwall';
   @override
   final hooksStateMissing = 'Not connected';
   @override
@@ -899,7 +955,8 @@ class EnStrings extends Strings {
   @override
   final projectsRemove = 'Remove';
   @override
-  String projectsRemoveConfirm(String name) => 'Remove "$name" from pitwall? Files are not touched.';
+  String projectsRemoveConfirm(String name, int running) =>
+      'Remove "$name" from pitwall? ${running > 0 ? 'Ends $running running session${running == 1 ? '' : 's'}. ' : ''}Files are not touched.';
   @override
   String projectsRemoveFailed(String m) => 'Could not remove the project: $m';
   @override
@@ -916,6 +973,10 @@ class EnStrings extends Strings {
   String resumeFailed(String error) => "Couldn't resume: $error";
   @override
   final resumeNoConversation = 'No conversation to resume';
+  @override
+  final tabSleeping = 'Asleep';
+  @override
+  final sleepingWaking = 'Resuming';
   @override
   final adopt = 'Open in pitwall';
   @override
@@ -2278,6 +2339,16 @@ class EnStrings extends Strings {
   final unseenDone = 'Newly finished (not opened yet)';
   @override
   final unseenChip = 'New';
+  @override
+  final turnTestPass = 'passed';
+  @override
+  final turnTestFail = 'failed';
+  @override
+  final turnTestRan = 'ran';
+  @override
+  final turnTestNone = 'not run';
+  @override
+  String turnChipTip(String test, int files) => 'Tests $test · $files files changed';
   @override
   final clearFinished = 'Clear finished';
   @override

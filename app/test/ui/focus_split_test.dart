@@ -8,6 +8,7 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/launch_types.dart';
+import 'package:pitwall_app/api/restore_types.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
@@ -37,6 +38,10 @@ Finder get panes => find.byType(SplitPaneView);
 List<SplitPaneView> paneWidgets(WidgetTester tester) => tester.widgetList<SplitPaneView>(panes).toList();
 
 Finder tabOf(String key) => find.byKey(ValueKey('focus-tab-$key'));
+
+/// 칸 뒤에 붙여 둔 것까지 포함한 그 tag의 터미널 칸.
+Finder warmPane(String tag) =>
+    find.byWidgetPredicate((w) => w is TerminalPane && w.tag == tag, skipOffstage: false);
 
 /// 크게 보기 탭 (× 버튼 말고 탭 자체).
 Finder get anyTab => find.byWidgetPredicate((w) {
@@ -103,6 +108,36 @@ void windows() {
 }
 
 void main() {
+  testWidgets('잠든 탭: 잠듦 아이콘, 깨우기 실패는 칸에 한 줄과 [다시 시도], 닫아도 보드에서 지우지 않는다', (tester) async {
+    final a = owned('taga1111');
+    final c = await pumpApp(tester, sessions: [a]);
+    c.debugSet(status: ConnectionStatus.open);
+    await open(tester, a.key);
+    c.debugSetResumable(const [
+      Resumable(
+        sessionId: 'sid-z9',
+        tag: 'tagz9999',
+        projectId: 'p1',
+        workspace: r'C:\git\app',
+        location: 'main_folder',
+        lastStatus: 'working',
+        name: 'sleepy',
+      ),
+    ]);
+    c.openSession(c.tabSession('tagz9999')!);
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const ValueKey('focus-tab-asleep-tagz9999')), findsOneWidget);
+    // 테스트 컨트롤러는 서버가 없어 깨우기가 실패한다.
+    expect(c.wakeError('tagz9999'), isNotNull);
+    expect(find.byKey(const ValueKey('sleeping-retry-tagz9999')), findsOneWidget);
+    expect(find.byType(TerminalPane), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('focus-tab-close-tagz9999')));
+    await tester.pump();
+    expect(tabOf('tagz9999'), findsNothing);
+    expect(c.dismissals, isEmpty);
+  });
+
   testWidgets('분할 권한은 한 번에 하나씩 도착 순으로 표시하고 키 반복으로 다음 요청을 승인하지 않는다', (tester) async {
     final a = owned('taga1111');
     final b = owned('tagb2222');
@@ -581,11 +616,14 @@ void main() {
         c.openSession(c.board.byKey(id)!);
         await tester.pump();
       }
-      final keep = TerminalKeep.of(c.pty);
-      expect(keep.keptTags, ['taga1111', 'tagb2222']);
+      // 같은 칸의 숨은 탭은 칸 뒤에 붙여 둔다(그리기 객체째).
+      expect(warmPane('taga1111'), findsOneWidget);
+      expect(warmPane('tagb2222'), findsOneWidget);
       await theme.setPerformance(PerformanceMode.eco);
       await tester.pump();
-      expect(keep.keptTags, ['tagb2222']);
+      expect(warmPane('taga1111'), findsNothing);
+      expect(warmPane('tagb2222'), findsOneWidget);
+      expect(TerminalKeep.of(c.pty).keptTags, ['taga1111'], reason: '칸에서 뗀 탭은 터미널만 남긴다(상한 1)');
       expect(c.board.sessions.length, 3);
       await typeKey(tester, LogicalKeyboardKey.keyH, 'h');
       expect(inputs(sent, 'tagc3333'), ['h']);
@@ -619,7 +657,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
       c.openSession(c.board.byKey('tagc3333')!);
       await tester.pump();
-      expect(TerminalKeep.of(c.pty).keptTags, ['taga1111']);
+      expect(warmPane('taga1111'), findsOneWidget);
       c.pty.handleOutput('taga1111', base64Encode(utf8.encode('while-hidden')));
       await tester.pump(const Duration(milliseconds: 50));
       c.openSession(c.board.byKey('taga1111')!);
@@ -638,7 +676,7 @@ void main() {
       await tester.pump();
       c.openSession(c.board.byKey('tagc3333')!);
       await tester.pump();
-      expect(TerminalKeep.of(c.pty).keptTags, ['taga1111']);
+      expect(warmPane('taga1111'), findsOneWidget);
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       addTearDown(mouse.removePointer);
       await mouse.addPointer(location: tester.getCenter(tabOf('taga1111')));
@@ -646,6 +684,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('focus-tab-close-taga1111')));
       await tester.pump();
       await tester.pump();
+      expect(warmPane('taga1111'), findsNothing);
       expect(TerminalKeep.of(c.pty).keptTags, isEmpty);
     });
   });

@@ -116,6 +116,8 @@ pub fn apply(session: &mut Session, event: &SessionEvent, now: Timestamp) {
         return;
     }
 
+    // 방금 답한 요청은 바로 다음 이벤트까지만 본다. 결정이 먹었으면 다음은 도구 이벤트 등이다.
+    let answered = session.answered.take();
     match event {
         E::Started => {
             session.pending = None;
@@ -153,7 +155,7 @@ pub fn apply(session: &mut Session, event: &SessionEvent, now: Timestamp) {
             });
         }
         E::PermissionAnswered { .. } => {
-            session.pending = None;
+            session.answered = session.pending.take();
         }
         E::PermissionExpired { .. } => {
             if let Some(PendingRequest::Permission { request_id, .. }) = &mut session.pending {
@@ -161,8 +163,24 @@ pub fn apply(session: &mut Session, event: &SessionEvent, now: Timestamp) {
             }
         }
         E::PermissionPrompt { message, agent_id } => {
-            // PermissionRequest가 먼저 왔으면 그 상세 내용(과 request_id)을 유지한다.
-            if !matches!(session.pending, Some(PendingRequest::Permission { .. })) {
+            // 보드에서 답했는데 터미널이 다시 묻는다: 그 요청을 터미널에서 답할 대기로 되살린다 (DESIGN.md 4.4).
+            if let Some(PendingRequest::Permission {
+                tool_name,
+                summary,
+                agent_id: asker,
+                ..
+            }) = answered
+                && asker == *agent_id
+            {
+                session.late_guard_at = Some(now);
+                session.pending = Some(PendingRequest::Permission {
+                    request_id: None,
+                    tool_name,
+                    summary,
+                    agent_id: asker,
+                });
+            } else if !matches!(session.pending, Some(PendingRequest::Permission { .. })) {
+                // PermissionRequest가 먼저 왔으면 그 상세 내용(과 request_id)을 유지한다.
                 session.late_guard_at = Some(now);
                 session.pending = Some(PendingRequest::Permission {
                     request_id: None,
@@ -199,6 +217,22 @@ pub fn apply(session: &mut Session, event: &SessionEvent, now: Timestamp) {
 fn set_reply(session: &mut Session, reply: &Option<String>) {
     if let Some(r) = reply {
         session.last_reply = Some(r.clone());
+    }
+}
+
+/// 이 이벤트가 "보드의 답을 무시하고 터미널이 다시 묻는다"는 신호면 그 요청의 도구 이름 (DESIGN.md 4.4).
+/// `apply` 전에 부른다.
+pub fn ignored_answer<'a>(session: &'a Session, event: &SessionEvent) -> Option<&'a str> {
+    let SessionEvent::PermissionPrompt { agent_id, .. } = event else {
+        return None;
+    };
+    match &session.answered {
+        Some(PendingRequest::Permission {
+            tool_name,
+            agent_id: asker,
+            ..
+        }) if asker == agent_id && !session.status.is_terminal() => Some(tool_name),
+        _ => None,
     }
 }
 
@@ -580,6 +614,87 @@ mod tests {
             now,
         );
         assert_eq!(pending_id(&s), Some(id));
+    }
+
+    /// 보드에서 답했는데 터미널이 다시 물으면(`requiresUserInteraction` MCP 도구) 그 요청을
+    /// 터미널에서 답할 대기로 되살리고, 무시된 도구 이름을 알려 준다 (DESIGN.md 4.4).
+    #[test]
+    fn prompt_after_answer_reopens_request_for_terminal() {
+        let now = Timestamp::now();
+        let id = uuid::Uuid::new_v4();
+        let mut s = session();
+        apply(&mut s, &ev_perm_id(id), now);
+        let answered = SessionEvent::PermissionAnswered { request_id: id };
+        assert_eq!(ignored_answer(&s, &answered), None);
+        apply(&mut s, &answered, now);
+        assert_eq!(s.status, Working);
+        assert_eq!(ignored_answer(&s, &ev_perm_prompt()), Some("Bash"));
+        apply(&mut s, &ev_perm_prompt(), now);
+        assert_eq!(s.status, NeedsPermission);
+        assert_eq!(
+            s.pending,
+            Some(PendingRequest::Permission {
+                request_id: None,
+                tool_name: "Bash".into(),
+                summary: "Bash: rm x".into(),
+                agent_id: None,
+            })
+        );
+        // 한 번만 쓴다.
+        assert_eq!(ignored_answer(&s, &ev_perm_prompt()), None);
+    }
+
+    /// 답한 뒤 같은 에이전트의 다른 이벤트가 먼저 오면 결정이 먹은 것이다. 뒤의 알림은 새 요청이다.
+    #[test]
+    fn answer_is_settled_by_next_event() {
+        let now = Timestamp::now();
+        let id = uuid::Uuid::new_v4();
+        for next in [
+            SessionEvent::ToolFinished { agent_id: None },
+            ev_tool(),
+            ev_prompt(),
+            SessionEvent::Stopped { reply: None },
+        ] {
+            let mut s = session();
+            apply(&mut s, &ev_perm_id(id), now);
+            apply(
+                &mut s,
+                &SessionEvent::PermissionAnswered { request_id: id },
+                now,
+            );
+            apply(&mut s, &next, now);
+            assert_eq!(ignored_answer(&s, &ev_perm_prompt()), None, "{next:?}");
+            apply(&mut s, &ev_perm_prompt(), now);
+            assert_eq!(
+                s.pending,
+                Some(PendingRequest::Permission {
+                    request_id: None,
+                    tool_name: String::new(),
+                    summary: "needs permission".into(),
+                    agent_id: None,
+                }),
+                "{next:?}"
+            );
+        }
+    }
+
+    /// 다른 에이전트의 알림은 답한 요청과 상관없다.
+    #[test]
+    fn prompt_from_other_agent_is_not_the_answered_request() {
+        let now = Timestamp::now();
+        let id = uuid::Uuid::new_v4();
+        let mut s = session();
+        apply(&mut s, &ev_perm_id(id), now);
+        apply(
+            &mut s,
+            &SessionEvent::PermissionAnswered { request_id: id },
+            now,
+        );
+        let other = SessionEvent::PermissionPrompt {
+            message: "needs permission".into(),
+            agent_id: Some("sub".into()),
+        };
+        assert_eq!(ignored_answer(&s, &other), None);
     }
 
     /// 타임아웃: 터미널이 계속 묻고 있으므로 상태는 그대로, 보드에서는 답할 수 없게 된다.

@@ -15,6 +15,7 @@ import '../state/jira_team.dart' show JiraEasyStore;
 import '../state/status_groups.dart';
 import '../theme/tokens.dart';
 import 'board_worktrees.dart';
+import 'diff_review.dart';
 import 'common.dart';
 import 'context_menu.dart' show ContextMenuRegion;
 import 'dialog_kit.dart' show showConfirm;
@@ -846,6 +847,28 @@ class _ProjectHeader extends StatelessWidget {
 }
 
 /// 크게 보기.
+/// 세션 칸 위에 덮는 diff 리뷰(M6.2). 열리고 닫힐 때만 다시 그린다. 닫혀 있으면 아래(터미널)로 눌림이 지나간다.
+class _ReviewLayer extends StatelessWidget {
+  const _ReviewLayer({required this.controller, required this.session});
+  final BoardController controller;
+  final Session session;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<int>(
+    valueListenable: controller.reviewsChanged,
+    builder: (context, _, _) => switch (controller.reviewOf(session.key)) {
+      null => const SizedBox.shrink(),
+      final review => DiffReview(
+        key: ValueKey('review-${session.key}'),
+        controller: controller,
+        session: session,
+        projectId: session.projectId ?? '',
+        target: review,
+      ),
+    },
+  );
+}
+
 class FocusView extends StatelessWidget {
   const FocusView({
     super.key,
@@ -853,9 +876,13 @@ class FocusView extends StatelessWidget {
     required this.session,
     this.autofocus = true,
     this.compact = false,
+    this.hidden = false,
   });
   final BoardController controller;
   final Session session;
+
+  /// 칸 뒤에 붙여 둔 숨은 탭: 터미널만 (안내·권한 칸 없이). 위젯 구조는 보일 때와 같게 두어 터미널이 이어진다.
+  final bool hidden;
 
   /// 터미널이 스스로 포커스를 잡는다. 분할 화면에서는 활성 칸만 true.
   final bool autofocus;
@@ -900,8 +927,8 @@ class FocusView extends StatelessWidget {
       ),
     );
 
-    final inPopup = ApprovalPopupHost.handles(context, s.answerableRequestId, split: compact);
-    final permission = s.pending is PermissionPending && !inPopup
+    final inPopup = hidden || ApprovalPopupHost.handles(context, s.answerableRequestId, split: compact);
+    final permission = !hidden && s.pending is PermissionPending && !inPopup
         ? Container(
             margin: const EdgeInsets.only(bottom: S.s2),
             padding: const EdgeInsets.all(S.s3),
@@ -929,7 +956,9 @@ class FocusView extends StatelessWidget {
       // 분할 칸은 칸 테두리 안에 작은 여백.
       // 권한 요청·안내는 터미널 오른쪽 위에 겹쳐 띄운다. 터미널을 줄이면 Claude Code가 화면 전체를 다시 그린다(2026-12-08).
       final ready = connected && !controller.isResuming(s.id);
-      final banners = [
+      final banners = hidden
+          ? const <Widget>[]
+          : [
         ?permission,
         if (finished)
           notice(
@@ -978,14 +1007,19 @@ class FocusView extends StatelessWidget {
           color: p.mainFill == null ? null : p.terminal.background,
           borderRadius: compact ? BorderRadius.circular(R.sm) : null,
         ),
-        child: TerminalPane(
-          key: ValueKey('terminal-${owned.tag}'),
-          hub: controller.pty,
-          tag: owned.tag,
-          agent: s.agent,
-          readOnly: finished || !connected,
-          autofocus: autofocus,
-          workspace: s.workspace,
+        // 리뷰(M6.2)가 열린 동안 터미널은 포커스를 잡지 않는다(Esc·글자가 보이지 않는 입력칸으로 가지 않게).
+        child: ValueListenableBuilder<int>(
+          valueListenable: controller.reviewsChanged,
+          builder: (context, _, _) => TerminalPane(
+            key: ValueKey('terminal-${owned.tag}'),
+            hub: controller.pty,
+            tag: owned.tag,
+            agent: s.agent,
+            readOnly: finished || !connected,
+            autofocus: autofocus && controller.reviewOf(s.key) == null,
+            workspace: s.workspace,
+            hidden: hidden,
+          ),
         ),
       );
       final inset = compact ? S.s2 : S.s3;
@@ -995,6 +1029,9 @@ class FocusView extends StatelessWidget {
           builder: (context, box) => Stack(
             children: [
               Positioned.fill(child: terminal),
+              // diff 리뷰(M6.2)는 터미널을 빼지 않고 위에 덮는다: 크기가 바뀌면 Claude Code가 화면 전체를 다시 그린다.
+              // 숨겨 둔 칸(최근 탭)에는 띄우지 않는다: 포커스를 가져가면 안 된다.
+              if (!hidden) Positioned.fill(child: _ReviewLayer(controller: controller, session: s)),
               if (banners.isNotEmpty)
                 Positioned(
                   top: inset,
@@ -1031,7 +1068,18 @@ class FocusView extends StatelessWidget {
       ),
     );
 
-    // observed: 터미널은 IDE에 있다. IDE에서 답하라는 안내와 지금 상태.
+    // observed: 터미널은 IDE에 있다. IDE에서 답하라는 안내와 지금 상태. 리뷰(M6.2)를 열면 그 위에 덮는다.
+    return Stack(
+      children: [
+        Positioned.fill(child: _observedBody(context, compact, permission, row)),
+        Positioned.fill(child: _ReviewLayer(controller: controller, session: s)),
+      ],
+    );
+  }
+
+  Widget _observedBody(BuildContext context, bool compact, Widget? permission, Widget Function(String, String, {bool mono}) row) {
+    final p = context.pal;
+    final s = session;
     return SingleChildScrollView(
       padding: EdgeInsets.all(compact ? S.s3 : S.s4),
       child: Column(

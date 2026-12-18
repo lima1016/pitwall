@@ -12,6 +12,7 @@ import '../theme/tokens.dart';
 import 'common.dart' show StatusGlyph;
 import 'dialog_kit.dart' show PwPressable;
 import 'session_card.dart' show shownReply;
+import 'turn_chip.dart';
 import 'context_menu.dart';
 import 'slop_draggable.dart';
 
@@ -284,7 +285,9 @@ class SidebarSessionRow extends StatelessWidget {
       semanticLabel: '${s.name}, ${L.status(s.status)}',
       color: selected ? rowBg : const Color(0x00000000),
       padding: const EdgeInsets.fromLTRB(S.s2, 5, 6, 5),
-      child: Row(
+      child: _withTurn(
+        s,
+        Row(
         children: [
           // 대기면 옅은 고리로 한 번 더 눈에 띄게.
           Container(
@@ -331,6 +334,7 @@ class SidebarSessionRow extends StatelessWidget {
           ],
         ],
       ),
+      ),
     );
     // 지금 세션: 왼쪽 프로젝트 색 선 (프로젝트 줄 강조와 같은 모양).
     row = Stack(
@@ -364,6 +368,24 @@ class SidebarSessionRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 차례 요약이 있으면 이름 아래에 칩 줄을 하나 더 둔다 (DESIGN.md 4.10). 없으면 한 줄 그대로.
+Widget _withTurn(Session s, Widget row) {
+  final turn = s.turn;
+  if (turn == null) return row;
+  return Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      row,
+      Padding(
+        // 상태 점(12) + 간격 뒤, 이름과 같은 자리에서 시작한다.
+        padding: const EdgeInsets.only(left: 12 + S.s2 - 1, top: 2),
+        child: TurnChip(key: ValueKey('sidebar-turn-${s.key}'), summary: turn),
+      ),
+    ],
+  );
 }
 
 /// 사이드바에서 끄는 세션. 크게 보기 칸의 탭 끌기(`Session`)와 섞이지 않게 따로 감싼다.

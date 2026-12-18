@@ -65,10 +65,14 @@ pub fn hook_command_for(exe: &Path, kind: HookKind, agent: Agent) -> String {
     }
 }
 
-/// Claude Code가 끝나기를 기다리지 않는 hook: 도구 전·후(세션·전역 모두, DESIGN.md 4.1·4.5).
+/// Claude Code가 끝나기를 기다리지 않는 hook: 도구 전·후·실패(세션·전역 모두, DESIGN.md 4.1·4.5).
 /// 도구마다 기다렸다. 늦게 와도 state.rs가 거른다. Codex는 기다리지 않는 hook이 없다.
 fn is_async(kind: HookKind, agent: Agent) -> bool {
-    agent == Agent::Claude && matches!(kind, HookKind::PreToolUse | HookKind::PostToolUse)
+    agent == Agent::Claude
+        && matches!(
+            kind,
+            HookKind::PreToolUse | HookKind::PostToolUse | HookKind::PostToolUseFailure
+        )
 }
 
 fn kinds(agent: Agent) -> &'static [HookKind] {
@@ -132,6 +136,11 @@ fn pitwall_hook_event(cmd: &str) -> Option<&str> {
 
 /// pitwall hook 명령이면 프로그램 뒤 인자 부분(`hook …`).
 fn pitwall_args(cmd: &str) -> Option<&str> {
+    pitwall_parts(cmd).map(|(_, rest)| rest)
+}
+
+/// pitwall hook 명령이면 (프로그램 경로, 뒤 인자 부분). PowerShell 작은따옴표 경로의 `''`는 그대로 둔다.
+fn pitwall_parts(cmd: &str) -> Option<(&str, &str)> {
     let cmd = cmd.trim_start();
     let cmd = cmd.strip_prefix('&').map_or(cmd, str::trim_start);
     let (program, rest) = if let Some(quoted) = cmd.strip_prefix('"') {
@@ -156,7 +165,7 @@ fn pitwall_args(cmd: &str) -> Option<&str> {
     ["pitwall", "pitwall.exe", "pitwall-hook", "pitwall-hook.exe"]
         .iter()
         .any(|n| name.eq_ignore_ascii_case(n))
-        .then_some(rest)
+        .then_some((program, rest))
 }
 
 /// PowerShell 작은따옴표 문자열(`''`는 `'` 하나)의 끝에서 나눈다: (따옴표 안, 닫는 따옴표 뒤).
@@ -378,7 +387,56 @@ pub fn state_of_for(root: &Value, exe: &Path, agent: Agent) -> HookState {
     if !all_commands(root).any(|(_, c)| is_pitwall_command(c)) {
         return HookState::Missing;
     }
-    let exact = kinds(agent).iter().all(|&k| {
+    if matches_exe(root, exe, agent) || on_other_copy(root, exe, agent) {
+        HookState::Installed
+    } else {
+        HookState::Outdated
+    }
+}
+
+/// 모든 이벤트가 `exe` 대신 다른 pitwall 홈의 있는 hook 사본(`<홈>/bin/pitwall-hook.exe`)으로 연결돼 있는지.
+/// 설치본과 개발 빌드는 홈이 달라 사본 경로가 다르지만, hook은 경로와 상관없이 같은 서버로 보낸다 (DESIGN.md 4.1).
+pub fn on_other_copy(root: &Value, exe: &Path, agent: Agent) -> bool {
+    let mut seen: Vec<PathBuf> = Vec::new();
+    for (event, cmd) in all_commands(root) {
+        let Some(kind) = kinds(agent).iter().find(|k| k.as_str() == event) else {
+            continue;
+        };
+        if !is_ours(cmd, *kind, agent) {
+            continue;
+        }
+        let Some((program, _)) = pitwall_parts(cmd) else {
+            continue;
+        };
+        let path = PathBuf::from(program.replace("''", "'"));
+        if seen.contains(&path) {
+            continue;
+        }
+        seen.push(path.clone());
+        if is_hook_copy(&path)
+            && pitwall_core::paths::compare_key(&path) != pitwall_core::paths::compare_key(exe)
+            && matches_exe(root, &path, agent)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// `<폴더>/bin/pitwall-hook(.exe)` 파일이 있는지.
+fn is_hook_copy(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case(crate::hook_exe::FILE_NAME))
+        && path
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|n| n.eq_ignore_ascii_case("bin"))
+        && path.is_file()
+}
+
+/// 모든 이벤트에 `exe`로 만든 pitwall 명령이 맞는 async로 있는지.
+fn matches_exe(root: &Value, exe: &Path, agent: Agent) -> bool {
+    kinds(agent).iter().all(|&k| {
         let ours = ours_for(root, k, agent);
         let wanted = hook_command_for(exe, k, agent);
         // Codex는 옛 명령이 함께 남아 있으면 아직 고칠 것이 있다.
@@ -392,12 +450,7 @@ pub fn state_of_for(root: &Value, exe: &Path, agent: Agent) -> HookState {
                 .all(|(_, h)| {
                     (h.get("async").and_then(Value::as_bool) == Some(true)) == is_async(k, agent)
                 })
-    });
-    if exact {
-        HookState::Installed
-    } else {
-        HookState::Outdated
-    }
+    })
 }
 
 /// 설정 파일의 hook 상태. 파일이 없으면 `Missing`, JSON이 아니면 오류.
@@ -413,6 +466,18 @@ pub fn status_for(settings: &Path, exe: &Path, agent: Agent) -> Result<HookState
         exe,
         agent,
     ))
+}
+
+/// [`status_for`]와 같고, 다른 pitwall 홈의 사본으로 연결돼 있는지([`on_other_copy`])도 함께.
+pub fn status_detail_for(
+    settings: &Path,
+    exe: &Path,
+    agent: Agent,
+) -> Result<(HookState, bool), InitError> {
+    let root = read_root(settings)?;
+    let state = state_of_for(&root, exe, agent);
+    let other = state == HookState::Installed && !matches_exe(&root, exe, agent);
+    Ok((state, other))
 }
 
 /// 설정 파일을 읽어 JSON으로. 없으면 빈 객체.
@@ -848,7 +913,10 @@ mod tests {
         let v = session_settings(&exe());
         for kind in HookKind::ALL {
             let hook = &v["hooks"][kind.as_str()][0]["hooks"][0];
-            let tool = matches!(kind, HookKind::PreToolUse | HookKind::PostToolUse);
+            let tool = matches!(
+                kind,
+                HookKind::PreToolUse | HookKind::PostToolUse | HookKind::PostToolUseFailure
+            );
             assert_eq!(
                 hook.get("async").and_then(Value::as_bool),
                 tool.then_some(true),
@@ -1001,7 +1069,10 @@ mod tests {
         let mut v = json!({});
         install(&mut v, &exe()).unwrap();
         for k in HookKind::ALL {
-            let tool = matches!(k, HookKind::PreToolUse | HookKind::PostToolUse);
+            let tool = matches!(
+                k,
+                HookKind::PreToolUse | HookKind::PostToolUse | HookKind::PostToolUseFailure
+            );
             assert_eq!(
                 v["hooks"][k.as_str()][0]["hooks"][0]
                     .get("async")
@@ -1438,6 +1509,54 @@ mod tests {
             hook_command_for(&copy(), HookKind::Stop, Agent::Claude),
             hook_command(&copy(), HookKind::Stop)
         );
+    }
+
+    /// 다른 pitwall 홈(설치본·개발 빌드)의 사본으로 연결돼 있으면, 그 사본이 있는 동안은 연결됨이다.
+    /// 설정 파일은 하나라 홈마다 서로 낡았다고 보면 켤 때마다 연결 창이 뜬다.
+    #[test]
+    fn hooks_on_another_pitwall_copy_count_as_installed() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = dir
+            .path()
+            .join("other-home")
+            .join("bin")
+            .join(crate::hook_exe::FILE_NAME);
+        std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+        std::fs::write(&other, b"hook").unwrap();
+        for agent in [Agent::Claude, Agent::Codex] {
+            let mut v = json!({});
+            install_for(&mut v, &other, agent).unwrap();
+            assert_eq!(
+                state_of_for(&v, &copy(), agent),
+                HookState::Installed,
+                "{agent:?}"
+            );
+            assert!(on_other_copy(&v, &copy(), agent), "{agent:?}");
+            assert!(!on_other_copy(&v, &other, agent), "{agent:?}");
+        }
+        // 이벤트 일부만 다른 사본이면 낡음.
+        let mut v = json!({});
+        install_for(&mut v, &other, Agent::Claude).unwrap();
+        v["hooks"]["Stop"][0]["hooks"][0]["command"] = json!(hook_command(&copy(), HookKind::Stop));
+        assert_eq!(state_of(&v, &copy()), HookState::Outdated);
+        // 사본 파일이 없어지면 낡음.
+        let mut v = json!({});
+        install_for(&mut v, &other, Agent::Claude).unwrap();
+        std::fs::remove_file(&other).unwrap();
+        assert_eq!(state_of(&v, &copy()), HookState::Outdated);
+        assert!(!on_other_copy(&v, &copy(), Agent::Claude));
+    }
+
+    /// 사본이 아닌 실행 파일(예전 서버 exe 직접 실행)은 있어도 낡음 그대로다.
+    #[test]
+    fn hooks_on_a_server_exe_elsewhere_stay_outdated() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = dir.path().join("bin").join("pitwall.exe");
+        std::fs::create_dir_all(server.parent().unwrap()).unwrap();
+        std::fs::write(&server, b"server").unwrap();
+        let mut v = json!({});
+        install(&mut v, &server).unwrap();
+        assert_eq!(state_of(&v, &copy()), HookState::Outdated);
     }
 
     #[test]

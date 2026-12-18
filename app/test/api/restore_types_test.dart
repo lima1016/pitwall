@@ -30,6 +30,12 @@ void main() {
     expect(r.label, 'feat/login');
   });
 
+  test('tag: 분할 배치의 옛 탭 key. 없거나 비었으면 null', () {
+    expect(Resumable.fromJson({...item(), 'tag': 'tag-1'})!.tag, 'tag-1');
+    expect(Resumable.fromJson(item())!.tag, isNull);
+    expect(Resumable.fromJson({...item(), 'tag': ''})!.tag, isNull);
+  });
+
   test('브랜치가 없으면 이름은 작업 폴더의 마지막 조각', () {
     expect(Resumable.fromJson(item(branch: null))!.label, 'login');
   });

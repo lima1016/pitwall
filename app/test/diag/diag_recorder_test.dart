@@ -99,6 +99,45 @@ void main() {
     expect(t.samples.last.first, 60000 + 10999 * 5000);
   });
 
+  test('빈 프롬프트 백스페이스처럼 답이 없을 수 있는 키는 다음 보냄부터 다시 잰다', () {
+    r.start(_env);
+    r.inputSent(pane: 1, maySilent: true);
+    later(30);
+    r.inputSent(pane: 1, maySilent: true);
+    later(400);
+    r.inputSent(pane: 1); // 글자: 여기서부터
+    later(9);
+    r.arrived(1);
+    final s = r.stop()!;
+    expect(s.echoMs, [9]);
+    expect(s.timeline.counts['input'] ?? 0, 0);
+  });
+
+  test('답이 없을 수 있는 키 뒤 150ms 넘어 온 출력은 그 키의 답으로 세지 않는다', () {
+    r.start(_env);
+    r.inputSent(pane: 1, maySilent: true);
+    later(543);
+    r.arrived(1);
+    r.inputSent(pane: 1, maySilent: true);
+    later(2500);
+    final s = r.stop()!;
+    expect(s.echoMs, isEmpty);
+    expect(s.timeline.counts['input'] ?? 0, 0);
+    expect(s.timeline.counts['missing'] ?? 0, 0);
+  });
+
+  test('글자를 보내고 답을 기다리는 동안 누른 키는 처음 시각을 지우지 않는다', () {
+    r.start(_env);
+    r.inputSent(pane: 1);
+    later(100);
+    r.inputSent(pane: 1, maySilent: true);
+    later(100);
+    r.arrived(1);
+    final s = r.stop()!;
+    expect(s.echoMs, [200]);
+    expect(s.timeline.counts['input'], 1);
+  });
+
   test('출력 도착을 먼저 세고 포커스가 바뀌어도 이중 집계하지 않는다', () {
     r.start(_env);
     r.inputSent(pane: 1);
@@ -179,9 +218,9 @@ void main() {
     expect(r.switching, isNull, reason: '기록 중이 아니면 재지 않는다');
     r.start(_env);
     later(60000);
-    for (final (ms, kept) in [(30, true), (228, true), (12, false)]) {
+    for (final (ms, how) in [(30, 'kept'), (228, 'kept'), (12, 'new')]) {
       r.switchBegin();
-      r.switchTerminal(kept: kept, cols: 226, rows: 68, wide: 750);
+      r.switchTerminal(how: how, cols: 226, rows: 68, wide: 750);
       r.switchWork(layoutUs: 2000, paintUs: ms * 500);
       r.switchWork(paintUs: 1000);
       later(ms);

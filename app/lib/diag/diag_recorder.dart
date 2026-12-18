@@ -241,8 +241,9 @@ class DiagSwitch {
   final int _startUs;
   int frameUs = 0, layoutUs = 0, paintUs = 0;
 
-  /// 숨겨 둔 터미널을 이어 썼는지. null이면 터미널이 없는 전환(팀 채널 등).
-  bool? kept;
+  /// 터미널을 어떻게 얻었는지: `warm`(칸 뒤에 붙여 둔 그리기 객체째), `kept`(숨겨 둔 터미널만), `new`.
+  /// null이면 터미널이 없는 전환(팀 채널 등).
+  String? how;
   int cols = 0, rows = 0;
 
   /// 보이는 화면의 ASCII 밖 글자 수(한글 등). 글자 모양 캐시가 빈 채로 그리는 양.
@@ -251,11 +252,11 @@ class DiagSwitch {
   String toText(String Function(int ms) at) {
     int ms(int us) => (us / 1000).round();
     final head = 'switch ${ms(frameUs)}ms @${at(atMs)}';
-    final k = kept;
+    final k = how;
     if (k == null) return '$head · no terminal';
     final other = frameUs - layoutUs - paintUs;
     return '$head · term layout ${ms(layoutUs)}ms paint ${ms(paintUs)}ms · other ${ms(other < 0 ? 0 : other)}ms'
-        ' · ${k ? 'kept' : 'new'} ${cols}x$rows · wide $wide';
+        ' · $k ${cols}x$rows · wide $wide';
   }
 }
 
@@ -764,6 +765,12 @@ class DiagRecorder extends ChangeNotifier {
   final _waitingContent = <Object, DateTime>{};
   final _pending = <Object, DateTime>{};
   final _warned = <Object>{};
+
+  /// 기다리는 보냄이 답이 없을 수 있는 키(백스페이스·방향키·Tab…)인 칸. 빈 프롬프트에서는 화면에 아무것도 오지 않는다.
+  final _silent = <Object>{};
+
+  /// 답이 없을 수 있는 키에 이보다 늦게 온 출력은 그 키의 답이 아닌 것으로 본다(다른 출력이 우연히 온 것).
+  static const _silentAnswer = Duration(milliseconds: 150);
   final _stages = <Object, Map<InputStage, int>>{};
   /// [pane]의 입력이 [stage]에 닿았다. 그 시각(us)을 돌려준다(기록 중이 아니면 -1).
   int inputStage(Object pane, InputStage stage) {
@@ -795,12 +802,12 @@ class DiagRecorder extends ChangeNotifier {
     _afterFrame(() => _switchDone(w));
   }
 
-  /// 전환한 칸의 터미널: 숨겨 둔 것을 이어 썼는지, 크기, 보이는 넓은 글자 수.
-  void switchTerminal({required bool kept, required int cols, required int rows, required int wide}) {
+  /// 전환한 칸의 터미널: 어떻게 얻었는지([DiagSwitch.how]), 크기, 보이는 넓은 글자 수.
+  void switchTerminal({required String how, required int cols, required int rows, required int wide}) {
     final w = _switch;
     if (w == null) return;
     w
-      ..kept = kept
+      ..how = how
       ..cols = cols
       ..rows = rows
       ..wide = wide;
@@ -838,7 +845,7 @@ class DiagRecorder extends ChangeNotifier {
   void _expireInputs(DateTime now) {
     for (final entry in _pending.entries) {
       final d = now.difference(entry.value).inMilliseconds;
-      if (d >= 2000 && _warned.add(entry.key)) note(Incident.missing, d);
+      if (d >= 2000 && !_silent.contains(entry.key) && _warned.add(entry.key)) note(Incident.missing, d);
     }
   }
 
@@ -905,6 +912,7 @@ class DiagRecorder extends ChangeNotifier {
     _composingOut = false;
     _waitingContent.clear();
     _pending.clear();
+    _silent.clear();
     _stages.clear();
     _warned.clear();
     _build = 0;
@@ -1277,6 +1285,7 @@ class DiagRecorder extends ChangeNotifier {
     _expireInputs(_clock());
     _waitingContent.clear();
     _pending.clear();
+    _silent.clear();
     _stages.clear();
     _warned.clear();
     _removeTimings(_onTimings);
@@ -1459,11 +1468,14 @@ class DiagRecorder extends ChangeNotifier {
   }
 
   /// PTY로 무언가 보냈다. 답이 오기 전 다음 보냄은 처음 시각을 지우지 않는다.
-  void inputSent({Object pane = 0}) {
+  /// 단 기다리던 것이 답이 없을 수 있는 키([maySilent])였으면 이번 보냄부터 다시 잰다.
+  void inputSent({Object pane = 0, bool maySilent = false}) {
     if (_s == null) return;
     if (_pending.length >= 128 && !_pending.containsKey(pane)) {
-      _warned.remove(_pending.keys.first);
-      _pending.remove(_pending.keys.first);
+      final first = _pending.keys.first;
+      _warned.remove(first);
+      _silent.remove(first);
+      _pending.remove(first);
     }
     final stages = _stages.remove(pane);
     if (stages != null) {
@@ -1474,7 +1486,15 @@ class DiagRecorder extends ChangeNotifier {
       }
     }
     _waitingContent.remove(pane);
-    _pending.putIfAbsent(pane, _clock);
+    if (!_pending.containsKey(pane) || _silent.contains(pane)) {
+      _pending[pane] = _clock();
+      _warned.remove(pane);
+      if (maySilent) {
+        _silent.add(pane);
+      } else {
+        _silent.remove(pane);
+      }
+    }
   }
 
   /// PTY 출력 조각. 보낸 뒤 첫 출력까지 시간(echo)과 화면 지우기·동기화 시작을 센다. 내용은 남기지 않는다.
@@ -1488,7 +1508,8 @@ class DiagRecorder extends ChangeNotifier {
   void arrived(Object pane, [Uint8List? bytes]) {
     final s = _s;
     if (s == null) return;
-    final at = _pending.remove(pane);
+    var at = _pending.remove(pane);
+    if (_silent.remove(pane) && at != null && _clock().difference(at) > _silentAnswer) at = null;
     final start = _waitingContent.remove(pane) ?? at;
     if (start != null) {
       if (bytes != null && syncMarkerOnly(bytes)) {
