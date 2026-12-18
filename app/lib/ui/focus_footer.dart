@@ -12,9 +12,10 @@ import 'common.dart' show PwIconButton;
 import 'context_chip.dart';
 import 'live_session.dart';
 import 'pr_chip.dart';
+import 'turn_chip.dart';
 
 class FocusFooter extends StatelessWidget {
-  const FocusFooter({super.key, required this.session, this.controller, this.loadPr});
+  const FocusFooter({super.key, required this.session, this.controller, this.loadPr, this.loadTurn});
   final Session session;
 
   /// 있으면 사용률만 바뀐 갱신에도 다시 그린다 (M6.7: 그런 갱신은 크게 보기를 다시 빌드하지 않는다).
@@ -22,6 +23,9 @@ class FocusFooter extends StatelessWidget {
 
   /// PR 칩을 묻는 곳. 없으면 [controller]의 API (테스트가 바꾼다).
   final PrLoader? loadPr;
+
+  /// 차례 기록을 묻는 곳. 없으면 [controller]의 API (테스트가 바꾼다).
+  final TurnLoader? loadTurn;
 
   static const height = 28.0;
 
@@ -41,6 +45,7 @@ class FocusFooter extends StatelessWidget {
         controller: controller,
         builder: (context, s) {
           final load = loadPr ?? controller?.api?.sessionPr;
+          final turnLoad = loadTurn ?? controller?.api?.sessionTurn;
           return Row(
             children: [
               // 컨텍스트 사용률: 맨 앞, 긴 막대 (2026-12-02 시작 시각 대신).
@@ -64,6 +69,11 @@ class FocusFooter extends StatelessWidget {
                   ],
                 ),
               ),
+              // 이번 차례 기록 (DESIGN.md 4.10). 쉬거나 끝났을 때만 서버가 요약을 보낸다.
+              if ((s.turn, turnLoad) case (final t?, final l?)) ...[
+                const SizedBox(width: S.s4),
+                TurnChipButton(sessionId: s.id, summary: t, load: l),
+              ],
               if (load != null && s.branch != null && !(controller?.isSleeping(s.key) ?? false)) ...[
                 const SizedBox(width: S.s4),
                 PrChipView(sessionId: s.id, load: load),

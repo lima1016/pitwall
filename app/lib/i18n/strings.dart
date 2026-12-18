@@ -1236,6 +1236,21 @@ abstract class Strings {
 
   /// 세션 목록 줄의 안 본 완료 칩. 짧게.
   String get unseenChip;
+
+  /// 차례 기록 칩·창 (DESIGN.md 4.10). 테스트 결과는 한 단어.
+  String get turnTestPass;
+  String get turnTestFail;
+  String get turnTestRan;
+  String get turnTestNone;
+  String turnChipTip(String test, int files);
+  String get turnTitle;
+  String get turnTests;
+  String get turnFiles;
+  String get turnDenied;
+  String get turnOther;
+  String turnMore(int n);
+  String get turnTruncated;
+  String get turnLoadFailed;
   String get clearFinished;
   String get clearFinishedTitle;
   String clearFinishedBody(int n);

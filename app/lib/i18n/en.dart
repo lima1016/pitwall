@@ -2287,6 +2287,32 @@ class EnStrings extends Strings {
   @override
   final unseenChip = 'New';
   @override
+  final turnTestPass = 'passed';
+  @override
+  final turnTestFail = 'failed';
+  @override
+  final turnTestRan = 'ran';
+  @override
+  final turnTestNone = 'not run';
+  @override
+  String turnChipTip(String test, int files) => 'Tests $test · $files files changed';
+  @override
+  final turnTitle = 'This turn';
+  @override
+  final turnTests = 'Tests';
+  @override
+  final turnFiles = 'Changed files';
+  @override
+  final turnDenied = 'Blocked';
+  @override
+  final turnOther = 'Other commands';
+  @override
+  String turnMore(int n) => '$n more';
+  @override
+  final turnTruncated = 'Partly recorded';
+  @override
+  final turnLoadFailed = 'Could not read the record';
+  @override
   final clearFinished = 'Clear finished';
   @override
   final clearFinishedTitle = 'Clear finished sessions?';
