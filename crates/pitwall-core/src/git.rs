@@ -322,7 +322,7 @@ impl Drop for SlotGuard<'_> {
 
 /// 상태 조회용 실행 ([`READONLY_FLAGS`]). 실패하면 stderr를 오류로 돌려준다.
 /// 패널 읽기([`in_panel`])면 [`READONLY_PARALLEL`]개까지만 함께 돈다.
-fn git_readonly(dir: &Path, args: &[&str]) -> Result<String, GitError> {
+pub(crate) fn git_readonly(dir: &Path, args: &[&str]) -> Result<String, GitError> {
     let _slot = PANEL.with(|p| p.get()).then(|| READONLY_SLOTS.enter());
     checked_output(
         command("git")

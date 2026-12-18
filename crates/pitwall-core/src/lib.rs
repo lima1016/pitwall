@@ -4,6 +4,7 @@ pub mod accounts;
 pub mod agent;
 pub mod atomic_file;
 pub(crate) mod conpty;
+pub mod diff;
 pub mod discover;
 pub mod events;
 pub mod files;

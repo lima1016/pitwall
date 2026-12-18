@@ -601,7 +601,8 @@ fn files_error(e: FilesError) -> Response {
         | FilesError::NotWorktree
         | FilesError::Escapes
         | FilesError::NotAFile
-        | FilesError::Ignored => StatusCode::BAD_REQUEST,
+        | FilesError::Ignored
+        | FilesError::BadBase => StatusCode::BAD_REQUEST,
     };
     error(status, e)
 }
