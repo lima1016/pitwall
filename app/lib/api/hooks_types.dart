@@ -24,7 +24,7 @@ enum HookState {
 
 /// `GET /api/hooks/status` (`?agent=codex`).
 class HookStatus {
-  const HookStatus({required this.state, required this.settingsPath, this.needsTrust = false});
+  const HookStatus({required this.state, required this.settingsPath, this.needsTrust = false, this.otherCopy = false});
   final HookState state;
 
   /// [HookState.unavailable]이면 빈 문자열.
@@ -33,21 +33,33 @@ class HookStatus {
   /// Codex만: pitwall hook이 있는데 Codex에서 아직 승인하지 않았다(`/hooks`).
   final bool needsTrust;
 
+  /// 다른 pitwall 홈(설치본·개발 빌드)의 hook 사본으로 연결돼 있다. 연결됨으로 본다.
+  final bool otherCopy;
+
   static HookStatus? parse(Object? json) {
     if (json is! Map) return null;
     final state = HookState.parse(json['state']);
     if (state == HookState.unavailable) return const HookStatus(state: HookState.unavailable, settingsPath: '');
     final path = json['settings_path'];
     if (state == null || path is! String) return null;
-    return HookStatus(state: state, settingsPath: path, needsTrust: json['needs_trust'] == true);
+    return HookStatus(
+      state: state,
+      settingsPath: path,
+      needsTrust: json['needs_trust'] == true,
+      otherCopy: json['other_copy'] == true,
+    );
   }
 
   @override
   bool operator ==(Object other) =>
-      other is HookStatus && other.state == state && other.settingsPath == settingsPath && other.needsTrust == needsTrust;
+      other is HookStatus &&
+      other.state == state &&
+      other.settingsPath == settingsPath &&
+      other.needsTrust == needsTrust &&
+      other.otherCopy == otherCopy;
 
   @override
-  int get hashCode => Object.hash(state, settingsPath, needsTrust);
+  int get hashCode => Object.hash(state, settingsPath, needsTrust, otherCopy);
 }
 
 /// 미리 보기 한 줄: 이 이벤트에 이 명령을 추가하거나(경로가 바뀌었으면) 고친다.

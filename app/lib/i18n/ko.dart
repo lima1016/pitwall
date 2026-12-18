@@ -726,6 +726,8 @@ class KoStrings extends Strings {
   @override
   final hooksStateInstalled = '연결됨';
   @override
+  final hooksStateOtherCopy = '연결됨 · 다른 pitwall';
+  @override
   final hooksStateMissing = '연결 안 됨';
   @override
   final hooksStateOutdated = '다시 연결 필요';

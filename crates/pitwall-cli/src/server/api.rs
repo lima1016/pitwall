@@ -179,8 +179,15 @@ pub(super) async fn team_blocker(st: &AppState, agent: Agent) -> Option<Response
     (state != "ready").then(|| error(StatusCode::CONFLICT, format!("codex_{state}")))
 }
 
-fn status_body(agent: Agent, path: &std::path::Path, state: init::HookState) -> serde_json::Value {
+fn status_body(
+    agent: Agent,
+    path: &std::path::Path,
+    (state, other_copy): (init::HookState, bool),
+) -> serde_json::Value {
     let mut v = json!({ "state": state, "settings_path": path });
+    if other_copy {
+        v["other_copy"] = json!(true);
+    }
     if agent == Agent::Codex {
         v["needs_trust"] = json!(codex_needs_trust(path, state));
     }
@@ -197,8 +204,8 @@ pub async fn hooks_status(State(st): State<AppState>, Query(q): Query<HooksQuery
         Err(r) => return *r,
     };
     match blocking(move || {
-        let state = init::status_for(&settings, &exe, agent)?;
-        Ok::<_, InitError>(status_body(agent, &settings, state))
+        let status = init::status_detail_for(&settings, &exe, agent)?;
+        Ok::<_, InitError>(status_body(agent, &settings, status))
     })
     .await
     {
@@ -228,8 +235,8 @@ async fn hooks_apply(st: AppState, agent: Agent, remove: bool) -> Response {
     };
     let done = blocking(move || {
         let applied = init::apply_for(&settings, &exe, remove, agent)?;
-        let state = init::status_for(&settings, &exe, agent)?;
-        let mut body = status_body(agent, &settings, state);
+        let status = init::status_detail_for(&settings, &exe, agent)?;
+        let mut body = status_body(agent, &settings, status);
         body["changed"] = json!(applied.changed);
         body["backup_path"] = json!(applied.backup);
         Ok::<_, InitError>(body)

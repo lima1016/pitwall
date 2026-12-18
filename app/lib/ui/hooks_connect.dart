@@ -531,6 +531,7 @@ class _HooksSettingsSectionState extends State<HooksSettingsSection> {
         final pending = _codex && h?.state == HookState.installed && h!.needsTrust;
         final (label, color) = switch (h?.state) {
           HookState.installed when pending => (L.codexTrustPending, p.hot),
+          HookState.installed when h!.otherCopy => (L.hooksStateOtherCopy, p.ok),
           HookState.installed => (L.hooksStateInstalled, p.ok),
           HookState.missing => (L.hooksStateMissing, p.muted),
           HookState.outdated => (L.hooksStateOutdated, p.hot),

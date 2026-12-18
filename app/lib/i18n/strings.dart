@@ -355,6 +355,9 @@ abstract class Strings {
   String get settingsClaude;
   String get hooksSettingsHint;
   String get hooksStateInstalled;
+
+  /// 다른 pitwall(설치본·개발 빌드)의 hook으로 연결됨.
+  String get hooksStateOtherCopy;
   String get hooksStateMissing;
   String get hooksStateOutdated;
   String get hooksStateUnknown;

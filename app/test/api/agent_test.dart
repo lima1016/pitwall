@@ -35,6 +35,13 @@ void main() {
     expect(HookStatus.parse({'state': 'missing'}), isNull);
   });
 
+  test('다른 pitwall 홈의 사본으로 연결됨: other_copy를 읽는다', () {
+    final other = HookStatus.parse({'state': 'installed', 'settings_path': 's.json', 'other_copy': true})!;
+    expect(other.otherCopy, isTrue);
+    expect(other.state.needsConnect, isFalse);
+    expect(HookStatus.parse({'state': 'installed', 'settings_path': 's.json'})!.otherCopy, isFalse);
+  });
+
   test('마지막 에이전트: Codex만 파일에 남기고 Claude로 돌리면 키를 뺀다', () async {
     final dir = Directory.systemTemp.createTempSync('pitwall_agent_');
     addTearDown(() => dir.deleteSync(recursive: true));

@@ -152,6 +152,9 @@ void main() {
     await tester.pump();
     expect(find.byKey(const ValueKey('settings-claude')), findsOneWidget);
     expect(find.text(ko.hooksStateInstalled), findsOneWidget);
+    c.debugSetHooks(const HookStatus(state: HookState.installed, settingsPath: _path, otherCopy: true));
+    await tester.pump();
+    expect(find.text(ko.hooksStateOtherCopy), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('hooks-disconnect')));
     await tester.pump();

@@ -737,6 +737,8 @@ class EnStrings extends Strings {
   @override
   final hooksStateInstalled = 'Connected';
   @override
+  final hooksStateOtherCopy = 'Connected · another pitwall';
+  @override
   final hooksStateMissing = 'Not connected';
   @override
   final hooksStateOutdated = 'Needs reconnecting';
