@@ -169,20 +169,26 @@ class FirstRunTools extends StatelessWidget {
 }
 
 /// hook이 없거나 경로가 낡았을 때 보드 위에 보이는 카드. 상태를 모르면 그리지 않는다.
+/// Claude Code가 괜찮으면 Codex가 낡았을 때(연결했던 hook 실행 파일이 없어짐 등) Codex 카드를 보인다.
+/// Codex를 연결한 적이 없으면(missing) 띄우지 않는다.
 class HooksConnectCard extends StatelessWidget {
   const HooksConnectCard({super.key, required this.controller});
   final BoardController controller;
 
   @override
   Widget build(BuildContext context) {
-    final state = controller.hooks?.state;
+    final claude = controller.hooks?.state;
+    final codex = claude != null && claude.needsConnect
+        ? false
+        : controller.hooksFor(Agent.codex)?.state == HookState.outdated;
+    final state = codex ? HookState.outdated : claude;
     if (state == null || !state.needsConnect) return const SizedBox.shrink();
     final p = context.pal;
     final outdated = state == HookState.outdated;
     return Padding(
       padding: const EdgeInsets.fromLTRB(28, 16, 28, 0),
       child: Container(
-        key: const ValueKey('hooks-connect-card'),
+        key: ValueKey(codex ? 'codex-hooks-connect-card' : 'hooks-connect-card'),
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
           color: p.surface,
@@ -196,21 +202,23 @@ class HooksConnectCard extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  outdated ? L.hooksCardTitleOutdated : L.hooksCardTitle,
+                  codex ? L.codexCardTitleOutdated : (outdated ? L.hooksCardTitleOutdated : L.hooksCardTitle),
                   style: F.text(size: 13.5, weight: 590, color: p.fg),
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  outdated ? '${L.hooksCardOutdated} ${L.hooksCardBody}' : L.hooksCardBody,
+                  codex
+                      ? L.hooksCardOutdated
+                      : (outdated ? '${L.hooksCardOutdated} ${L.hooksCardBody}' : L.hooksCardBody),
                   style: F.text(size: 12, color: p.muted, height: 1.45),
                 ),
               ],
             );
             final button = PwButton(
-              key: const ValueKey('hooks-connect'),
+              key: ValueKey(codex ? 'codex-hooks-connect' : 'hooks-connect'),
               label: L.hooksConnect,
               icon: Icons.power_outlined,
-              onPressed: () => showHooksConnectDialog(context, controller),
+              onPressed: () => showHooksConnectDialog(context, controller, agent: codex ? Agent.codex : Agent.claude),
             );
             final icon = Container(
               width: 32,
