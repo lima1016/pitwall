@@ -134,14 +134,12 @@ M6.3·M6.9가 쓰는 위치:
 | `working` | `queued`, `idle`이 되면 한 번에 하나(세션당 50개, 넘으면 오래된 것 `dropped`) |
 | `needs_permission`, `needs_input` | `held`, PTY에 아무것도 안 씀, 풀리면 위 규칙 |
 | 끝난 세션 | `dropped`. `SessionEnd`로 끝나면 5초 뒤에도 끝나 있을 때 팀에서 뺀다(`/clear`는 바로 다시 시작한다) |
-| 치다 만 입력(`\r` 없는 입력 뒤 `\r`·Ctrl+C·Esc 두 번 전, 지워 비워도 그대로. 터미널 자동 응답(포커스·질의 응답·마우스), 글을 넣지 않는 키, 권한·질문 화면의 숫자·화살표는 입력 아님) | `queued` |
+| 사용자가 치다 만 입력이 있음 | `queued` |
 
-- 제출 뒤 hook이 오지 않는 입력(예: hook 없는 슬래시 명령)이면 그 세션 큐는 다음 hook까지 기다린다(타이머 없음).
-
-- 입력: 세션이 보낸 것은 `[팀 · <보낸 이름>에게서] <본문>`, 사용자는 앞머리 없이. 터미널에 넣을 때만 팀원 이름·`all` 앞 `@`를 뺀다(`@inje` → `inje`, Claude Code가 파일 참조로 읽지 않게), 채널 본문은 그대로. bracketed paste + `ENTER_DELAY` 뒤 `\r`, 기존 PTY 입력 큐(4.5)만. [확인 필요] 긴 입력·`$`·한글이 잘리지 않는지.
-- 답 올리기: 팀원마다 "답 기다림"(메모리). 켜기 = 허브가 팀 메시지를 넣고 Enter를 쓴 때, 또는 허브가 Enter를 건너뛴 붙여넣기를 사용자가 제출한 때. 켜진 세션의 `Stop`: 본문이 있으면 `reply` 하나, `background_tasks`가 비면 끔. 끄기만: `StopFailure`·`SessionEnd`·세션 끝·팀에서 빠짐·짝 없는 `UserPromptSubmit` 가운데 사용자가 그 터미널에서 친 제출(하위 에이전트 완료 메시지처럼 아무도 안 친 것은 끄지 않는다). 꺼진 세션의 `Stop`은 무시. 하위 claude(같은 tag, 다른 `session_id`)의 hook은 무시.
+- 입력: 세션이 보낸 것은 `[팀 · <보낸 이름>에게서] <본문>`, 사용자는 앞머리 없이. bracketed paste 뒤 `\r`, 기존 PTY 입력 큐(4.5)만.
+- 답 올리기: 허브가 넣은 지시에 대한 `Stop`만 `reply`로 올린다. 사용자가 터미널에서 직접 시킨 일은 올리지 않는다.
 - 반복 방지: 사용자 메시지 없이 세션끼리 보낸 메시지 20개 초과(여러 명에게 보낸 하나는 1개) 또는 팀 내 세션 발신이 60초 30개를 초과하면 멈춘다. 사용자 지시는 연속 횟수만 초기화한다. 멈추면 `team send`는 409 `team_paused`, `queued`·`held`는 얼린다. 사용자 메시지는 받아 기록하지만 [이어가기] 뒤에 넣는다. 멈춤은 `resume`([이어가기])으로만 풀린다.
-- 새 Codex 팀원은 첫 입력에서 hook이 시작되므로 팀 안내를 첫 지시 앞에 넣고 팀 환경 변수를 준다. Claude 전용 도구 인자는 주지 않는다. 배치 실행은 안내를 큐로 보낸다. Codex도 전역 hook 연결과 신뢰가 필요하다.
+- Codex 팀원도 전역 hook 연결과 신뢰가 필요하다.
 - 기존 세션을 넣으면 안내 메시지 한 통을 위 규칙으로 넣는다(자체 `SendMessage`는 막지 못한다).
 
 ---
@@ -173,7 +171,6 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
   - 읽기 자체가 실패하면(잠김 등) 옮기거나 덮어쓰지 않고, 30초마다 다시 읽어 그동안 모은 기록과 합쳐 쓴다.
 - **`session-hooks.json`**: 서버 시작 때 쓴다. `{"hooks": {<각 이벤트>: [{"hooks":[{"type":"command","command":"\"<hook exe>\" hook <이벤트> --session"}]}]}, "statusLine": {"type":"command","command":"\"<hook exe>\" statusline","padding":0}}`.
 - **앱 쪽 파일** (`%APPDATA%\pitwall\`, macOS `~/Library/Application Support/pitwall/`): `app_settings.json`은 화면 설정만(토큰·포트 없음, 모르는 필드 보존). 깨졌으면 저장할 때 `app_settings.json.bad` 하나로 남기고 기본값에서 시작. 예외 `server_exe`는 사용자가 넣고 앱은 읽기만(7.2). 그 밖 `pets/`, `logs/app.log`(1MB), `logs/update.log`·`uninstall.log`(256KB), 각 `.1` 하나. 앱은 `config.toml`의 `[notifications]`만 읽는다.
-
 
 ---
 
@@ -353,16 +350,12 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - **오류 코드**: `unauthorized`(401/403), `unreachable`, `tls`, `not_found`(404), `redirect`, `http_insecure`, `unsupported_os`, `login_mismatch`, `other`. Jira는 `bad_request`(400), `jql`(400, `message` 200자), `needs_screen`(422), `unknown_result`(504), `too_many`(422), `no_active_sprint`(404). 없는 `:site` 404 `not_found`, Jira 401·403은 401, 그 밖 Jira·연결 오류 502.
 - **주기 확인 예외** (Jira 알림, 유일한 주기 접속): Jira 계정 ≥1, 알림 켬, `/ws` 클라이언트 ≥1일 때만. 간격 1·5·15분(기본 5).
   - 기준 시각만 기록하거나 건너뛰는 주기에는 자격 증명 저장소를 읽지 않는다. 조회 직전에 해당 사이트의 토큰만 읽는다.
-  - 사이트마다 할당 검색 1번(≤20, `expand=changelog`), 멘션 후보 검색 1번(≤20), 후보가 있으면 이슈마다 댓글 1번(≤10).
-  - 시간 조건은 `-<분>m`(지난 확인 이후 + 1분 겹침). 429면 그 사이트는 두 주기 건너뛴다. 재시도 루프 없음.
-  - Cloud `/rest/api/2/search/jql`, Server `/rest/api/2/search`, 댓글 `/rest/api/2/issue/{key}/comment?orderBy=-created`. 멘션 표기 `[~accountid:<id>]`(Server `[~<name>]`).
+  - 429면 그 사이트는 두 주기 건너뛴다. 재시도 루프 없음.
 - **PR·CI 칩 (M6.5-3)**: 읽기만, 크게 보기에서 열 때·↻ 때만 `gh` 한 번.
 - **Jira 작업 공간 (M6.5-J2, J3)**: 사용자가 고르거나 누를 때만, 타이머 없음.
-  - 값 목록·즐겨찾기 필터·보드는 사이트별 30분 메모리 캐시.
   - 쓰기는 상태 전환(`POST /issue/{key}/transitions`), 댓글(`POST /issue/{key}/comment`), 담당자 바꾸기뿐. 누를 때 한 번, 서버·앱 모두 재시도 없음(시간 초과 `unknown_result`). 본문 64 KiB 상한.
   - 멘션 조각은 서버가 `[~accountid:<id>]`/`[~<name>]`로 만든다. id는 `[A-Za-z0-9:._@-]{1,128}`만.
   - 댓글 본문·JQL은 로그에 남기지 않는다.
-  - 검색: Cloud `/rest/api/2/search/jql`(nextPageToken, 전체 개수 없음), Server `/rest/api/2/search`(startAt, total). 멘션 후보 `/rest/api/2/user/viewissue/search`(Cloud `query`, Server `username`).
 
 ---
 
@@ -401,7 +394,6 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - **M6.11** macOS(Apple Silicon, 미리 보기): `pitwall-macos-arm64.zip`(ad-hoc 서명, `.sha256`·`.sig`·`.sshsig`). `install.sh`는 sha256과 `.sshsig`가 모두 맞을 때만 설치한다. 앱 안 업데이트는 M6.8처럼 확인한 뒤 `renamex_np(RENAME_SWAP)`로 번들째 맞바꾸고, 실패하면 되돌리거나 설치 명령만 보인다. 샌드박스 끔.
 - **코드 서명**: Authenticode 없이 릴리스(계획 없음). `irm | iex`가 막히면 `install.cmd`. zip은 ed25519 서명(비밀 `UPDATE_SIGNING_KEY`, 공개 키 `app/lib/update/signature.dart`·`.github/update-signing-key.pub.pem`·`install.sh`). macOS zip에는 같은 키의 SSH 서명(`.sshsig`, 이름 `pitwall-release`)도 붙인다: Mac에 기본으로 있는 `ssh-keygen`으로 확인한다.
 
-
 ---
 
 ## 13. 결정 기록
@@ -414,36 +406,24 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-11-10 | `needs_input`은 `notification_type`으로 | 문구 해석보다 안정적 |
 | 2026-11-10 | `runtime.json`에 별도 ACL 없음 | 프로필 기본 ACL로 충분 |
 | 2026-12-05 | 단, `PITWALL_HOME`이 프로필 밖이면 `runtime.json`만 사용자·SYSTEM·Administrators로 잠금(`icacls`, 토큰 쓰기 전) | `C:\pitwall`은 Authenticated Users 수정 권한을 상속, unsafe 금지 |
-| 2026-11-10 | Origin 없는 요청은 토큰만 검사 | 비브라우저 클라이언트, 브라우저는 Origin으로 막힘 |
 | 2026-11-14 | 첫 지시는 `claude "<prompt>"` 인자 | PTY 입력 타이밍이 깨지기 쉽다 |
-| 2026-12-04 | 첫 지시 앞에 `--` | `-`로 시작하는 지시가 옵션으로 읽혔다 |
 | 2026-12-12 | Codex CLI도 hook으로 붙인다 | 상태·권한을 Claude Code와 같은 구조로 받는다 |
 | 2026-12-12 | Codex 컨텍스트는 터미널 제목으로 | hook에 없고, 대화 기록 파일을 읽지 않으려고 |
-| 2026-12-12 | Codex hook 명령은 Windows에서 `& "…"`로 시작 | Codex가 PowerShell로 돌려 따옴표로 시작하면 실행되지 않는다 |
 | 2026-12-07 | npm `claude.cmd`는 안의 exe를 바로 띄운다 | cmd를 거치면 첫 지시에 흔한 문자(괄호·따옴표·줄바꿈)를 못 쓴다 |
 | 2026-12-08 | 새 worktree 준비 명령은 두지 않는다(#306 되돌림) | claude를 바로 띄우려면 따로 돌릴 칸이 필요하고, 없어도 Claude가 스스로 설치한다(사용자 결정) |
 | 2026-11-14 | 살아 있는 tag에 다른 id면 observed, 단 세션 hook의 `SessionStart`는 늘 다시 묶음(2026-12-18) | 하위 claude는 세션 hook이 없고, 터미널 안 `/resume`이 observed가 되면 터미널을 못 봄(herdr처럼 터미널이 기준) |
 | 2026-11-14 | 배치 `claude`에 cmd 특수 문자 인자 거부 | 명령 주입(BatBadBut) |
-| 2026-11-14 | 기존 worktree는 `git worktree list` 경로만 | 임의 폴더 실행 방지 |
 | 2026-11-14 | 겹친 권한 요청은 앞 것을 결정 없이 터미널로 | 허용 경로를 만들지 않음 |
 | 2026-11-14 | hook 타임아웃 = 서버 대기 50초 + 5초 | 마지막 순간 경합 방지 |
-| 2026-11-14 | 메모리 경로는 요청 경로·실제 경로 둘 다 검사, `\`·`:` 거부 | 링크·ADS 우회 |
 | 2026-11-14 | 메모리 409는 자동으로 덮어쓰지 않음 | 세션이 고친 `CLAUDE.md` 보호 |
 | 2026-11-20 | 프로젝트 탐색은 서버가 정한 홈 아래 깊이 2, 100개 | 요청 값 없이 비용 상한 |
 | 2026-11-30 | 클라이언트는 Flutter 앱, 서버 API만 씀 | 가볍고 따로 고칠 수 있음 |
-| 2026-11-30 | 앱은 Bearer 헤더, `Origin` 없음 | 토큰이 하위 프로토콜 로그에 안 남음 |
 | 2026-11-30 | 화면 설정은 `app_settings.json`, `runtime.json`과 분리 | 비밀 없는 파일 |
 | 2026-11-30 | 앱은 Flutter 플러그인을 들이지 않음 | 개발자 모드 요구 회피 |
 | 2026-11-30 | `Ctrl+C`는 항상 PTY, `Ctrl+A` 선택 뺌 | claude 중단 키 보존 |
 | 2026-11-30 | 포트 bind 실패면 `127.0.0.1:0`으로 한 번 | Windows 예약 포트 |
-| 2026-11-30 | 알림 문구는 이름·상태만 | 잠금 화면에 프롬프트를 남기지 않음 |
-| 2026-11-30 | 앱 종료는 앱이 띄운 서버만, pid·이미지 이름 확인 | 몰래 죽이지 않음, pid 재사용 |
-| 2026-11-30 | 자식 프로세스는 `CREATE_NO_WINDOW` 한 곳 | 콘솔 창 번쩍임 |
 | 2026-12-09 | 릴리스 앱은 부모 콘솔에 붙지 않음(`AttachConsole`은 디버그만) | 앱만 닫아도 그 콘솔과 서버가 같이 꺼졌다(#335) |
-| 2026-11-30 | hook 설치는 미리 보기 → [추가]로만, `init.rs` 한 곳 | 사용자 설정을 확인 없이 안 씀 |
 | 2026-12-05 | `settings.json`: BOM 허용, 쓰기 직전 다시 읽기, 링크는 대상에 쓰기, 백업·`.bak`·`broken` 최근 3개 | BOM이면 hook을 못 지웠다, 백업이 끝없이 쌓였다 |
-| 2026-11-30 | CLI에 권한 응답 없음, `send`는 `needs_permission` 거절 | 권한은 사람만 답한다 |
-| 2026-11-30 | CLI 종료 코드 0~7 | 메시지 파싱 없이 분기 |
 | 2026-12-08 | 팀 메시지는 pitwall 서버 중계, 팀원은 Claude Code 자체 메시징을 막음 | 팀 경계·기록·반복 방지를 한 곳에서 |
 | 2026-12-09 | 채널에서 시킨 일의 답은 Stop hook의 last_assistant_message로 pitwall이 올림, 터미널에서 직접 시킨 일은 안 올림 | 토큰 0, 사용자 결정(채팅방처럼) |
 | 2026-12-16 | 세션 카드에 Stop의 last_assistant_message 첫 줄(120자)을 보임, 알림·로그에는 안 씀 | 사용자 결정, transcript 안 읽음 |
@@ -454,7 +434,6 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-08 | 트레이는 아이콘 오른쪽 클릭 메뉴 [알림 끄기]·[종료]만. 알림 끄기는 저장하지 않고(다시 켜면 풀림), 종료는 창 X와 같은 길(7.2) | 창을 열지 않고 끄는 길이 없었음 (#271) |
 | 2026-12-01 | 자동 포커스 없음, 긴 권한 요약은 [전체 보기] | 의도치 않은 허용 방지 |
 | 2026-12-01 | 업데이트는 누를 때만, 자동 확인 끌 수 있음 | 세션이 끊김, 첫 외부 접속 |
-| 2026-12-01 | 외부 연동은 서버만, 등록 주소만, 열거나 누를 때만 | 연동 없이도 핵심 동작, 주기 작업 없음 |
 | 2026-12-01 | owned는 `--settings session-hooks.json`, 전역 hook 중복은 버림 | 전역 설정 안 바꾸고 권한 중복 방지 |
 | 2026-12-01 | hook은 `bin/pitwall-hook.exe` 사본 실행 | 실행 중 exe 교체 충돌 |
 | 2026-12-05 | hook 사본은 이름 바꾸기 한 번으로 교체, 계속 실행 중이면 `.old`로 옮긴 뒤 | 두 번 바꾸는 사이 hook이 파일을 못 찾았다, 옛 사본이 남으면 고친 hook이 안 쓰인다 |
@@ -524,17 +503,13 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-05 | 프로젝트·Jira 계정을 지우면 `app_settings.json`의 그 id 값(펼침·순서, 팀 보드·멈춤 상태·보기)도 지움 | 주인 없는 값이 쌓임 |
 | 2026-12-04 | 루프백 클라이언트는 프록시 무시 | 토큰·결정이 회사 프록시로 나갔다 |
 | 2026-12-04 | hook은 서버 본문을 넘기지 않고 결정을 다시 만든다 | 영구 허용 필드 주입 방지 |
-| 2026-12-04 | `hook`·`statusline`은 인자 오류도 exit 0 | exit 2는 "막기" |
 | 2026-12-04 | `/ws` 없으면 권한 요청 바로 204 | 매 요청 50초 멈춤 |
 | 2026-12-05 | `/ws` 서버 Ping 15초, Ping 뒤 무응답 30초(절전 뒤 다시 잼)·보내기 10초면 닫음 | 멈춘 앱이 UI 연결로 남았고, 막힌 보내기가 연결을 붙잡았다 |
 | 2026-12-05 | hook 300 ms, 권한 요청 전 health 300 ms 확인 | 멈춘 서버에서 도구 호출마다 2초, 권한마다 55초 |
 | 2026-12-05 | hook·statusline은 pid의 이미지 이름(`pitwall.exe`)과 포트 소유 pid를 본 뒤 토큰을 보냄 | 남은 `runtime.json` 포트를 다른 프로그램이 들으면 토큰이 샜다 |
 | 2026-12-04 | git 명령 시간 제한 | blocking 스레드가 잡혔다 |
 | 2026-12-05 | 모든 git에 `core.fsmonitor=false` | 저장소 설정의 fsmonitor 명령이 주기 `status`마다 실행된다 |
-| 2026-12-04 | `server.lock` 독점 | 두 서버가 동시에 떴다 |
 | 2026-12-05 | `server.lock` 읽기 공유·짧게 다시 시도 | 백신·색인기가 잠깐 열면 "이미 실행 중"이 될 수 있었다(추정) |
-| 2026-12-04 | 재연결 3번 실패해도 서버를 다시 띄우지 않음 | 일부러 끈 서버 |
-| 2026-12-05 | 앱이 띄운 서버만 죽으면 다시 띄움(1·2·5초, 5분 3번) | 강제 종료 뒤 세션이 다 사라짐 |
 | 2026-12-05 | 새 기능은 앱 안 파일, 그 전은 GitHub | 접속 없음, 안 늘어남 |
 | 2026-12-08 | 새 세션 기본 위치는 메인 폴더, 새 worktree는 고를 때만. 메인 폴더 세션 이름은 서킷 | 큰 프로젝트에서 세션마다 체크아웃이 느리고 디스크를 쓴다(사용자 결정) |
 | 2026-12-08 | 빌드 결과는 worktree에 그대로 두고 메인으로 옮기지 않는다 | 경량화, Orca처럼 각 worktree가 제 빌드를 가진다 |
@@ -542,8 +517,6 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-04 | "이전 대화 열기"는 id 없는 `--resume` | 대화 기록 내용을 읽지 않음 |
 | 2026-12-05 | #38 없앰, #39는 읽기 전용 PR·CI 칩만(`gh` 한 번) | Claude Code가 하는 일, 가벼움 우선 |
 | 2026-12-08 | GitLab 계정 연결 없앰(옛 항목은 시작 때 토큰과 함께 지움) | 저장·확인만 하고 쓰는 기능이 없었음 |
-| 2026-12-04 | 릴리스 zip에 ed25519 서명 | `.sha256`만으로는 계정 탈취에 약함 |
 | 2026-12-05 | 푼 앱 exe 버전 = 태그 확인 | 서명은 zip만 덮어 옛 zip 되올리기 가능 |
-| 2026-12-04 | install.ps1은 온라인 설치에서 확인값과 서명을 모두 요구함, 남의 폴더 안 지움 | 검증 없는 설치·삭제 |
 | 2026-12-08 | 설치 폴더는 릴리스 이름만 지움(목록은 코드·install.ps1·release.yml) | zip에 맨 위 폴더가 없어 다운로드 폴더에 풀면 통째로 지웠다 |
 | 2026-12-08 | 설치·업데이트가 넣은 맨 위 이름을 `pitwall-files.txt`에 남기고, 제거·업데이트는 그것과 릴리스 이름의 교집합만 다룸(없으면 릴리스 이름) | 사용자의 `data`·`LICENSE`까지 지웠다(사용자 결정) |
