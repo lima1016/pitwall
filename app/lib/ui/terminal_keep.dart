@@ -24,6 +24,21 @@ class TerminalRelay implements PtyView {
   /// 숨은 탭이 다시 그려야 할 일(다시 연결)을 만났다. 남겨 둔 터미널을 버린다.
   VoidCallback? onStale;
 
+  /// 숨긴다: 출력은 [decoder]로 터미널에 바로 쓴다. 다시 그려야 할 일을 만나면 [stale].
+  void hide(ByteConversionSink decoder, VoidCallback stale) {
+    target = null;
+    _hiddenBytes = 0;
+    _hidden = decoder;
+    onStale = stale;
+  }
+
+  /// 다시 보인다: 출력을 [view]에 넘긴다.
+  void show(PtyView view) {
+    _hidden = null;
+    onStale = null;
+    target = view;
+  }
+
   @override
   void write(Uint8List data) {
     final t = target;
@@ -93,7 +108,11 @@ class TerminalKeep {
     if (value == _capacity) return;
     _capacity = value;
     _trim();
+    capacityChanged.value++;
   }
+
+  /// [capacity]가 바뀌었다. 칸 뒤에 붙여 둔 탭 수도 줄이거나 늘린다.
+  final capacityChanged = ValueNotifier<int>(0);
 
   void _trim() {
     while (_kept.length > _capacity) {
@@ -113,11 +132,7 @@ class TerminalKeep {
   bool keep(String tag, KeptTerminal k) {
     if (!(isOpen?.call(tag) ?? true)) return false;
     _drop(tag);
-    k.relay
-      ..target = null
-      .._hiddenBytes = 0
-      .._hidden = k.decoder
-      ..onStale = () => _drop(tag);
+    k.relay.hide(k.decoder, () => _drop(tag));
     // 숨은 동안 키 입력은 없다. 터미널이 스스로 내는 응답(커서 위치 질의 등)은 그대로 보낸다.
     k.terminal.onOutput = (data) => _hub.reply(tag, data);
     k.terminal.onResize = null;
@@ -135,6 +150,9 @@ class TerminalKeep {
       ..onStale = null;
     return k;
   }
+
+  /// 붙여 둘 숨은 탭 수(칸마다 화면 뒤에 붙여 두는 탭 수도 이 값을 따른다).
+  int get capacity => _capacity;
 
   /// 탭이 닫힌 tag를 뗀다.
   void retain(bool Function(String tag) open) {

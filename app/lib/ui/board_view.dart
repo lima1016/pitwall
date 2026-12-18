@@ -853,9 +853,13 @@ class FocusView extends StatelessWidget {
     required this.session,
     this.autofocus = true,
     this.compact = false,
+    this.hidden = false,
   });
   final BoardController controller;
   final Session session;
+
+  /// 칸 뒤에 붙여 둔 숨은 탭: 터미널만 (안내·권한 칸 없이). 위젯 구조는 보일 때와 같게 두어 터미널이 이어진다.
+  final bool hidden;
 
   /// 터미널이 스스로 포커스를 잡는다. 분할 화면에서는 활성 칸만 true.
   final bool autofocus;
@@ -900,8 +904,8 @@ class FocusView extends StatelessWidget {
       ),
     );
 
-    final inPopup = ApprovalPopupHost.handles(context, s.answerableRequestId, split: compact);
-    final permission = s.pending is PermissionPending && !inPopup
+    final inPopup = hidden || ApprovalPopupHost.handles(context, s.answerableRequestId, split: compact);
+    final permission = !hidden && s.pending is PermissionPending && !inPopup
         ? Container(
             margin: const EdgeInsets.only(bottom: S.s2),
             padding: const EdgeInsets.all(S.s3),
@@ -929,7 +933,9 @@ class FocusView extends StatelessWidget {
       // 분할 칸은 칸 테두리 안에 작은 여백.
       // 권한 요청·안내는 터미널 오른쪽 위에 겹쳐 띄운다. 터미널을 줄이면 Claude Code가 화면 전체를 다시 그린다(2026-12-08).
       final ready = connected && !controller.isResuming(s.id);
-      final banners = [
+      final banners = hidden
+          ? const <Widget>[]
+          : [
         ?permission,
         if (finished)
           notice(
@@ -986,6 +992,7 @@ class FocusView extends StatelessWidget {
           readOnly: finished || !connected,
           autofocus: autofocus,
           workspace: s.workspace,
+          hidden: hidden,
         ),
       );
       final inset = compact ? S.s2 : S.s3;
