@@ -465,7 +465,7 @@ Future<void> saveTerminalTrace(DiagSummary s) async {
     await file.writeAsString(trace.toJsonl(), flush: true);
     s.tracePath = file.path;
     final kb = (trace.bytes + 1023) ~/ 1024;
-    s.traceNote = 'terminal trace: ${file.path} (${kb}KB${trace.full ? ', full' : ''})';
+    s.traceNote = 'terminal trace: ${file.path} (${kb}KB${trace.cut ? ', cut' : ''})';
   } on FileSystemException catch (e) {
     s.traceNote = 'terminal trace: save failed (${e.osError?.message ?? e.message})';
   }

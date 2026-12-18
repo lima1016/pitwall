@@ -41,15 +41,19 @@ void main() {
     expect(l[5], {'ms': 15, 'p': p, 'k': 'text', 'n': 3});
   });
 
-  test('한글 화면과 마지막 표시까지 UTF-8 바이트 상한을 지킨다', () {
-    final t = make(maxBytes: 300);
-    for (var i = 0; i < 4; i++) {
-      t.begin(cols: 60, rows: 1, cursorX: 0, cursorY: 0, screen: ['한' * 60]);
+  test('상한을 넘으면 오래된 앞부분을 버리고 env·cut 뒤에 남은 부분을 둔다. 바이트 수는 파일과 같다', () {
+    final t = make(maxBytes: 2000);
+    final p = t.begin(cols: 60, rows: 1, cursorX: 0, cursorY: 0, screen: ['한' * 60]);
+    for (var i = 0; i < 100; i++) {
+      t.output(p, List.filled(40, 0x61));
     }
-    expect(t.full, isTrue);
+    expect(t.cut, isTrue);
     expect(utf8.encode(t.toJsonl()).length, t.bytes);
-    expect(t.bytes, lessThanOrEqualTo(300));
-    expect(lines(t).last['k'], 'full');
+    expect(t.bytes, lessThanOrEqualTo(2000));
+    final l = lines(t);
+    expect(l[0]['k'], 'env');
+    expect(l[1], {'k': 'cut'});
+    expect(l.where((e) => e['k'] == 'out'), isNotEmpty);
   });
 
   test('칸마다 다른 번호', () {
@@ -59,16 +63,32 @@ void main() {
     expect(a, isNot(b));
   });
 
-  test('상한을 넘으면 그 뒤는 남기지 않고 full 한 줄로 끝낸다', () {
-    final t = make(maxBytes: 300);
+  test('조각을 넘길 때마다 generation이 바뀌고, 다시 시작한 칸은 같은 번호로 그 조각 맨 앞에 남는다', () {
+    final t = make(maxBytes: 2000);
     final p = t.begin(cols: 1, rows: 1, cursorX: 0, cursorY: 0, screen: const []);
-    for (var i = 0; i < 20; i++) {
+    var gen = t.generation;
+    var again = 0;
+    for (var i = 0; i < 100; i++) {
+      // 칸은 기록에 쓰기 전에 generation을 보고 화면부터 다시 남긴다(TerminalPane._trace).
+      if (t.generation != gen) {
+        gen = t.generation;
+        expect(t.begin(pane: p, again: 'segment', cols: 1, rows: 1, cursorX: 0, cursorY: 0, screen: const []), p);
+        again++;
+      }
       t.output(p, List.filled(40, 0x61));
     }
-    expect(t.full, isTrue);
+    expect(again, greaterThan(3));
     final l = lines(t);
-    expect(l.last['k'], 'full');
-    expect(l.where((e) => e['k'] == 'full'), hasLength(1));
-    expect(t.toJsonl().length, lessThan(300 + 100));
+    final firstOfPane = l.firstWhere((e) => e['p'] == p);
+    expect(firstOfPane['k'], 'begin');
+    expect(firstOfPane['again'], 'segment');
+  });
+
+  test('한 줄이 조각보다 크면 내용 대신 skip만 남긴다', () {
+    final t = make(maxBytes: 2000);
+    final p = t.begin(cols: 1, rows: 1, cursorX: 0, cursorY: 0, screen: const []);
+    t.output(p, List.filled(1000, 0x61));
+    expect(lines(t).last, {'ms': 0, 'p': p, 'k': 'skip'});
+    expect(t.cut, isFalse);
   });
 }
