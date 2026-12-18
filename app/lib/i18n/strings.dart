@@ -1247,7 +1247,6 @@ abstract class Strings {
   String get turnTests;
   String get turnFiles;
   String get turnDenied;
-  String get turnOther;
   String turnMore(int n);
   String get turnTruncated;
   String get turnLoadFailed;

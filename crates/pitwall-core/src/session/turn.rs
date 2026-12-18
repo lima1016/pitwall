@@ -35,8 +35,6 @@ pub struct CommandRun {
 pub struct TurnLog {
     pub tests: Vec<CommandRun>,
     pub files: Vec<String>,
-    /// 테스트가 아닌 명령.
-    pub commands: Vec<CommandRun>,
     pub denied: Vec<String>,
     pub truncated: bool,
 }
@@ -59,7 +57,7 @@ pub enum TestState {
 }
 
 pub const COMMAND_MAX_CHARS: usize = 200;
-const COMMANDS_MAX: usize = 30;
+const TESTS_MAX: usize = 30;
 const FILES_MAX: usize = 200;
 const DENIED_MAX: usize = 10;
 
@@ -75,12 +73,12 @@ impl TurnLog {
                     command,
                     result: outcome,
                 };
-                if self.tests.len() + self.commands.len() >= COMMANDS_MAX {
+                // 테스트가 아닌 명령은 남기지 않는다(창에 보이지 않는다).
+                if !is_test_command(&run.command) {
+                } else if self.tests.len() >= TESTS_MAX {
                     self.truncated = true;
-                } else if is_test_command(&run.command) {
-                    self.tests.push(run);
                 } else {
-                    self.commands.push(run);
+                    self.tests.push(run);
                 }
             }
             ToolRecord::Files(paths) => {
@@ -399,7 +397,6 @@ mod tests {
         log.record(cmd("cargo test", Outcome::Pass));
         assert_eq!(log.summary().unwrap().test, TestState::Pass);
         assert_eq!(log.tests.len(), 3);
-        assert_eq!(log.commands.len(), 1);
         log.clear();
         assert_eq!(log, TurnLog::default());
     }
@@ -408,9 +405,9 @@ mod tests {
     fn limits_set_truncated() {
         let mut log = TurnLog::default();
         for i in 0..40 {
-            log.record(cmd(&format!("echo {i}"), Outcome::Pass));
+            log.record(cmd(&format!("cargo test t{i}"), Outcome::Pass));
         }
-        assert_eq!(log.commands.len(), COMMANDS_MAX);
+        assert_eq!(log.tests.len(), TESTS_MAX);
         assert!(log.truncated);
         let mut log = TurnLog::default();
         log.record(ToolRecord::Files(

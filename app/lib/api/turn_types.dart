@@ -37,19 +37,16 @@ class TurnLog {
   const TurnLog({
     this.tests = const [],
     this.files = const [],
-    this.commands = const [],
     this.denied = const [],
     this.truncated = false,
   });
   final List<TurnRun> tests;
   final List<String> files;
 
-  /// 테스트가 아닌 명령.
-  final List<TurnRun> commands;
   final List<String> denied;
   final bool truncated;
 
-  bool get isEmpty => tests.isEmpty && files.isEmpty && commands.isEmpty && denied.isEmpty;
+  bool get isEmpty => tests.isEmpty && files.isEmpty && denied.isEmpty;
 
   static TurnLog parse(Object? v) {
     if (v is! Map) return const TurnLog();
@@ -67,7 +64,6 @@ class TurnLog {
     return TurnLog(
       tests: runs(v['tests']),
       files: texts(v['files']),
-      commands: runs(v['commands']),
       denied: texts(v['denied']),
       truncated: v['truncated'] == true,
     );

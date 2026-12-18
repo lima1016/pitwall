@@ -2305,8 +2305,6 @@ class EnStrings extends Strings {
   @override
   final turnDenied = 'Blocked';
   @override
-  final turnOther = 'Other commands';
-  @override
   String turnMore(int n) => '$n more';
   @override
   final turnTruncated = 'Partly recorded';

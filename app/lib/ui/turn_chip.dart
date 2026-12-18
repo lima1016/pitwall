@@ -147,7 +147,6 @@ class _TurnPanel extends StatelessWidget {
   final Future<TurnLog> future;
 
   static const _filesShown = 8;
-  static const _commandsShown = 5;
 
   @override
   Widget build(BuildContext context) {
@@ -187,11 +186,6 @@ class _TurnPanel extends StatelessWidget {
                   ]),
                 if (log.denied.isNotEmpty)
                   ..._group(p, L.turnDenied, [for (final d in log.denied) _line(p, Icons.block, p.hot, d)]),
-                if (log.commands.isNotEmpty)
-                  ..._group(p, L.turnOther, [
-                    for (final r in log.commands.take(_commandsShown)) _run(p, r),
-                    if (log.commands.length > _commandsShown) _more(p, log.commands.length - _commandsShown),
-                  ]),
                 if (log.truncated) ...[
                   const SizedBox(height: 8),
                   Text(L.turnTruncated, style: F.text(size: 11, color: p.faint)),

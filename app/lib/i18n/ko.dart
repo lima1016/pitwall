@@ -2267,8 +2267,6 @@ class KoStrings extends Strings {
   @override
   final turnDenied = '막힘';
   @override
-  final turnOther = '그 밖의 명령';
-  @override
   String turnMore(int n) => '외 $n개';
   @override
   final turnTruncated = '일부만 기록됨';

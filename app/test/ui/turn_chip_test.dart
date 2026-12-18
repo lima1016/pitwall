@@ -61,7 +61,6 @@ void main() {
     });
     expect(log.tests.single.result, TurnTest.fail);
     expect(log.files, ['src/a.rs']);
-    expect(log.commands.single.command, 'git status');
     expect(log.denied, ['Bash: git push']);
     expect(log.truncated, isTrue);
     expect(TurnLog.parse(null).isEmpty, isTrue);
@@ -92,7 +91,6 @@ void main() {
       return const TurnLog(
         tests: [TurnRun('cargo test -p pitwall-core worktree', TurnTest.fail)],
         files: ['crates/pitwall-core/src/git.rs'],
-        commands: [TurnRun('cargo fmt', TurnTest.pass)],
         denied: ['Bash: git push origin feat/x'],
       );
     }
@@ -115,7 +113,7 @@ void main() {
     expect(find.text('cargo test -p pitwall-core worktree'), findsOneWidget);
     expect(find.text('crates/pitwall-core/src/git.rs'), findsOneWidget);
     expect(find.text('Bash: git push origin feat/x'), findsOneWidget);
-    expect(find.text('cargo fmt'), findsOneWidget);
+    expect(find.text('cargo fmt'), findsNothing);
     // 창은 칩 위로 뜬다(터미널 크기를 바꾸지 않는다).
     expect(
       tester.getRect(find.byKey(const ValueKey('turn-panel'))).bottom,
