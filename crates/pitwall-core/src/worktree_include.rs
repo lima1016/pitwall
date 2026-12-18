@@ -26,6 +26,8 @@ pub fn copy_included(main: &Path, dest: &Path) -> IncludeReport {
 struct Limits {
     bytes: u64,
     entries: u32,
+    /// 무시 파일 찾기 git 한 번의 시간 제한. 큰 저장소에서 세션 시작을 오래 붙잡지 않게.
+    git: std::time::Duration,
 }
 
 impl Limits {
@@ -33,6 +35,7 @@ impl Limits {
     const DEFAULT: Self = Self {
         bytes: 256 << 20,
         entries: 10_000,
+        git: std::time::Duration::from_secs(10),
     };
 }
 
@@ -46,11 +49,22 @@ fn copy_with_limits(main: &Path, dest: &Path, limits: Limits) -> IncludeReport {
         Ok(md) if md.is_file() && !paths::is_link(&md) && md.len() <= MAX_INCLUDE_FILE => {}
         _ => return report,
     }
-    let Some(items) = candidates(main, &list) else {
+    // 프로젝트가 저장소 맨 위가 아니면 목록 경로와 worktree 경로의 기준이 다르다.
+    if !git::is_repo_root(main) {
+        return report;
+    }
+    // git을 못 돌렸으면(시간 초과 포함) 조용히 넘기지 않는다: 앱이 "복사하지 못함"을 보인다.
+    let Some(items) = candidates(main, &list, limits.git) else {
+        report.skipped = 1;
         return report;
     };
     let mut left = limits;
     for rel in items {
+        // 위 폴더가 링크·정션이면 그 너머를 읽거나 쓰게 된다. 양쪽 다 본다.
+        if !parents_plain(main, &rel) || !parents_plain(dest, &rel) {
+            report.skipped += 1;
+            continue;
+        }
         let src = main.join(&rel);
         let dst = dest.join(&rel);
         if std::fs::symlink_metadata(&dst).is_ok() {
@@ -86,9 +100,9 @@ fn copy_with_limits(main: &Path, dest: &Path, limits: Limits) -> IncludeReport {
 }
 
 /// 목록 패턴에 맞는 추적 안 된 것 가운데 저장소 규칙으로 무시되는 것(`main` 기준 `/` 경로, 폴더는 통째로).
-fn candidates(main: &Path, list: &Path) -> Option<Vec<String>> {
+fn candidates(main: &Path, list: &Path, limit: std::time::Duration) -> Option<Vec<String>> {
     let exclude = format!("--exclude-from={}", list.display());
-    let out = git::git_readonly(
+    let out = git::git_readonly_within(
         main,
         &[
             "-c",
@@ -100,6 +114,7 @@ fn candidates(main: &Path, list: &Path) -> Option<Vec<String>> {
             "--directory",
             "-z",
         ],
+        limit,
     )
     .ok()?;
     let found: Vec<String> = out
@@ -111,10 +126,26 @@ fn candidates(main: &Path, list: &Path) -> Option<Vec<String>> {
     if found.is_empty() {
         return Some(found);
     }
-    let mut ignored = git::ignored_among(main, &found).ok()?;
+    let mut ignored = git::ignored_among(main, &found, limit).ok()?;
     ignored.sort();
     ignored.dedup();
     Some(ignored)
+}
+
+/// `rel`의 위 폴더 가운데 `root` 안에 있는 것이 모두 링크가 아닌 진짜 폴더인지(없는 폴더는 괜찮다: 새로 만든다).
+fn parents_plain(root: &Path, rel: &str) -> bool {
+    let mut at = root.to_path_buf();
+    let mut parts: Vec<&str> = rel.split('/').collect();
+    parts.pop();
+    for part in parts {
+        at.push(part);
+        match std::fs::symlink_metadata(&at) {
+            Ok(md) if paths::is_link(&md) || !md.is_dir() => return false,
+            Ok(_) => {}
+            Err(_) => return true,
+        }
+    }
+    true
 }
 
 /// 비지 않고, 절대 경로·`..`·`.git` 조각이 없다(git이 주는 값이지만 밖으로 쓰지 않게 한 번 더 본다).
@@ -330,6 +361,7 @@ mod tests {
             Limits {
                 bytes: 1000,
                 entries: 100,
+                ..Limits::DEFAULT
             },
         );
         assert!(wt.join(".env").exists());
@@ -352,10 +384,74 @@ mod tests {
             Limits {
                 bytes: 1 << 20,
                 entries: 3,
+                ..Limits::DEFAULT
             },
         );
         assert!(!wt.join("many").exists());
         assert_eq!(r.skipped, 1);
+    }
+
+    #[test]
+    fn files_under_a_linked_folder_are_not_read() {
+        let (d, main, wt) = setup("config/\n", Some("config/local.json\n"));
+        let outside = d.path().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("local.json"), "secret").unwrap();
+        crate::paths::make_link(&outside, &main.join("config"));
+        let r = copy_included(&main, &wt);
+        assert!(
+            !wt.join("config").exists(),
+            "링크 폴더 아래 파일도 읽지 않는다"
+        );
+        assert!(r.skipped >= 1);
+        assert_eq!(r.copied, 0);
+    }
+
+    #[test]
+    fn destination_parent_link_is_not_written_through() {
+        let (d, main, wt) = setup("config/\n", Some("config/local.json\n"));
+        write(&main, "config/local.json", "k");
+        let outside = d.path().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        crate::paths::make_link(&outside, &wt.join("config"));
+        let r = copy_included(&main, &wt);
+        assert!(
+            !outside.join("local.json").exists(),
+            "worktree 밖에 쓰지 않는다"
+        );
+        assert_eq!(r.skipped, 1);
+    }
+
+    #[test]
+    fn git_failure_is_reported_as_skipped() {
+        let (_d, main, wt) = setup(".env\n", Some(".env\n"));
+        write(&main, ".env", "a");
+        let zero = Limits {
+            git: std::time::Duration::ZERO,
+            ..Limits::DEFAULT
+        };
+        assert_eq!(
+            copy_with_limits(&main, &wt, zero),
+            IncludeReport {
+                copied: 0,
+                skipped: 1
+            }
+        );
+    }
+
+    #[test]
+    fn subfolder_project_copies_nothing() {
+        let (_d, main, wt) = setup("web/.env\n", None);
+        write(&main, "web/.worktreeinclude", ".env\n");
+        write(&main, "web/.env", "a");
+        assert_eq!(
+            copy_included(&main.join("web"), &wt),
+            IncludeReport::default()
+        );
+        assert!(
+            !wt.join(".env").exists(),
+            "저장소 맨 위가 아닌 목록은 경로 기준이 달라 쓰지 않는다"
+        );
     }
 
     #[test]

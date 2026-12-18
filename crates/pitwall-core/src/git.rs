@@ -334,6 +334,22 @@ pub(crate) fn git_readonly(dir: &Path, args: &[&str]) -> Result<String, GitError
     )
 }
 
+/// [`git_readonly`]와 같고 시간 제한만 [`timeout`]. 세션 시작을 오래 붙잡으면 안 되는 조회에 쓴다.
+pub(crate) fn git_readonly_within(
+    dir: &Path,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<String, GitError> {
+    checked_output(
+        command("git")
+            .args(READONLY_FLAGS)
+            .arg("-C")
+            .arg(dir)
+            .args(args),
+        timeout,
+    )
+}
+
 fn panel_read(dir: &Path, args: &[&str]) -> Result<String, GitError> {
     in_panel(|| git_readonly(dir, args))
 }
@@ -492,11 +508,27 @@ pub fn ls_files(dir: &Path) -> Result<String, GitError> {
     )
 }
 
-/// `rels`(`dir` 기준 상대 경로) 가운데 git 무시 대상인 것. 한 번에 200개씩 `check-ignore`.
+/// `rels`(`dir` 기준 상대 경로) 가운데 git 무시 대상인 것. 명령줄이 길어지지 않게 8천 자씩 `check-ignore`.
 /// `-z`는 `--stdin`과만 되므로 줄로 받는다. 따옴표로 감싸 나오는 이름(줄바꿈 등)은 받은 목록과 안 맞아 빠진다.
-pub(crate) fn ignored_among(dir: &Path, rels: &[String]) -> Result<Vec<String>, GitError> {
+pub(crate) fn ignored_among(
+    dir: &Path,
+    rels: &[String],
+    timeout: Duration,
+) -> Result<Vec<String>, GitError> {
+    let mut chunks: Vec<&[String]> = Vec::new();
+    let (mut start, mut len) = (0, 0);
+    for (i, r) in rels.iter().enumerate() {
+        if i > start && len + r.len() > 8000 {
+            chunks.push(&rels[start..i]);
+            (start, len) = (i, 0);
+        }
+        len += r.len() + 3;
+    }
+    if start < rels.len() {
+        chunks.push(&rels[start..]);
+    }
     let mut out = Vec::new();
-    for chunk in rels.chunks(200) {
+    for chunk in chunks {
         let res = run_git(
             command("git")
                 .args(READONLY_FLAGS)
@@ -504,7 +536,7 @@ pub(crate) fn ignored_among(dir: &Path, rels: &[String]) -> Result<Vec<String>, 
                 .arg(dir)
                 .args(["check-ignore", "--"])
                 .args(chunk),
-            GIT_TIMEOUT,
+            timeout,
         )
         .map_err(|e| GitError(format!("failed to run git: {e}")))?;
         match res.status.code() {

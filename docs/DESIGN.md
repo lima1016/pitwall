@@ -113,7 +113,7 @@ M6.3·M6.9가 쓰는 위치:
 - 위치: 새 worktree = `git -C <project> worktree add -b <branch> -- <dir> [<base>]`, `<dir>` = `<project>-<branch 마지막 조각>`(있으면 오류). 기존 worktree = `git worktree list`에 있는 경로만. 메인 폴더 = 프로젝트 루트, 세션 이름은 서킷. 프로젝트가 git 맨 위 폴더가 아니면(저장소 아님, 더 큰 저장소의 하위 폴더) 새 worktree도 메인 폴더로 띄운다.
 - 브랜치: 공백 없음, `git check-ref-format --branch` 통과. 비면 `names.rs`의 서킷 이름(로컬 브랜치·폴더·세션 이름과 겹치면 빼고, 다 쓰면 `-2`, `-3`…). 이름은 고를 때 등록까지 잡아 두고(동시에 시작한 세션끼리 겹치지 않게), `worktree add`만 한 번에 하나(`.git/config` 잠금). 그 밖의 시작은 서로 기다리지 않는다.
 - 기준: `base` 없으면 `origin/HEAD` → `origin/main` → `origin/master` → `main` → `master` → 메인 폴더 HEAD(`fetch` 없음). `base`는 `-`로 시작하지 않고 `rev-parse --verify --quiet <base>^{commit}` 통과(아니면 400 `invalid base`).
-- 무시 파일 복사: 새 worktree를 만들면(되살리기 포함) claude를 띄우기 전에 메인 폴더 `.worktreeinclude`(Claude Code와 같은 파일, `.gitignore` 문법, 256 KiB 이하 일반 파일)에 맞고 git이 무시하는 추적 안 된 파일·폴더를 복사한다. 대상이 있으면 두고, 링크·정션은 따라가지 않고, 합계 256 MiB·항목 1만 개를 넘는 항목은 통째로 건너뛴다. 실패해도 시작은 막지 않고 건너뛴 수만 `include_skipped`로 돌려준다. 경로·이름은 로그에 남기지 않는다.
+- 무시 파일 복사: 프로젝트가 저장소 맨 위이고 새 worktree를 만들면(되살리기 포함) claude를 띄우기 전에 메인 폴더 `.worktreeinclude`(Claude Code와 같은 파일, `.gitignore` 문법, 256 KiB 이하 일반 파일)에 맞고 git이 무시하는 추적 안 된 파일·폴더를 복사한다. 대상이 있으면 두고, 링크·정션(위 폴더 포함, 양쪽)은 따라가지 않고, 합계 256 MiB·항목 1만 개를 넘는 항목은 통째로 건너뛴다. 무시 파일 찾기 git이 10초를 넘거나 실패하면 1개 건너뜀으로 센다. 실패해도 시작은 막지 않고 건너뛴 수만 `include_skipped`로 돌려준다. 경로·이름은 로그에 남기지 않는다.
 - 응답 201 + 세션. 입력 400, 프로젝트 없음 404, git 실패 422(`error`에 stderr), 실행 실패 500.
 
 ### 4.10 차례 기록
