@@ -300,6 +300,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void _useTerminal(FaintTerminal terminal, ByteConversionSink? decoder) {
     _clearLink(rebuild: false); // 밑줄은 지난 터미널 버퍼의 칸을 가리킨다.
     _hoverCell = null;
+    terminal.preferAppScroll = widget.agent == Agent.codex && !widget.readOnly;
     terminal.onDisplayErased = _scroll.preserveHistory;
     terminal.onOutput = (data) {
       if (widget.readOnly) return;
@@ -549,6 +550,9 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void didUpdateWidget(TerminalPane old) {
     super.didUpdateWidget(old);
     if (old.agent != widget.agent) _controller.setPointerInputs(_pointerInputs);
+    if (old.agent != widget.agent || old.readOnly != widget.readOnly) {
+      _terminal.preferAppScroll = widget.agent == Agent.codex && !widget.readOnly;
+    }
     if (old.tag != widget.tag || old.hub != widget.hub) {
       _close(old.hub, old.tag);
       _open();

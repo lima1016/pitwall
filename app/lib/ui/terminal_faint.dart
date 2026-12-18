@@ -60,12 +60,23 @@ class FaintTerminal extends Terminal {
     onDisplayErased?.call();
   }
 
+  // Codex가 대화를 직접 스크롤할 때는 시작 전 출력이 남아 있어도 휠을 가로채지 않는다.
+  bool _preferAppScroll = false;
+  set preferAppScroll(bool value) {
+    if (_preferAppScroll == value) return;
+    _preferAppScroll = value;
+    notifyListeners();
+  }
+
+  bool get _scrollHistory =>
+      !isUsingAltBuffer && buffer.scrollBack > 0 && !(_preferAppScroll && super.mouseMode.reportScroll);
+
   // xterm2는 휠 보고가 켜지면 스크롤 위젯을 바꾸고 누적 이동량을 줄 높이로 나눈다.
   // 기록이 있으면 기본 스크롤을 유지해 진행 중인 터치패드 동작과 글꼴 변경 뒤의 방향을 보존한다.
   @override
   MouseMode get mouseMode {
     final mode = super.mouseMode;
-    if (!_encodingMouse && mode.reportScroll && !isUsingAltBuffer && buffer.scrollBack > 0) {
+    if (!_encodingMouse && mode.reportScroll && _scrollHistory) {
       return MouseMode.clickOnly;
     }
     return mode;
@@ -83,7 +94,7 @@ class FaintTerminal extends Terminal {
     CellOffset? pixelPosition,
   }) {
     final wheel = button == TerminalMouseButton.wheelUp || button == TerminalMouseButton.wheelDown;
-    if (wheel && !isUsingAltBuffer && buffer.scrollBack > 0) return false;
+    if (wheel && _scrollHistory) return false;
     _encodingMouse = true;
     try {
       return super.mouseInput(
