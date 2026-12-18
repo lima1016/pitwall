@@ -161,6 +161,7 @@ class TerminalPane extends StatefulWidget {
     this.readOnly = false,
     this.autofocus = true,
     this.workspace,
+    this.hidden = false,
   });
 
   /// 크기 변경을 모으는 시간. 이 안에 다시 바뀌면 마지막 크기만 서버에 보낸다 (#199).
@@ -186,6 +187,10 @@ class TerminalPane extends StatefulWidget {
   /// 분할 화면에서는 활성 칸만 true라 키 입력이 활성 칸 터미널로만 간다.
   /// 누르면 이 값과 상관없이 포커스를 잡는다.
   final bool autofocus;
+
+  /// 칸 뒤에 붙여 둔 숨은 탭(focus_screen `_WarmTabs`). 그리기 객체(글자 모양 캐시)는 남기고, 화면에는
+  /// 빈 터미널을 물려 출력이 와도 다시 그리지 않는다. 크기도 보내지 않는다. 다시 보이면 이어서 그린다.
+  final bool hidden;
 
   @override
   State<TerminalPane> createState() => _TerminalPaneState();
@@ -254,11 +259,51 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       final relay = _relay = TerminalRelay(this);
       _unsubscribe = widget.hub.subscribe(widget.tag, relay);
     }
-    if (diag.switching != null) _diagSwitch(kept != null);
+    if (diag.switching != null) _diagSwitch(kept != null ? 'kept' : 'new');
+    if (widget.hidden) _hide();
+  }
+
+  /// 숨은 동안 화면이 물고 있는 빈 터미널. 진짜 터미널의 변화가 그리기 객체에 닿지 않게 한다.
+  final _parked = Terminal(maxLines: 1);
+
+  /// 숨은 동안 출력이 많아(다시 연결 등) 구독을 뗐다. 보일 때 새로 받는다.
+  bool _stale = false;
+
+  void _hide() {
+    _sizeTimer?.cancel();
+    _sizeTimer = null;
+    _pendingSize = null;
+    _terminal.cancelResize();
+    _terminal.onResize = null;
+    final tag = widget.tag, hub = widget.hub;
+    // 숨은 동안 키 입력은 없다. 터미널이 스스로 내는 응답(커서 위치 질의 등)은 그대로 보낸다([TerminalKeep]과 같다).
+    _terminal.onOutput = (data) => hub.reply(tag, data);
+    _relay?.hide(_decoder, () {
+      _stale = true;
+      _relay?.target = null;
+      _unsubscribe?.call();
+      _unsubscribe = null;
+      _relay = null;
+    });
+  }
+
+  void _show() {
+    if (_stale || _relay == null) {
+      _stale = false;
+      _newTerminal(keepView: true);
+      final relay = _relay = TerminalRelay(this);
+      _unsubscribe = widget.hub.subscribe(widget.tag, relay);
+      if (diag.switching != null) _diagSwitch('new');
+      return;
+    }
+    _relay!.show(this);
+    // 그리기 객체는 그대로 쓴다(새 GlobalKey를 만들지 않는다). 크기는 첫 레이아웃 뒤 다시 알린다.
+    _useTerminal(_terminal, _decoder, keepView: true);
+    if (diag.switching != null) _diagSwitch('warm');
   }
 
   /// 탭 전환 진단: 이어 쓴 터미널인지와, 새 그리기 객체가 처음 그릴 화면(크기, ASCII 밖 글자 수).
-  void _diagSwitch(bool kept) {
+  void _diagSwitch(String how) {
     final b = _terminal.buffer;
     var wide = 0;
     for (var i = (b.lines.length - b.viewHeight).clamp(0, b.lines.length); i < b.lines.length; i++) {
@@ -266,7 +311,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
         if (r > 0x7f) wide++;
       }
     }
-    diag.switchTerminal(kept: kept, cols: _terminal.viewWidth, rows: _terminal.viewHeight, wide: wide);
+    diag.switchTerminal(how: how, cols: _terminal.viewWidth, rows: _terminal.viewHeight, wide: wide);
   }
 
   /// 칸이 사라진다. 탭이 열려 있으면 구독째 [TerminalKeep]에 남기고, 아니면 뗀다.
@@ -286,18 +331,19 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   }
 
   /// 새 터미널과 UTF-8 스트리밍 디코더. 조각 경계에서 잘린 멀티바이트 문자(한글)를 이어 붙인다.
-  void _newTerminal() {
+  void _newTerminal({bool keepView = false}) {
     // 서버 PTY는 Windows에서 ConPTY다. 줄 끝을 공백으로 채우고 다음 줄로 가므로 그 줄바꿈을 진짜 줄바꿈으로 본다.
     // reflow 끔: 크기가 바뀌면 ConPTY가 맨 위부터 다시 그리는데, 앞서 줄을 다시 접어 밀어낸 줄이 스크롤백에 겹친다.
     // 흐린 글자(추천 문구)는 테마에서 보이는 색으로 (terminal_faint.dart).
     _useTerminal(
       FaintTerminal(maxLines: terminalScrollback, windowsPtyMode: Platform.isWindows, reflowEnabled: false),
       null,
+      keepView: keepView,
     );
   }
 
   /// [terminal]을 이 칸의 터미널로. [decoder]가 있으면 숨겼던 탭이다(이미 그린 화면이 있다).
-  void _useTerminal(FaintTerminal terminal, ByteConversionSink? decoder) {
+  void _useTerminal(FaintTerminal terminal, ByteConversionSink? decoder, {bool keepView = false}) {
     _clearLink(rebuild: false); // 밑줄은 지난 터미널 버퍼의 칸을 가리킨다.
     _hoverCell = null;
     terminal.preferAppScroll = widget.agent == Agent.codex && !widget.readOnly;
@@ -332,7 +378,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     _terminal = terminal;
     if (_composing != null) terminal.addListener(_imeChanged);
     _blank = decoder == null;
-    _viewKey = GlobalKey<TerminalViewState>();
+    if (!keepView) _viewKey = GlobalKey<TerminalViewState>();
     _sizeTimer?.cancel(); // 모아 둔 크기는 지난 터미널(tag) 것이다.
     _sizeTimer = null;
     _pendingSize = null;
@@ -557,6 +603,13 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       _close(old.hub, old.tag);
       _open();
       _focusSoon();
+    } else if (old.hidden != widget.hidden) {
+      if (widget.hidden) {
+        _hide();
+      } else {
+        _show();
+        WidgetsBinding.instance.addPostFrameCallback((_) => _reportSize());
+      }
     }
     if (old.readOnly != widget.readOnly) {
       _controller.setSuspendPointerInput(widget.readOnly);
@@ -1351,7 +1404,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
                     behavior: _scrollBehavior(context),
                     // 탭 전환 진단만: 전환 프레임의 터미널 레이아웃·그리기 시간.
                     child: DiagTimedBox(child: TerminalView(
-                      _terminal,
+                      widget.hidden ? _parked : _terminal,
                       key: _viewKey,
                       controller: _controller,
                       scrollController: _scroll,

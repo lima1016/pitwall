@@ -34,9 +34,26 @@ void main() {
     final s = diag.stop()!;
     expect(s.switchCount, 1);
     final w = s.slowSwitches.single;
-    expect(w.kept, isFalse);
+    expect(w.how, 'new');
     expect(w.cols, greaterThan(0));
     expect(w.paintUs, greaterThan(0), reason: '새 터미널의 첫 그리기를 쟀다');
+  });
+
+  testWidgets('앞서 본 탭으로 돌아오면 붙여 둔 그리기 객체를 쓴다(warm)', (tester) async {
+    final c = await pumpApp(
+      tester,
+      sessions: [session('aaaa1111', tag: 'aaaa1111'), session('bbbb2222', tag: 'bbbb2222')],
+    );
+    c.openSession(c.board.byKey('aaaa1111')!);
+    await tester.pump();
+    c.openSession(c.board.byKey('bbbb2222')!);
+    await tester.pump();
+    diag.start(_env);
+    c.openSession(c.board.byKey('aaaa1111')!);
+    await tester.pump();
+    final w = diag.stop()!.slowSwitches.single;
+    expect(w.how, 'warm');
+    expect(w.cols, greaterThan(0));
   });
 
   testWidgets('터미널 포커스 알림(ESC[I)은 보내지만 입력 대기·미응답으로 세지 않는다', (tester) async {
