@@ -17,7 +17,7 @@ pub const DATA_DIR: &str = "data";
 pub const MANIFEST: &str = "pitwall-files.txt";
 
 /// 릴리스 이름. `uninstall.ps1`은 zip에 없고 install.ps1이 쓴다(업데이트 준비가 `new`에 복사해 둔다).
-pub const NAMES: [&str; 11] = [
+pub const NAMES: [&str; 13] = [
     APP_EXE,
     "pitwall.exe",
     "pitwall-hook.exe",
@@ -25,6 +25,9 @@ pub const NAMES: [&str; 11] = [
     "msvcp140.dll",
     "vcruntime140.dll",
     "vcruntime140_1.dll",
+    // 새 ConPTY(Microsoft `Microsoft.Windows.Console.ConPTY`). portable-pty가 실행 파일 옆의 것을 먼저 연다.
+    "conpty.dll",
+    "OpenConsole.exe",
     "LICENSE",
     "uninstall.ps1",
     DATA_DIR,
@@ -32,7 +35,13 @@ pub const NAMES: [&str; 11] = [
 ];
 
 /// pitwall 실행 파일. 설치 폴더 아래 다른 프로그램은 끄거나 기다리지 않는다.
-const OWN_EXES: [&str; 3] = ["pitwall.exe", APP_EXE, "pitwall-hook.exe"];
+/// `OpenConsole.exe`는 세션마다 서버가 띄우는 터미널 호스트다.
+const OWN_EXES: [&str; 4] = [
+    "pitwall.exe",
+    APP_EXE,
+    "pitwall-hook.exe",
+    "OpenConsole.exe",
+];
 
 /// 설치 목록 상한. 이보다 크면 깨진 것으로 보고 앞부분만 읽는다.
 const MANIFEST_MAX: usize = 4 * 1024;
@@ -133,6 +142,15 @@ mod tests {
             names_without(&["uninstall.ps1", MANIFEST]),
             "uninstall.ps1과 설치 목록은 zip에 없다"
         );
+    }
+
+    /// 새 ConPTY 두 파일도 pitwall 것이고, 세션의 터미널 호스트(`OpenConsole.exe`)는 끄거나 기다릴 대상이다.
+    #[test]
+    fn conpty_files_belong_to_pitwall() {
+        assert_eq!(release_name("CONPTY.DLL"), Some("conpty.dll"));
+        assert_eq!(release_name("openconsole.exe"), Some("OpenConsole.exe"));
+        assert!(is_own_exe("openconsole.exe"));
+        assert!(!is_own_exe("conhost.exe"));
     }
 
     #[test]

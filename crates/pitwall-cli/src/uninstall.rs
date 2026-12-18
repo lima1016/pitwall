@@ -828,6 +828,8 @@ mod tests {
             dest.join("msvcp140.dll"),
             dest.join("vcruntime140.dll"),
             dest.join("vcruntime140_1.dll"),
+            dest.join("conpty.dll"),
+            dest.join("OpenConsole.exe"),
             dest.join("LICENSE"),
             dest.join("uninstall.ps1"),
         ];
