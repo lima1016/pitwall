@@ -64,7 +64,7 @@ class FocusFooter extends StatelessWidget {
                   ],
                 ),
               ),
-              if (load != null && s.branch != null) ...[
+              if (load != null && s.branch != null && !(controller?.isSleeping(s.key) ?? false)) ...[
                 const SizedBox(width: S.s4),
                 PrChipView(sessionId: s.id, load: load),
               ],

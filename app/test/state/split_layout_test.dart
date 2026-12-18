@@ -171,6 +171,47 @@ void main() {
     expect(l.tabsOf(pa), ['a', 'c']);
   });
 
+  group('replaceKey (잠든 탭을 깨운 새 세션)', () {
+    test('같은 칸, 같은 자리, 활성도 그대로', () {
+      final l = SplitLayout(tabs: ['a', 'old', 'c']);
+      final pa = l.activeId;
+      final pb = l.splitWith('c', pa, DropEdge.right)!;
+      l.show('old');
+      expect(l.replaceKey('old', 'new'), isTrue);
+      expect(l.tabsOf(pa), ['a', 'new']);
+      expect(l.activeTabOf(pa), 'new');
+      expect(l.activeId, pa);
+      expect(l.paneOf('old'), isNull);
+      expect(l.tabsOf(pb), ['c']);
+    });
+
+    test('새 key가 먼저 다른 칸에 붙었으면 거기서 빼고 빈 칸은 닫는다', () {
+      final l = SplitLayout(tabs: ['old', 'a']);
+      final pa = l.activeId;
+      final pb = l.splitWith('a', pa, DropEdge.right)!;
+      l.add('new', pane: pb);
+      l.moveTo('new', pb);
+      l.remove('a');
+      expect(l.replaceKey('old', 'new'), isTrue);
+      expect(l.paneIds, [pa]);
+      expect(l.tabsOf(pa), ['new']);
+      expect(l.activeKey, 'new');
+    });
+
+    test('옛 key가 없으면 false, 아무것도 바꾸지 않는다', () {
+      final l = SplitLayout(tabs: ['a']);
+      expect(l.replaceKey('x', 'y'), isFalse);
+      expect(l.allKeys, ['a']);
+    });
+
+    test('활성이 아닌 탭이면 칸의 활성 탭은 그대로', () {
+      final l = SplitLayout(tabs: ['a', 'old']);
+      expect(l.replaceKey('old', 'new'), isTrue);
+      expect(l.tabsOf(l.activeId), ['a', 'new']);
+      expect(l.activeKey, 'a');
+    });
+  });
+
   test('JSON 왕복: 트리, 비율, 탭, 활성', () {
     final l = SplitLayout(tabs: ['a', 'b', 'c']);
     final pa = l.activeId;

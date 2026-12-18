@@ -202,7 +202,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | DELETE | `/api/sessions/:id` | 끝난 세션·`stale` observed만(그 밖 400), 404, 204 + `session.removed` |
 | PATCH | `/api/sessions/:id` | `{ name?: string\|null, group?: string\|null }`. 키 없음 = 그대로, `null` = 지움. 이름 40자·제어 문자 400, 그 프로젝트 그룹만. 전부 아니면 무. 팀원 이름은 비우기·쉼표·`all` 400 `invalid_name`, 팀 안에서 겹치면 409 `duplicate_name`. 200 + `Session`, `updated_at` 그대로. id 또는 tag |
 | POST | `/api/sessions/:id/permission` | `{ request_id, decision: "allow"\|"deny", message? }`. 없거나 끝난 요청 404 |
-| GET | `/api/sessions/resumable` | `[{ session_id, project_id, workspace, location, branch, started_at, last_at, last_status, name }]` |
+| GET | `/api/sessions/resumable` | `[{ session_id, tag, project_id, workspace, location, branch, started_at, last_at, last_status, name }]`. `tag`은 끊긴 owned 세션의 tag(앱 분할 배치의 탭 key) |
 | POST | `/api/sessions/resumable/:session_id/resume` | 201 + 세션. 형식·폴더 400, 없음 404, 실행 중 409, 500 |
 | DELETE | `/api/sessions/resumable/:session_id` | 그 id 기록 모두 지움. 형식 400, 404, 204 |
 | POST | `/api/sessions/:id/adopt` | 끝난 observed → owned(`--resume`), 201. 400·404·409·500은 resume과 같음 |
@@ -385,6 +385,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - **M6.1** 작업 = worktree: 기본 위치 새 worktree, 정리(`git::remove_worktree`, force 없음, HEAD·기본 기준·`origin/develop`에 합쳐진 브랜치만 지움, 안에 링크·정션이 있으면 확인을 받아 링크만 먼저 지우고, 다 훑지 못하면 막음. 둘 다 정리 가능 목록에서 뺌, 목록은 항목 2만 개까지만 훑음, 만든 뒤 커밋 없는 브랜치(reflog 한 줄)는 목록에서 뺌).
 - **M6.2** diff 리뷰 루프: 하지 않는다.
 - **M6.3** 세션 복원: [이어서 하기] = 같은 위치에서 `claude --resume <id>`, 크게 보기 [기록] 탭 맨 위 [끊김] 줄(같은 id 기록과 한 줄). 대상: `stopped`·`ended`가 아닌 기록과 이번 실행의 `failed` owned 중 `prompted`, 안전한 id(1~128자 `[A-Za-z0-9_-]`), 살아 있지 않음, 등록된 프로젝트. `.jsonl`은 있는지만 본다(못 읽으면 빼지 않음).
+  - 잠든 탭: 분할 배치에 남은 끊긴 세션 탭(`tag`가 같은 항목). 칸에 보일 때만 그 자리에서 이어서 띄운다. 앱은 마지막 크게 보기 프로젝트로 시작한다.
 - **M6.3-2** 세션 기록(예외 3·4): [기록] 탭(Codex 대화 포함, 줄마다 에이전트 로고). 최근 300개 `.jsonl`의 `cwd`·브랜치·제목·첫 프롬프트(앞 1 MiB·뒤 64 KiB), 등록된 프로젝트 안만. [이어서]는 그 `cwd`에서. 친 글이 없으면 슬래시 명령.
 - **M6.4** pitwall CLI(4.7).
 - **M6.5** 외부 작업 도구 연동(선택). 연결하지 않으면 외부 요청 0번.
@@ -532,6 +533,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-05 | Pretendard를 KS X 1001 한글 2350자로 줄여 `Pitwall Sans`로 넣음, 없는 글자는 Malgun Gothic | 4.7MB → 1.4MB, OFL 예약 이름 |
 | 2026-12-03 | 브랜치 기본값은 서킷 이름, 기준 `origin/HEAD` 우선(fetch 없음) | 짧은 이름, 다른 브랜치 커밋 방지 |
 | 2026-12-03 | 분할은 orca 방식, 배치는 프로젝트마다 저장 | 사용자 선택 |
+| 2026-12-18 | 서버가 다시 켜져도 배치를 남기고 끊긴 탭은 보일 때만 이어서 띄움 | orca·herdr처럼 복구하되 켤 때 claude를 한꺼번에 띄우지 않음 |
 | 2026-12-03 | 세션 이름·그룹은 서버에 | 사라진 세션 값이 쌓이지 않음 |
 | 2026-12-05 | 세션 이름은 붙인 이름 → 브랜치 → 폴더, id 안 붙임 | orca 방식(사용자 선택). 탭·사이드바가 달랐고 바꾼 이름이 사이드바에 안 보였다 |
 | 2026-12-04 | 그룹은 저장하지 않음, 늘 그룹 없이 시작 | 사용자 결정, 디스크 축소 |

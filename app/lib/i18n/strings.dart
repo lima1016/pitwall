@@ -456,6 +456,10 @@ abstract class Strings {
   String resumeFailed(String error);
   String get resumeNoConversation;
 
+  /// 잠든 탭 (DESIGN.md M6.3): 서버가 다시 켜진 뒤 아직 이어서 띄우지 않은 탭. 상태 툴팁과 칸 안 한 줄.
+  String get tabSleeping;
+  String get sleepingWaking;
+
   /// 끝난 observed 세션을 pitwall 안에서 이어서 열기 (DESIGN.md 6.1 adopt).
   String get adopt;
   String adoptFailed(String error);

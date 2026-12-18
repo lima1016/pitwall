@@ -12,7 +12,7 @@
 // `jira_stalled_statuses`(`{ site_id: [status id] }`, 앱이 읽고 쓴다, M6.5-J3),
 // `notifications`(`needs_permission`/`needs_input`/`done` → bool, 사용자가 설정 창에서 바꾼 값만),
 // `split_layouts`(프로젝트 id(미분류 "_") → 크게 보기 분할 배치 `{tree, panes, active_pane}`, 세션 key와 칸 구조만,
-// 앱이 읽고 쓴다,.
+// 앱이 읽고 쓴다), `last_focus_project`(마지막 크게 보기 프로젝트 id(미분류 "_"), 보드로 나가면 지운다, M6.3 잠든 탭).
 // `terminal_font_size`(세션 터미널 글꼴 크기 10~20 정수, 기본 13이면 넣지 않는다, 앱이 읽고 쓴다, #338).
 // 토큰·포트 같은 값은 절대 넣지 않는다 (runtime.json과 별개). 저장할 때 모르는 필드는 그대로 둔다.
 
@@ -464,6 +464,26 @@ class SettingsStore
   /// `split_layouts`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   @override
   Future<void> saveSplitLayouts(Map<String, Object?> byProject) => _save('split_layouts', byProject);
+
+  /// 마지막 크게 보기 프로젝트 (`last_focus_project`). 탭 배치 복원이 꺼져 있으면 null.
+  @override
+  String? loadLastFocusProject() {
+    if (!restoreTabs) return null;
+    final v = _read()?['last_focus_project'];
+    return v is String && v.isNotEmpty ? v : null;
+  }
+
+  /// 보드로 나가면 null로 지운다.
+  @override
+  Future<void> saveLastFocusProject(String? key) => _updateAll((old) {
+    final json = {...?old};
+    if (key == null) {
+      json.remove('last_focus_project');
+    } else {
+      json['last_focus_project'] = key;
+    }
+    return json;
+  });
 
   /// `pet` 객체 그대로. 모양은 `PetSettings.fromJson`이 본다.
   Object? loadPet() => _read()?['pet'];

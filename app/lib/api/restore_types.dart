@@ -21,7 +21,11 @@ class Resumable {
     this.lastAt,
     this.name,
     this.agent = Agent.claude,
+    this.tag,
   });
+
+  /// 끊긴 owned 세션의 tag (분할 배치의 탭 key). 옛 서버면 null.
+  final String? tag;
 
   /// 이 세션을 띄운 에이전트. 서버가 안 보내면 Claude.
   final Agent agent;
@@ -53,6 +57,7 @@ class Resumable {
     if (m == null || id == null || id.isEmpty || project == null || project.isEmpty) return null;
     final branch = _as<String>(m['branch']);
     final name = _as<String>(m['name'])?.trim();
+    final tag = _as<String>(m['tag']);
     return Resumable(
       sessionId: id,
       projectId: project,
@@ -64,6 +69,7 @@ class Resumable {
       lastAt: _date(m['last_at']),
       name: name == null || name.isEmpty ? null : name,
       agent: Agent.parse(m['agent']),
+      tag: tag == null || tag.isEmpty ? null : tag,
     );
   }
 }
