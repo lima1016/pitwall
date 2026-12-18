@@ -2689,6 +2689,32 @@ mod tests {
         assert_eq!(seen, vec!["-old", "-first", "+old"]);
     }
 
+    /// hook 순서는 보장되지 않는다: 새 id의 지시가 `SessionStart`보다 먼저 와 observed가 잠깐 생겨도
+    /// 시작이 오면 탭이 그 카드를 가져간다.
+    #[test]
+    fn terminal_resume_absorbs_early_event_for_new_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
+        terminal_start(&b, "first", dir.path(), tag, "startup");
+        tagged(&b, HookKind::UserPromptSubmit, "first", dir.path(), tag);
+        let mut p = payload("second", dir.path());
+        p.prompt = Some("다음".into());
+        b.handle_terminal_hook(
+            HookKind::UserPromptSubmit,
+            &p,
+            tag,
+            Agent::Claude,
+            Timestamp::now(),
+        );
+        terminal_start(&b, "second", dir.path(), tag, "resume");
+        let list = b.sessions(None);
+        assert_eq!(list.len(), 1, "{list:?}");
+        assert_eq!(list[0].id, "second");
+        assert_eq!(list[0].origin, Origin::Owned { tag });
+    }
+
     /// 다른 살아 있는 owned 탭의 대화는 가져가지 않는다.
     #[test]
     fn terminal_resume_leaves_other_live_owned_tab_alone() {
