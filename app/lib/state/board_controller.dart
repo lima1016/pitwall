@@ -34,7 +34,7 @@ import 'board_state.dart';
 import 'default_agent.dart';
 import 'jira_notices.dart';
 import 'jira_workspace.dart' show JiraViewsStore;
-import 'file_tree.dart' show mentionText;
+import 'file_tree.dart' show MentionState, mentionState, mentionText;
 import 'focus_nav.dart';
 import 'maintenance_loader.dart';
 import 'memory_revisions.dart';
@@ -727,8 +727,8 @@ class BoardController extends ChangeNotifier {
   ReviewTarget? reviewOf(String sessionKey) => _diffReviews[sessionKey];
 
   /// 세션 칸 가운데에 [root]의 [path] diff를 연다(터미널 위에 덮는다).
-  void openReview(Session s, String root, String path) {
-    _diffReviews[s.key] = ReviewTarget(root: root, path: path);
+  void openReview(Session s, String root, String path, {String? oldPath}) {
+    _diffReviews[s.key] = ReviewTarget(root: root, path: path, oldPath: oldPath);
     reviewsChanged.value++;
   }
 
@@ -738,7 +738,17 @@ class BoardController extends ChangeNotifier {
 
   /// [세션에 보내기] (M6.2): 묶음 붙여넣기 + Enter. 보냈으면 그 root 댓글을 비우고 터미널에 포커스.
   Future<bool> sendReview(Session s, String root, String message) async {
-    final ok = await review_lib.sendReview(review, pty, s.key, root, message);
+    final ok = await review_lib.sendReview(
+      review,
+      pty,
+      s.key,
+      root,
+      message,
+      stillReady: () => switch (mentionState(board.byKey(s.key), root, '')) {
+        MentionState.ready || MentionState.space => true,
+        _ => false,
+      },
+    );
     if (ok) pty.focus(s.key);
     return ok;
   }
@@ -751,10 +761,10 @@ class BoardController extends ChangeNotifier {
   }
 
   /// `GET /api/projects/:id/diff/file` (M6.2). 연결이 없으면 [StateError].
-  Future<FileDiff> fetchFileDiff(String projectId, String root, String path, {String? base}) {
+  Future<FileDiff> fetchFileDiff(String projectId, String root, String path, {String? base, String? oldPath}) {
     final api = _api;
     if (api == null) return Future.error(StateError('not connected'));
-    return api.fileDiff(projectId, root, path, base: base);
+    return api.fileDiff(projectId, root, path, base: base, oldPath: oldPath);
   }
 
   /// `GET /api/projects/:id/files/raw` (그림). 연결이 없으면 [StateError].

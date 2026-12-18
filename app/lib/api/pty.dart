@@ -610,6 +610,7 @@ class PtyHub {
   /// 키 입력. 연결이 없으면 보내지 못하고 false.
   bool input(String tag, String data) {
     _typedAt[tag] = _clock();
+    _inputs[tag] = (_inputs[tag] ?? 0) + 1;
     _trackLine(tag, data);
     // 모아 둔 출력이 있으면 바로 넘긴다(입력에 대한 답이 그 뒤에 이어진다).
     for (final f in [...?_entries[tag]?.views.values]) {
@@ -628,6 +629,7 @@ class PtyHub {
   }
 
   final _dirty = <String, bool>{};
+  final _inputs = <String, int>{};
   final _asking = <String>{};
   final _escAt = <String, DateTime>{};
 
@@ -639,6 +641,12 @@ class PtyHub {
 
   /// 세션이 권한·질문 메뉴를 띄우고 있는지. 그동안 고르는 키(숫자·화살표)는 글로 치지 않는다.
   void setAsking(String tag, bool asking) => asking ? _asking.add(tag) : _asking.remove(tag);
+
+  /// 세션이 메뉴를 띄우고 있는지([setAsking]).
+  bool asking(String tag) => _asking.contains(tag);
+
+  /// 그 세션에 보낸 입력 수. 두 시점 사이에 다른 입력이 있었는지 볼 때 쓴다.
+  int inputCount(String tag) => _inputs[tag] ?? 0;
 
   void _trackLine(String tag, String data) {
     final prev = _dirty[tag] ?? false;

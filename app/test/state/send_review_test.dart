@@ -105,4 +105,33 @@ void main() {
     expect(await sendReview(r, offline, 'taga1111', root, 'm', wait: (_) async {}), isFalse);
     expect(r.count(root), 1);
   });
+
+  // 붙여넣기와 Enter 사이에 권한 메뉴가 뜨면 Enter가 "허용"을 고른다(CLAUDE.md: 사용자 응답 없이 allow 금지).
+  test('no enter when a menu appears during the delay', () async {
+    final r = ReviewState()
+      ..add(root, ReviewComment(path: 'a', start: 1, end: 1, side: Side.added, text: 't', quoted: 'q'));
+    final ok = await sendReview(r, hub, 'taga1111', root, 'm', wait: (_) async => hub.setAsking('taga1111', true));
+    expect(ok, isFalse);
+    expect(sent, ['\x1b[200~m\x1b[201~']);
+    expect(r.count(root), 1);
+  });
+
+  test('no enter when the session started waiting during the delay', () async {
+    var waiting = false;
+    final ok = await sendReviewText(
+      hub,
+      'taga1111',
+      'm',
+      wait: (_) async => waiting = true,
+      stillReady: () => !waiting,
+    );
+    expect(ok, isFalse);
+    expect(sent, ['\x1b[200~m\x1b[201~']);
+  });
+
+  test('no enter when the user typed during the delay', () async {
+    final ok = await sendReviewText(hub, 'taga1111', 'm', wait: (_) async => hub.input('taga1111', 'x'));
+    expect(ok, isFalse);
+    expect(sent, ['\x1b[200~m\x1b[201~', 'x']);
+  });
 }

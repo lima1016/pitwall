@@ -171,15 +171,21 @@ ReviewSend reviewSendState(Session? s, String root, {required PtyHub hub, requir
 }
 
 /// [body]를 묶음 붙여넣기로 넣고 [reviewEnterDelay] 뒤 Enter. 둘 다 보냈으면 true.
+///
+/// 그 사이 메뉴가 떴거나([PtyHub.asking], [stillReady]가 false) 사용자가 키를 눌렀으면 Enter를 쓰지 않는다:
+/// 메뉴에 들어간 Enter는 사용자가 답하지 않은 권한 요청을 허용한다(서버 팀 허브 `enter`와 같은 규칙).
 Future<bool> sendReviewText(
   PtyHub hub,
   String tag,
   String body, {
   Future<void> Function(Duration)? wait,
+  bool Function()? stillReady,
 }) async {
   final clean = body.replaceAll('\x1b[201~', '').replaceAll('\x1b[200~', '');
   if (!hub.input(tag, '\x1b[200~$clean\x1b[201~')) return false;
+  final pasted = hub.inputCount(tag);
   await (wait ?? Future<void>.delayed)(reviewEnterDelay);
+  if (hub.asking(tag) || hub.inputCount(tag) != pasted || !(stillReady?.call() ?? true)) return false;
   return hub.input(tag, '\r');
 }
 
@@ -191,15 +197,19 @@ Future<bool> sendReview(
   String root,
   String message, {
   Future<void> Function(Duration)? wait,
+  bool Function()? stillReady,
 }) async {
-  final ok = await sendReviewText(hub, tag, message, wait: wait);
+  final ok = await sendReviewText(hub, tag, message, wait: wait, stillReady: stillReady);
   if (ok) review.clear(root);
   return ok;
 }
 
 /// 세션 칸에 열린 diff 리뷰: 어느 worktree의 어느 파일.
 class ReviewTarget {
-  ReviewTarget({required this.root, required this.path});
+  ReviewTarget({required this.root, required this.path, this.oldPath});
   final String root;
   String path;
+
+  /// 이름이 바뀐 파일의 옛 경로. 함께 보내야 바뀐 줄만 보인다.
+  String? oldPath;
 }
