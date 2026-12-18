@@ -116,12 +116,11 @@ M6.3·M6.9가 쓰는 위치:
 - 응답 201 + 세션. 입력 400, 프로젝트 없음 404, git 실패 422(`error`에 stderr), 실행 실패 500.
 
 ### 4.10 차례 기록
-- 한 차례(지시 → `Stop`) 동안 에이전트가 한 일을 서버 메모리에만 모은다. 디스크·로그에 쓰지 않는다(7장 5). `UserPromptSubmit`·`SessionStart`에 비운다. 늦게 온 도구 hook(state.rs가 상태에서는 무시하는 것)도 기록에는 넣는다.
-- 모으는 것: 테스트 명령(`Bash`·`PowerShell`의 `tool_input.command`, 200자, 테스트가 아닌 명령은 버린다), 고친 파일(`Edit`·`Write`·`MultiEdit`의 `file_path`, `NotebookEdit`의 `notebook_path`, Codex `apply_patch`의 `*** Add/Update/Delete File:`·`*** Move to:` 줄, Bash가 바꾼 파일 `tool_response.bashEditDiff.changedFiles`(Claude Code가 줄 때만, 베타). workspace 안이면 상대 경로), 보드에서 거부한 권한 요청의 요약. 하위 에이전트 것도 넣는다. 상한: 테스트 명령 30개, 파일 200개, 거부 10개(넘으면 `truncated`).
-- 명령 결과: `PostToolUse` = `pass`, `PostToolUseFailure` = `fail`(`is_interrupt`면 `ran`), Codex는 실패 이벤트가 없어 늘 `ran`. 종료 코드는 마지막 조각의 것이라, 테스트 명령인데 테스트가 마지막 조각이 아니면(`npm test; echo $?`, `cargo test | tail`) 출력(stdout·stderr, `error`)의 흔한 결과 줄(`test result: FAILED`·`test result: ok` 등)로 정하고 없으면 `ran`. 출력은 읽기만 하고 남기지 않는다.
-- 테스트 명령: 명령 앞부분(`&&`·`;`·`|`로 나눈 조각마다)이 알려진 테스트 실행기(`cargo test`·`cargo nextest`·`flutter test`·`dart test`·`npm`/`pnpm`/`yarn`/`bun` `test`·`npm run test`·`jest`·`vitest`·`pytest`·`go test`·`gradlew test`·`mvn test`·`dotnet test`·`rspec`·`phpunit`·`ctest`·`mix test`)이면 테스트.
-- 요약 `Session.turn` = `{ test: "pass"|"fail"|"ran"|"none", files }`: `idle`·끝난 상태이고 테스트나 고친 파일이 있을 때만. `test`는 마지막 테스트 명령의 결과, 테스트 없이 파일만 고쳤으면 `none`. 요약이 바뀔 때만 upsert(대개 `Stop`에 한 번).
-- 자세히는 앱이 열 때만 `GET /api/sessions/:id/turn`으로 읽는다(`/ws`로 보내지 않는다).
+- 한 차례(지시 → `Stop`) 동안 마지막 테스트 결과와 고친 파일만 서버 메모리에 모은다. 명령 글·출력은 남기지 않고 디스크·로그에 쓰지 않는다(7장 5). `UserPromptSubmit`·`SessionStart`에 비운다. 늦게 온 도구 hook(state.rs가 상태에서는 무시하는 것)도 넣는다. 하위 에이전트 것도 넣는다.
+- 고친 파일: `Edit`·`Write`·`MultiEdit`의 `file_path`, `NotebookEdit`의 `notebook_path`, Codex `apply_patch`의 `*** Add/Update/Delete File:`·`*** Move to:` 줄, Bash가 바꾼 파일 `tool_response.bashEditDiff.changedFiles`(Claude Code가 줄 때만, 베타). 중복 없이 200개까지.
+- 테스트 명령: `Bash`·`PowerShell`의 `tool_input.command`를 `&&`·`;`·`|`로 나눈 조각 중 하나가 알려진 테스트 실행기(`cargo test`·`cargo nextest`·`flutter test`·`dart test`·`npm`/`pnpm`/`yarn`/`bun` `test`·`npm run test`·`jest`·`vitest`·`pytest`·`go test`·`gradlew test`·`mvn test`·`dotnet test`·`rspec`·`phpunit`·`ctest`·`mix test`)이면 테스트.
+- 결과: `PostToolUse` = `pass`, `PostToolUseFailure` = `fail`(`is_interrupt`면 `ran`), Codex는 실패 이벤트가 없어 늘 `ran`. 종료 코드는 마지막 조각의 것이라, 테스트가 마지막 조각이 아니면(`npm test; echo $?`, `cargo test | tail`) 출력(stdout·stderr, `error`)의 흔한 결과 줄(`test result: FAILED`·`test result: ok` 등)로 정하고 없으면 `ran`.
+- 요약 `Session.turn` = `{ test: "pass"|"fail"|"ran"|"none", files }`: `idle`·끝난 상태이고 테스트나 고친 파일이 있을 때만. `test`는 마지막 테스트 명령의 결과, 테스트 없이 파일만 고쳤으면 `none`. 기존 upsert에 실려 `/ws` 메시지 수는 그대로. 자세한 기록을 읽는 API는 없다.
 
 ### 4.7 pitwall CLI (M6.4)
 - 기존 REST·`/ws`만, `127.0.0.1`에만 Bearer. 토큰을 출력하지 않는다. 명령 `sessions`, `spawn`, `wait --until waiting|idle|done|any`, `send [--enter] [--force]`, `stop`, `tail`, 세션 안에서만 `team send <to> <text|->`(`all`|이름|쉼표 목록, `-` = stdin)·`team members`(4.9)(세부 `docs/cli.md`). `<id>`는 세션 id 또는 tag.
@@ -205,7 +204,6 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | POST | `/api/sessions/:id/stop` | owned만, observed 400 |
 | DELETE | `/api/sessions/:id` | 끝난 세션·`stale` observed만(그 밖 400), 404, 204 + `session.removed` |
 | PATCH | `/api/sessions/:id` | `{ name?: string\|null, group?: string\|null }`. 키 없음 = 그대로, `null` = 지움. 이름 40자·제어 문자 400, 그 프로젝트 그룹만. 전부 아니면 무. 팀원 이름은 비우기·쉼표·`all` 400 `invalid_name`, 팀 안에서 겹치면 409 `duplicate_name`. 200 + `Session`, `updated_at` 그대로. id 또는 tag |
-| GET | `/api/sessions/:id/turn` | 차례 기록(4.10) `{ tests: [{ command, result }], files: [path], denied: [summary], truncated }`. 404 |
 | POST | `/api/sessions/:id/permission` | `{ request_id, decision: "allow"\|"deny", message? }`. 없거나 끝난 요청 404 |
 | GET | `/api/sessions/resumable` | `[{ session_id, tag, project_id, workspace, location, branch, started_at, last_at, last_status, name }]`. `tag`은 끊긴 owned 세션의 tag(앱 분할 배치의 탭 key) |
 | POST | `/api/sessions/resumable/:session_id/resume` | 201 + 세션. 형식·폴더 400, 없음 404, 실행 중 409, 500 |
@@ -449,7 +447,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-05 | hook 사본은 이름 바꾸기 한 번으로 교체, 계속 실행 중이면 `.old`로 옮긴 뒤 | 두 번 바꾸는 사이 hook이 파일을 못 찾았다, 옛 사본이 남으면 고친 hook이 안 쓰인다 |
 | 2026-12-05 | hook 사본은 전용 작은 exe(`pitwall-hook`, 9.5 → 1.1 MB) | 이벤트마다 서버 exe 전체를 띄워 첫 실행 544 ms → 118 ms |
 | 2026-12-18 | 다른 pitwall 홈의 있는 hook 사본도 `installed` | 설정 파일은 하나라 홈(설치본·개발)마다 서로 `outdated`로 보고 연결 창을 띄웠다. hook은 경로와 상관없이 같은 서버로 보낸다 |
-| 2026-12-18 | 차례 기록은 hook의 도구 입력으로 서버 메모리에만, 실패는 `PostToolUseFailure`로, 확인 명령 버튼은 두지 않음 | 에이전트 요약 대신 근거를 보려고(오케스트레이션 불만 1위 "검토 병목"). 버튼은 누를 때마다 피로(사용자 결정) |
+| 2026-12-18 | 차례 기록은 hook의 도구 입력으로 서버 메모리에만, 실패는 `PostToolUseFailure`로, 확인 명령 버튼·자세한 기록 창은 두지 않음 | 에이전트 요약 대신 근거를 보려고(오케스트레이션 불만 1위 "검토 병목"). 버튼은 누를 때마다 피로, 창은 안 본다(사용자 결정) |
 | 2026-12-16 | Claude Code `PreToolUse`·`PostToolUse`는 세션·전역 hook 모두 async, 늦게 온 도구 이벤트는 권한 1초·`idle`에서 무시 | 도구마다 hook을 기다렸다(owned에서 바로 끝나는 전역 hook도 회사 PC에서는 PreToolUse 3개에 약 1초). 순서가 바뀌어도 권한 카드·끝남이 지워지지 않게 |
 | 2026-12-09 | `Stop`의 `background_tasks`가 있어도 `idle`(개수만 표시) | 계속 도는 작업(개발 서버 등)이 있으면 차례가 끝나도 `working`에 남았다 |
 | 2026-12-01 | 지운 tag 64개 기억, `source = clear`면 다시 묶음 | 유령 observed, hook 순서 비보장 |

@@ -346,10 +346,6 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
     return PrChip.parse(json is Map ? json['pr'] : null);
   }
 
-  /// 세션의 이번 차례 기록 (DESIGN.md 4.10). 칩을 눌렀을 때만 묻는다.
-  Future<TurnLog> sessionTurn(String id) async =>
-      TurnLog.parse(await _json('GET', '/api/sessions/${_seg(id)}/turn', null, null, const Duration(seconds: 10)));
-
   Future<Object?> gitSummary(String projectId) => _getJson('/api/projects/${_seg(projectId)}/git');
 
   /// `/ws` 연결. 거절(401/403)이면 [WebSocketException], 서버가 없으면 [SocketException].

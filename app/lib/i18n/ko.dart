@@ -2259,20 +2259,6 @@ class KoStrings extends Strings {
   @override
   String turnChipTip(String test, int files) => '테스트 $test · 고친 파일 $files';
   @override
-  final turnTitle = '이번 차례';
-  @override
-  final turnTests = '테스트';
-  @override
-  final turnFiles = '고친 파일';
-  @override
-  final turnDenied = '막힘';
-  @override
-  String turnMore(int n) => '외 $n개';
-  @override
-  final turnTruncated = '일부만 기록됨';
-  @override
-  final turnLoadFailed = '기록을 읽지 못했습니다';
-  @override
   final clearFinished = '끝난 세션 지우기';
   @override
   final clearFinishedTitle = '끝난 세션을 지울까요?';

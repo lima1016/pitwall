@@ -1,6 +1,6 @@
 // 차례 기록 (DESIGN.md 4.10). Rust 정의: crates/pitwall-core/src/session/turn.rs
 
-/// 명령 결과. [none]은 요약에서만: 파일은 고쳤는데 테스트를 돌리지 않았다.
+/// 마지막 테스트 결과. [none]: 파일은 고쳤는데 테스트를 돌리지 않았다.
 enum TurnTest { pass, fail, ran, none }
 
 /// 세션의 차례 요약 (서버 `Session.turn`). 쉬거나 끝났고 테스트·고친 파일이 있을 때만 온다.
@@ -22,50 +22,4 @@ class TurnSummary {
 
   @override
   int get hashCode => Object.hash(test, files);
-}
-
-class TurnRun {
-  const TurnRun(this.command, this.result);
-  final String command;
-
-  /// [TurnTest.none]은 오지 않는다.
-  final TurnTest result;
-}
-
-/// `GET /api/sessions/:id/turn`.
-class TurnLog {
-  const TurnLog({
-    this.tests = const [],
-    this.files = const [],
-    this.denied = const [],
-    this.truncated = false,
-  });
-  final List<TurnRun> tests;
-  final List<String> files;
-
-  final List<String> denied;
-  final bool truncated;
-
-  bool get isEmpty => tests.isEmpty && files.isEmpty && denied.isEmpty;
-
-  static TurnLog parse(Object? v) {
-    if (v is! Map) return const TurnLog();
-    List<TurnRun> runs(Object? list) => [
-      if (list is List)
-        for (final r in list)
-          if (r is Map && r['command'] is String)
-            TurnRun(r['command'] as String, TurnTest.values.asNameMap()[r['result']] ?? TurnTest.ran),
-    ];
-    List<String> texts(Object? list) => [
-      if (list is List)
-        for (final t in list)
-          if (t is String) t,
-    ];
-    return TurnLog(
-      tests: runs(v['tests']),
-      files: texts(v['files']),
-      denied: texts(v['denied']),
-      truncated: v['truncated'] == true,
-    );
-  }
 }

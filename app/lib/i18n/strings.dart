@@ -1243,13 +1243,6 @@ abstract class Strings {
   String get turnTestRan;
   String get turnTestNone;
   String turnChipTip(String test, int files);
-  String get turnTitle;
-  String get turnTests;
-  String get turnFiles;
-  String get turnDenied;
-  String turnMore(int n);
-  String get turnTruncated;
-  String get turnLoadFailed;
   String get clearFinished;
   String get clearFinishedTitle;
   String clearFinishedBody(int n);

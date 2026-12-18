@@ -1,4 +1,4 @@
-//! 차례 기록 (DESIGN.md 4.10): 한 차례 동안 에이전트가 돌린 명령·고친 파일·거부된 권한.
+//! 차례 기록 (DESIGN.md 4.10): 한 차례 동안 마지막 테스트 결과와 고친 파일.
 //! 서버 메모리에만 두고 디스크·로그에 쓰지 않는다. 상태 전환이 아니다.
 
 use std::path::Path;
@@ -24,19 +24,12 @@ pub enum ToolRecord {
     Files(Vec<String>),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct CommandRun {
-    pub command: String,
-    pub result: Outcome,
-}
-
-/// `GET /api/sessions/:id/turn` 응답.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+/// 서버 메모리에만 두는 차례 기록. 요약만 밖으로 나간다.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TurnLog {
-    pub tests: Vec<CommandRun>,
+    /// 마지막 테스트 명령의 결과.
+    pub test: Option<Outcome>,
     pub files: Vec<String>,
-    pub denied: Vec<String>,
-    pub truncated: bool,
 }
 
 /// 세션 카드에 붙는 요약 (`Session.turn`).
@@ -57,9 +50,7 @@ pub enum TestState {
 }
 
 pub const COMMAND_MAX_CHARS: usize = 200;
-const TESTS_MAX: usize = 30;
 const FILES_MAX: usize = 200;
-const DENIED_MAX: usize = 10;
 
 impl TurnLog {
     pub fn clear(&mut self) {
@@ -69,16 +60,8 @@ impl TurnLog {
     pub fn record(&mut self, record: ToolRecord) {
         match record {
             ToolRecord::Command { command, outcome } => {
-                let run = CommandRun {
-                    command,
-                    result: outcome,
-                };
-                // 테스트가 아닌 명령은 남기지 않는다(창에 보이지 않는다).
-                if !is_test_command(&run.command) {
-                } else if self.tests.len() >= TESTS_MAX {
-                    self.truncated = true;
-                } else {
-                    self.tests.push(run);
+                if is_test_command(&command) {
+                    self.test = Some(outcome);
                 }
             }
             ToolRecord::Files(paths) => {
@@ -87,7 +70,6 @@ impl TurnLog {
                         continue;
                     }
                     if self.files.len() >= FILES_MAX {
-                        self.truncated = true;
                         break;
                     }
                     self.files.push(path);
@@ -96,18 +78,10 @@ impl TurnLog {
         }
     }
 
-    pub fn record_denied(&mut self, summary: &str) {
-        if self.denied.len() >= DENIED_MAX {
-            self.truncated = true;
-        } else {
-            self.denied.push(summary.to_owned());
-        }
-    }
-
     /// 테스트도 고친 파일도 없으면 None.
     pub fn summary(&self) -> Option<TurnSummary> {
-        let test = match self.tests.last() {
-            Some(run) => match run.result {
+        let test = match self.test {
+            Some(result) => match result {
                 Outcome::Pass => TestState::Pass,
                 Outcome::Fail => TestState::Fail,
                 Outcome::Ran => TestState::Ran,
@@ -396,31 +370,17 @@ mod tests {
         assert_eq!(log.summary().unwrap().test, TestState::Fail);
         log.record(cmd("cargo test", Outcome::Pass));
         assert_eq!(log.summary().unwrap().test, TestState::Pass);
-        assert_eq!(log.tests.len(), 3);
         log.clear();
         assert_eq!(log, TurnLog::default());
     }
 
     #[test]
-    fn limits_set_truncated() {
-        let mut log = TurnLog::default();
-        for i in 0..40 {
-            log.record(cmd(&format!("cargo test t{i}"), Outcome::Pass));
-        }
-        assert_eq!(log.tests.len(), TESTS_MAX);
-        assert!(log.truncated);
+    fn files_are_capped() {
         let mut log = TurnLog::default();
         log.record(ToolRecord::Files(
             (0..250).map(|i| format!("f{i}")).collect(),
         ));
         assert_eq!(log.files.len(), FILES_MAX);
-        assert!(log.truncated);
-        let mut log = TurnLog::default();
-        for _ in 0..12 {
-            log.record_denied("Bash: git push");
-        }
-        assert_eq!(log.denied.len(), DENIED_MAX);
-        assert!(log.truncated);
     }
 
     fn tool_record(
