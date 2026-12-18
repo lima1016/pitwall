@@ -1,6 +1,7 @@
 // 진단 기록의 터미널 출력 기록(terminal.jsonl, DESIGN.md 7장 10)을 앱과 같은 터미널 설정으로 다시 그린다.
 // 회사 PC에서만 화면이 어긋나는 문제를 집에서 보려고 쓴다. 키를 누른 때마다 화면과, 앱 터미널 크기와
-// 서버에 보낸 크기가 다른 채로 출력을 받은 곳을 보여 준다.
+// 서버에 보낸 크기가 다른 채로 출력을 받은 곳을 보여 준다. 기록이 새 조각에서 화면을 다시 남긴 곳(`again: segment`)에서는
+// 다시 그린 화면이 앱 화면과 같은지 비교해 다르면 `!! 화면 다름`으로 알린다.
 //
 //   cd app && flutter pub get --offline
 //   dart --packages=app/.dart_tool/package_config.json scripts/trace_replay.dart <terminal.jsonl> [칸 번호]
@@ -41,15 +42,19 @@ void main(List<String> args) {
   for (final e in events) {
     if (e['p'] != pane) {
       if (e['k'] == 'full') print('[${e['ms']}ms] 기록이 상한에 닿아 여기서 끝남');
+      if (e['k'] == 'cut') print('기록 앞부분은 상한 때문에 버렸다');
       continue;
     }
     final ms = e['ms'];
     switch (e['k']) {
       case 'begin':
+        final screen = (e['screen'] as List).cast<String>();
+        final again = e['again'];
+        if (t case final old? when again == 'segment') _compare(old, screen, e['x'] as int, e['y'] as int, ms);
+        if (again == 'focus') print('[$ms ms] 포커스가 없던 동안의 출력은 기록에 없다. 앱 화면부터 다시 그린다');
         final term = t = fresh(e['cols'] as int, e['rows'] as int);
         final s = e['sent'];
         if (s is List) sent = (s[0] as int, s[1] as int);
-        final screen = (e['screen'] as List).cast<String>();
         term.write('\x1b[H${screen.join('\r\n')}\x1b[${(e['y'] as int) + 1};${(e['x'] as int) + 1}H');
         print('[$ms ms] 시작 ${term.viewWidth}x${term.viewHeight}, 서버에 보낸 크기 ${_size(sent)}');
       case 'out':
@@ -80,9 +85,27 @@ void main(List<String> args) {
         print('[$ms ms] 글자 ${e['n']}개 확정');
       case 'composing' || 'composing-end':
         print('[$ms ms] ${e['k']}');
+      case 'skip':
+        print('[$ms ms] !! 너무 큰 출력 조각이 기록에서 빠졌다. 이 뒤 화면은 다를 수 있다');
     }
   }
   if (t case final term?) _dump(term, '끝 화면');
+}
+
+/// 다시 그린 화면과 앱이 기록한 화면(같은 시각)이 다르면 처음 다른 줄을 알린다.
+void _compare(Terminal t, List<String> screen, int x, int y, Object? ms) {
+  final b = t.buffer;
+  final top = b.lines.length - b.viewHeight;
+  final mine = [for (var i = top < 0 ? 0 : top; i < b.lines.length; i++) b.lines[i].toString().trimRight()];
+  final rows = mine.length > screen.length ? mine.length : screen.length;
+  for (var i = 0; i < rows; i++) {
+    final a = i < mine.length ? mine[i] : '';
+    final c = i < screen.length ? screen[i] : '';
+    if (a == c) continue;
+    print('[$ms ms] !! 화면 다름 (줄 $i)\n  다시 그림|$a\n  앱 화면 |$c');
+    return;
+  }
+  if ((b.cursorX, b.cursorY) != (x, y)) print('[$ms ms] !! 커서 다름: 다시 그림 ${b.cursorX},${b.cursorY}, 앱 $x,$y');
 }
 
 String _size((int, int)? s) => s == null ? '?' : '${s.$1}x${s.$2}';

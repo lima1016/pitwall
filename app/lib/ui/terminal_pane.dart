@@ -348,16 +348,37 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   /// 진단 기록의 터미널 출력 기록과 그 안에서 이 칸의 번호 (DESIGN.md 7장 10).
   TerminalTrace? _tracing;
   int _tracePane = 0;
+  int _traceGeneration = 0;
 
-  /// 터미널 출력을 기록 중이고 이 칸이 포커스면 그 기록. 이 기록에서 처음이면 지금 화면부터 남긴다.
+  /// 포커스가 없는 동안 출력이 와서 기록에 빠졌다. 다시 포커스를 얻으면 화면부터 다시 남긴다.
+  bool _traceMissed = false;
+
+  /// 터미널 출력을 기록 중이고 이 칸이 포커스면 그 기록. 이 기록에서 처음이거나, 기록이 새 조각으로 넘어갔거나,
+  /// 포커스가 없던 동안 출력을 빠뜨렸으면 지금 화면부터 남긴다.
   TerminalTrace? get _trace {
     final t = diag.trace;
-    if (t == null || !_focus.hasFocus) return null;
-    if (!identical(t, _tracing)) {
+    if (t == null) return null;
+    final known = identical(t, _tracing);
+    if (!_focus.hasFocus) {
+      if (known) _traceMissed = true;
+      return null;
+    }
+    final again = !known
+        ? null
+        : _traceMissed
+        ? 'focus'
+        : t.generation != _traceGeneration
+        ? 'segment'
+        : null;
+    if (!known || again != null) {
       _tracing = t;
+      _traceGeneration = t.generation;
+      _traceMissed = false;
       final b = _terminal.buffer;
       final top = b.lines.length - b.viewHeight;
       _tracePane = t.begin(
+        pane: again == null ? null : _tracePane,
+        again: again,
         cols: _terminal.viewWidth,
         rows: _terminal.viewHeight,
         cursorX: b.cursorX,
