@@ -2,6 +2,7 @@
 
 pub mod registry;
 pub mod state;
+pub mod turn;
 
 use std::path::PathBuf;
 
@@ -11,6 +12,8 @@ use uuid::Uuid;
 
 use crate::agent::Agent;
 use crate::project::ProjectId;
+
+use turn::{TurnLog, TurnSummary};
 
 pub use state::Status;
 
@@ -69,6 +72,12 @@ pub struct Session {
     /// 마지막 `Stop`의 답 첫 줄(hooks `reply_line`). 새 지시·시작에 지운다. 메모리만, 알림·로그에 안 쓴다.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_reply: Option<String>,
+    /// 차례 요약 (DESIGN.md 4.10). 쉬거나 끝났고 테스트·고친 파일이 있을 때만.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn: Option<TurnSummary>,
+    /// 이번 차례 기록. 메모리만, `GET /api/sessions/:id/turn`으로만 나간다.
+    #[serde(skip)]
+    pub turn_log: TurnLog,
     pub pending: Option<PendingRequest>,
     /// observed 세션에서 hook이 오래 오지 않음. 상태는 바꾸지 않는 표시용 플래그.
     pub stale: bool,
@@ -116,6 +125,8 @@ impl Session {
             current_activity: None,
             last_prompt: None,
             last_reply: None,
+            turn: None,
+            turn_log: TurnLog::default(),
             pending: None,
             stale: false,
             context_percent: None,

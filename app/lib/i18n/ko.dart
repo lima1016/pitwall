@@ -2300,6 +2300,16 @@ class KoStrings extends Strings {
   @override
   final unseenChip = '새 답변';
   @override
+  final turnTestPass = '통과';
+  @override
+  final turnTestFail = '실패';
+  @override
+  final turnTestRan = '실행함';
+  @override
+  final turnTestNone = '안 돌림';
+  @override
+  String turnChipTip(String test, int files) => '테스트 $test · 고친 파일 $files';
+  @override
   final clearFinished = '끝난 세션 지우기';
   @override
   final clearFinishedTitle = '끝난 세션을 지울까요?';
