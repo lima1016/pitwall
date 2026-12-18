@@ -12,6 +12,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use pitwall_core::agent::Agent;
+use pitwall_core::diff;
 use pitwall_core::discover;
 use pitwall_core::files::{self, FilesError};
 use pitwall_core::git;
@@ -601,7 +602,8 @@ fn files_error(e: FilesError) -> Response {
         | FilesError::NotWorktree
         | FilesError::Escapes
         | FilesError::NotAFile
-        | FilesError::Ignored => StatusCode::BAD_REQUEST,
+        | FilesError::Ignored
+        | FilesError::BadBase => StatusCode::BAD_REQUEST,
     };
     error(status, e)
 }
@@ -654,6 +656,65 @@ pub async fn get_file_content(
     .await;
     match result {
         Some(Ok(file)) => Json(file).into_response(),
+        Some(Err(e)) => files_error(e),
+        None => internal(),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct DiffQuery {
+    root: PathBuf,
+    base: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct FileDiffQuery {
+    root: PathBuf,
+    path: String,
+    base: Option<String>,
+    /// 이름이 바뀐 파일의 옛 경로(목록의 `old_path`).
+    old_path: Option<String>,
+}
+
+/// 기준 대비 바뀐 파일 (DESIGN.md M6.2). 읽기 전용, 경로 검사는 파일 API와 같다.
+pub async fn get_diff(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<DiffQuery>,
+) -> Response {
+    let Some(project) = st.board.project(&id) else {
+        return project_not_found();
+    };
+    let result = blocking(move || {
+        let root = files::find_worktree(&project.path, &q.root)?;
+        let base = diff::choose_base(&root, q.base.as_deref())?;
+        diff::list(&root, &base)
+    })
+    .await;
+    match result {
+        Some(Ok(list)) => Json(list).into_response(),
+        Some(Err(e)) => files_error(e),
+        None => internal(),
+    }
+}
+
+/// 파일 하나의 diff (DESIGN.md M6.2).
+pub async fn get_file_diff(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<FileDiffQuery>,
+) -> Response {
+    let Some(project) = st.board.project(&id) else {
+        return project_not_found();
+    };
+    let result = blocking(move || {
+        let root = files::find_worktree(&project.path, &q.root)?;
+        let base = diff::file_base(&root, q.base.as_deref())?;
+        diff::file(&root, &base, &q.path, q.old_path.as_deref())
+    })
+    .await;
+    match result {
+        Some(Ok(f)) => Json(f).into_response(),
         Some(Err(e)) => files_error(e),
         None => internal(),
     }

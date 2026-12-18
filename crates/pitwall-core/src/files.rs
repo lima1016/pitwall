@@ -34,6 +34,8 @@ pub enum FilesError {
     Unsupported,
     #[error("file is too large")]
     TooLarge,
+    #[error("base is not a commit")]
+    BadBase,
     #[error(transparent)]
     Git(#[from] GitError),
     #[error("{0}")]

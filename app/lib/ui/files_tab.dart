@@ -2,7 +2,8 @@
 //
 // 지금 세션 worktree의 폴더 트리. 파일을 누르면 파일 시트(읽기 전용)를 연다.
 // 줄에 마우스를 올리면 [@ 세션에 넣기](Enter 없이 `@경로 `)와 [경로 복사].
-// 커밋 안 된 변경이 있는 파일은 점, 그 파일을 둔 폴더는 흐린 점. [바뀐 것만]은 바뀐 파일만 평평하게 보여 준다.
+// 커밋 안 된 변경이 있는 파일은 점, 그 파일을 둔 폴더는 흐린 점. [바뀐 것만]은 기준 브랜치 대비 바뀐 파일(M6.2)을
+// 평평하게 보여 주고, 누르면 가운데에 diff 리뷰를 연다. diff를 못 읽으면(옛 서버) 커밋 안 한 파일로 돌아간다.
 // 서버는 읽기 전용 `GET /api/projects/:id/files`만 쓴다. 파일 감시는 없다([새로고침]이나 root가 바뀔 때 다시 읽는다).
 
 import 'dart:async';
@@ -11,6 +12,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData, LogicalKey
 import 'package:material_ui/material_ui.dart';
 
 import '../api/client.dart' show ApiException;
+import '../api/diff_types.dart';
 import '../api/file_types.dart';
 import '../api/launch_types.dart' show lastSegment, pathKey;
 import '../api/types.dart';
@@ -21,6 +23,7 @@ import '../state/memory_editor.dart' show describeApiError;
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'file_sheet.dart';
+import 'new_session_dialog.dart' show pwMenuItemStyle, pwMenuStyle;
 
 /// 줄 높이. 많은 줄은 보이는 것만 그린다.
 const _rowHeight = 24.0;
@@ -81,7 +84,20 @@ class _FilesTabState extends State<FilesTab> {
   /// [바뀐 것만]. 바뀐 파일이 없으면 꺼진 것으로 본다.
   bool _changedOnly = false;
 
-  bool get _showChangedOnly => _changedOnly && _changed.isNotEmpty;
+  bool get _showChangedOnly => _changedOnly && (_changedCount > 0 || _basePicked);
+
+  /// 기준 대비 바뀐 파일(M6.2). 못 읽으면(옛 서버·git 아님) null이고 [바뀐 것만]은 커밋 안 한 파일로 돌아간다.
+  DiffList? _diff;
+  int _diffGen = 0;
+
+  int get _changedCount => _diff?.files.length ?? _changed.length;
+
+  /// 사용자가 비교 기준을 골랐다. 0개여도 [바뀐 것만]과 기준 메뉴를 남긴다(자동으로 돌아갈 길).
+  bool get _basePicked {
+    final d = _diff;
+    return d != null && c.review.baseOverride(d.root.isEmpty ? (_listing?.root ?? widget.session.workspace) : d.root) != null;
+  }
+
 
   List<String> _searchHits(FileListing listing) {
     if (_hitsFor != _query) {
@@ -127,8 +143,12 @@ class _FilesTabState extends State<FilesTab> {
         old.projectId != widget.projectId ||
         pathKey(widget.session.workspace) != _readFor) {
       _load();
+    } else if (old.session.status == Status.working && widget.session.status != Status.working) {
+      // 세션이 일을 마쳤다: 바뀐 파일이 늘었을 수 있다(M6.2). 파일 감시는 하지 않는다.
+      unawaited(_loadDiff());
     }
   }
+
 
   Future<void> _load() async {
     final requested = widget.session.workspace;
@@ -136,6 +156,7 @@ class _FilesTabState extends State<FilesTab> {
     if (_readFor != key) {
       _listing = null;
       _tree = null;
+      _diff = null;
       _dropDerived();
       // 다른 worktree로 바뀌면 검색어도 지운다.
       _search.clear();
@@ -158,6 +179,7 @@ class _FilesTabState extends State<FilesTab> {
         _notWorktree = false;
         _loading = false;
       });
+      unawaited(_loadDiff());
     } on Object catch (e) {
       if (!mounted || gen != _gen) return;
       setState(() {
@@ -166,6 +188,26 @@ class _FilesTabState extends State<FilesTab> {
         _loading = false;
       });
     }
+  }
+
+  /// 기준 대비 바뀐 파일을 다시 읽는다. 고른 기준([ReviewState.baseOverride])이 있으면 그것과.
+  Future<void> _loadDiff() async {
+    final root = _listing?.root;
+    if (root == null) return;
+    final gen = ++_diffGen;
+    try {
+      final d = await c.fetchDiff(widget.projectId, root, base: c.review.baseOverride(root));
+      if (!mounted || gen != _diffGen) return;
+      setState(() => _diff = d);
+    } on Object {
+      if (!mounted || gen != _diffGen) return;
+      setState(() => _diff = null);
+    }
+  }
+
+  void _pickBase(String root, String? base) {
+    c.review.setBase(root, base);
+    unawaited(_loadDiff());
   }
 
   void _toggle(String root, String dir) {
@@ -202,11 +244,11 @@ class _FilesTabState extends State<FilesTab> {
             ),
           ),
           if (_loading) RunSpinner(color: p.muted),
-          if (_changed.isNotEmpty && !_notWorktree) ...[
+          if ((_changedCount > 0 || _basePicked) && !_notWorktree) ...[
             const SizedBox(width: S.s1),
             _ChangedOnlyToggle(
               on: _changedOnly,
-              count: _changed.length,
+              count: _changedCount,
               onTap: () => setState(() => _changedOnly = !_changedOnly),
             ),
           ],
@@ -222,6 +264,8 @@ class _FilesTabState extends State<FilesTab> {
       body = const SizedBox.shrink();
     } else if (listing.files.isEmpty) {
       body = _line(context, L.filesEmpty, p.muted);
+    } else if (_showChangedOnly && _diff != null) {
+      body = _diffBody(context, _diff!);
     } else if (_query.trim().isNotEmpty || _showChangedOnly) {
       final root = listing.root;
       // [바뀐 것만]이면 바뀐 파일 중에서(받은 목록 순서 그대로) 찾는다.
@@ -306,6 +350,85 @@ class _FilesTabState extends State<FilesTab> {
         // 목록이 있는데 다시 읽기가 실패하면 목록은 두고 오류 한 줄만 더한다.
         if (_error case final e? when listing != null && !_notWorktree) _line(context, e, p.bad),
         Expanded(child: body),
+      ],
+    );
+  }
+
+  /// [바뀐 것만] (M6.2): 기준 대비 바뀐 파일. 위에 비교 기준(누르면 후보 메뉴), 줄마다 +N −M과 댓글 수.
+  Widget _diffBody(BuildContext context, DiffList d) {
+    final p = context.pal;
+    final q = _query.trim().toLowerCase();
+    final files = q.isEmpty ? d.files : d.files.where((f) => f.path.toLowerCase().contains(q)).toList();
+    final root = d.root.isEmpty ? (_listing?.root ?? widget.session.workspace) : d.root;
+    final picked = c.review.baseOverride(root);
+    final base = MenuAnchor(
+      style: pwMenuStyle(context, minWidth: 190),
+      menuChildren: [
+        MenuItemButton(
+          key: const ValueKey('diff-base-auto'),
+          style: pwMenuItemStyle(context),
+          leadingIcon: Icon(picked == null ? Icons.check : null, size: 14),
+          onPressed: () => _pickBase(root, null),
+          child: Text(L.diffAuto),
+        ),
+        for (final b in d.candidates)
+          MenuItemButton(
+            style: pwMenuItemStyle(context),
+            leadingIcon: Icon(picked == b ? Icons.check : null, size: 14),
+            onPressed: () => _pickBase(root, b),
+            child: Text(b),
+          ),
+        MenuItemButton(
+          style: pwMenuItemStyle(context),
+          leadingIcon: Icon(picked == 'HEAD' ? Icons.check : null, size: 14),
+          onPressed: () => _pickBase(root, 'HEAD'),
+          child: Text(L.diffUncommitted),
+        ),
+      ],
+      builder: (context, menu, _) => Tooltip(
+        message: L.diffCompareWith,
+        waitDuration: const Duration(milliseconds: 500),
+        child: HoverSurface(
+          key: const ValueKey('diff-base'),
+          onTap: () => menu.isOpen ? menu.close() : menu.open(),
+          radius: R.sm,
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          child: Text(
+            d.base == null ? L.diffUncommitted : L.diffVsBase(d.base!),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: F.text(size: 11.5, color: p.fg2),
+          ),
+        ),
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(S.s2, 0, S.s2, S.s1),
+          child: Row(children: [Flexible(child: base)]),
+        ),
+        Expanded(
+          child: files.isEmpty
+              ? _line(context, L.filesNoMatch, p.muted)
+              : ListView.builder(
+                  key: const ValueKey('diff-files'),
+                  padding: const EdgeInsets.only(bottom: S.s2),
+                  itemExtent: _rowHeight,
+                  itemCount: files.length + (d.truncated ? 1 : 0),
+                  itemBuilder: (context, i) {
+                    if (i == files.length) return _line(context, L.filesTruncated, p.muted);
+                    final f = files[i];
+                    return _DiffRowTile(
+                      key: ValueKey('diff-file-${f.path}'),
+                      entry: f,
+                      comments: c.review.count(root, path: f.path),
+                      onTap: () => c.openReview(widget.session, root, f.path, oldPath: f.oldPath),
+                    );
+                  },
+                ),
+        ),
       ],
     );
   }
@@ -501,6 +624,62 @@ class _FileRowTileState extends State<_FileRowTile> {
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// 기준 대비 바뀐 파일 한 줄: 이름, 폴더, +N −M, 댓글 수.
+class _DiffRowTile extends StatelessWidget {
+  const _DiffRowTile({super.key, required this.entry, required this.comments, required this.onTap});
+  final DiffEntry entry;
+  final int comments;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final path = entry.path;
+    final cut = path.lastIndexOf('/');
+    final num = F.code(size: 10.5, color: p.muted);
+    return HoverSurface(
+      onTap: onTap,
+      padding: const EdgeInsets.symmetric(horizontal: S.s3),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text: path.substring(cut + 1),
+                    style: F.text(size: 12.5, color: p.fg2),
+                  ),
+                  if (cut > 0)
+                    TextSpan(
+                      text: '  ${path.substring(0, cut)}',
+                      style: F.text(size: 11, color: p.faint),
+                    ),
+                ],
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          if (comments > 0) ...[
+            Icon(Icons.chat_bubble_outline, size: 11, color: p.accent),
+            const SizedBox(width: 2),
+            Text('$comments', style: F.text(size: 10.5, color: p.accent)),
+            const SizedBox(width: S.s1 + 2),
+          ],
+          if (entry.binary)
+            Text('bin', style: num)
+          else ...[
+            if (entry.added > 0) Text('+${entry.added}', style: num.copyWith(color: p.ready)),
+            if (entry.added > 0 && entry.removed > 0) const SizedBox(width: 4),
+            if (entry.removed > 0) Text('−${entry.removed}', style: num.copyWith(color: p.bad)),
+          ],
+        ],
       ),
     );
   }

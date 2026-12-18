@@ -10,6 +10,7 @@ import 'dart:typed_data' show BytesBuilder, Uint8List;
 
 import '../diag/diag_recorder.dart';
 import 'accounts_types.dart';
+import 'diff_types.dart';
 import 'file_types.dart';
 import 'hooks_types.dart';
 import 'jira_types.dart';
@@ -445,6 +446,22 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   Future<FileContent> fileContent(String projectId, String root, String path) async => FileContent.parse(
     await _json('GET', '/api/projects/${_seg(projectId)}/files/content', null, {'root': root, 'path': path}),
   );
+
+  /// 기준 대비 바뀐 파일 (M6.2). [base] null = 자동, `HEAD` = 커밋 안 한 것만.
+  Future<DiffList> diff(String projectId, String root, {String? base}) async => DiffList.parse(
+    await _json('GET', '/api/projects/${_seg(projectId)}/diff', null, {'root': root, 'base': ?base}),
+  );
+
+  /// 파일 하나의 diff (M6.2).
+  Future<FileDiff> fileDiff(String projectId, String root, String path, {String? base, String? oldPath}) async =>
+      FileDiff.parse(
+        await _json('GET', '/api/projects/${_seg(projectId)}/diff/file', null, {
+          'root': root,
+          'path': path,
+          'base': ?base,
+          'old_path': ?oldPath,
+        }),
+      );
 
   /// 그림 파일 원본(png·jpg·gif·webp·bmp). 다른 종류 415, 10 MiB 초과 413 [ApiException].
   Future<Uint8List> fileRaw(String projectId, String root, String path) async {

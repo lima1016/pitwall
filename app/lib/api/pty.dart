@@ -25,6 +25,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 
 import '../diag/diag_recorder.dart';
+import 'line_state.dart';
 import 'pty_control.dart';
 import 'types.dart';
 
@@ -609,6 +610,8 @@ class PtyHub {
   /// 키 입력. 연결이 없으면 보내지 못하고 false.
   bool input(String tag, String data) {
     _typedAt[tag] = _clock();
+    _inputs[tag] = (_inputs[tag] ?? 0) + 1;
+    _trackLine(tag, data);
     // 모아 둔 출력이 있으면 바로 넘긴다(입력에 대한 답이 그 뒤에 이어진다).
     for (final f in [...?_entries[tag]?.views.values]) {
       if (_heldFeeds.remove(f)) f.release();
@@ -623,6 +626,39 @@ class PtyHub {
       }
     }
     return sent;
+  }
+
+  final _dirty = <String, bool>{};
+  final _inputs = <String, int>{};
+  final _asking = <String>{};
+  final _escAt = <String, DateTime>{};
+
+  /// Esc 두 번이 입력 줄을 비우는 간격(서버 팀 허브 `DOUBLE_ESC`와 같은 값).
+  static const doubleEsc = Duration(milliseconds: 800);
+
+  /// 입력칸에 사용자가 쓰다 만 글이 있는지(M6.2 [세션에 보내기]). 모르면 false.
+  bool lineDirty(String tag) => _dirty[tag] ?? false;
+
+  /// 세션이 권한·질문 메뉴를 띄우고 있는지. 그동안 고르는 키(숫자·화살표)는 글로 치지 않는다.
+  void setAsking(String tag, bool asking) => asking ? _asking.add(tag) : _asking.remove(tag);
+
+  /// 세션이 메뉴를 띄우고 있는지([setAsking]).
+  bool asking(String tag) => _asking.contains(tag);
+
+  /// 그 세션에 보낸 입력 수. 두 시점 사이에 다른 입력이 있었는지 볼 때 쓴다.
+  int inputCount(String tag) => _inputs[tag] ?? 0;
+
+  void _trackLine(String tag, String data) {
+    final prev = _dirty[tag] ?? false;
+    final esc = data == '\x1b';
+    final last = _escAt.remove(tag);
+    final twice = esc && last != null && _clock().difference(last) < doubleEsc;
+    if (esc && !twice) _escAt[tag] = _clock();
+    _dirty[tag] = twice
+        ? false
+        : (_asking.contains(tag) && isDialogKey(data))
+        ? prev
+        : typingAfter(prev, data);
   }
 
   /// 화면에 아무것도 오지 않을 수 있는 입력: 글자 없는 제어 키(백스페이스, Tab, Ctrl+…)와 ESC로 시작하는 키

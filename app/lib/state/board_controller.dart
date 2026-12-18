@@ -15,6 +15,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 
 import '../api/client.dart';
+import '../api/diff_types.dart';
 import '../api/file_types.dart';
 import '../api/hooks_types.dart';
 import '../api/jira_types.dart' show JiraWorkspaceApi;
@@ -33,11 +34,13 @@ import 'board_state.dart';
 import 'default_agent.dart';
 import 'jira_notices.dart';
 import 'jira_workspace.dart' show JiraViewsStore;
-import 'file_tree.dart' show mentionText;
+import 'file_tree.dart' show MentionState, mentionState, mentionText;
 import 'focus_nav.dart';
 import 'maintenance_loader.dart';
 import 'memory_revisions.dart';
 import 'project_nav.dart';
+import 'review.dart';
+import 'review.dart' as review_lib show sendReview;
 import 'split_layout.dart';
 import 'status_groups.dart';
 import 'team_state.dart';
@@ -96,6 +99,9 @@ class BoardController extends ChangeNotifier {
   final Duration Function(int) _backoff;
 
   final board = BoardState();
+
+  /// diff 줄 댓글(M6.2). 메모리에만.
+  final review = ReviewState();
 
   /// owned 세션 터미널 입출력. 보드와 같은 `/ws` 연결을 쓴다.
   late final pty = PtyHub(
@@ -712,6 +718,55 @@ class BoardController extends ChangeNotifier {
     return api.fileContent(projectId, root, path);
   }
 
+  final _diffReviews = <String, ReviewTarget>{};
+
+  /// 리뷰를 열고 닫을 때만 울린다. 세션 칸은 이것만 듣는다(보드 전체 알림에 묶지 않는다).
+  final reviewsChanged = ValueNotifier<int>(0);
+
+  /// 세션 [sessionKey] 칸에 열린 diff 리뷰. 없으면 null(터미널).
+  ReviewTarget? reviewOf(String sessionKey) => _diffReviews[sessionKey];
+
+  /// 세션 칸 가운데에 [root]의 [path] diff를 연다(터미널 위에 덮는다).
+  void openReview(Session s, String root, String path, {String? oldPath}) {
+    _diffReviews[s.key] = ReviewTarget(root: root, path: path, oldPath: oldPath);
+    reviewsChanged.value++;
+  }
+
+  void closeReview(String sessionKey) {
+    if (_diffReviews.remove(sessionKey) != null) reviewsChanged.value++;
+  }
+
+  /// [세션에 보내기] (M6.2): 묶음 붙여넣기 + Enter. 보냈으면 그 root 댓글을 비우고 터미널에 포커스.
+  Future<bool> sendReview(Session s, String root, String message) async {
+    final ok = await review_lib.sendReview(
+      review,
+      pty,
+      s.key,
+      root,
+      message,
+      stillReady: () => switch (mentionState(board.byKey(s.key), root, '')) {
+        MentionState.ready || MentionState.space => true,
+        _ => false,
+      },
+    );
+    if (ok) pty.focus(s.key);
+    return ok;
+  }
+
+  /// `GET /api/projects/:id/diff` (M6.2). 연결이 없으면 [StateError].
+  Future<DiffList> fetchDiff(String projectId, String root, {String? base}) {
+    final api = _api;
+    if (api == null) return Future.error(StateError('not connected'));
+    return api.diff(projectId, root, base: base);
+  }
+
+  /// `GET /api/projects/:id/diff/file` (M6.2). 연결이 없으면 [StateError].
+  Future<FileDiff> fetchFileDiff(String projectId, String root, String path, {String? base, String? oldPath}) {
+    final api = _api;
+    if (api == null) return Future.error(StateError('not connected'));
+    return api.fileDiff(projectId, root, path, base: base, oldPath: oldPath);
+  }
+
   /// `GET /api/projects/:id/files/raw` (그림). 연결이 없으면 [StateError].
   Future<Uint8List> fetchFileRaw(String projectId, String root, String path) {
     final api = _api;
@@ -1314,6 +1369,10 @@ class BoardController extends ChangeNotifier {
         if (e.session.status.isFinished && !(prevStatus?.isFinished ?? false)) diag.note(Incident.exit);
       }
       _trackDone(prevStatus, e.session);
+      // 권한·질문 메뉴에서 고르는 키는 입력칸 글로 치지 않는다(M6.2 [세션에 보내기]).
+      if (e.session.isOwned && (prevStatus?.isWaiting ?? false) != e.session.status.isWaiting) {
+        pty.setAsking(e.session.key, e.session.status.isWaiting);
+      }
       _maybeOfferCleanup(prevStatus, e.session);
     }
     _maybeRefreshProjects();
@@ -2284,6 +2343,8 @@ class BoardController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    review.dispose();
+    reviewsChanged.dispose();
     _releaseTimer?.cancel();
     _resumableReload?.cancel();
     if (_saveTimer?.isActive ?? false) _saveLayouts();
