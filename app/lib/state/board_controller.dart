@@ -40,6 +40,7 @@ import 'maintenance_loader.dart';
 import 'memory_revisions.dart';
 import 'project_nav.dart';
 import 'review.dart';
+import 'review.dart' as review_lib show sendReview;
 import 'split_layout.dart';
 import 'status_groups.dart';
 import 'team_state.dart';
@@ -717,6 +718,13 @@ class BoardController extends ChangeNotifier {
     return api.fileContent(projectId, root, path);
   }
 
+  /// [세션에 보내기] (M6.2): 묶음 붙여넣기 + Enter. 보냈으면 그 root 댓글을 비우고 터미널에 포커스.
+  Future<bool> sendReview(Session s, String root, String message) async {
+    final ok = await review_lib.sendReview(review, pty, s.key, root, message);
+    if (ok) pty.focus(s.key);
+    return ok;
+  }
+
   /// `GET /api/projects/:id/diff` (M6.2). 연결이 없으면 [StateError].
   Future<DiffList> fetchDiff(String projectId, String root, {String? base}) {
     final api = _api;
@@ -1333,6 +1341,10 @@ class BoardController extends ChangeNotifier {
         if (e.session.status.isFinished && !(prevStatus?.isFinished ?? false)) diag.note(Incident.exit);
       }
       _trackDone(prevStatus, e.session);
+      // 권한·질문 메뉴에서 고르는 키는 입력칸 글로 치지 않는다(M6.2 [세션에 보내기]).
+      if (e.session.isOwned && (prevStatus?.isWaiting ?? false) != e.session.status.isWaiting) {
+        pty.setAsking(e.session.key, e.session.status.isWaiting);
+      }
       _maybeOfferCleanup(prevStatus, e.session);
     }
     _maybeRefreshProjects();

@@ -5,6 +5,9 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../api/diff_types.dart';
+import '../api/pty.dart';
+import '../api/types.dart';
+import 'file_tree.dart' show MentionState, mentionState;
 
 /// 댓글을 단 쪽. [removed]는 지운 줄(옛 번호).
 enum Side { added, removed }
@@ -142,3 +145,54 @@ String _quote(String q) {
 }
 
 int reviewBytes(String message) => utf8.encode(message).length;
+
+/// [세션에 보내기]를 누를 수 있는지.
+enum ReviewSend { ready, noSession, typing, waiting, starting, tooLong, empty }
+
+/// 붙여넣기와 Enter 사이 간격(서버 팀 허브 `ENTER_DELAY`와 같은 값).
+const reviewEnterDelay = Duration(milliseconds: 200);
+
+/// 세션 [s]에 [root]의 댓글 [count]개를 글 [message]로 보낼 수 있는지.
+ReviewSend reviewSendState(Session? s, String root, {required PtyHub hub, required int count, required String message}) {
+  if (count == 0) return ReviewSend.empty;
+  switch (mentionState(s, root, '')) {
+    case MentionState.hidden:
+      return ReviewSend.noSession;
+    case MentionState.waiting:
+      return ReviewSend.waiting;
+    case MentionState.starting:
+      return ReviewSend.starting;
+    case MentionState.ready || MentionState.space:
+      break;
+  }
+  if (hub.lineDirty(s!.key)) return ReviewSend.typing;
+  if (reviewBytes(message) > reviewMaxBytes) return ReviewSend.tooLong;
+  return ReviewSend.ready;
+}
+
+/// [body]를 묶음 붙여넣기로 넣고 [reviewEnterDelay] 뒤 Enter. 둘 다 보냈으면 true.
+Future<bool> sendReviewText(
+  PtyHub hub,
+  String tag,
+  String body, {
+  Future<void> Function(Duration)? wait,
+}) async {
+  final clean = body.replaceAll('\x1b[201~', '').replaceAll('\x1b[200~', '');
+  if (!hub.input(tag, '\x1b[200~$clean\x1b[201~')) return false;
+  await (wait ?? Future<void>.delayed)(reviewEnterDelay);
+  return hub.input(tag, '\r');
+}
+
+/// [message]를 세션 [tag]에 보내고, 보냈으면 [root] 댓글을 비운다.
+Future<bool> sendReview(
+  ReviewState review,
+  PtyHub hub,
+  String tag,
+  String root,
+  String message, {
+  Future<void> Function(Duration)? wait,
+}) async {
+  final ok = await sendReviewText(hub, tag, message, wait: wait);
+  if (ok) review.clear(root);
+  return ok;
+}
