@@ -403,8 +403,10 @@ mod tests {
             !wt.join("config").exists(),
             "링크 폴더 아래 파일도 읽지 않는다"
         );
-        assert!(r.skipped >= 1);
         assert_eq!(r.copied, 0);
+        // Windows git은 정션을 폴더로 보고 후보로 내놓는다(건너뜀으로 셈). unix git은 링크를 파일로 봐 후보가 아니다.
+        #[cfg(windows)]
+        assert!(r.skipped >= 1);
     }
 
     #[test]
@@ -483,6 +485,8 @@ mod tests {
             !wt.join("keep/inner").exists(),
             "폴더 안 링크도 따라가지 않는다"
         );
+        // unix git은 링크를 파일로 봐 `linked/` 규칙에 걸리지 않는다(애초에 후보가 아니다).
+        #[cfg(windows)]
         assert_eq!(r.skipped, 1);
     }
 }
