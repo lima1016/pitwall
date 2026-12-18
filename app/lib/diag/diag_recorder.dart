@@ -241,8 +241,9 @@ class DiagSwitch {
   final int _startUs;
   int frameUs = 0, layoutUs = 0, paintUs = 0;
 
-  /// 숨겨 둔 터미널을 이어 썼는지. null이면 터미널이 없는 전환(팀 채널 등).
-  bool? kept;
+  /// 터미널을 어떻게 얻었는지: `warm`(칸 뒤에 붙여 둔 그리기 객체째), `kept`(숨겨 둔 터미널만), `new`.
+  /// null이면 터미널이 없는 전환(팀 채널 등).
+  String? how;
   int cols = 0, rows = 0;
 
   /// 보이는 화면의 ASCII 밖 글자 수(한글 등). 글자 모양 캐시가 빈 채로 그리는 양.
@@ -251,11 +252,11 @@ class DiagSwitch {
   String toText(String Function(int ms) at) {
     int ms(int us) => (us / 1000).round();
     final head = 'switch ${ms(frameUs)}ms @${at(atMs)}';
-    final k = kept;
+    final k = how;
     if (k == null) return '$head · no terminal';
     final other = frameUs - layoutUs - paintUs;
     return '$head · term layout ${ms(layoutUs)}ms paint ${ms(paintUs)}ms · other ${ms(other < 0 ? 0 : other)}ms'
-        ' · ${k ? 'kept' : 'new'} ${cols}x$rows · wide $wide';
+        ' · $k ${cols}x$rows · wide $wide';
   }
 }
 
@@ -801,12 +802,12 @@ class DiagRecorder extends ChangeNotifier {
     _afterFrame(() => _switchDone(w));
   }
 
-  /// 전환한 칸의 터미널: 숨겨 둔 것을 이어 썼는지, 크기, 보이는 넓은 글자 수.
-  void switchTerminal({required bool kept, required int cols, required int rows, required int wide}) {
+  /// 전환한 칸의 터미널: 어떻게 얻었는지([DiagSwitch.how]), 크기, 보이는 넓은 글자 수.
+  void switchTerminal({required String how, required int cols, required int rows, required int wide}) {
     final w = _switch;
     if (w == null) return;
     w
-      ..kept = kept
+      ..how = how
       ..cols = cols
       ..rows = rows
       ..wide = wide;

@@ -218,9 +218,9 @@ void main() {
     expect(r.switching, isNull, reason: '기록 중이 아니면 재지 않는다');
     r.start(_env);
     later(60000);
-    for (final (ms, kept) in [(30, true), (228, true), (12, false)]) {
+    for (final (ms, how) in [(30, 'kept'), (228, 'kept'), (12, 'new')]) {
       r.switchBegin();
-      r.switchTerminal(kept: kept, cols: 226, rows: 68, wide: 750);
+      r.switchTerminal(how: how, cols: 226, rows: 68, wide: 750);
       r.switchWork(layoutUs: 2000, paintUs: ms * 500);
       r.switchWork(paintUs: 1000);
       later(ms);
