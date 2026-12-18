@@ -194,7 +194,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 |---|---|---|
 | GET | `/api/projects` | 목록, 세션 수, 대기 수, `groups: [{ id, name }]` |
 | POST | `/api/projects` | `{ path }` |
-| DELETE | `/api/projects/:id` | 해제(파일 그대로). 그룹과 세션 `group`도 지움 |
+| DELETE | `/api/projects/:id` | 해제(파일 그대로). 그 프로젝트의 owned 세션은 중지하고 보드에서 지운다(끝난 것 포함). observed 세션은 끌 수 없어 미분류로. 그룹과 세션 `group`도 지움 |
 | GET | `/api/discover` | `[{ path, name }]`. 서버가 정한 홈 아래 루트에서 깊이 2, `.git` 디렉터리, 등록된 것 제외, 최대 100 |
 | POST | `/api/projects/:id/groups` | `{ name }` 1~40자 → 201 `{ id, name }`(16진 8자). 제어 문자·중복·20개 초과 400, 404 |
 | PATCH | `/api/projects/:id/groups/:group_id` | `{ name?, position? }`(둘 다 없으면 400) → 200 `{ id, name }`, 404 |
@@ -513,6 +513,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-05 | 세션 이름은 붙인 이름 → 브랜치 → 폴더, id 안 붙임 | orca 방식(사용자 선택). 탭·사이드바가 달랐고 바꾼 이름이 사이드바에 안 보였다 |
 | 2026-12-04 | 그룹은 저장하지 않음, 늘 그룹 없이 시작 | 사용자 결정, 디스크 축소 |
 | 2026-12-05 | 프로젝트·Jira 계정을 지우면 `app_settings.json`의 그 id 값(펼침·순서, 팀 보드·멈춤 상태·보기)도 지움 | 주인 없는 값이 쌓임 |
+| 2026-12-19 | 프로젝트 해제는 그 프로젝트의 owned 세션을 중지·삭제(확인 창에 개수) | 해제 뒤에도 탭과 프로세스가 미분류로 남아 헷갈렸다. orca·herdr도 닫는다(사용자 결정) |
 | 2026-12-04 | 루프백 클라이언트는 프록시 무시 | 토큰·결정이 회사 프록시로 나갔다 |
 | 2026-12-04 | hook은 서버 본문을 넘기지 않고 결정을 다시 만든다 | 영구 허용 필드 주입 방지 |
 | 2026-12-04 | `/ws` 없으면 권한 요청 바로 204 | 매 요청 50초 멈춤 |

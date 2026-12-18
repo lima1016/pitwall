@@ -517,11 +517,22 @@ void main() {
     });
 
     testWidgets('등록 해제는 확인 창에서 [등록 해제]를 눌러야 1건, [취소]면 0건', (tester) async {
-      final c = await pumpSidebar(tester);
+      // 돌고 있는 pitwall 세션만 센다: 끝난 것·지켜보기만 하는 것·다른 프로젝트 것은 빼고 1개.
+      final c = await pumpSidebar(
+        tester,
+        sessions: [
+          session('a', project: 'p2', tag: 't-a'),
+          session('b', project: 'p2', tag: 't-b', status: Status.stopped),
+          session('c', project: 'p2'),
+          session('d', project: 'p1', tag: 't-d'),
+        ],
+      );
       await openMenu(tester, 'p2');
       await tester.tap(find.text(ko.projectsRemove));
       await tester.pumpAndSettle();
-      expect(find.text(ko.projectsRemoveConfirm('web')), findsOneWidget);
+      expect(find.text(ko.projectsRemoveConfirm('web', 1)), findsOneWidget);
+      expect(ko.projectsRemoveConfirm('web', 1), contains('1개를 종료'));
+      expect(ko.projectsRemoveConfirm('web', 0), isNot(contains('종료')));
       await tester.tap(find.text(ko.permCancel));
       await tester.pumpAndSettle();
       expect(c.removed, isEmpty);

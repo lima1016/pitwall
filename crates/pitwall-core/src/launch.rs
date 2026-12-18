@@ -566,6 +566,17 @@ impl Launcher {
         self.ptys.kill_all();
     }
 
+    /// owned 세션들을 중지하고 보드에서 지운다(프로젝트 해제, DESIGN.md 6.1). 이미 끝났거나 없는 세션은 지우기만 한다.
+    pub fn end_and_dismiss(&self, ids: &[String]) {
+        for id in ids {
+            if self.board.owned_tag(id).is_none() {
+                continue;
+            }
+            let _ = self.stop(id);
+            let _ = self.dismiss(id);
+        }
+    }
+
     /// 끝난 세션을 보드에서 지운다. owned면 마지막 화면용 PTY도 같이 지운다 (DESIGN.md M6.7).
     pub fn dismiss(&self, id: &str) -> Result<(), DismissError> {
         let tag = self.board.owned_tag(id);

@@ -953,7 +953,8 @@ class EnStrings extends Strings {
   @override
   final projectsRemove = 'Remove';
   @override
-  String projectsRemoveConfirm(String name) => 'Remove "$name" from pitwall? Files are not touched.';
+  String projectsRemoveConfirm(String name, int running) =>
+      'Remove "$name" from pitwall? ${running > 0 ? 'Ends $running running session${running == 1 ? '' : 's'}. ' : ''}Files are not touched.';
   @override
   String projectsRemoveFailed(String m) => 'Could not remove the project: $m';
   @override

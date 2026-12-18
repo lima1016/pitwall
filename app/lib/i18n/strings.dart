@@ -470,7 +470,7 @@ abstract class Strings {
   String get projectsAddPlaceholder;
   String get projectsAddSubmit;
   String get projectsRemove;
-  String projectsRemoveConfirm(String name);
+  String projectsRemoveConfirm(String name, int running);
   String projectsRemoveFailed(String m);
   String projectsMore(String name);
   String get projectsNewSessionMenu;
