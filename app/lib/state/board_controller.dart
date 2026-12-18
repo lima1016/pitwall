@@ -1163,10 +1163,11 @@ class BoardController extends ChangeNotifier {
   bool _hooksPrompted = false;
 
   /// 지금 연결 창을 자동으로 열어야 하면 true를 한 번만 돌려준다(이번 실행 동안).
+  /// 첫 실행에만 두 도구를 함께 안내한다. 그 뒤로는 hook이 없거나 바뀌어도 창을 띄우지 않고
+  /// 연결 카드·사이드바 표시만 남긴다(herdr처럼, 2026-12-19 사용자 결정).
   bool takeHooksPrompt() {
-    // 첫 실행에는 두 도구를 함께 안내한다.
-    if (!hooksPromptEnabled || _hooksPrompted) return false;
-    if (firstRun ? (_hooks == null && _codexHooks == null) : !(_hooks?.state.needsConnect ?? false)) return false;
+    if (!hooksPromptEnabled || _hooksPrompted || !firstRun) return false;
+    if (_hooks == null && _codexHooks == null) return false;
     _hooksPrompted = true;
     return true;
   }
