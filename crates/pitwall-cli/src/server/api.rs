@@ -319,8 +319,17 @@ pub async fn remove_project(State(st): State<AppState>, Path(id): Path<String>) 
     let project_id = id.clone();
     let s = st.clone();
     let result = blocking(move || {
+        // 해제하면 세션의 프로젝트가 지워지므로 그 전에 owned 세션을 모은다.
+        let owned: Vec<String> = s
+            .board
+            .sessions(Some(&id))
+            .into_iter()
+            .filter(|x| x.origin.tag().is_some())
+            .map(|x| x.id)
+            .collect();
         let r = s.board.remove_project(&id);
         if matches!(r, Ok(true)) {
+            s.launcher.end_and_dismiss(&owned);
             s.sync_memory_watch();
         }
         r

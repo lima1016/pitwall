@@ -1539,6 +1539,56 @@ mod tests {
         assert_eq!(send(&st, del()).await.0, StatusCode::NOT_FOUND);
     }
 
+    /// 프로젝트 해제: owned 세션은 중지하고 보드에서 지운다, observed는 미분류로 남는다 (DESIGN.md 6.1).
+    #[tokio::test]
+    async fn removing_project_ends_its_owned_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let proj = dir.path().join("app");
+        std::fs::create_dir_all(&proj).unwrap();
+        let st = state(dir.path());
+        let p = st.board.add_project(&proj).unwrap();
+        let now = jiff::Timestamp::now();
+        let live = st.board.register_owned_in(
+            &p.id,
+            uuid::Uuid::new_v4(),
+            proj.clone(),
+            None,
+            None,
+            pitwall_core::agent::Agent::Claude,
+            now,
+        );
+        let done = st.board.register_owned_in(
+            &p.id,
+            uuid::Uuid::new_v4(),
+            proj.clone(),
+            None,
+            None,
+            pitwall_core::agent::Agent::Claude,
+            now,
+        );
+        st.launcher.stop(&done.id).unwrap();
+        st.board.handle_hook(
+            pitwall_core::hooks::HookKind::SessionStart,
+            &pitwall_core::hooks::HookPayload {
+                session_id: "obs".into(),
+                cwd: Some(proj.clone()),
+                ..Default::default()
+            },
+            now,
+        );
+        assert_eq!(st.board.sessions(Some(&p.id)).len(), 3);
+
+        let del = authed("DELETE", &format!("/api/projects/{}", p.id))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(send(&st, del).await.0, StatusCode::NO_CONTENT);
+        let left = st.board.sessions(None);
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert_eq!(left[0].id, "obs");
+        assert_eq!(left[0].project_id, None);
+        assert!(st.board.owned_tag(&live.id).is_none());
+    }
+
     /// 실제 소켓으로 WebSocket 연결: 토큰 프로토콜, 스냅샷, 실시간 upsert.
     #[tokio::test]
     async fn websocket_streams_session_upserts() {

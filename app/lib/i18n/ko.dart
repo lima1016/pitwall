@@ -939,7 +939,8 @@ class KoStrings extends Strings {
   @override
   final projectsRemove = '등록 해제';
   @override
-  String projectsRemoveConfirm(String name) => '"$name"을(를) pitwall에서 등록 해제할까요? 파일은 건드리지 않습니다.';
+  String projectsRemoveConfirm(String name, int running) =>
+      '"$name"을(를) pitwall에서 등록 해제할까요? ${running > 0 ? '돌고 있는 세션 $running개를 종료합니다. ' : ''}파일은 건드리지 않습니다.';
   @override
   String projectsRemoveFailed(String m) => '프로젝트를 등록 해제하지 못했습니다: $m';
   @override

@@ -234,7 +234,11 @@ class _SidebarState extends State<Sidebar> {
     final ok = await showConfirm(
       context,
       title: L.projectsRemove,
-      body: L.projectsRemoveConfirm(pr.name),
+      // 서버가 이 프로젝트의 pitwall 세션을 끄고 닫는다(DESIGN.md 6.1). 지켜보기만 하는 세션은 미분류로 남는다.
+      body: L.projectsRemoveConfirm(
+        pr.name,
+        controller.board.sessions.where((s) => s.projectId == pr.id && s.canStop).length,
+      ),
       confirmLabel: L.projectsRemove,
       danger: true,
     );
