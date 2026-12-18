@@ -37,33 +37,29 @@ void main() {
     expect(find.text(ko.setupTools), findsNothing);
   });
 
-  group('처음 켤 때 연결 창 자동 열기', () {
-    testWidgets('missing이면 연결 창이 바로 한 번 열린다. 여는 것만으로는 쓰지 않는다', (tester) async {
+  group('첫 실행이 아니면 연결 창을 자동으로 열지 않는다 (herdr처럼)', () {
+    testWidgets('missing·outdated여도 창은 안 열리고 카드만 남는다', (tester) async {
       final c = await pumpApp(tester);
       c.hooksPromptEnabled = true;
       c.hookPreview = _preview();
-      c.debugSetHooks(const HookStatus(state: HookState.missing, settingsPath: _path));
-      await tester.pumpAndSettle();
-      expect(find.text(ko.hooksPreviewTitle), findsOneWidget);
-      expect(find.byKey(const ValueKey('hooks-change-SessionStart')), findsOneWidget);
-      expect(c.hookWrites, isEmpty);
-
-      // 닫으면 이번 실행 동안은 다시 열지 않는다. 카드는 남는다.
-      await tester.tap(find.text(ko.permCancel));
-      await tester.pumpAndSettle();
-      c.debugSetHooks(const HookStatus(state: HookState.outdated, settingsPath: _path));
-      await tester.pumpAndSettle();
-      expect(find.text(ko.hooksPreviewTitle), findsNothing);
-      expect(find.byKey(_card), findsOneWidget);
+      for (final state in [HookState.missing, HookState.outdated]) {
+        c.debugSetHooks(HookStatus(state: state, settingsPath: _path));
+        await tester.pumpAndSettle();
+        expect(find.text(ko.hooksPreviewTitle), findsNothing, reason: '$state');
+        expect(find.byKey(_card), findsOneWidget, reason: '$state');
+      }
       expect(c.hookWrites, isEmpty);
     });
 
-    testWidgets('창에서 [추가]를 누르면 설치 1건', (tester) async {
+    testWidgets('카드를 눌러 연 창에서 [추가]를 누르면 설치 1건', (tester) async {
       final c = await pumpApp(tester);
       c.hooksPromptEnabled = true;
       c.hookPreview = _preview();
       c.debugSetHooks(const HookStatus(state: HookState.outdated, settingsPath: _path));
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('hooks-connect')));
+      await tester.pumpAndSettle();
+      expect(find.text(ko.hooksPreviewTitle), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('hooks-add')));
       await tester.pumpAndSettle();
       expect(c.hookWrites, ['install']);
