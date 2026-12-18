@@ -36,7 +36,8 @@ $stagingStarted = $false
 # Top-level names a release puts in the install folder (plus uninstall.ps1 and pitwall-files.txt written below).
 # Same list as crates/pitwall-cli/src/release_files.rs and .github/workflows/release.yml (DESIGN.md M6.10).
 $releaseNames = @('pitwall.exe', 'pitwall_app.exe', 'pitwall-hook.exe', 'flutter_windows.dll', 'msvcp140.dll',
-    'vcruntime140.dll', 'vcruntime140_1.dll', 'LICENSE', 'uninstall.ps1', 'data', 'pitwall-files.txt')
+    'vcruntime140.dll', 'vcruntime140_1.dll', 'conpty.dll', 'OpenConsole.exe', 'LICENSE', 'uninstall.ps1', 'data',
+    'pitwall-files.txt')
 # Folders this script may replace or delete: missing, empty, or a pitwall install holding nothing else.
 # PITWALL_INSTALL_DIR could point at an existing folder of the user's (e.g. Documents, or Downloads with
 # the zip unpacked into it); that folder (and its .new/.old siblings) must never be renamed away or deleted.
@@ -68,7 +69,7 @@ function Test-PitwallProcess($dir, $exePath) {
     return [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($exePath)) -eq $dir
 }
 function Assert-PitwallStopped {
-    $running = Get-Process pitwall_app, pitwall, pitwall-hook -ErrorAction SilentlyContinue |
+    $running = Get-Process pitwall_app, pitwall, pitwall-hook, OpenConsole -ErrorAction SilentlyContinue |
         Where-Object { Test-PitwallProcess $dest $_.Path }
     if ($running) { throw 'Quit pitwall with "Stop all sessions too", then run the installer again.' }
 }
@@ -279,7 +280,7 @@ $ErrorActionPreference = 'Continue'
 $dest = Split-Path -Parent $MyInvocation.MyCommand.Path
 Write-Host "pitwall: uninstalling from $dest"
 $exe = Join-Path $dest 'pitwall.exe'
-$running = Get-Process pitwall_app, pitwall, pitwall-hook -ErrorAction SilentlyContinue |
+$running = Get-Process pitwall_app, pitwall, pitwall-hook, OpenConsole -ErrorAction SilentlyContinue |
     Where-Object { $_.Path -and [IO.Path]::GetDirectoryName($_.Path) -eq $dest }
 if ($running) { throw 'Quit pitwall and stop its sessions before uninstalling.' }
 if (Test-Path -LiteralPath $exe) {
@@ -307,7 +308,8 @@ $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\pitwall'
 if (Test-Path -LiteralPath $key) { Remove-Item -LiteralPath $key -Recurse -Force -ErrorAction Stop }
 if ((Test-Path -LiteralPath (Join-Path $dest 'pitwall.exe')) -and (Test-Path -LiteralPath (Join-Path $dest 'pitwall_app.exe'))) {
     $files = 'pitwall.exe', 'pitwall_app.exe', 'pitwall-hook.exe', 'flutter_windows.dll', 'msvcp140.dll',
-        'vcruntime140.dll', 'vcruntime140_1.dll', 'LICENSE', 'uninstall.ps1', 'pitwall-files.txt'
+        'vcruntime140.dll', 'vcruntime140_1.dll', 'conpty.dll', 'OpenConsole.exe', 'LICENSE', 'uninstall.ps1',
+        'pitwall-files.txt'
     $data = Join-Path $dest 'data'
     if ($owned -contains 'data' -and (Test-Path -LiteralPath $data -PathType Container)) {
         if ((Get-Item -LiteralPath $data -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
