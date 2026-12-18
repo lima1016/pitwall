@@ -44,7 +44,7 @@ M6.3·M6.9가 쓰는 위치:
 - `--uninstall`: 명령에 `pitwall`/`pitwall.exe`/`pitwall-hook`/`pitwall-hook.exe`와 ` hook `이 함께 든 항목만 지운다(`is_pitwall_command`).
 - hook exe는 pitwall 홈의 사본 `bin/pitwall-hook.exe`(Windows 밖 `pitwall-hook`). 원본은 서버 exe 옆 `pitwall-hook.exe`(릴리스 zip에 함께)가 같은 빌드 표시(`BUILD_MARKER`, 소스 해시)를 가질 때, 아니면 서버 exe. 서버 시작·`init` 때 다르면 `.new`를 쓰고 이름 바꾸기 한 번으로 덮는다(빈 순간 없음). 사본이 실행 중이라 0.3초 안에 안 되면 실행 중인 사본을 `.old`로 옮기고 놓는다(`.old`는 다음 시작 때 지움). 못 만들면 서버 exe 경로.
 - **Codex**(4.8)는 `$CODEX_HOME/hooks.json`(없으면 `~/.codex/`)에 같은 병합·백업으로 7개(`Notification`·`StopFailure` 빼고). 명령은 Windows `& "<hook exe>" hook <Event> --agent codex`(Codex가 PowerShell로 돌려 따옴표로 시작하면 실행되지 않는다. 경로에 `$`·백틱·`"`가 있으면 `& '<hook exe>'`, `'`는 `''`), 그 밖 `"<hook exe>" hook <Event> --agent codex`. 같은 이벤트의 pitwall 명령(옛 형태 포함)은 이것 하나로 바꾼다. `config.toml`은 쓰지 않는다.
-- `/api/hooks/*`도 `init.rs`를 쓴다. 테스트 빌드는 대상이 없어 503. 앱은 미리 보기의 [추가]를 눌러야만 쓴다. `installed` = 9개 모두 지금 경로, `missing` = pitwall 명령 없음, `outdated` = 일부 빠짐·경로 다름·async 다름. JSON이 아니면 쓰지 않고 422 `{ error }`.
+- `/api/hooks/*`도 `init.rs`를 쓴다. 테스트 빌드는 대상이 없어 503. 앱은 미리 보기의 [추가]를 눌러야만 쓴다. `installed` = 9개 모두 지금 경로, 또는 모두 다른 pitwall 홈의 있는 사본(`…/bin/pitwall-hook.exe`, 이때 `other_copy: true`), `missing` = pitwall 명령 없음, `outdated` = 일부 빠짐·경로 다름(사본 파일 없음 포함)·async 다름. JSON이 아니면 쓰지 않고 422 `{ error }`.
 
 ### 4.2 `pitwall hook <event>`
 - stdin의 hook JSON을 그대로 `POST http://127.0.0.1:<port>/hooks/<event>`. 포트·토큰은 `runtime.json`.
@@ -256,7 +256,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | POST | `/hooks/:event` | `pitwall hook` 전용(4.4) |
 | POST | `/statusline` | `{ session_id, used_percentage }` → 204 |
 | GET | `/api/codex/readiness` | 팀 시작 전 점검. `{state}`는 ready, missing, temp_home, login, unknown, hooks, trust 중 하나. 서버가 세션과 같은 CLI로 `login status`의 종료 코드만 보고 출력을 버린다. 샌드박스 설정과 폴더 신뢰는 Codex에서 직접 완료한다. |
-| GET | `/api/hooks/status` | `{ state: "installed"\|"missing"\|"outdated", settings_path }`. `?agent=codex`(네 API 모두): Codex 홈이 없으면 `{ state: "unavailable" }`(나머지 409), 상태에 `needs_trust` |
+| GET | `/api/hooks/status` | `{ state: "installed"\|"missing"\|"outdated", settings_path, other_copy? }`. `?agent=codex`(네 API 모두): Codex 홈이 없으면 `{ state: "unavailable" }`(나머지 409), 상태에 `needs_trust` |
 | GET | `/api/hooks/preview` | `{ settings_path, changes: [{ event, command, action: "add"\|"update" }], diff, backup }` |
 | POST | `/api/hooks/install` | `{ state, settings_path, changed, backup_path }`(백업 없으면 null) |
 | POST | `/api/hooks/uninstall` | install과 같은 모양 |
@@ -464,6 +464,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-01 | hook은 `bin/pitwall-hook.exe` 사본 실행 | 실행 중 exe 교체 충돌 |
 | 2026-12-05 | hook 사본은 이름 바꾸기 한 번으로 교체, 계속 실행 중이면 `.old`로 옮긴 뒤 | 두 번 바꾸는 사이 hook이 파일을 못 찾았다, 옛 사본이 남으면 고친 hook이 안 쓰인다 |
 | 2026-12-05 | hook 사본은 전용 작은 exe(`pitwall-hook`, 9.5 → 1.1 MB) | 이벤트마다 서버 exe 전체를 띄워 첫 실행 544 ms → 118 ms |
+| 2026-12-18 | 다른 pitwall 홈의 있는 hook 사본도 `installed` | 설정 파일은 하나라 홈(설치본·개발)마다 서로 `outdated`로 보고 연결 창을 띄웠다. hook은 경로와 상관없이 같은 서버로 보낸다 |
 | 2026-12-16 | Claude Code `PreToolUse`·`PostToolUse`는 세션·전역 hook 모두 async, 늦게 온 도구 이벤트는 권한 1초·`idle`에서 무시 | 도구마다 hook을 기다렸다(owned에서 바로 끝나는 전역 hook도 회사 PC에서는 PreToolUse 3개에 약 1초). 순서가 바뀌어도 권한 카드·끝남이 지워지지 않게 |
 | 2026-12-09 | `Stop`의 `background_tasks`가 있어도 `idle`(개수만 표시) | 계속 도는 작업(개발 서버 등)이 있으면 차례가 끝나도 `working`에 남았다 |
 | 2026-12-01 | 지운 tag 64개 기억, `source = clear`면 다시 묶음 | 유령 observed, hook 순서 비보장 |

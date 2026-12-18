@@ -338,6 +338,9 @@ abstract class Strings {
   // Claude Code hook 연결 (#40)
   String get hooksCardTitle;
   String get hooksCardTitleOutdated;
+
+  /// Codex hook이 낡았을 때 보드 위 카드 제목.
+  String get codexCardTitleOutdated;
   String get hooksCardBody;
   String get hooksCardOutdated;
   String get hooksConnect;
@@ -355,6 +358,9 @@ abstract class Strings {
   String get settingsClaude;
   String get hooksSettingsHint;
   String get hooksStateInstalled;
+
+  /// 다른 pitwall(설치본·개발 빌드)의 hook으로 연결됨.
+  String get hooksStateOtherCopy;
   String get hooksStateMissing;
   String get hooksStateOutdated;
   String get hooksStateUnknown;

@@ -702,6 +702,8 @@ class EnStrings extends Strings {
   @override
   final hooksCardTitleOutdated = 'Reconnect Claude Code';
   @override
+  final codexCardTitleOutdated = 'Reconnect Codex';
+  @override
   final hooksCardBody =
       'To get session status and permission requests, add the pitwall hooks to your Claude Code settings once. Your settings are backed up and nothing else is changed.';
   @override
@@ -736,6 +738,8 @@ class EnStrings extends Strings {
   final hooksSettingsHint = 'Hooks that report session status and permission requests';
   @override
   final hooksStateInstalled = 'Connected';
+  @override
+  final hooksStateOtherCopy = 'Connected · another pitwall';
   @override
   final hooksStateMissing = 'Not connected';
   @override

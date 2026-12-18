@@ -4,6 +4,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/api/agent.dart';
 import 'package:pitwall_app/api/hooks_types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 
@@ -88,6 +89,20 @@ void main() {
     expect(find.byKey(_card), findsNothing);
   });
 
+  testWidgets('Codex는 outdated일 때만 다시 연결 카드(설치 안 함은 조용히)', (tester) async {
+    const codexCard = ValueKey('codex-hooks-connect-card');
+    final c = await pumpApp(tester);
+    c.debugSetHooks(const HookStatus(state: HookState.installed, settingsPath: _path));
+    c.debugSetHooks(const HookStatus(state: HookState.missing, settingsPath: 'h.json'), agent: Agent.codex);
+    await tester.pump();
+    expect(find.byKey(codexCard), findsNothing);
+    c.debugSetHooks(const HookStatus(state: HookState.outdated, settingsPath: 'h.json'), agent: Agent.codex);
+    await tester.pump();
+    expect(find.byKey(codexCard), findsOneWidget);
+    expect(find.text(ko.codexCardTitleOutdated), findsOneWidget);
+    expect(find.byKey(_card), findsNothing);
+  });
+
   testWidgets('missing이면 연결 카드, outdated면 다시 연결 제목', (tester) async {
     final c = await pumpApp(tester);
     c.debugSetHooks(const HookStatus(state: HookState.missing, settingsPath: _path));
@@ -152,6 +167,9 @@ void main() {
     await tester.pump();
     expect(find.byKey(const ValueKey('settings-claude')), findsOneWidget);
     expect(find.text(ko.hooksStateInstalled), findsOneWidget);
+    c.debugSetHooks(const HookStatus(state: HookState.installed, settingsPath: _path, otherCopy: true));
+    await tester.pump();
+    expect(find.text(ko.hooksStateOtherCopy), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('hooks-disconnect')));
     await tester.pump();
