@@ -8,6 +8,7 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/launch_types.dart';
+import 'package:pitwall_app/api/restore_types.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
@@ -103,6 +104,36 @@ void windows() {
 }
 
 void main() {
+  testWidgets('잠든 탭: 잠듦 아이콘, 깨우기 실패는 칸에 한 줄과 [다시 시도], 닫아도 보드에서 지우지 않는다', (tester) async {
+    final a = owned('taga1111');
+    final c = await pumpApp(tester, sessions: [a]);
+    c.debugSet(status: ConnectionStatus.open);
+    await open(tester, a.key);
+    c.debugSetResumable(const [
+      Resumable(
+        sessionId: 'sid-z9',
+        tag: 'tagz9999',
+        projectId: 'p1',
+        workspace: r'C:\git\app',
+        location: 'main_folder',
+        lastStatus: 'working',
+        name: 'sleepy',
+      ),
+    ]);
+    c.openSession(c.tabSession('tagz9999')!);
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const ValueKey('focus-tab-asleep-tagz9999')), findsOneWidget);
+    // 테스트 컨트롤러는 서버가 없어 깨우기가 실패한다.
+    expect(c.wakeError('tagz9999'), isNotNull);
+    expect(find.byKey(const ValueKey('sleeping-retry-tagz9999')), findsOneWidget);
+    expect(find.byType(TerminalPane), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('focus-tab-close-tagz9999')));
+    await tester.pump();
+    expect(tabOf('tagz9999'), findsNothing);
+    expect(c.dismissals, isEmpty);
+  });
+
   testWidgets('분할 권한은 한 번에 하나씩 도착 순으로 표시하고 키 반복으로 다음 요청을 승인하지 않는다', (tester) async {
     final a = owned('taga1111');
     final b = owned('tagb2222');

@@ -6,7 +6,6 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/runtime.dart';
-import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/split_layout.dart';
 

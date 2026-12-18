@@ -921,6 +921,10 @@ class EnStrings extends Strings {
   @override
   final resumeNoConversation = 'No conversation to resume';
   @override
+  final tabSleeping = 'Asleep';
+  @override
+  final sleepingWaking = 'Resuming';
+  @override
   final adopt = 'Open in pitwall';
   @override
   String adoptFailed(String error) => "Couldn't open in pitwall: $error";

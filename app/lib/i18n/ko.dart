@@ -907,6 +907,10 @@ class KoStrings extends Strings {
   @override
   final resumeNoConversation = '이어갈 대화가 없습니다';
   @override
+  final tabSleeping = '잠듦';
+  @override
+  final sleepingWaking = '이어서 여는 중';
+  @override
   final adopt = 'pitwall로 가져오기';
   @override
   String adoptFailed(String error) => '가져오지 못했습니다: $error';
