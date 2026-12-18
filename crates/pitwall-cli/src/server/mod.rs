@@ -3675,6 +3675,8 @@ trusted_hash = \"sha256:x\"
         let v = parse(&body);
         assert_eq!(v["hunks"][0]["lines"][1]["text"], "two");
         assert_eq!(v["hunks"][0]["lines"][1]["kind"], "add");
+        let (s, _, _) = send(&st, get(&format!("{url}&old_path=..%2Fx"))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "옛 경로도 같은 경로 검사");
     }
 
     #[tokio::test]

@@ -276,9 +276,15 @@ void main() {
       expect((await api.diff('p1', 'C:/w', base: 'main')).base, 'origin/develop');
       server.body = {'path': 'a.rs', 'binary': false, 'too_large': false, 'hunks': []};
       expect((await api.fileDiff('p1', 'C:/w', 'a.rs')).path, 'a.rs');
-      expect(server.requests.map((r) => r.path), ['/api/projects/p1/diff', '/api/projects/p1/diff/file']);
+      await api.fileDiff('p1', 'C:/w', 'b.rs', base: 'HEAD', oldPath: 'a.rs');
+      expect(server.requests.map((r) => r.path), [
+        '/api/projects/p1/diff',
+        '/api/projects/p1/diff/file',
+        '/api/projects/p1/diff/file',
+      ]);
       expect(server.requests[0].query, {'root': 'C:/w', 'base': 'main'});
       expect(server.requests[1].query, {'root': 'C:/w', 'path': 'a.rs'});
+      expect(server.requests[2].query, {'root': 'C:/w', 'path': 'b.rs', 'base': 'HEAD', 'old_path': 'a.rs'});
     });
 
     test('GET worktrees/cleanable: 경로 목록과 정리 못 하는 이유. 이상한 값은 건너뛴다 (M6.1 정리 가능)', () async {

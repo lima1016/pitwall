@@ -101,12 +101,26 @@ pub struct FileDiff {
 /// 기준 고르기. `requested`: 없음·빈 값 = 자동, `HEAD` = 커밋 안 한 것만, 그 밖 = 그 ref.
 /// 자동: upstream이 다른 브랜치면 그것 → 후보 중 merge-base 뒤 커밋이 가장 적은 것 → 없으면 커밋 안 한 것만.
 pub fn choose_base(root: &Path, requested: Option<&str>) -> Result<BaseChoice, FilesError> {
+    choose(root, requested, true)
+}
+
+/// 파일 하나의 diff용 기준. 앱은 목록이 고른 기준을 넘기므로 메뉴 후보를 다시 찾지 않는다(git 호출을 줄인다).
+pub fn file_base(root: &Path, requested: Option<&str>) -> Result<BaseChoice, FilesError> {
+    choose(root, requested, false)
+}
+
+fn choose(root: &Path, requested: Option<&str>, menu: bool) -> Result<BaseChoice, FilesError> {
     if !git::is_repo(root) {
         return Err(FilesError::Git(git::GitError(
             "not a git repository".into(),
         )));
     }
-    let candidates = candidates(root);
+    let requested = requested.filter(|r| !r.is_empty());
+    let (candidates, up) = if menu || requested.is_none() {
+        candidates(root)
+    } else {
+        (Vec::new(), None)
+    };
     // 커밋이 없는 저장소는 HEAD가 없다. 빈 트리와 비교한다.
     let head = match run(root, &["rev-parse", "--verify", "--quiet", "HEAD"]) {
         Ok(_) => UNCOMMITTED,
@@ -118,7 +132,7 @@ pub fn choose_base(root: &Path, requested: Option<&str>) -> Result<BaseChoice, F
         candidates,
         merge_base: head.into(),
     };
-    match requested.filter(|r| !r.is_empty()) {
+    match requested {
         Some(UNCOMMITTED) => return Ok(uncommitted(false, candidates)),
         Some(b) => {
             if !git::validate_base(root, b) {
@@ -134,27 +148,21 @@ pub fn choose_base(root: &Path, requested: Option<&str>) -> Result<BaseChoice, F
         }
         None => {}
     }
-    let best = candidates
-        .iter()
-        .enumerate()
-        .filter_map(|(i, c)| {
-            let n: u32 = run(root, &["rev-list", "--count", &format!("{c}..HEAD")])
-                .ok()?
-                .trim()
-                .parse()
-                .ok()?;
-            // upstream(맨 앞)은 거리와 상관없이 고른다.
-            Some((
-                if i == 0 && upstream(root).as_deref() == Some(c) {
-                    0
-                } else {
-                    n + 1
-                },
-                i,
-            ))
-        })
-        .min()
-        .map(|(_, i)| candidates[i].clone());
+    // upstream은 거리와 상관없이 고른다. 없으면 HEAD에서 가장 가까운 후보.
+    let best = up.or_else(|| {
+        candidates
+            .iter()
+            .filter_map(|c| {
+                let n: u32 = run(root, &["rev-list", "--count", &format!("{c}..HEAD")])
+                    .ok()?
+                    .trim()
+                    .parse()
+                    .ok()?;
+                Some((n, c))
+            })
+            .min_by_key(|(n, _)| *n)
+            .map(|(_, c)| c.clone())
+    });
     Ok(
         match best.and_then(|b| merge_base(root, &b).map(|mb| (b, mb))) {
             Some((b, mb)) => BaseChoice {
@@ -196,7 +204,8 @@ fn upstream(root: &Path) -> Option<String> {
 }
 
 /// 메뉴 후보: upstream(있으면 맨 앞) → `origin/develop`, `develop`, 기본 기준, `origin/main`, `main` 중 있는 것.
-fn candidates(root: &Path) -> Vec<String> {
+/// 두 번째 값은 upstream.
+fn candidates(root: &Path) -> (Vec<String>, Option<String>) {
     let existing = run(
         root,
         &[
@@ -216,8 +225,9 @@ fn candidates(root: &Path) -> Vec<String> {
             out.push(c);
         }
     };
-    if let Some(up) = upstream(root) {
-        push(up);
+    let up = upstream(root);
+    if let Some(up) = &up {
+        push(up.clone());
     }
     let default = git::default_base(root);
     for c in ["origin/develop", "develop"] {
@@ -233,7 +243,7 @@ fn candidates(root: &Path) -> Vec<String> {
             push(c.to_owned());
         }
     }
-    out
+    (out, up)
 }
 
 /// 기준 대비 바뀐 파일(커밋 + 커밋 안 함 + 추적 안 된 새 파일). `root` 기준 경로, 정렬.
@@ -372,20 +382,35 @@ fn parse_numstat_z(out: &str) -> std::collections::HashMap<String, (u32, u32, bo
 }
 
 /// 파일 하나의 diff(앞뒤 3줄). 추적 안 된 파일은 전체를 더한 줄로 본다.
-pub fn file(root: &Path, base: &BaseChoice, rel: &str) -> Result<FileDiff, FilesError> {
-    file_with_limit(root, base, rel, MAX_DIFF_LINES)
+/// 이름이 바뀐 파일은 [old](목록의 `old_path`)를 함께 줘야 git이 두 경로를 이어 바뀐 줄만 보인다.
+pub fn file(
+    root: &Path,
+    base: &BaseChoice,
+    rel: &str,
+    old: Option<&str>,
+) -> Result<FileDiff, FilesError> {
+    file_with_limit(root, base, rel, old, MAX_DIFF_LINES)
+}
+
+/// 지운 파일은 디스크에 없으니 경로 모양만 본다(열지 않는다).
+fn check_diff_path(rel: &str) -> Result<(), FilesError> {
+    let segments = memory::check_rel_segments(rel)?;
+    if segments.iter().any(|s| s.eq_ignore_ascii_case(".git")) {
+        return Err(FilesError::GitDir);
+    }
+    Ok(())
 }
 
 fn file_with_limit(
     root: &Path,
     base: &BaseChoice,
     rel: &str,
+    old: Option<&str>,
     limit: usize,
 ) -> Result<FileDiff, FilesError> {
-    // 지운 파일은 디스크에 없으니 경로 모양만 본다(열지 않는다).
-    let segments = memory::check_rel_segments(rel)?;
-    if segments.iter().any(|s| s.eq_ignore_ascii_case(".git")) {
-        return Err(FilesError::GitDir);
+    check_diff_path(rel)?;
+    if let Some(old) = old {
+        check_diff_path(old)?;
     }
     let empty = |binary: bool, too_large: bool| FileDiff {
         path: rel.to_owned(),
@@ -442,20 +467,21 @@ fn file_with_limit(
             _ => empty(false, true),
         });
     }
-    let out = run(
-        root,
-        &[
-            "diff",
-            "--relative",
-            "-U3",
-            "--no-color",
-            "--no-ext-diff",
-            "-M",
-            &base.merge_base,
-            "--",
-            rel,
-        ],
-    )?;
+    let mut args = vec![
+        "-c",
+        "core.quotepath=false",
+        "diff",
+        "--relative",
+        "-U3",
+        "--no-color",
+        "--no-ext-diff",
+        "-M",
+        &base.merge_base,
+        "--",
+    ];
+    args.extend(old);
+    args.push(rel);
+    let out = run(root, &args)?;
     let old_path = out
         .lines()
         .take_while(|l| !l.starts_with("@@"))
@@ -653,6 +679,24 @@ mod tests {
     }
 
     #[test]
+    fn file_base_with_requested_skips_candidates() {
+        let (_d, repo) = setup();
+        let b = file_base(&repo, Some("main")).unwrap();
+        assert_eq!(b.base.as_deref(), Some("main"));
+        assert!(b.candidates.is_empty());
+        assert_eq!(
+            b.merge_base,
+            choose_base(&repo, Some("main")).unwrap().merge_base
+        );
+        assert_eq!(file_base(&repo, Some("-x")), Err(FilesError::BadBase));
+        // 기준을 안 주면 목록과 같이 고른다.
+        assert_eq!(
+            file_base(&repo, None).unwrap().base.as_deref(),
+            Some("develop")
+        );
+    }
+
+    #[test]
     fn requested_bad_base_is_rejected() {
         let (_d, repo) = setup();
         assert_eq!(choose_base(&repo, Some("-x")), Err(FilesError::BadBase));
@@ -688,6 +732,36 @@ mod tests {
     }
 
     #[test]
+    fn file_renamed_with_edit_shows_only_changed_lines() {
+        let (_d, repo) = setup();
+        commit(&repo, "old.txt", "1\n2\n3\n4\n5\n6\n7\n", "old");
+        git(&repo, &["checkout", "-q", "develop"]);
+        git(&repo, &["merge", "-q", "--ff-only", "feat/x"]);
+        git(&repo, &["checkout", "-q", "feat/x"]);
+        git(&repo, &["mv", "old.txt", "새 파일.txt"]);
+        fs::write(repo.join("새 파일.txt"), "1\n2\n3\n4\nfive\n6\n7\n").unwrap();
+        git(&repo, &["add", "-A"]);
+        let b = choose_base(&repo, None).unwrap();
+        let f = file(&repo, &b, "새 파일.txt", Some("old.txt")).unwrap();
+        assert_eq!(f.old_path.as_deref(), Some("old.txt"));
+        let changed: Vec<_> = f.hunks[0]
+            .lines
+            .iter()
+            .filter(|l| l.kind != LineKind::Ctx)
+            .map(|l| l.text.as_str())
+            .collect();
+        assert_eq!(changed, ["5", "five"]);
+        assert!(matches!(
+            file(&repo, &b, "새 파일.txt", Some("../x")),
+            Err(FilesError::Path(_))
+        ));
+        assert_eq!(
+            file(&repo, &b, "새 파일.txt", Some(".git/config")),
+            Err(FilesError::GitDir)
+        );
+    }
+
+    #[test]
     fn paths_with_spaces_and_hangul() {
         let (_d, repo) = setup();
         commit(&repo, "폴더 a/파일 b.rs", "x\n", "k");
@@ -705,7 +779,7 @@ mod tests {
         let sub = repo.join("sub");
         let l = list(&sub, &choose_base(&sub, None).unwrap()).unwrap();
         assert_eq!(paths(&l), ["in.rs", "new.rs"]);
-        let f = file(&sub, &choose_base(&sub, None).unwrap(), "in.rs").unwrap();
+        let f = file(&sub, &choose_base(&sub, None).unwrap(), "in.rs", None).unwrap();
         assert_eq!(f.hunks[0].lines[0].text, "in");
     }
 
@@ -719,7 +793,7 @@ mod tests {
         let b = choose_base(&repo, None).unwrap();
         assert_eq!(b.base, None);
         assert_eq!(paths(&list(&repo, &b).unwrap()), ["a.rs"]);
-        assert_eq!(file(&repo, &b, "a.rs").unwrap().hunks.len(), 1);
+        assert_eq!(file(&repo, &b, "a.rs", None).unwrap().hunks.len(), 1);
     }
 
     #[test]
@@ -755,7 +829,7 @@ mod tests {
         let (_d, repo) = setup();
         commit(&repo, "dev.txt", "dev\nmore\n", "m");
         fs::write(repo.join("dev.txt"), "dev\nmore\nlast\n").unwrap();
-        let f = file(&repo, &choose_base(&repo, None).unwrap(), "dev.txt").unwrap();
+        let f = file(&repo, &choose_base(&repo, None).unwrap(), "dev.txt", None).unwrap();
         let added: Vec<_> = f.hunks[0]
             .lines
             .iter()
@@ -769,7 +843,7 @@ mod tests {
     fn file_untracked_is_all_added() {
         let (_d, repo) = setup();
         fs::write(repo.join("n.rs"), "1\n2\n").unwrap();
-        let f = file(&repo, &choose_base(&repo, None).unwrap(), "n.rs").unwrap();
+        let f = file(&repo, &choose_base(&repo, None).unwrap(), "n.rs", None).unwrap();
         assert_eq!(f.hunks.len(), 1);
         let nos: Vec<_> = f.hunks[0]
             .lines
@@ -783,7 +857,7 @@ mod tests {
     fn file_deleted_shows_removed_lines() {
         let (_d, repo) = setup();
         fs::remove_file(repo.join("dev.txt")).unwrap();
-        let f = file(&repo, &choose_base(&repo, None).unwrap(), "dev.txt").unwrap();
+        let f = file(&repo, &choose_base(&repo, None).unwrap(), "dev.txt", None).unwrap();
         assert_eq!(f.hunks[0].lines[0].kind, LineKind::Del);
     }
 
@@ -794,7 +868,7 @@ mod tests {
         fs::write(&p, [0u8, 1, 2, 0, 9]).unwrap();
         git(&repo, &["add", "b.bin"]);
         git(&repo, &["commit", "-q", "-m", "bin"]);
-        let f = file(&repo, &choose_base(&repo, None).unwrap(), "b.bin").unwrap();
+        let f = file(&repo, &choose_base(&repo, None).unwrap(), "b.bin", None).unwrap();
         assert!(f.binary);
         assert!(f.hunks.is_empty());
         let l = list(&repo, &choose_base(&repo, None).unwrap()).unwrap();
@@ -805,7 +879,14 @@ mod tests {
     fn file_too_many_lines_is_too_large() {
         let (_d, repo) = setup();
         commit(&repo, "big.txt", "1\n2\n3\n4\n5\n", "big");
-        let f = file_with_limit(&repo, &choose_base(&repo, None).unwrap(), "big.txt", 3).unwrap();
+        let f = file_with_limit(
+            &repo,
+            &choose_base(&repo, None).unwrap(),
+            "big.txt",
+            None,
+            3,
+        )
+        .unwrap();
         assert!(f.too_large);
         assert!(f.hunks.is_empty());
     }
@@ -814,8 +895,14 @@ mod tests {
     fn file_rejects_git_dir_and_bad_paths() {
         let (_d, repo) = setup();
         let b = choose_base(&repo, None).unwrap();
-        assert_eq!(file(&repo, &b, ".git/config"), Err(FilesError::GitDir));
-        assert!(matches!(file(&repo, &b, "../x"), Err(FilesError::Path(_))));
+        assert_eq!(
+            file(&repo, &b, ".git/config", None),
+            Err(FilesError::GitDir)
+        );
+        assert!(matches!(
+            file(&repo, &b, "../x", None),
+            Err(FilesError::Path(_))
+        ));
     }
 
     #[test]
@@ -823,7 +910,7 @@ mod tests {
         let (_d, repo) = setup();
         let b = choose_base(&repo, None).unwrap();
         // `:(top)`이 pathspec 마법으로 읽히면 저장소 전체 diff가 나온다.
-        let f = file(&repo, &b, ":(top)dev.txt");
+        let f = file(&repo, &b, ":(top)dev.txt", None);
         assert!(f.map(|f| f.hunks.is_empty()).unwrap_or(true));
     }
 }

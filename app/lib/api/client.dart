@@ -453,9 +453,15 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   );
 
   /// 파일 하나의 diff (M6.2).
-  Future<FileDiff> fileDiff(String projectId, String root, String path, {String? base}) async => FileDiff.parse(
-    await _json('GET', '/api/projects/${_seg(projectId)}/diff/file', null, {'root': root, 'path': path, 'base': ?base}),
-  );
+  Future<FileDiff> fileDiff(String projectId, String root, String path, {String? base, String? oldPath}) async =>
+      FileDiff.parse(
+        await _json('GET', '/api/projects/${_seg(projectId)}/diff/file', null, {
+          'root': root,
+          'path': path,
+          'base': ?base,
+          'old_path': ?oldPath,
+        }),
+      );
 
   /// 그림 파일 원본(png·jpg·gif·webp·bmp). 다른 종류 415, 10 MiB 초과 413 [ApiException].
   Future<Uint8List> fileRaw(String projectId, String root, String path) async {

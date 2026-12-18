@@ -672,6 +672,8 @@ pub struct FileDiffQuery {
     root: PathBuf,
     path: String,
     base: Option<String>,
+    /// 이름이 바뀐 파일의 옛 경로(목록의 `old_path`).
+    old_path: Option<String>,
 }
 
 /// 기준 대비 바뀐 파일 (DESIGN.md M6.2). 읽기 전용, 경로 검사는 파일 API와 같다.
@@ -707,8 +709,8 @@ pub async fn get_file_diff(
     };
     let result = blocking(move || {
         let root = files::find_worktree(&project.path, &q.root)?;
-        let base = diff::choose_base(&root, q.base.as_deref())?;
-        diff::file(&root, &base, &q.path)
+        let base = diff::file_base(&root, q.base.as_deref())?;
+        diff::file(&root, &base, &q.path, q.old_path.as_deref())
     })
     .await;
     match result {
