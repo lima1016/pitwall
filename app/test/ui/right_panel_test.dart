@@ -1395,6 +1395,26 @@ void main() {
         expect(c.review.baseOverride(r'C:\git\app'), 'origin/main');
       });
 
+      testWidgets('고른 기준에서 바뀐 파일이 0개여도 기준 메뉴로 돌아갈 수 있다', (tester) async {
+        final c = await pumpDiff(tester);
+        await tester.tap(toggle);
+        await settle(tester);
+        c.onDiff = (root, base) async => base == 'HEAD'
+            ? const DiffList(root: r'C:\git\app', auto: false, candidates: ['origin/develop'], files: [])
+            : diffList(base: base ?? 'origin/develop');
+        await tester.tap(find.byKey(const ValueKey('diff-base')));
+        await settle(tester);
+        await tester.tap(find.text(ko.diffUncommitted).last);
+        await settle(tester);
+        expect(toggle, findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('diff-base')));
+        await settle(tester);
+        await tester.tap(find.byKey(const ValueKey('diff-base-auto')));
+        await settle(tester);
+        expect(c.review.baseOverride(r'C:\git\app'), isNull);
+        expect(diffRow('src/a.rs'), findsOneWidget);
+      });
+
       testWidgets('세션이 일을 마치면 diff 목록을 다시 읽는다', (tester) async {
         final c = await pumpDiff(tester);
         final before = c.diffCalls.length;

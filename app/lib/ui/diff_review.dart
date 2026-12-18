@@ -44,7 +44,9 @@ class _Draft {
   final Side side;
   int start;
   int end;
-  final String quoted;
+
+  /// [start] 줄 글자. 범위를 위로 넓히면 함께 바뀐다(다시 읽을 때 이 줄과 비교한다).
+  String quoted;
   final ReviewComment? editing;
 }
 
@@ -75,6 +77,7 @@ class _DiffReviewState extends State<DiffReview> {
   _Draft? _draft;
   final _text = TextEditingController();
   final _textFocus = FocusNode();
+  final _focus = FocusNode(debugLabel: 'diff-review');
   String? _sendTo;
   bool _sending = false;
 
@@ -86,6 +89,10 @@ class _DiffReviewState extends State<DiffReview> {
   void initState() {
     super.initState();
     c.review.addListener(_changed);
+    // 아래 터미널이 포커스를 갖고 있으면 autofocus는 가져오지 못한다. 직접 가져온다.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_textFocus.hasFocus) _focus.requestFocus();
+    });
     unawaited(_loadList());
     unawaited(_loadFile());
   }
@@ -95,8 +102,12 @@ class _DiffReviewState extends State<DiffReview> {
     super.didUpdateWidget(old);
     if (!identical(old.target, widget.target)) {
       _draft = null;
-      unawaited(_loadList());
+      if (old.target.root != widget.target.root || _list == null) unawaited(_loadList());
       unawaited(_loadFile());
+    } else if (old.session.status == Status.working && widget.session.status != Status.working) {
+      // 세션이 일을 마쳤다: 파일이 바뀌었을 수 있다. 쓰던 댓글은 둔다.
+      unawaited(_loadList());
+      unawaited(_loadFile(keepView: true));
     }
   }
 
@@ -105,6 +116,7 @@ class _DiffReviewState extends State<DiffReview> {
     c.review.removeListener(_changed);
     _text.dispose();
     _textFocus.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
@@ -121,15 +133,18 @@ class _DiffReviewState extends State<DiffReview> {
     }
   }
 
-  Future<void> _loadFile() async {
+  /// [keepView]면 읽는 동안 지금 diff를 그대로 둔다(스크롤·쓰던 댓글이 사라지지 않게).
+  Future<void> _loadFile({bool keepView = false}) async {
     final gen = ++_gen;
     final path = _path;
-    setState(() {
-      _diff = null;
-      _error = null;
-    });
+    if (!keepView) {
+      setState(() {
+        _diff = null;
+        _error = null;
+      });
+    }
     try {
-      final d = await c.fetchFileDiff(widget.projectId, _root, path, base: c.review.baseOverride(_root));
+      final d = await c.fetchFileDiff(widget.projectId, _root, path, base: _base(), oldPath: widget.target.oldPath);
       if (!mounted || gen != _gen) return;
       c.review.reanchor(_root, path, d);
       setState(() => _diff = d);
@@ -139,7 +154,17 @@ class _DiffReviewState extends State<DiffReview> {
     }
   }
 
-  void _openFile(String path) {
+  /// 파일 diff에 넘길 기준. 목록이 고른 기준을 그대로 넘겨 서버가 다시 고르지 않게 한다(git 호출을 줄인다).
+  String? _base() {
+    final picked = c.review.baseOverride(_root);
+    if (picked != null) return picked;
+    final l = _list;
+    return l == null ? null : (l.base ?? 'HEAD');
+  }
+
+  void _openFile(DiffEntry f) {
+    final path = f.path;
+    widget.target.oldPath = f.oldPath;
     if (path == _path) {
       unawaited(_loadFile());
       return;
@@ -155,11 +180,12 @@ class _DiffReviewState extends State<DiffReview> {
     final d = _draft;
     if (d != null && d.editing == null && d.side == side && HardwareKeyboard.instance.isShiftPressed) {
       setState(() {
-        final lo = no < d.start ? no : d.start;
-        final hi = no > d.end ? no : d.end;
-        d
-          ..start = lo
-          ..end = hi;
+        if (no < d.start) {
+          d
+            ..start = no
+            ..quoted = line.text;
+        }
+        if (no > d.end) d.end = no;
       });
       return;
     }
@@ -174,7 +200,10 @@ class _DiffReviewState extends State<DiffReview> {
     _textFocus.requestFocus();
   }
 
-  void _cancelDraft() => setState(() => _draft = null);
+  void _cancelDraft() {
+    setState(() => _draft = null);
+    _focus.requestFocus();
+  }
 
   void _saveDraft() {
     final d = _draft;
@@ -189,6 +218,7 @@ class _DiffReviewState extends State<DiffReview> {
       );
     }
     setState(() => _draft = null);
+    _focus.requestFocus();
   }
 
   /// 이 worktree에서 도는 owned 세션(보낼 수 있는 후보). 리뷰를 연 칸의 세션이 맨 앞.
@@ -429,7 +459,7 @@ class _DiffReviewState extends State<DiffReview> {
           for (final f in list?.files ?? const <DiffEntry>[])
             HoverSurface(
               key: ValueKey('review-file-${f.path}'),
-              onTap: () => _openFile(f.path),
+              onTap: () => _openFile(f),
               color: f.path == _path ? p.surface : null,
               padding: const EdgeInsets.symmetric(horizontal: S.s3, vertical: 3),
               child: Row(
@@ -464,6 +494,7 @@ class _DiffReviewState extends State<DiffReview> {
             _draft != null ? _cancelDraft() : c.closeReview(widget.session.key),
       },
       child: Focus(
+        focusNode: _focus,
         autofocus: true,
         child: ColoredBox(
           color: p.bg,

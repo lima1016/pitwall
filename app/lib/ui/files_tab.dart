@@ -84,13 +84,19 @@ class _FilesTabState extends State<FilesTab> {
   /// [바뀐 것만]. 바뀐 파일이 없으면 꺼진 것으로 본다.
   bool _changedOnly = false;
 
-  bool get _showChangedOnly => _changedOnly && _changedCount > 0;
+  bool get _showChangedOnly => _changedOnly && (_changedCount > 0 || _basePicked);
 
   /// 기준 대비 바뀐 파일(M6.2). 못 읽으면(옛 서버·git 아님) null이고 [바뀐 것만]은 커밋 안 한 파일로 돌아간다.
   DiffList? _diff;
   int _diffGen = 0;
 
   int get _changedCount => _diff?.files.length ?? _changed.length;
+
+  /// 사용자가 비교 기준을 골랐다. 0개여도 [바뀐 것만]과 기준 메뉴를 남긴다(자동으로 돌아갈 길).
+  bool get _basePicked {
+    final d = _diff;
+    return d != null && c.review.baseOverride(d.root.isEmpty ? (_listing?.root ?? widget.session.workspace) : d.root) != null;
+  }
 
 
   List<String> _searchHits(FileListing listing) {
@@ -238,7 +244,7 @@ class _FilesTabState extends State<FilesTab> {
             ),
           ),
           if (_loading) RunSpinner(color: p.muted),
-          if (_changedCount > 0 && !_notWorktree) ...[
+          if ((_changedCount > 0 || _basePicked) && !_notWorktree) ...[
             const SizedBox(width: S.s1),
             _ChangedOnlyToggle(
               on: _changedOnly,
@@ -418,7 +424,7 @@ class _FilesTabState extends State<FilesTab> {
                       key: ValueKey('diff-file-${f.path}'),
                       entry: f,
                       comments: c.review.count(root, path: f.path),
-                      onTap: () => c.openReview(widget.session, root, f.path),
+                      onTap: () => c.openReview(widget.session, root, f.path, oldPath: f.oldPath),
                     );
                   },
                 ),

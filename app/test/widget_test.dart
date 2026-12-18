@@ -126,7 +126,7 @@ class FakeController extends BoardController {
   Future<DiffList> Function(String root, String? base)? onDiff;
   Future<FileDiff> Function(String root, String path, String? base)? onFileDiff;
   final diffCalls = <(String, String?)>[];
-  final fileDiffCalls = <String>[];
+  final fileDiffCalls = <({String path, String? oldPath, String? base})>[];
 
   @override
   Future<DiffList> fetchDiff(String projectId, String root, {String? base}) {
@@ -136,10 +136,12 @@ class FakeController extends BoardController {
   }
 
   @override
-  Future<FileDiff> fetchFileDiff(String projectId, String root, String path, {String? base}) {
-    fileDiffCalls.add(path);
+  Future<FileDiff> fetchFileDiff(String projectId, String root, String path, {String? base, String? oldPath}) {
+    fileDiffCalls.add((path: path, oldPath: oldPath, base: base));
     final f = onFileDiff;
-    return f == null ? super.fetchFileDiff(projectId, root, path, base: base) : f(root, path, base);
+    return f == null
+        ? super.fetchFileDiff(projectId, root, path, base: base, oldPath: oldPath)
+        : f(root, path, base);
   }
 
   /// 있으면 그림 원본을 서버 대신 준다.

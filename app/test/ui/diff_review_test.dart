@@ -16,7 +16,7 @@ import 'package:pitwall_app/i18n/strings.dart';
 
 import 'language_test.dart' show expectClean;
 import '../widget_test.dart' show FakeController, pumpApp, session;
-import 'focus_split_test.dart' show connectFakeSocket, open, owned;
+import 'focus_split_test.dart' show connectFakeSocket, inputs, open, owned;
 
 const root = r'C:\git\app';
 const ko = KoStrings();
@@ -63,14 +63,14 @@ void main() {
   late _C c;
   final s = session('taga1111', tag: 'taga1111', status: Status.idle, workspace: root);
 
-  Future<void> pump(WidgetTester tester) async {
+  Future<void> pump(WidgetTester tester, {DiffList? list}) async {
     tester.view.physicalSize = const Size(1200, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     c = _C();
     addTearDown(c.dispose);
     c.board.replace(const [], [s]);
-    c.onDiff = (_, _) async => diffList();
+    c.onDiff = (_, _) async => list ?? diffList();
     c.onFileDiff = (_, _, _) async => fileDiff();
     c.pty.connected((_) => true);
     c.openReview(s, root, 'src/a.rs');
@@ -140,6 +140,21 @@ void main() {
     expect((r.start, r.end), (42, 43));
   });
 
+  testWidgets('shift click upward quotes the first line', (tester) async {
+    await pump(tester);
+    await tester.tap(add('new', 43));
+    await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.tap(add('new', 41));
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    await tester.enterText(input, 'range');
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    final r = c.review.comments(root).single;
+    expect((r.start, r.end, r.quoted), (41, 43, '    let x = 1;'));
+  });
+
   testWidgets('edit and delete a comment', (tester) async {
     await pump(tester);
     await comment(tester, 'new', 41, 'first');
@@ -184,6 +199,62 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('review-close')));
     await tester.pumpAndSettle();
     expect(c.reviewOf('taga1111'), isNull);
+  });
+
+  testWidgets('reloads when the session finishes working', (tester) async {
+    await pump(tester);
+    await comment(tester, 'new', 41, 'x');
+    Future<void> rebuild(Status st) => tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(extensions: const [Palette.dark]),
+        home: Scaffold(
+          body: DiffReview(
+            controller: c,
+            session: session('taga1111', tag: 'taga1111', status: st, workspace: root),
+            projectId: 'p1',
+            target: c.reviewOf('taga1111')!,
+          ),
+        ),
+      ),
+    );
+    await rebuild(Status.working);
+    await tester.pumpAndSettle();
+    c.onFileDiff = (_, _, _) async => const FileDiff(
+      path: 'src/a.rs',
+      hunks: [
+        Hunk(
+          oldStart: 40,
+          oldLines: 0,
+          newStart: 41,
+          newLines: 1,
+          lines: [DiffLine(kind: LineKind.add, newNo: 41, text: '    let x = 2;')],
+        ),
+      ],
+    );
+    await rebuild(Status.idle);
+    await tester.pumpAndSettle();
+    expect(find.text('    let x = 2;'), findsOneWidget);
+    expect(c.review.comments(root).single.stale, isTrue);
+  });
+
+  testWidgets('renamed file asks with its old path and the listed base', (tester) async {
+    await pump(
+      tester,
+      list: const DiffList(
+        root: root,
+        base: 'origin/develop',
+        auto: true,
+        files: [
+          DiffEntry(path: 'src/a.rs', status: 'modified', added: 3, removed: 1),
+          DiffEntry(path: 'src/new.rs', oldPath: 'src/old.rs', status: 'renamed', added: 1, removed: 1),
+        ],
+      ),
+    );
+    expect(c.fileDiffCalls.first.base, isNull, reason: '목록이 오기 전에는 서버가 고른다');
+    await tester.tap(find.byKey(const ValueKey('review-file-src/new.rs')));
+    await tester.pumpAndSettle();
+    expect(c.fileDiffCalls.last, (path: 'src/new.rs', oldPath: 'src/old.rs', base: 'origin/develop'));
+    expect(c.diffCalls, hasLength(1), reason: '같은 root면 목록을 다시 읽지 않는다');
   });
 
   testWidgets('reopen marks comments whose line changed', (tester) async {
@@ -237,4 +308,39 @@ void main() {
       expectClean(tester);
     });
   }
+
+  testWidgets('esc closes review instead of reaching the terminal', (tester) async {
+    final app = await pumpApp(tester, sessions: [owned('taga1111', status: Status.idle)]);
+    final sent = connectFakeSocket(app);
+    app.onDiff = (_, _) async => diffList();
+    app.onFileDiff = (_, _, _) async => fileDiff();
+    await open(tester, 'taga1111');
+    await tester.pumpAndSettle();
+    app.openReview(app.board.byKey('taga1111')!, root, 'src/a.rs');
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(app.reviewOf('taga1111'), isNull);
+    expect(inputs(sent, 'taga1111'), isEmpty);
+  });
+
+  testWidgets('review of a hidden tab is not drawn', (tester) async {
+    final app = await pumpApp(
+      tester,
+      sessions: [owned('taga1111', status: Status.idle), owned('tagb2222', status: Status.idle)],
+    );
+    connectFakeSocket(app);
+    app.onDiff = (_, _) async => diffList();
+    app.onFileDiff = (_, _, _) async => fileDiff();
+    await open(tester, 'taga1111');
+    app.openReview(app.board.byKey('taga1111')!, root, 'src/a.rs');
+    await tester.pumpAndSettle();
+    expect(find.byType(DiffReview), findsOneWidget);
+    await open(tester, 'tagb2222');
+    await tester.pumpAndSettle();
+    expect(find.byType(TerminalPane, skipOffstage: false), findsNWidgets(2), reason: 'A는 숨겨 둔 채 붙어 있다');
+    expect(find.byType(DiffReview, skipOffstage: false), findsNothing);
+    expect(app.reviewOf('taga1111'), isNotNull, reason: '돌아오면 다시 보인다');
+  });
 }

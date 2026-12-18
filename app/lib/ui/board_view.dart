@@ -1007,15 +1007,19 @@ class FocusView extends StatelessWidget {
           color: p.mainFill == null ? null : p.terminal.background,
           borderRadius: compact ? BorderRadius.circular(R.sm) : null,
         ),
-        child: TerminalPane(
-          key: ValueKey('terminal-${owned.tag}'),
-          hub: controller.pty,
-          tag: owned.tag,
-          agent: s.agent,
-          readOnly: finished || !connected,
-          autofocus: autofocus,
-          workspace: s.workspace,
-          hidden: hidden,
+        // 리뷰(M6.2)가 열린 동안 터미널은 포커스를 잡지 않는다(Esc·글자가 보이지 않는 입력칸으로 가지 않게).
+        child: ValueListenableBuilder<int>(
+          valueListenable: controller.reviewsChanged,
+          builder: (context, _, _) => TerminalPane(
+            key: ValueKey('terminal-${owned.tag}'),
+            hub: controller.pty,
+            tag: owned.tag,
+            agent: s.agent,
+            readOnly: finished || !connected,
+            autofocus: autofocus && controller.reviewOf(s.key) == null,
+            workspace: s.workspace,
+            hidden: hidden,
+          ),
         ),
       );
       final inset = compact ? S.s2 : S.s3;
@@ -1026,7 +1030,8 @@ class FocusView extends StatelessWidget {
             children: [
               Positioned.fill(child: terminal),
               // diff 리뷰(M6.2)는 터미널을 빼지 않고 위에 덮는다: 크기가 바뀌면 Claude Code가 화면 전체를 다시 그린다.
-              Positioned.fill(child: _ReviewLayer(controller: controller, session: s)),
+              // 숨겨 둔 칸(최근 탭)에는 띄우지 않는다: 포커스를 가져가면 안 된다.
+              if (!hidden) Positioned.fill(child: _ReviewLayer(controller: controller, session: s)),
               if (banners.isNotEmpty)
                 Positioned(
                   top: inset,
