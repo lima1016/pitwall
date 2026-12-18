@@ -325,6 +325,8 @@ pub fn router(state: AppState) -> Router {
             get(api::get_file_content),
         )
         .route("/api/projects/{id}/files/raw", get(api::get_file_raw))
+        .route("/api/projects/{id}/diff", get(api::get_diff))
+        .route("/api/projects/{id}/diff/file", get(api::get_file_diff))
         .route(
             "/api/sessions",
             get(api::list_sessions).post(api::create_session),
@@ -3639,6 +3641,60 @@ trusted_hash = \"sha256:x\"
 
     fn raw_url(id: &str, root: &std::path::Path, path: &str) -> String {
         content_url(id, root, path).replacen("/files/content?", "/files/raw?", 1)
+    }
+
+    fn diff_url(id: &str, root: &std::path::Path, extra: &str) -> String {
+        format!(
+            "/api/projects/{id}/diff?root={}{extra}",
+            enc(&root.to_string_lossy())
+        )
+    }
+
+    #[tokio::test]
+    async fn diff_lists_changed_files_and_file_hunks() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (repo, id) = repo_project(&st, dir.path());
+        std::fs::write(repo.join("a.rs"), "one\ntwo\n").unwrap();
+
+        let (s, _, body) = send(&st, get(&diff_url(&id, &repo, ""))).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let v = parse(&body);
+        assert_eq!(v["files"][0]["path"], "a.rs");
+        assert_eq!(v["files"][0]["status"], "added");
+        assert_eq!(v["files"][0]["added"], 2);
+        assert_eq!(v["truncated"], false);
+        assert!(v.get("auto").is_some() && v.get("candidates").is_some());
+
+        let url = format!(
+            "/api/projects/{id}/diff/file?root={}&path=a.rs",
+            enc(&repo.to_string_lossy())
+        );
+        let (s, _, body) = send(&st, get(&url)).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let v = parse(&body);
+        assert_eq!(v["hunks"][0]["lines"][1]["text"], "two");
+        assert_eq!(v["hunks"][0]["lines"][1]["kind"], "add");
+    }
+
+    #[tokio::test]
+    async fn diff_rejects_bad_root_base_and_non_git() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (repo, id) = repo_project(&st, dir.path());
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        let (s, _, _) = send(&st, get(&diff_url(&id, &outside, ""))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        let (s, _, _) = send(&st, get(&diff_url(&id, &repo, "&base=-x"))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        let (s, _, _) = send(&st, get("/api/projects/nope/diff?root=x")).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+
+        let plain_dir = tempfile::tempdir().unwrap();
+        let (root, pid) = plain_project(&st, plain_dir.path());
+        let (s, _, _) = send(&st, get(&diff_url(&pid, &root, ""))).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     #[tokio::test]

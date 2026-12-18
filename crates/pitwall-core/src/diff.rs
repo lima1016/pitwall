@@ -17,6 +17,9 @@ pub const MAX_DIFF_LINES: usize = 20_000;
 /// 요청 base로 오면 "커밋 안 한 것만".
 pub const UNCOMMITTED: &str = "HEAD";
 
+/// git의 빈 트리 id(SHA-1 저장소).
+const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
 /// 무엇과 비교하는지. `base: None`이면 커밋 안 한 것만(HEAD와 비교).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BaseChoice {
@@ -104,11 +107,16 @@ pub fn choose_base(root: &Path, requested: Option<&str>) -> Result<BaseChoice, F
         )));
     }
     let candidates = candidates(root);
+    // 커밋이 없는 저장소는 HEAD가 없다. 빈 트리와 비교한다.
+    let head = match run(root, &["rev-parse", "--verify", "--quiet", "HEAD"]) {
+        Ok(_) => UNCOMMITTED,
+        Err(_) => EMPTY_TREE,
+    };
     let uncommitted = |auto: bool, candidates: Vec<String>| BaseChoice {
         base: None,
         auto,
         candidates,
-        merge_base: UNCOMMITTED.into(),
+        merge_base: head.into(),
     };
     match requested.filter(|r| !r.is_empty()) {
         Some(UNCOMMITTED) => return Ok(uncommitted(false, candidates)),
@@ -699,6 +707,19 @@ mod tests {
         assert_eq!(paths(&l), ["in.rs", "new.rs"]);
         let f = file(&sub, &choose_base(&sub, None).unwrap(), "in.rs").unwrap();
         assert_eq!(f.hunks[0].lines[0].text, "in");
+    }
+
+    #[test]
+    fn repo_without_commits_lists_new_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("fresh");
+        fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q"]);
+        fs::write(repo.join("a.rs"), "a\n").unwrap();
+        let b = choose_base(&repo, None).unwrap();
+        assert_eq!(b.base, None);
+        assert_eq!(paths(&list(&repo, &b).unwrap()), ["a.rs"]);
+        assert_eq!(file(&repo, &b, "a.rs").unwrap().hunks.len(), 1);
     }
 
     #[test]
