@@ -720,17 +720,20 @@ class BoardController extends ChangeNotifier {
 
   final _diffReviews = <String, ReviewTarget>{};
 
+  /// 리뷰를 열고 닫을 때만 울린다. 세션 칸은 이것만 듣는다(보드 전체 알림에 묶지 않는다).
+  final reviewsChanged = ValueNotifier<int>(0);
+
   /// 세션 [sessionKey] 칸에 열린 diff 리뷰. 없으면 null(터미널).
   ReviewTarget? reviewOf(String sessionKey) => _diffReviews[sessionKey];
 
   /// 세션 칸 가운데에 [root]의 [path] diff를 연다(터미널 위에 덮는다).
   void openReview(Session s, String root, String path) {
     _diffReviews[s.key] = ReviewTarget(root: root, path: path);
-    notifyListeners();
+    reviewsChanged.value++;
   }
 
   void closeReview(String sessionKey) {
-    if (_diffReviews.remove(sessionKey) != null) notifyListeners();
+    if (_diffReviews.remove(sessionKey) != null) reviewsChanged.value++;
   }
 
   /// [세션에 보내기] (M6.2): 묶음 붙여넣기 + Enter. 보냈으면 그 root 댓글을 비우고 터미널에 포커스.
@@ -2331,6 +2334,7 @@ class BoardController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     review.dispose();
+    reviewsChanged.dispose();
     _releaseTimer?.cancel();
     _resumableReload?.cancel();
     if (_saveTimer?.isActive ?? false) _saveLayouts();

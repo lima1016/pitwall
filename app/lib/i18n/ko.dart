@@ -610,6 +610,48 @@ class KoStrings extends Strings {
   @override
   final diffAuto = '자동';
   @override
+  final reviewHeader = '아래 리뷰 댓글대로 고쳐줘.';
+  @override
+  final reviewDeletedMark = '(지운 줄)';
+  @override
+  final reviewSend = '세션에 보내기';
+  @override
+  final reviewClearAll = '모두 지우기';
+  @override
+  final reviewClose = '터미널로';
+  @override
+  final reviewAddComment = '댓글 달기';
+  @override
+  final reviewCancel = '취소';
+  @override
+  final reviewEdit = '고치기';
+  @override
+  final reviewDelete = '지우기';
+  @override
+  final reviewStale = '바뀜';
+  @override
+  final reviewTyping = '입력칸에 쓰던 글이 있어요';
+  @override
+  final reviewWaiting = '응답을 기다리는 중';
+  @override
+  final reviewStarting = '시작 중';
+  @override
+  final reviewNoSession = '보낼 세션 없음';
+  @override
+  final reviewBinary = '바이너리 파일';
+  @override
+  final reviewTooLarge = '너무 커서 못 보여요';
+  @override
+  final reviewSendTo = '보낼 세션';
+  @override
+  final reviewFiles = '리뷰 중';
+  @override
+  String reviewCount(int n, int files) => '댓글 $n개 · 파일 $files개';
+  @override
+  String reviewTooLong(int n) => '너무 김 ($n/8192)';
+  @override
+  String reviewLine(String range) => '$range번 줄';
+  @override
   final fileChanged = '바뀜';
   @override
   final fileImageTooLarge = '10 MiB가 넘어 보여 주지 않습니다.';

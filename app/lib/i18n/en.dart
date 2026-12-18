@@ -617,6 +617,48 @@ class EnStrings extends Strings {
   @override
   final diffAuto = 'auto';
   @override
+  final reviewHeader = 'Please address these review comments.';
+  @override
+  final reviewDeletedMark = '(deleted line)';
+  @override
+  final reviewSend = 'Send to session';
+  @override
+  final reviewClearAll = 'Clear all';
+  @override
+  final reviewClose = 'Back to terminal';
+  @override
+  final reviewAddComment = 'Comment';
+  @override
+  final reviewCancel = 'Cancel';
+  @override
+  final reviewEdit = 'Edit';
+  @override
+  final reviewDelete = 'Delete';
+  @override
+  final reviewStale = 'Changed';
+  @override
+  final reviewTyping = 'Text in the input line';
+  @override
+  final reviewWaiting = 'Waiting for an answer';
+  @override
+  final reviewStarting = 'Starting';
+  @override
+  final reviewNoSession = 'No session to send to';
+  @override
+  final reviewBinary = 'Binary file';
+  @override
+  final reviewTooLarge = 'Too large to show';
+  @override
+  final reviewSendTo = 'Send to';
+  @override
+  final reviewFiles = 'Reviewing';
+  @override
+  String reviewCount(int n, int files) => '$n comments · $files files';
+  @override
+  String reviewTooLong(int n) => 'Too long ($n/8192)';
+  @override
+  String reviewLine(String range) => 'line $range';
+  @override
   final fileChanged = 'Changed';
   @override
   final fileImageTooLarge = 'Larger than 10 MiB: not shown.';
