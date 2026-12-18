@@ -32,6 +32,7 @@ import 'agent_logo.dart';
 import 'session_card.dart' show promptSnippet;
 import 'session_rename_dialog.dart';
 import 'slop_draggable.dart';
+import 'terminal_keep.dart' show TerminalKeep;
 import 'terminal_pane.dart' show tabShortcutDigit;
 import 'title_bar.dart' show WindowDragArea;
 import 'top_bar.dart' show WindowStripScope, WindowStripTrailing;
@@ -1213,11 +1214,13 @@ class SplitPaneView extends StatelessWidget {
                         allowV: canV,
                         isNoOpDrop: isNoOpDrop,
                         onDrop: onDropEdge,
-                        child: switch (s) {
-                          null => const SizedBox.expand(),
-                          _ when controller.isSleeping(s.key) => _SleepingPane(controller: controller, sessionKey: s.key),
-                          _ => FocusView(controller: controller, session: s, autofocus: active, compact: split),
-                        },
+                        child: _WarmTabs(
+                          controller: controller,
+                          tabs: tabs,
+                          session: s,
+                          active: active,
+                          split: split,
+                        ),
                       ),
                     ),
                   ),
@@ -1228,6 +1231,127 @@ class SplitPaneView extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// 칸 본문: 활성 탭과, 최근에 본 탭 몇 개([TerminalKeep.capacity])의 터미널을 뒤에 붙여 둔다.
+/// 탭을 바꿀 때 터미널 그리기 객체를 새로 만들면 글자 모양을 모두 다시 계산해 회사 PC에서 100ms 넘게 걸렸다
+/// (2026-12-18 진단, orca와 같은 방식). 숨은 것은 그리지 않고 포커스·애니메이션도 막는다([TerminalPane.hidden]).
+class _WarmTabs extends StatefulWidget {
+  const _WarmTabs({
+    required this.controller,
+    required this.tabs,
+    required this.session,
+    required this.active,
+    required this.split,
+  });
+  final BoardController controller;
+  final List<Session> tabs;
+  final Session? session;
+  final bool active;
+  final bool split;
+
+  @override
+  State<_WarmTabs> createState() => _WarmTabsState();
+}
+
+class _WarmTabsState extends State<_WarmTabs> {
+  /// 이 칸에서 본 탭 key, 뒤가 최근.
+  final _recent = <String>[];
+
+  /// 숨은 탭의 위젯. 같은 인스턴스를 넘겨 칸이 다시 빌드돼도 숨은 탭은 다시 빌드하지 않는다.
+  final _parked = <String, Widget>{};
+
+  bool _warmable(Session s) => s.origin is OwnedOrigin && !widget.controller.isSleeping(s.key);
+
+  ValueNotifier<int>? _capacity;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _listenCapacity();
+  }
+
+  @override
+  void didUpdateWidget(_WarmTabs old) {
+    super.didUpdateWidget(old);
+    _listenCapacity();
+  }
+
+  void _listenCapacity() {
+    final n = TerminalKeep.of(widget.controller.pty).capacityChanged;
+    if (identical(n, _capacity)) return;
+    _capacity?.removeListener(_capacityChanged);
+    _capacity = n..addListener(_capacityChanged);
+  }
+
+  void _capacityChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _capacity?.removeListener(_capacityChanged);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.controller;
+    final current = widget.session;
+    if (current != null && _warmable(current)) {
+      _recent
+        ..remove(current.key)
+        ..add(current.key);
+    }
+    final byKey = {for (final t in widget.tabs) t.key: t};
+    _recent.removeWhere((k) => byKey[k] == null);
+    final hidden = [
+      for (final k in _recent)
+        if (k != current?.key && _warmable(byKey[k]!)) k,
+    ];
+    final capacity = TerminalKeep.of(c.pty).capacity;
+    if (hidden.length > capacity) hidden.removeRange(0, hidden.length - capacity);
+    _parked.removeWhere((k, _) => !hidden.contains(k));
+
+    Widget slot(String key, {required bool show, required Widget child}) => KeyedSubtree(
+      key: ValueKey('warm-$key'),
+      child: Offstage(
+        offstage: !show,
+        child: TickerMode(
+          enabled: show,
+          child: ExcludeFocus(excluding: !show, child: child),
+        ),
+      ),
+    );
+
+    final Widget visible = switch (current) {
+      null => const SizedBox.expand(),
+      final s when c.isSleeping(s.key) => _SleepingPane(controller: c, sessionKey: s.key),
+      final s => FocusView(controller: c, session: s, autofocus: widget.active, compact: widget.split),
+    };
+    // 붙여 둔 탭이 없어도 늘 같은 Stack 아래에 둔다. 부모가 바뀌면 터미널이 새로 만들어진다.
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        for (final k in hidden)
+          slot(
+            k,
+            show: false,
+            child: _parked[k] ??= FocusView(
+              controller: c,
+              session: byKey[k]!,
+              autofocus: false,
+              compact: widget.split,
+              hidden: true,
+            ),
+          ),
+        if (current != null && _warmable(current))
+          slot(current.key, show: true, child: visible)
+        else
+          KeyedSubtree(key: const ValueKey('warm-none'), child: visible),
+      ],
     );
   }
 }

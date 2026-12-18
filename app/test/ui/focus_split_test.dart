@@ -39,6 +39,10 @@ List<SplitPaneView> paneWidgets(WidgetTester tester) => tester.widgetList<SplitP
 
 Finder tabOf(String key) => find.byKey(ValueKey('focus-tab-$key'));
 
+/// 칸 뒤에 붙여 둔 것까지 포함한 그 tag의 터미널 칸.
+Finder warmPane(String tag) =>
+    find.byWidgetPredicate((w) => w is TerminalPane && w.tag == tag, skipOffstage: false);
+
 /// 크게 보기 탭 (× 버튼 말고 탭 자체).
 Finder get anyTab => find.byWidgetPredicate((w) {
   final k = w.key;
@@ -612,11 +616,14 @@ void main() {
         c.openSession(c.board.byKey(id)!);
         await tester.pump();
       }
-      final keep = TerminalKeep.of(c.pty);
-      expect(keep.keptTags, ['taga1111', 'tagb2222']);
+      // 같은 칸의 숨은 탭은 칸 뒤에 붙여 둔다(그리기 객체째).
+      expect(warmPane('taga1111'), findsOneWidget);
+      expect(warmPane('tagb2222'), findsOneWidget);
       await theme.setPerformance(PerformanceMode.eco);
       await tester.pump();
-      expect(keep.keptTags, ['tagb2222']);
+      expect(warmPane('taga1111'), findsNothing);
+      expect(warmPane('tagb2222'), findsOneWidget);
+      expect(TerminalKeep.of(c.pty).keptTags, ['taga1111'], reason: '칸에서 뗀 탭은 터미널만 남긴다(상한 1)');
       expect(c.board.sessions.length, 3);
       await typeKey(tester, LogicalKeyboardKey.keyH, 'h');
       expect(inputs(sent, 'tagc3333'), ['h']);
@@ -650,7 +657,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
       c.openSession(c.board.byKey('tagc3333')!);
       await tester.pump();
-      expect(TerminalKeep.of(c.pty).keptTags, ['taga1111']);
+      expect(warmPane('taga1111'), findsOneWidget);
       c.pty.handleOutput('taga1111', base64Encode(utf8.encode('while-hidden')));
       await tester.pump(const Duration(milliseconds: 50));
       c.openSession(c.board.byKey('taga1111')!);
@@ -669,7 +676,7 @@ void main() {
       await tester.pump();
       c.openSession(c.board.byKey('tagc3333')!);
       await tester.pump();
-      expect(TerminalKeep.of(c.pty).keptTags, ['taga1111']);
+      expect(warmPane('taga1111'), findsOneWidget);
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       addTearDown(mouse.removePointer);
       await mouse.addPointer(location: tester.getCenter(tabOf('taga1111')));
@@ -677,6 +684,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('focus-tab-close-taga1111')));
       await tester.pump();
       await tester.pump();
+      expect(warmPane('taga1111'), findsNothing);
       expect(TerminalKeep.of(c.pty).keptTags, isEmpty);
     });
   });
