@@ -617,12 +617,24 @@ class PtyHub {
     _entries[tag]?.waitingForOutput = sent;
     if (diag.active) {
       if (sent) {
-        diag.inputSent(pane: tag);
+        diag.inputSent(pane: tag, maySilent: maySilent(data));
       } else {
         diag.note(Incident.session);
       }
     }
     return sent;
+  }
+
+  /// 화면에 아무것도 오지 않을 수 있는 입력: 글자 없는 제어 키(백스페이스, Tab, Ctrl+…)와 ESC로 시작하는 키
+  /// (방향키, Delete…). 빈 프롬프트에서 누르면 답이 없다. 붙여넣기와 Enter는 늘 답이 온다.
+  @visibleForTesting
+  static bool maySilent(String data) {
+    if (data.isEmpty || data.startsWith('\x1b[200~')) return false;
+    if (data.startsWith('\x1b')) return true;
+    for (final c in data.codeUnits) {
+      if (c == 0x0d || c == 0x0a || (c >= 0x20 && c != 0x7f)) return false;
+    }
+    return true;
   }
 
   /// 그 터미널 화면에 포커스를 옮긴다. 화면이 없으면 아무것도 하지 않는다.
