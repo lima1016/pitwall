@@ -40,11 +40,11 @@ M6.3·M6.9가 쓰는 위치:
 
 ### 4.1 hook 설치 (`pitwall init`)
 - 대상은 전역 `settings.json`만(`CLAUDE_CONFIG_DIR`가 있으면 그 아래, 없으면 `~/.claude/`). `settings.json.pitwall-backup-<timestamp>` 백업(최근 3개) → **병합**(기존 hook은 지우거나 바꾸지 않음) → diff 확인(y/N, `--yes`) → 다시 읽어 바뀌었으면 멈춤 → 원자적 쓰기. 앞 BOM은 읽고 그대로 두고, 링크면 가리키는 파일에 쓴다.
-- 이벤트 9개, matcher 없음: `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `StopFailure`, `PermissionRequest`. 명령 `"<hook exe 절대 경로>" hook <EventName>`(PATH 의존 없음). Claude Code의 `PreToolUse`·`PostToolUse`는 `"async": true`(세션 hook과 같다, 4.5).
+- 이벤트 10개, matcher 없음: `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `Notification`, `Stop`, `StopFailure`, `PermissionRequest`. 명령 `"<hook exe 절대 경로>" hook <EventName>`(PATH 의존 없음). Claude Code의 `PreToolUse`·`PostToolUse`·`PostToolUseFailure`는 `"async": true`(세션 hook과 같다, 4.5).
 - `--uninstall`: 명령에 `pitwall`/`pitwall.exe`/`pitwall-hook`/`pitwall-hook.exe`와 ` hook `이 함께 든 항목만 지운다(`is_pitwall_command`).
 - hook exe는 pitwall 홈의 사본 `bin/pitwall-hook.exe`(Windows 밖 `pitwall-hook`). 서버 시작·`init` 때 원본과 다르면 이름 바꾸기 한 번으로 바꾼다(실행 중이면 `.old`로 옮긴 뒤). 못 만들면 서버 exe 경로.
-- **Codex**(4.8)는 `$CODEX_HOME/hooks.json`(없으면 `~/.codex/`)에 같은 병합·백업으로 7개(`Notification`·`StopFailure` 빼고). 명령은 Windows `& "<hook exe>" hook <Event> --agent codex`(Codex가 PowerShell로 돌려 따옴표로 시작하면 실행되지 않는다. 경로에 `$`·백틱·`"`가 있으면 `& '<hook exe>'`, `'`는 `''`), 그 밖 `"<hook exe>" hook <Event> --agent codex`. 같은 이벤트의 pitwall 명령(옛 형태 포함)은 이것 하나로 바꾼다. `config.toml`은 쓰지 않는다.
-- `/api/hooks/*`도 `init.rs`를 쓴다. 테스트 빌드는 대상이 없어 503. 앱은 미리 보기의 [추가]를 눌러야만 쓴다. `installed` = 9개 모두 지금 경로, 또는 모두 다른 pitwall 홈의 있는 사본(`…/bin/pitwall-hook.exe`, 이때 `other_copy: true`), `missing` = pitwall 명령 없음, `outdated` = 일부 빠짐·경로 다름(사본 파일 없음 포함)·async 다름. JSON이 아니면 쓰지 않고 422 `{ error }`.
+- **Codex**(4.8)는 `$CODEX_HOME/hooks.json`(없으면 `~/.codex/`)에 같은 병합·백업으로 7개(`Notification`·`StopFailure`·`PostToolUseFailure` 빼고). 명령은 Windows `& "<hook exe>" hook <Event> --agent codex`(Codex가 PowerShell로 돌려 따옴표로 시작하면 실행되지 않는다. 경로에 `$`·백틱·`"`가 있으면 `& '<hook exe>'`, `'`는 `''`), 그 밖 `"<hook exe>" hook <Event> --agent codex`. 같은 이벤트의 pitwall 명령(옛 형태 포함)은 이것 하나로 바꾼다. `config.toml`은 쓰지 않는다.
+- `/api/hooks/*`도 `init.rs`를 쓴다. 테스트 빌드는 대상이 없어 503. 앱은 미리 보기의 [추가]를 눌러야만 쓴다. `installed` = 모든 이벤트가 지금 경로, 또는 모두 다른 pitwall 홈의 있는 사본(`…/bin/pitwall-hook.exe`, 이때 `other_copy: true`), `missing` = pitwall 명령 없음, `outdated` = 일부 빠짐·경로 다름(사본 파일 없음 포함)·async 다름. JSON이 아니면 쓰지 않고 422 `{ error }`.
 
 ### 4.2 `pitwall hook <event>`
 - stdin의 hook JSON을 그대로 `POST http://127.0.0.1:<port>/hooks/<event>`. 포트·토큰은 `runtime.json`.
@@ -61,7 +61,8 @@ M6.3·M6.9가 쓰는 위치:
 | `SessionStart` | `session_id`, `cwd`, `source`(`startup`/`resume`/`clear`/`compact`/`fork`), `model`? | 등록, 프로젝트 매칭, `starting` |
 | `UserPromptSubmit` | `prompt` | `working`, `last_prompt` 앞 300자(넘으면 `…`) |
 | `PreToolUse` | `tool_name`, `tool_input` | `working`, `current_activity`(예: `Bash: ./gradlew test`) |
-| `PostToolUse` | `tool_name` | `current_activity` 지움 |
+| `PostToolUse` | `tool_name`, `tool_input` | `current_activity` 지움, 차례 기록(4.10) |
+| `PostToolUseFailure` | `tool_name`, `tool_input`, `is_interrupt` | `PostToolUse`와 같고 차례 기록에 실패로(Bash 종료 코드 0 아님이 여기로 온다, Claude Code 2.1.352 확인) |
 | `Notification` | `message`, `title`?, `notification_type` | `permission_prompt` → `needs_permission`(보조), `elicitation_dialog`/`agent_needs_input` → `needs_input`, `idle_prompt` 무시 |
 | `PermissionRequest` | `tool_name`, `tool_input` | `needs_permission`, 대기(4.4). `AskUserQuestion`이면 `needs_input`(첫 질문), 대기 없음 |
 | `Stop` | `last_assistant_message`, `background_tasks` | `idle`. `background_tasks`가 있으면 `current_activity` = `background: N task(s)`. 사용자 중단(Esc)에는 오지 않아 다음 hook까지 그대로. `last_assistant_message` 첫 줄 → `last_reply` |
@@ -113,6 +114,14 @@ M6.3·M6.9가 쓰는 위치:
 - 브랜치: 공백 없음, `git check-ref-format --branch` 통과. 비면 `names.rs`의 서킷 이름(로컬 브랜치·폴더·세션 이름과 겹치면 빼고, 다 쓰면 `-2`, `-3`…). 이름은 고를 때 등록까지 잡아 두고(동시에 시작한 세션끼리 겹치지 않게), `worktree add`만 한 번에 하나(`.git/config` 잠금). 그 밖의 시작은 서로 기다리지 않는다.
 - 기준: `base` 없으면 `origin/HEAD` → `origin/main` → `origin/master` → `main` → `master` → 메인 폴더 HEAD(`fetch` 없음). `base`는 `-`로 시작하지 않고 `rev-parse --verify --quiet <base>^{commit}` 통과(아니면 400 `invalid base`).
 - 응답 201 + 세션. 입력 400, 프로젝트 없음 404, git 실패 422(`error`에 stderr), 실행 실패 500.
+
+### 4.10 차례 기록
+- 한 차례(지시 → `Stop`) 동안 에이전트가 한 일을 서버 메모리에만 모은다. 디스크·로그에 쓰지 않는다(7장 5). `UserPromptSubmit`·`SessionStart`에 비운다. 늦게 온 도구 hook(state.rs가 상태에서는 무시하는 것)도 기록에는 넣는다.
+- 모으는 것: 명령(`Bash`·`PowerShell`의 `tool_input.command`, 200자), 고친 파일(`Edit`·`Write`·`MultiEdit`의 `file_path`, `NotebookEdit`의 `notebook_path`, Codex `apply_patch`의 `*** Add/Update/Delete File:`·`*** Move to:` 줄. workspace 안이면 상대 경로), 보드에서 거부한 권한 요청의 요약. 하위 에이전트 것도 넣는다. 상한: 명령 30개, 파일 200개, 거부 10개(넘으면 `truncated`).
+- 명령 결과: `PostToolUse` = `pass`, `PostToolUseFailure` = `fail`(`is_interrupt`면 `ran`), Codex는 실패 이벤트가 없어 늘 `ran`.
+- 테스트 명령: 명령 앞부분(`&&`·`;`·`|`로 나눈 조각마다)이 알려진 테스트 실행기(`cargo test`·`cargo nextest`·`flutter test`·`dart test`·`npm`/`pnpm`/`yarn`/`bun` `test`·`npm run test`·`jest`·`vitest`·`pytest`·`go test`·`gradlew test`·`mvn test`·`dotnet test`·`rspec`·`phpunit`·`ctest`·`mix test`)이면 테스트.
+- 요약 `Session.turn` = `{ test: "pass"|"fail"|"ran"|"none", files }`: `idle`·끝난 상태이고 테스트나 고친 파일이 있을 때만. `test`는 마지막 테스트 명령의 결과, 테스트 없이 파일만 고쳤으면 `none`. 요약이 바뀔 때만 upsert(대개 `Stop`에 한 번).
+- 자세히는 앱이 열 때만 `GET /api/sessions/:id/turn`으로 읽는다(`/ws`로 보내지 않는다).
 
 ### 4.7 pitwall CLI (M6.4)
 - 기존 REST·`/ws`만, `127.0.0.1`에만 Bearer. 토큰을 출력하지 않는다. 명령 `sessions`, `spawn`, `wait --until waiting|idle|done|any`, `send [--enter] [--force]`, `stop`, `tail`, 세션 안에서만 `team send <to> <text|->`(`all`|이름|쉼표 목록, `-` = stdin)·`team members`(4.9)(세부 `docs/cli.md`). `<id>`는 세션 id 또는 tag.
@@ -196,6 +205,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | POST | `/api/sessions/:id/stop` | owned만, observed 400 |
 | DELETE | `/api/sessions/:id` | 끝난 세션·`stale` observed만(그 밖 400), 404, 204 + `session.removed` |
 | PATCH | `/api/sessions/:id` | `{ name?: string\|null, group?: string\|null }`. 키 없음 = 그대로, `null` = 지움. 이름 40자·제어 문자 400, 그 프로젝트 그룹만. 전부 아니면 무. 팀원 이름은 비우기·쉼표·`all` 400 `invalid_name`, 팀 안에서 겹치면 409 `duplicate_name`. 200 + `Session`, `updated_at` 그대로. id 또는 tag |
+| GET | `/api/sessions/:id/turn` | 차례 기록(4.10) `{ tests: [{ command, result }], files: [path], commands: [{ command, result }], denied: [summary], truncated }`. `commands`는 테스트가 아닌 명령. 404 |
 | POST | `/api/sessions/:id/permission` | `{ request_id, decision: "allow"\|"deny", message? }`. 없거나 끝난 요청 404 |
 | GET | `/api/sessions/resumable` | `[{ session_id, tag, project_id, workspace, location, branch, started_at, last_at, last_status, name }]`. `tag`은 끊긴 owned 세션의 tag(앱 분할 배치의 탭 key) |
 | POST | `/api/sessions/resumable/:session_id/resume` | 201 + 세션. 형식·폴더 400, 없음 404, 실행 중 409, 500 |
@@ -299,7 +309,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 
 클라이언트 → 서버: `pty.input` `{ session_id, data }`, `pty.resize` `{ session_id, cols, rows }`(1000×500까지로 자름. 같은 PTY를 여러 연결이 보고 있으면 첫 크기를 적용한 뒤 마지막 입력 연결의 크기를 우선한다. 다른 연결의 크기는 기억했다가 그 연결의 입력 직전에 적용한다. 우선 연결이 떨어지면 다음 크기 요청을 받는다), `pty.attach` `{ session_id }`, `pty.detach` `{ session_id }`(그 연결 출력 멈춤). 메시지 최대 8 MiB, 넘으면 연결을 닫는다. 서버는 15초마다 Ping을 보내고, Ping 뒤 30초 동안 아무것도(Pong 포함) 안 오거나(절전 등으로 틱이 크게 벌어지면 다시 잰다) 보내기 하나가 10초를 넘으면 연결을 닫는다.
 
-세션 객체(`Session`): `id`, `project_id`(null = 미분류), `workspace`, `branch`, `origin`(observed | owned `{ tag }`), `status`, `current_activity`, `last_prompt`, `pending`(Permission `{ request_id?, tool_name, summary }` | Input `{ message }`), `name`, `group`, `team`(팀 id|null), `context_percent`, `agent`("claude"\|"codex"), `started_at`, `updated_at`, `status_since`(지금 `status`가 된 시각), `last_reply`(마지막 `Stop`의 `last_assistant_message` 첫 줄 120자, 새 지시·시작에 지움, 메모리만·알림·로그에 안 씀). 모르는 필드·상태값에 크래시하지 않는다.
+세션 객체(`Session`): `id`, `project_id`(null = 미분류), `workspace`, `branch`, `origin`(observed | owned `{ tag }`), `status`, `current_activity`, `last_prompt`, `pending`(Permission `{ request_id?, tool_name, summary }` | Input `{ message }`), `name`, `group`, `team`(팀 id|null), `context_percent`, `agent`("claude"\|"codex"), `started_at`, `updated_at`, `status_since`(지금 `status`가 된 시각), `last_reply`(마지막 `Stop`의 `last_assistant_message` 첫 줄 120자, 새 지시·시작에 지움, 메모리만·알림·로그에 안 씀), `turn`?(차례 요약, 4.10). 모르는 필드·상태값에 크래시하지 않는다.
 
 ---
 
@@ -439,6 +449,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-05 | hook 사본은 이름 바꾸기 한 번으로 교체, 계속 실행 중이면 `.old`로 옮긴 뒤 | 두 번 바꾸는 사이 hook이 파일을 못 찾았다, 옛 사본이 남으면 고친 hook이 안 쓰인다 |
 | 2026-12-05 | hook 사본은 전용 작은 exe(`pitwall-hook`, 9.5 → 1.1 MB) | 이벤트마다 서버 exe 전체를 띄워 첫 실행 544 ms → 118 ms |
 | 2026-12-18 | 다른 pitwall 홈의 있는 hook 사본도 `installed` | 설정 파일은 하나라 홈(설치본·개발)마다 서로 `outdated`로 보고 연결 창을 띄웠다. hook은 경로와 상관없이 같은 서버로 보낸다 |
+| 2026-12-18 | 차례 기록은 hook의 도구 입력으로 서버 메모리에만, 실패는 `PostToolUseFailure`로, 확인 명령 버튼은 두지 않음 | 에이전트 요약 대신 근거를 보려고(오케스트레이션 불만 1위 "검토 병목"). 버튼은 누를 때마다 피로(사용자 결정) |
 | 2026-12-16 | Claude Code `PreToolUse`·`PostToolUse`는 세션·전역 hook 모두 async, 늦게 온 도구 이벤트는 권한 1초·`idle`에서 무시 | 도구마다 hook을 기다렸다(owned에서 바로 끝나는 전역 hook도 회사 PC에서는 PreToolUse 3개에 약 1초). 순서가 바뀌어도 권한 카드·끝남이 지워지지 않게 |
 | 2026-12-09 | `Stop`의 `background_tasks`가 있어도 `idle`(개수만 표시) | 계속 도는 작업(개발 서버 등)이 있으면 차례가 끝나도 `working`에 남았다 |
 | 2026-12-01 | 지운 tag 64개 기억, `source = clear`면 다시 묶음 | 유령 observed, hook 순서 비보장 |
