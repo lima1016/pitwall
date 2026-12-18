@@ -281,6 +281,10 @@ abstract class Strings {
   String get fileSkippedBinary;
   String get fileSkippedTooLarge;
   String get filesChangedOnly;
+  String diffVsBase(String base);
+  String get diffUncommitted;
+  String get diffCompareWith;
+  String get diffAuto;
   String get fileChanged;
   String get fileImageTooLarge;
   String get fileViewRendered;

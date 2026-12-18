@@ -602,6 +602,14 @@ class KoStrings extends Strings {
   @override
   final filesChangedOnly = '바뀐 것만';
   @override
+  String diffVsBase(String base) => '비교: $base';
+  @override
+  final diffUncommitted = '커밋 안 한 것만';
+  @override
+  final diffCompareWith = '비교 기준';
+  @override
+  final diffAuto = '자동';
+  @override
   final fileChanged = '바뀜';
   @override
   final fileImageTooLarge = '10 MiB가 넘어 보여 주지 않습니다.';

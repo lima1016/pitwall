@@ -718,6 +718,21 @@ class BoardController extends ChangeNotifier {
     return api.fileContent(projectId, root, path);
   }
 
+  final _diffReviews = <String, ReviewTarget>{};
+
+  /// 세션 [sessionKey] 칸에 열린 diff 리뷰. 없으면 null(터미널).
+  ReviewTarget? reviewOf(String sessionKey) => _diffReviews[sessionKey];
+
+  /// 세션 칸 가운데에 [root]의 [path] diff를 연다(터미널 위에 덮는다).
+  void openReview(Session s, String root, String path) {
+    _diffReviews[s.key] = ReviewTarget(root: root, path: path);
+    notifyListeners();
+  }
+
+  void closeReview(String sessionKey) {
+    if (_diffReviews.remove(sessionKey) != null) notifyListeners();
+  }
+
   /// [세션에 보내기] (M6.2): 묶음 붙여넣기 + Enter. 보냈으면 그 root 댓글을 비우고 터미널에 포커스.
   Future<bool> sendReview(Session s, String root, String message) async {
     final ok = await review_lib.sendReview(review, pty, s.key, root, message);

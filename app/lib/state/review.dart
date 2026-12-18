@@ -196,3 +196,10 @@ Future<bool> sendReview(
   if (ok) review.clear(root);
   return ok;
 }
+
+/// 세션 칸에 열린 diff 리뷰: 어느 worktree의 어느 파일.
+class ReviewTarget {
+  ReviewTarget({required this.root, required this.path});
+  final String root;
+  String path;
+}

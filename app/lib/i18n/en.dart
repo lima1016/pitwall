@@ -609,6 +609,14 @@ class EnStrings extends Strings {
   @override
   final filesChangedOnly = 'Changed only';
   @override
+  String diffVsBase(String base) => 'vs $base';
+  @override
+  final diffUncommitted = 'Uncommitted only';
+  @override
+  final diffCompareWith = 'Compare with';
+  @override
+  final diffAuto = 'auto';
+  @override
   final fileChanged = 'Changed';
   @override
   final fileImageTooLarge = 'Larger than 10 MiB: not shown.';

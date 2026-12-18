@@ -9,6 +9,7 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/client.dart' show ApiException;
+import 'package:pitwall_app/api/diff_types.dart';
 import 'package:pitwall_app/api/file_types.dart';
 import 'package:pitwall_app/api/launch_types.dart';
 import 'package:pitwall_app/api/project_types.dart';
@@ -1339,6 +1340,78 @@ void main() {
       await settle(tester);
       expect(row('src'), findsOneWidget);
       expect(row('src/ui/view.dart'), findsNothing, reason: '트리로 돌아온다');
+    });
+
+    group('diff 리뷰 목록 (M6.2)', () {
+      DiffList diffList({String? base = 'origin/develop'}) => DiffList(
+        root: r'C:\git\app',
+        base: base,
+        auto: true,
+        candidates: const ['origin/develop', 'origin/main'],
+        files: const [
+          DiffEntry(path: 'src/a.rs', status: 'modified', added: 48, removed: 3),
+          DiffEntry(path: 'committed.rs', status: 'added', added: 20),
+        ],
+      );
+
+      Future<FakeController> pumpDiff(WidgetTester tester, {Status status = Status.working}) async {
+        final c = await pumpWithGit(
+          tester,
+          sessions: [session('obsa1111', status: status)],
+          tab: RightPanelTab.files,
+          changed: const [],
+        );
+        c.onDiff = (root, base) async => diffList(base: base ?? 'origin/develop');
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        return c;
+      }
+
+      Finder diffRow(String path) => find.byKey(ValueKey('diff-file-$path'));
+      final toggle = find.byKey(const ValueKey('files-changed-only'));
+
+      testWidgets('커밋한 변경만 있어도 [바뀐 것만]이 보이고, 켜면 기준 대비 파일과 +N −M, 비교 기준', (tester) async {
+        await pumpDiff(tester);
+        expect(find.descendant(of: toggle, matching: find.text('2')), findsOneWidget);
+        await tester.tap(toggle);
+        await settle(tester);
+        expect(diffRow('src/a.rs'), findsOneWidget);
+        expect(diffRow('committed.rs'), findsOneWidget);
+        expect(find.descendant(of: diffRow('src/a.rs'), matching: find.text('+48')), findsOneWidget);
+        expect(find.descendant(of: diffRow('src/a.rs'), matching: find.text('−3')), findsOneWidget);
+        expect(find.text(ko.diffVsBase('origin/develop')), findsOneWidget);
+        expectClean(tester);
+      });
+
+      testWidgets('비교 기준 글자를 누르면 후보 메뉴, 고르면 그 기준으로 다시 읽는다', (tester) async {
+        final c = await pumpDiff(tester);
+        await tester.tap(toggle);
+        await settle(tester);
+        await tester.tap(find.byKey(const ValueKey('diff-base')));
+        await settle(tester);
+        await tester.tap(find.text('origin/main').last);
+        await settle(tester);
+        expect(c.diffCalls.last.$2, 'origin/main');
+        expect(c.review.baseOverride(r'C:\git\app'), 'origin/main');
+      });
+
+      testWidgets('세션이 일을 마치면 diff 목록을 다시 읽는다', (tester) async {
+        final c = await pumpDiff(tester);
+        final before = c.diffCalls.length;
+        c.debugApplyLive(SessionUpserted(session('obsa1111', status: Status.idle)));
+        await settle(tester);
+        expect(c.diffCalls.length, before + 1);
+      });
+
+      testWidgets('파일을 누르면 그 세션의 리뷰 화면을 연다', (tester) async {
+        final c = await pumpDiff(tester);
+        await tester.tap(toggle);
+        await settle(tester);
+        await tester.tap(diffRow('src/a.rs'));
+        await settle(tester);
+        expect(c.reviewOf('obsa1111')?.path, 'src/a.rs');
+        expect(c.reviewOf('obsa1111')?.root, r'C:\git\app');
+      });
     });
 
     testWidgets('옛 서버(changed 없음)·바뀐 파일 없음이면 점도 [바뀐 것만]도 없다', (tester) async {

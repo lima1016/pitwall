@@ -7,6 +7,7 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/api/diff_types.dart';
 import 'package:pitwall_app/api/file_types.dart';
 import 'package:pitwall_app/api/hooks_types.dart';
 import 'package:pitwall_app/api/launch_types.dart';
@@ -119,6 +120,26 @@ class FakeController extends BoardController {
     contentCalls.add(path);
     final f = onFileContent;
     return f == null ? super.fetchFileContent(projectId, root, path) : f(root, path);
+  }
+
+  /// 있으면 diff 목록·파일 diff를 서버 대신 준다(M6.2). 없으면 연결 없음으로 실패한다(옛 [바뀐 것만]으로 돌아간다).
+  Future<DiffList> Function(String root, String? base)? onDiff;
+  Future<FileDiff> Function(String root, String path, String? base)? onFileDiff;
+  final diffCalls = <(String, String?)>[];
+  final fileDiffCalls = <String>[];
+
+  @override
+  Future<DiffList> fetchDiff(String projectId, String root, {String? base}) {
+    diffCalls.add((root, base));
+    final f = onDiff;
+    return f == null ? super.fetchDiff(projectId, root, base: base) : f(root, base);
+  }
+
+  @override
+  Future<FileDiff> fetchFileDiff(String projectId, String root, String path, {String? base}) {
+    fileDiffCalls.add(path);
+    final f = onFileDiff;
+    return f == null ? super.fetchFileDiff(projectId, root, path, base: base) : f(root, path, base);
   }
 
   /// 있으면 그림 원본을 서버 대신 준다.
