@@ -90,6 +90,9 @@ pub struct Session {
     /// 늦게 온 도구 이벤트를 무시하기 시작한 시각(권한 요청·Stop). 서버 안에서만 쓴다 (state.rs `LATE_TOOL_EVENT`).
     #[serde(skip)]
     pub late_guard_at: Option<Timestamp>,
+    /// 보드에서 방금 답한 권한 요청. 터미널이 그래도 다시 묻는지 보려고 다음 이벤트까지만 둔다 (DESIGN.md 4.4).
+    #[serde(skip)]
+    pub(crate) answered: Option<PendingRequest>,
     /// 터미널이 살아 있는 동안 대화 종료 직후의 새 시작만 같은 탭에 연결한다.
     #[serde(
         rename = "conversation_ended",
@@ -124,6 +127,7 @@ impl Session {
             updated_at: now,
             status_since: now,
             late_guard_at: None,
+            answered: None,
             codex_conversation_ended: false,
             exit_code: None,
         }

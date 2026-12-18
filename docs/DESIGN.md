@@ -76,6 +76,7 @@ M6.3·M6.9가 쓰는 위치:
 ### 4.4 권한 승인 흐름
 - observed·owned 모두 `POST /hooks/PermissionRequest`가 기다리고, 앱이 `POST /api/sessions/:id/permission`으로 답한다. 요청마다 `oneshot`.
 - `tool_name`이 `AskUserQuestion`이면 질문이지 권한이 아니다: 대기·카드 없이 바로 204, 답은 터미널에서.
+- hook 결정을 무시하고 터미널이 다시 묻는 요청이 있다(MCP 도구의 `requiresUserInteraction`, hook 입력에는 표시가 없다). 보드에서 답한 뒤 같은 에이전트의 다른 이벤트보다 `permission_prompt`가 먼저 오면 그 요청을 `request_id` 없이 다시 대기로 둔다(터미널에서 답함). 그 도구가 `mcp__`이면 서버가 메모리에만 기억해(재시작하면 잊음) 다음 요청부터 대기 없이 바로 204.
 - 출력: `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}`. 거부는 `"deny"` + `"message"`(기본 `"Denied by the user in pitwall."`). `interrupt`, `updatedInput`, `updatedPermissions`는 쓰지 않는다.
 - **결정 없이 exit 0 하면 Claude Code가 터미널에서 묻는다. pitwall은 사용자 응답 없이 절대 허용하지 않는다.**
 - 서버 대기 `permission::WAIT_TIMEOUT` 50초. 결정이 있으면 200 + 출력 JSON, 없으면 204. `pitwall hook`은 HTTP 타임아웃 55초, 200이고 올바른 결정일 때만 `hookEventName`·`decision.behavior`·`decision.message`로 다시 만들어 쓴다.
