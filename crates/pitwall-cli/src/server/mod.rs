@@ -1184,6 +1184,7 @@ mod tests {
         let (st, port) = serve_on_random_port(dir.path()).await;
         let mut local = st.clone();
         local.port = 7311;
+        session_hook(&st, HookKind::SessionStart, "done");
         session_hook(&st, HookKind::SessionEnd, "done");
         st.board.flush();
         let mut ws = connect_ws(port).await;
@@ -1395,6 +1396,7 @@ mod tests {
         use pitwall_core::hooks::HookKind;
         let dir = tempfile::tempdir().unwrap();
         let st = state(dir.path());
+        session_hook(&st, HookKind::SessionStart, "done");
         session_hook(&st, HookKind::SessionEnd, "done");
         session_hook(&st, HookKind::UserPromptSubmit, "live");
 
