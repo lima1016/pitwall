@@ -107,6 +107,8 @@ struct Inner {
     /// owned 세션이 다른 id로 옮겨 가며 놓은 옛 Claude `session_id`. 이 id의 늦은 hook은 버린다.
     /// 최근 [`RELEASED_IDS`]개.
     released: VecDeque<SessionId>,
+    /// 보드의 답을 무시하고 터미널이 다시 물은 MCP 도구(`requiresUserInteraction`). 메모리에만 둔다 (DESIGN.md 4.4).
+    terminal_tools: HashSet<String>,
 }
 
 /// 보낼 변경 목록. 넣을 때마다 flush 쪽을 깨운다([`Board::changes`]).
@@ -136,6 +138,9 @@ const RETIRED_TAGS: usize = 64;
 
 /// 기억하는 옛 owned 세션 id 개수.
 const RELEASED_IDS: usize = 64;
+
+/// 기억하는 터미널 전용 MCP 도구 개수.
+const TERMINAL_TOOLS: usize = 64;
 
 /// 묶인 owned 세션이 살아 있어도 새 `session_id`로 옮기는 경우 (DESIGN.md 4.5).
 #[derive(Clone, Copy)]
@@ -258,6 +263,7 @@ impl Board {
                 waiters: HashMap::new(),
                 retired: VecDeque::new(),
                 released: VecDeque::new(),
+                terminal_tools: HashSet::new(),
             }),
             bus: EventBus::default(),
         })
@@ -420,7 +426,14 @@ impl Board {
         let request_id = Uuid::new_v4();
         let (tx, rx) = oneshot::channel();
         let mut event = payload.to_event(HookKind::PermissionRequest);
-        if let Some(SessionEvent::PermissionRequested { request_id: id, .. }) = &mut event {
+        // 보드의 답이 먹지 않는 도구면 기다리지 않는다. 요청은 터미널에서 답할 대기로만 보인다.
+        let terminal = payload
+            .tool_name
+            .as_ref()
+            .is_some_and(|t| self.lock().terminal_tools.contains(t));
+        if !terminal
+            && let Some(SessionEvent::PermissionRequested { request_id: id, .. }) = &mut event
+        {
             *id = Some(request_id);
         }
         self.ingest(
@@ -428,11 +441,11 @@ impl Board {
             payload,
             tag,
             event,
-            Some((request_id, tx)),
+            (!terminal).then_some((request_id, tx)),
             false,
             now,
         )?;
-        Some(PermissionWait::new(self.clone(), request_id, rx))
+        (!terminal).then(|| PermissionWait::new(self.clone(), request_id, rx))
     }
 
     /// 보드에서 받은 사용자 결정을 기다리는 hook에 보낸다. 결정은 한 번만 전달된다.
@@ -527,8 +540,18 @@ impl Board {
         now: Timestamp,
     ) -> Option<Uuid> {
         let session = inner.sessions.get_mut(key)?;
+        let ignored = state::ignored_answer(session, event)
+            .filter(|t| t.starts_with("mcp__"))
+            .map(str::to_owned);
         let before = state::pending_request_id(session);
         state::apply(session, event, now);
+        if let Some(tool) = ignored
+            && inner.terminal_tools.len() < TERMINAL_TOOLS
+        {
+            tracing::info!(tool = %tool, "permission answer ignored by terminal; answering there from now on");
+            inner.terminal_tools.insert(tool);
+        }
+        let session = inner.sessions.get_mut(key)?;
         let after = state::pending_request_id(session);
         let gone = before.filter(|b| after != Some(*b))?;
         inner.waiters.remove(&gone);
@@ -3357,6 +3380,69 @@ mod tests {
             vec![Resolution::TimedOut, Resolution::TimedOut]
         );
         assert_eq!(b.expire_waiting_permissions(Timestamp::now()), 0);
+    }
+
+    fn prompt_payload(session: &str, cwd: &Path) -> HookPayload {
+        let mut p = payload(session, cwd);
+        p.notification_type = Some("permission_prompt".into());
+        p.message = Some("Claude needs your permission".into());
+        p
+    }
+
+    /// 허용을 보냈는데 터미널이 다시 물으면(`requiresUserInteraction`) 터미널 대기로 두고,
+    /// MCP 도구면 다음 요청부터 보드에서 기다리지 않는다 (DESIGN.md 4.4).
+    #[tokio::test]
+    async fn ignored_answer_moves_mcp_tool_to_terminal() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = arc_board(dir.path());
+        let mut mcp = perm_payload("s1", dir.path());
+        mcp.tool_name = Some("mcp__m365__read_resource".into());
+
+        let wait = b
+            .request_permission(&mcp, None, Timestamp::now())
+            .expect("처음에는 보드에서 기다린다");
+        b.respond("s1", wait.request_id(), Decision::Allow, Timestamp::now())
+            .unwrap();
+        assert_eq!(wait.wait(LONG).await, Some(Decision::Allow));
+        b.handle_hook(
+            HookKind::Notification,
+            &prompt_payload("s1", dir.path()),
+            Timestamp::now(),
+        );
+        let s = session(&b, "s1");
+        assert_eq!(s.status, Status::NeedsPermission);
+        assert!(matches!(
+            &s.pending,
+            Some(PendingRequest::Permission { request_id: None, tool_name, .. })
+                if tool_name == "mcp__m365__read_resource"
+        ));
+
+        // 같은 도구의 다음 요청: 대기 없이 터미널로. 세션은 터미널에서 답할 대기를 보인다.
+        b.handle_hook(
+            HookKind::PostToolUse,
+            &payload("s1", dir.path()),
+            Timestamp::now(),
+        );
+        assert!(b.request_permission(&mcp, None, Timestamp::now()).is_none());
+        let s = session(&b, "s1");
+        assert_eq!(s.status, Status::NeedsPermission);
+        assert_eq!(state::pending_request_id(&s), None);
+
+        // 다른 세션도 같다. MCP가 아닌 도구는 입력에 따라 다르므로 기억하지 않는다.
+        mcp.session_id = "s2".into();
+        assert!(b.request_permission(&mcp, None, Timestamp::now()).is_none());
+        let bash = ask(&b, "s3", dir.path());
+        b.respond("s3", bash.request_id(), Decision::Allow, Timestamp::now())
+            .unwrap();
+        b.handle_hook(
+            HookKind::Notification,
+            &prompt_payload("s3", dir.path()),
+            Timestamp::now(),
+        );
+        assert!(
+            b.request_permission(&perm_payload("s4", dir.path()), None, Timestamp::now())
+                .is_some()
+        );
     }
 
     #[tokio::test]
