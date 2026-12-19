@@ -1110,7 +1110,7 @@ impl TeamHub {
     }
 
     /// 요청이 답을 받았다(`Board::respond` 성공 뒤, 이긴 쪽만 부른다). 채널에
-    /// `{누가}가 허용|거절: {이름} · {도구} · {이유}` 한 줄(누가 = 리더 이름, 사용자면 "나")을 남기고 요청을 잊는다.
+    /// `{허용|거절} · {누가} · {이름} · {도구} · {이유}` 한 줄(누가 = 리더 이름, 사용자면 "나", 조사 없음)을 남기고 요청을 잊는다.
     /// 리더에게 알린 요청이 아니면 아무것도 하지 않는다.
     pub fn permission_answered(
         &self,
@@ -1133,7 +1133,7 @@ impl TeamHub {
             None => "나".to_owned(),
         };
         let verb = if allow { "허용" } else { "거절" };
-        let mut text = format!("{by}가 {verb}: {} · {}", p.name, p.tool);
+        let mut text = format!("{verb} · {by} · {} · {}", p.name, p.tool);
         if let Some(r) = reason.and_then(|r| ask_line(r, PERMISSION_REASON_MAX).ok()) {
             text = format!("{text} · {r}");
         }
@@ -4508,7 +4508,7 @@ mod tests {
         );
         let line = e.said().last().unwrap().clone();
         assert_eq!(line.kind, MessageKind::Permission);
-        assert_eq!(line.text, "대장가 허용: api · Bash · 테스트만");
+        assert_eq!(line.text, "허용 · 대장 · api · Bash · 테스트만");
         // 타임아웃·정리.
         e.hub.permission_requested(api, b, "Bash", &bash_input());
         let notice = e.said().last().unwrap().id;
@@ -4523,7 +4523,7 @@ mod tests {
         let c = Uuid::from_u128(3 << 100);
         e.hub.permission_requested(api, c, "Bash", &bash_input());
         e.hub.permission_answered(c, false, false, None);
-        assert_eq!(e.said().last().unwrap().text, "나가 거절: api · Bash");
+        assert_eq!(e.said().last().unwrap().text, "거절 · 나 · api · Bash");
         // 팀 요청이 아니면 아무것도 남기지 않는다.
         let n = e.said().len();
         e.hub.permission_answered(Uuid::new_v4(), false, true, None);

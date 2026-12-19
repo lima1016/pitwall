@@ -2741,7 +2741,7 @@ mod tests {
         );
         let last = team_messages(&st, &team).await.pop().unwrap();
         assert_eq!(last["kind"], "permission");
-        assert_eq!(last["text"], "대장가 허용: api · Bash · 테스트만 돈다");
+        assert_eq!(last["text"], "허용 · 대장 · api · Bash · 테스트만 돈다");
         // 답한 요청의 알림은 큐에서 빠지고, 두 번째 답은 404.
         assert!(queue_texts(&st, &team).await.is_empty());
         let (s, _, _) = send(
@@ -2795,10 +2795,10 @@ mod tests {
             .map(|m| m["text"].as_str().unwrap().to_owned())
             .collect();
         assert!(
-            texts.contains(&"나가 거절: api · Bash · 아니".to_owned()),
+            texts.contains(&"거절 · 나 · api · Bash · 아니".to_owned()),
             "{texts:?}"
         );
-        assert!(!texts.iter().any(|t| t.starts_with("대장가")));
+        assert!(!texts.iter().any(|t| t.contains(" · 대장 · ")));
         // 리더가 먼저 → 사용자 404. 거절 이유가 Claude에게 간다.
         let (hook, id) = ask_permission(&st, &api, "c-api", "Bash", json!({"command": "ls"})).await;
         let (s, _, _) = send(
@@ -2826,7 +2826,7 @@ mod tests {
         assert_eq!(d["behavior"], "deny");
         assert_eq!(d["message"], "npm ci로 해");
         let last = team_messages(&st, &team).await.pop().unwrap();
-        assert_eq!(last["text"], "대장가 거절: api · Bash · npm ci로 해");
+        assert_eq!(last["text"], "거절 · 대장 · api · Bash · npm ci로 해");
         stop_all(&st);
     }
 
@@ -2949,7 +2949,7 @@ mod tests {
         assert_eq!(s, StatusCode::NO_CONTENT);
         assert_eq!(hook.await.unwrap().0, StatusCode::OK);
         let last = team_messages(&st, &team).await.pop().unwrap();
-        assert_eq!(last["text"], "나가 허용: api · Write");
+        assert_eq!(last["text"], "허용 · 나 · api · Write");
         stop_all(&st);
     }
 
