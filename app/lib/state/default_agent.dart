@@ -14,3 +14,9 @@ abstract interface class CodexReviewStore {
   Map<String, CodexReview> loadReviews();
   Future<void> saveReviews(Map<String, CodexReview> reviews);
 }
+
+/// 새 Claude 세션의 권한 모드 (`app_settings.json` `claude_permission`, DESIGN.md 4.5).
+abstract interface class ClaudePermissionStore {
+  Map<String, ClaudePermission> loadPermissions();
+  Future<void> savePermissions(Map<String, ClaudePermission> modes);
+}

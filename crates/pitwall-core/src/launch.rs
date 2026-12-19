@@ -52,6 +52,16 @@ pub enum CodexReviewer {
     AutoReview,
 }
 
+/// 새 Claude 세션의 권한 모드. 생략하면 Claude 설정을 따른다 (DESIGN.md 4.5 "Claude Code 권한 모드").
+/// 허용 판단은 Claude Code가 한다. pitwall은 실행 인자만 넘긴다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClaudePermission {
+    AcceptEdits,
+    Auto,
+    Bypass,
+}
+
 /// `POST /api/sessions` 본문.
 #[derive(Debug, Clone, Deserialize)]
 pub struct LaunchRequest {
@@ -81,6 +91,9 @@ pub struct LaunchRequest {
     pub agent: crate::agent::Agent,
     #[serde(default)]
     pub codex_reviewer: Option<CodexReviewer>,
+    /// Claude에만 쓴다. Codex면 무시한다.
+    #[serde(default)]
+    pub claude_permission: Option<ClaudePermission>,
 }
 
 /// 서버가 확인한 팀. 새 세션을 팀원으로 띄울 때 [`Launcher::launch_with_team`]에 넘긴다.
@@ -386,10 +399,17 @@ impl Launcher {
                 Agent::Codex => {}
             }
         }
-        args.extend(match req.agent {
-            Agent::Claude => claude_args(prompt, req.resume),
-            Agent::Codex => codex_args(first.as_deref().or(prompt), req.resume, req.codex_reviewer),
-        });
+        let args = match req.agent {
+            Agent::Claude => claude_launch_args(req.claude_permission, args, prompt, req.resume),
+            Agent::Codex => {
+                args.extend(codex_args(
+                    first.as_deref().or(prompt),
+                    req.resume,
+                    req.codex_reviewer,
+                ));
+                args
+            }
+        };
         let session = self.spawn_owned(
             Some(&project.id),
             req.agent,
@@ -640,6 +660,32 @@ fn claude_args(prompt: Option<&str>, resume: bool) -> Vec<String> {
         Some(p) => vec!["--".to_owned(), p.to_owned()],
         None => Vec::new(),
     }
+}
+
+/// 권한 모드 인자. 없으면 아무것도 붙이지 않는다(Claude 설정 그대로).
+fn permission_args(mode: Option<ClaudePermission>) -> Vec<String> {
+    let Some(mode) = mode else {
+        return Vec::new();
+    };
+    let value = match mode {
+        ClaudePermission::AcceptEdits => "acceptEdits",
+        ClaudePermission::Auto => "auto",
+        ClaudePermission::Bypass => "bypassPermissions",
+    };
+    vec!["--permission-mode".to_owned(), value.to_owned()]
+}
+
+/// 새 Claude 세션 인자(세션 hook 앞붙이기 전): 권한 모드 → 팀 인자 → `--resume` 또는 `--` 첫 지시.
+fn claude_launch_args(
+    mode: Option<ClaudePermission>,
+    team: Vec<String>,
+    prompt: Option<&str>,
+    resume: bool,
+) -> Vec<String> {
+    let mut args = permission_args(mode);
+    args.extend(team);
+    args.extend(claude_args(prompt, resume));
+    args
 }
 
 // Codex는 첫 지시를 제출해야 전역 hook이 세션과 연결된다.
@@ -1059,6 +1105,7 @@ mod tests {
             team: None,
             member: None,
             codex_reviewer: None,
+            claude_permission: None,
             agent: crate::agent::Agent::Claude,
         }
     }
@@ -1528,6 +1575,7 @@ mod tests {
             team: None,
             member: None,
             codex_reviewer: None,
+            claude_permission: None,
             agent: crate::agent::Agent::Claude,
         };
         let s = launcher.launch(&r).unwrap();
@@ -1563,6 +1611,7 @@ mod tests {
             team: None,
             member: None,
             codex_reviewer: None,
+            claude_permission: None,
             agent: crate::agent::Agent::Claude,
         };
         let s = launcher.launch(&r).unwrap();
@@ -2160,6 +2209,39 @@ mod tests {
         }
         // `-`로 시작하는 지시도 거부하지 않는다 (배치 파일 규칙은 cmd 특수 문자만 본다).
         assert!(check_prompt(Path::new(r"C:\npm\claude.cmd"), "--help me").is_ok());
+    }
+
+    /// 권한 모드는 Claude에만, 팀 인자·`--resume`·첫 지시보다 앞에 넘긴다 (DESIGN.md 4.5 "Claude Code 권한 모드").
+    #[test]
+    fn claude_permission_mode_precedes_team_resume_and_prompt() {
+        for (wire, mode) in [
+            ("accept_edits", "acceptEdits"),
+            ("auto", "auto"),
+            ("bypass", "bypassPermissions"),
+        ] {
+            let p: ClaudePermission = serde_json::from_value(serde_json::json!(wire)).unwrap();
+            let pm = vec!["--permission-mode".to_owned(), mode.to_owned()];
+            assert_eq!(permission_args(Some(p)), pm);
+            assert_eq!(
+                claude_launch_args(Some(p), Vec::new(), Some("go"), false),
+                [pm.clone(), vec!["--".into(), "go".into()]].concat()
+            );
+            assert_eq!(
+                claude_launch_args(Some(p), Vec::new(), None, true),
+                [pm.clone(), vec!["--resume".into()]].concat()
+            );
+            let team = vec!["--disallowedTools".to_owned()];
+            assert_eq!(
+                claude_launch_args(Some(p), team.clone(), Some("go"), false),
+                [pm, team, vec!["--".into(), "go".into()]].concat()
+            );
+        }
+        assert!(permission_args(None).is_empty());
+        assert_eq!(
+            claude_launch_args(None, Vec::new(), Some("go"), false),
+            vec!["--", "go"]
+        );
+        assert!(serde_json::from_value::<ClaudePermission>(serde_json::json!("manual")).is_err());
     }
 
     /// 이전 대화 열기 (DESIGN.md 6.1 "`resume: true`"): id 없이 `--resume`만 넘긴다.

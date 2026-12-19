@@ -6,28 +6,102 @@ import '../state/board_controller.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 
-class CodexReviewSettings extends StatefulWidget {
+/// 새 Codex 세션의 승인 검토 방식 (DESIGN.md 4.8).
+class CodexReviewSettings extends StatelessWidget {
   const CodexReviewSettings({super.key, required this.controller});
   final BoardController controller;
+
   @override
-  State<CodexReviewSettings> createState() => _CodexReviewSettingsState();
+  Widget build(BuildContext context) => AgentModeSettings<CodexReview>(
+    prefix: 'codex',
+    segmentPrefix: 'codex-review',
+    title: L.codexReviewTitle,
+    hint: L.codexReviewHint,
+    values: CodexReview.values,
+    wire: (m) => m.wire,
+    label: (m) => switch (m) {
+      CodexReview.codex => L.codexReviewCli,
+      CodexReview.user => L.codexReviewUser,
+      CodexReview.autoReview => L.codexReviewAuto,
+    },
+    controller: controller,
+    modeFor: controller.reviewFor,
+    overrideFor: controller.reviewOverride,
+    set: controller.setReview,
+  );
 }
 
-class _CodexReviewSettingsState extends State<CodexReviewSettings> {
+/// 새 Claude 세션의 권한 모드 (DESIGN.md 4.5 "Claude Code 권한 모드").
+class ClaudePermissionSettings extends StatelessWidget {
+  const ClaudePermissionSettings({super.key, required this.controller});
+  final BoardController controller;
+
+  @override
+  Widget build(BuildContext context) => AgentModeSettings<ClaudePermission>(
+    prefix: 'claude',
+    segmentPrefix: 'claude-permission',
+    title: L.claudePermTitle,
+    hint: L.claudePermHint,
+    values: ClaudePermission.values,
+    wire: (m) => m.wire,
+    label: (m) => switch (m) {
+      ClaudePermission.claude => L.claudePermCli,
+      ClaudePermission.acceptEdits => L.claudePermEdits,
+      ClaudePermission.auto => L.claudePermAuto,
+      ClaudePermission.bypass => L.claudePermBypass,
+    },
+    controller: controller,
+    modeFor: controller.permissionFor,
+    overrideFor: controller.permissionOverride,
+    set: controller.setPermission,
+  );
+}
+
+/// 에이전트 실행 방식 하나를 전체 기본값과 프로젝트별로 고른다.
+class AgentModeSettings<T extends Object> extends StatefulWidget {
+  const AgentModeSettings({
+    super.key,
+    required this.prefix,
+    required this.segmentPrefix,
+    required this.title,
+    required this.hint,
+    required this.values,
+    required this.wire,
+    required this.label,
+    required this.controller,
+    required this.modeFor,
+    required this.overrideFor,
+    required this.set,
+  });
+  final String prefix;
+  final String segmentPrefix;
+  final String title;
+  final String hint;
+  final List<T> values;
+  final String Function(T) wire;
+  final String Function(T) label;
+  final BoardController controller;
+
+  /// 빈 id는 전체 기본값.
+  final T Function(String id) modeFor;
+  final T? Function(String id) overrideFor;
+  final Future<void> Function(String? projectId, T? mode) set;
+
+  @override
+  State<AgentModeSettings<T>> createState() => _AgentModeSettingsState<T>();
+}
+
+class _AgentModeSettingsState<T extends Object> extends State<AgentModeSettings<T>> {
   String? project;
-  String label(CodexReview mode) => switch (mode) {
-    CodexReview.codex => L.codexReviewCli,
-    CodexReview.user => L.codexReviewUser,
-    CodexReview.autoReview => L.codexReviewAuto,
-  };
+
   @override
   Widget build(BuildContext context) {
-    final c = widget.controller;
+    final w = widget;
     final p = context.pal;
-    final projects = c.board.projects;
+    final projects = w.controller.board.projects;
     final selected = projects.where((item) => item.id == project).firstOrNull;
     final id = selected?.id;
-    final base = c.reviewFor('');
+    final base = w.modeFor('');
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -36,9 +110,9 @@ class _CodexReviewSettingsState extends State<CodexReviewSettings> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(L.codexReviewTitle, style: F.text(size: 14, weight: 620, color: p.fg)),
+          Text(w.title, style: F.text(size: 14, weight: 620, color: p.fg)),
           const SizedBox(height: 6),
-          Text(L.codexReviewHint, style: F.text(size: 12, color: p.muted)),
+          Text(w.hint, style: F.text(size: 12, color: p.muted)),
           if (projects.isNotEmpty) ...[
             const SizedBox(height: 10),
             MenuAnchor(
@@ -46,7 +120,7 @@ class _CodexReviewSettingsState extends State<CodexReviewSettings> {
                 MenuItemButton(onPressed: () => setState(() => project = null), child: Text(L.codexReviewDefault)),
                 for (final item in projects)
                   MenuItemButton(
-                    key: ValueKey('codex-project-${item.id}'),
+                    key: ValueKey('${w.prefix}-project-${item.id}'),
                     onPressed: () => setState(() => project = item.id),
                     child: Tooltip(
                       message: item.path,
@@ -58,7 +132,7 @@ class _CodexReviewSettingsState extends State<CodexReviewSettings> {
                   ),
               ],
               builder: (context, menu, _) => InkWell(
-                key: const ValueKey('codex-scope'),
+                key: ValueKey('${w.prefix}-scope'),
                 onTap: () {
                   if (menu.isOpen) {
                     menu.close();
@@ -88,18 +162,18 @@ class _CodexReviewSettingsState extends State<CodexReviewSettings> {
             ),
           ],
           const SizedBox(height: 8),
-          Segmented<CodexReview?>(
-            keyPrefix: 'codex-review',
-            semanticPrefix: L.codexReviewTitle,
+          Segmented<T?>(
+            keyPrefix: w.segmentPrefix,
+            semanticPrefix: w.title,
             wrap: true,
-            value: id == null ? base : c.reviewOverride(id),
+            value: id == null ? base : w.overrideFor(id),
             onChanged: (mode) {
-              c.setReview(id, mode);
+              w.set(id, mode);
               setState(() {});
             },
             options: [
-              if (id != null) SegmentOption(null, '${L.codexReviewInherit} · ${label(base)}', id: 'inherit'),
-              for (final mode in CodexReview.values) SegmentOption(mode, label(mode), id: mode.wire),
+              if (id != null) SegmentOption(null, '${L.codexReviewInherit} · ${w.label(base)}', id: 'inherit'),
+              for (final mode in w.values) SegmentOption(mode, w.label(mode), id: w.wire(mode)),
             ],
           ),
         ],

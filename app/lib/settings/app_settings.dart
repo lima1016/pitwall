@@ -111,7 +111,7 @@ File? settingsFile(Map<String, String> env, {bool? macos}) {
 }
 
 class SettingsStore
-    implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore, WhatsNewStore, AgentStore, CodexReviewStore {
+    implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore, WhatsNewStore, AgentStore, CodexReviewStore, ClaudePermissionStore {
   SettingsStore(this.file);
   final saveFailed = ValueNotifier(false);
 
@@ -262,6 +262,28 @@ class SettingsStore
     'default': ?reviews['']?.wire,
     'projects': {
       for (final e in reviews.entries)
+        if (e.key.isNotEmpty) e.key: e.value.wire,
+    },
+  });
+
+  @override
+  Map<String, ClaudePermission> loadPermissions() {
+    final data = _read()?['claude_permission'];
+    if (data is! Map) return {};
+    final projects = data['projects'];
+    return {
+      if (data.containsKey('default')) '': ClaudePermission.parse(data['default']),
+      if (projects is Map<String, dynamic>)
+        for (final e in projects.entries)
+          if (e.key.isNotEmpty) e.key: ClaudePermission.parse(e.value),
+    };
+  }
+
+  @override
+  Future<void> savePermissions(Map<String, ClaudePermission> modes) => _save('claude_permission', {
+    'default': ?modes['']?.wire,
+    'projects': {
+      for (final e in modes.entries)
         if (e.key.isNotEmpty) e.key: e.value.wire,
     },
   });
