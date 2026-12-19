@@ -45,6 +45,21 @@ const MEMBER_GONE: &str = "팀원이 끝남";
 const DISPATCH_CANCELLED: &str = "배정 취소";
 /// 리더에게 보이는 도구 입력(compact JSON)의 최대 바이트. 넘으면 사용자만 답한다(DESIGN.md 7장 11).
 const PERMISSION_INPUT_MAX: usize = 8192;
+
+/// 붙여넣을 글에서 제어 문자(C1 포함)와 방향 제어(U+200E·200F·202A~202E·2066~2069)를 `\u{0085}` 꼴로 바꾼다.
+/// 보이지 않는 글자로 알림을 속이지 못하게 한다.
+fn escape_invisible(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let bidi = matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
+        if c.is_control() || bidi {
+            out.push_str(&format!("\\u{{{:04X}}}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
 /// 리더의 허용·거절 이유 최대 글자 수.
 const PERMISSION_REASON_MAX: usize = 500;
 
@@ -994,7 +1009,7 @@ impl TeamHub {
         };
         let name = me.name.clone().unwrap_or_else(|| me.id.clone());
         let tool: String = tool_name.chars().filter(|c| !c.is_control()).collect();
-        let input = serde_json::to_string(tool_input).unwrap_or_default();
+        let input = escape_invisible(&serde_json::to_string(tool_input).unwrap_or_default());
         let large = input.len() > PERMISSION_INPUT_MAX;
         let short = short_id(request_id);
         let notice = if large {
@@ -4386,6 +4401,37 @@ mod tests {
 
     fn bash_input() -> serde_json::Value {
         serde_json::json!({"command": "npm test"})
+    }
+
+    #[test]
+    fn escape_invisible_replaces_control_and_bidi_chars() {
+        assert_eq!(
+            escape_invisible("a\u{85}b\u{202E}c\u{2066}d\u{200F}"),
+            "a\\u{0085}b\\u{202E}c\\u{2066}d\\u{200F}"
+        );
+        assert_eq!(escape_invisible("한글 {\"a\":1}"), "한글 {\"a\":1}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn permission_notice_escapes_invisible_chars_in_input() {
+        let e = Env::new();
+        e.leader();
+        let api = e.member("sa", "api");
+        // 리더가 치다 만 줄이 있어 알림이 큐에 남는다.
+        e.hub.on_user_input("sl", b"x");
+        let input = serde_json::json!({"command": "ls\u{202E}\u{85}x"});
+        assert!(
+            e.hub
+                .permission_requested(api, Uuid::from_u128(1), "Bash", &input)
+        );
+        let q = e.hub.queue(&e.team).unwrap();
+        let notice = q.iter().find(|w| w.text.starts_with("[팀 · 권한")).unwrap();
+        assert!(
+            notice.text.contains("ls\\u{202E}\\u{0085}x"),
+            "{}",
+            notice.text
+        );
+        assert!(!notice.text.contains('\u{202E}') && !notice.text.contains('\u{85}'));
     }
 
     #[tokio::test(start_paused = true)]
