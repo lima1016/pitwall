@@ -138,6 +138,7 @@ mod tests {
             from_name: None,
             to: vec!["s1".into()],
             text: "hi".into(),
+            answer: None,
             deliveries: [("s1".to_string(), crate::team::DeliveryState::Queued)].into(),
         };
         let v = serde_json::to_value(BoardEvent::TeamMessage {

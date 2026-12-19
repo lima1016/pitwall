@@ -131,6 +131,10 @@ pub enum TeamError {
     UnknownTask,
     #[error("task is not running")]
     TaskNotRunning,
+    #[error("task is not ready")]
+    TaskNotReady,
+    #[error("question is already answered")]
+    AlreadyAnswered,
     #[error("invalid plan: {0}")]
     InvalidPlan(&'static str),
     #[error("request body is too large")]

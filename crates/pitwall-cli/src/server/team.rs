@@ -45,6 +45,8 @@ pub(super) fn team_error(e: TeamError) -> Response {
         TeamError::NoPlan => (StatusCode::CONFLICT, "no_plan"),
         TeamError::UnknownTask => (StatusCode::NOT_FOUND, "unknown_task"),
         TeamError::TaskNotRunning => (StatusCode::CONFLICT, "task_not_running"),
+        TeamError::TaskNotReady => (StatusCode::CONFLICT, "task_not_ready"),
+        TeamError::AlreadyAnswered => (StatusCode::CONFLICT, "already_answered"),
         TeamError::TooLarge => (StatusCode::BAD_REQUEST, "too_large"),
         // 계획 오류 코드를 그대로 돌려준다.
         TeamError::InvalidPlan(code) => (StatusCode::BAD_REQUEST, code),
@@ -326,6 +328,59 @@ pub async fn submit_plan(State(st): State<AppState>, headers: HeaderMap, body: B
     match st.teams.submit_plan(tag, input) {
         Ok(m) => (StatusCode::CREATED, Json(m)).into_response(),
         Err(TeamError::NotInTeam) if st.teams.team_of(tag).is_none() => not_member(),
+        Err(e) => team_error(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct AskBody {
+    question: String,
+    #[serde(default)]
+    options: Vec<String>,
+    #[serde(default)]
+    task: Option<u32>,
+}
+
+/// 리더 CLI(`team ask`)가 사용자에게 묻는다 → 201 채널 `ask` 카드.
+pub async fn ask(State(st): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    let tag = match leader_tag(&st, &headers) {
+        Ok(tag) => tag,
+        Err(d) => return d.into_response(),
+    };
+    if body.len() > PLAN_MAX_BYTES {
+        return team_error(TeamError::TooLarge);
+    }
+    // 질문·선택지는 로그에 남기지 않는다.
+    let Ok(b) = serde_json::from_slice::<AskBody>(&body) else {
+        return error(StatusCode::BAD_REQUEST, "invalid_body");
+    };
+    match st.teams.ask(tag, &b.question, b.options, b.task) {
+        Ok(m) => (StatusCode::CREATED, Json(m)).into_response(),
+        Err(TeamError::NotInTeam) if st.teams.team_of(tag).is_none() => not_member(),
+        Err(e) => team_error(e),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct AnswerBody {
+    text: String,
+}
+
+/// 앱의 질문 답 → 201 답이 적힌 `ask` 메시지.
+pub async fn answer_ask(
+    State(st): State<AppState>,
+    Path((team_id, msg)): Path<(String, u64)>,
+    body: Bytes,
+) -> Response {
+    if body.len() > PLAN_MAX_BYTES {
+        return team_error(TeamError::TooLarge);
+    }
+    // 답은 로그에 남기지 않는다.
+    let Ok(b) = serde_json::from_slice::<AnswerBody>(&body) else {
+        return error(StatusCode::BAD_REQUEST, "invalid_body");
+    };
+    match st.teams.answer_ask(&team_id, msg, &b.text) {
+        Ok(m) => (StatusCode::CREATED, Json(m)).into_response(),
         Err(e) => team_error(e),
     }
 }
@@ -2384,6 +2439,133 @@ mod tests {
         let tasks = team_json(&st, &project, &team).await["plan"]["tasks"].clone();
         assert_eq!(tasks[0]["status"], "done");
         assert_eq!(tasks[1]["status"], "failed");
+        stop_all(&st);
+    }
+
+    fn ask_req(tag: Option<&str>, key: Option<&str>, body: String) -> Request<Body> {
+        let mut r = authed("POST", "/api/team/ask").header("content-type", "application/json");
+        if let Some(tag) = tag {
+            r = r.header(super::TAG_HEADER, tag);
+        }
+        if let Some(key) = key {
+            r = r.header(super::super::LEADER_HEADER, key);
+        }
+        r.body(Body::from(body)).unwrap()
+    }
+
+    #[tokio::test]
+    async fn ask_and_answer_routes() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = holding_state(dir.path());
+        let (_, project) = repo_project(&st, dir.path());
+        let team = new_team(&st, &project, "리뷰").await;
+        let leader = launch_leader(&st, &project, &team).await;
+        let api = launch_member(&st, &project, &team, "api").await;
+        bind(&st, &api, "c-api");
+        let (lt, at) = (tag_of(&leader), tag_of(&api));
+        let q = |body: Value| body.to_string();
+        let good = q(json!({"question": "DB는?", "options": ["pg", "mysql"]}));
+        for (tag, k, body, status, code) in [
+            (
+                None,
+                None,
+                good.clone(),
+                StatusCode::FORBIDDEN,
+                "not_in_team",
+            ),
+            (
+                Some(&at),
+                None,
+                good.clone(),
+                StatusCode::FORBIDDEN,
+                "not_leader",
+            ),
+            (
+                Some(&lt),
+                None,
+                good.clone(),
+                StatusCode::FORBIDDEN,
+                "not_leader",
+            ),
+            (
+                Some(&lt),
+                Some(key()),
+                q(json!({"question": "가".repeat(501)})),
+                StatusCode::BAD_REQUEST,
+                "invalid_text",
+            ),
+            (
+                Some(&lt),
+                Some(key()),
+                q(json!({"question": "q", "options": ["a","b","c","d","e"]})),
+                StatusCode::BAD_REQUEST,
+                "invalid_text",
+            ),
+            (
+                Some(&lt),
+                Some(key()),
+                q(json!({"question": "q", "task": 1})),
+                StatusCode::CONFLICT,
+                "no_plan",
+            ),
+            (
+                Some(&lt),
+                Some(key()),
+                q(json!({"question": "가".repeat(30_000)})),
+                StatusCode::BAD_REQUEST,
+                "too_large",
+            ),
+            (
+                Some(&lt),
+                Some(key()),
+                "{".into(),
+                StatusCode::BAD_REQUEST,
+                "invalid_body",
+            ),
+        ] {
+            let (s, _, out) = send(&st, ask_req(tag.map(String::as_str), k.as_deref(), body)).await;
+            assert_eq!(s, status, "{tag:?} {out}");
+            assert_eq!(parse(&out), json!({"error": code}));
+        }
+        let (s, _, out) = send(&st, ask_req(Some(&lt), Some(&key()), good)).await;
+        assert_eq!(s, StatusCode::CREATED, "{out}");
+        let m = parse(&out);
+        assert_eq!(m["kind"], "ask");
+        assert_eq!(m["options"], json!(["pg", "mysql"]));
+        let id = m["id"].as_u64().unwrap();
+        let answer = |msg: u64, body: Value| {
+            json_req("POST", &format!("/api/teams/{team}/asks/{msg}"), body)
+        };
+        for (msg, body, status, code) in [
+            (
+                id,
+                json!({"text": ""}),
+                StatusCode::BAD_REQUEST,
+                "invalid_text",
+            ),
+            (
+                id,
+                json!({"nope": 1}),
+                StatusCode::BAD_REQUEST,
+                "invalid_body",
+            ),
+            (
+                999,
+                json!({"text": "x"}),
+                StatusCode::NOT_FOUND,
+                "not_found",
+            ),
+        ] {
+            let (s, _, out) = send(&st, answer(msg, body)).await;
+            assert_eq!(s, status, "{out}");
+            assert_eq!(parse(&out), json!({"error": code}));
+        }
+        let (s, _, out) = send(&st, answer(id, json!({"text": "pg로"}))).await;
+        assert_eq!(s, StatusCode::CREATED, "{out}");
+        assert_eq!(parse(&out)["answer"], "pg로");
+        let (s, _, out) = send(&st, answer(id, json!({"text": "또"}))).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{out}");
+        assert_eq!(parse(&out), json!({"error": "already_answered"}));
         stop_all(&st);
     }
 }

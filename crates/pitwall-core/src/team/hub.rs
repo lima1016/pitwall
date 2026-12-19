@@ -237,6 +237,7 @@ impl State {
             from_name: from.1,
             to: targets.iter().map(|(_, s)| s.id.clone()).collect(),
             text: text.to_owned(),
+            answer: None,
             deliveries,
         };
         self.log.push(message.clone());
@@ -304,6 +305,7 @@ impl State {
             from_name: Some(name),
             to: Vec::new(),
             text,
+            answer: None,
             deliveries: BTreeMap::new(),
         };
         self.log.push(message.clone());
@@ -774,6 +776,159 @@ impl TeamHub {
         let t = t.clone();
         self.publish_team(&t);
         Ok(())
+    }
+
+    // ---- 리더 질문 (DESIGN.md 4.9) ----
+
+    /// 리더가 사용자에게 묻는다(비밀값 확인은 부르는 쪽). 채널에 `ask` 카드(받는 이·전달 없음)를 남기고 반복 방지에 센다.
+    /// `task`가 있으면 그 작업은 `asking`이 되어 답이 올 때까지 배정되지 않는다.
+    /// 질문·선택지는 한 줄로 만들고 제어 문자를 뺀다. 글은 로그에 남기지 않는다.
+    pub fn ask(
+        &self,
+        tag: Uuid,
+        question: &str,
+        options: Vec<String>,
+        task: Option<u32>,
+    ) -> Result<TeamMessage, TeamError> {
+        let question = ask_line(question, ASK_MAX_CHARS)?;
+        if options.len() > ASK_MAX_OPTIONS {
+            return Err(TeamError::InvalidText);
+        }
+        let options = options
+            .iter()
+            .map(|o| ask_line(o, ASK_OPTION_MAX_CHARS))
+            .collect::<Result<Vec<_>, _>>()?;
+        let team = self.team_of(tag).ok_or(TeamError::NotInTeam)?;
+        if team.leader != Some(tag) {
+            return Err(TeamError::NotLeader);
+        }
+        let members = self.member_sessions(&team.members);
+        let (_, leader) = members
+            .iter()
+            .find(|(t, _)| *t == tag)
+            .ok_or(TeamError::NotInTeam)?;
+        let mut st = self.lock();
+        let st = &mut *st;
+        let t = st.book.get_mut(&team.id).ok_or(TeamError::NotFound)?;
+        if t.members != team.members {
+            return Err(TeamError::NotInTeam);
+        }
+        if t.leader != Some(tag) {
+            return Err(TeamError::NotLeader);
+        }
+        if t.paused {
+            return Err(TeamError::Paused);
+        }
+        if let Some(id) = task {
+            let plan = t.plan.as_mut().ok_or(TeamError::NoPlan)?;
+            let found = plan
+                .tasks
+                .iter()
+                .find(|x| x.id == id)
+                .ok_or(TeamError::UnknownTask)?;
+            if found.status != TaskStatus::Ready {
+                return Err(TeamError::TaskNotReady);
+            }
+            plan.ask(id);
+        }
+        if st
+            .limiter
+            .record(&team.id, &Sender::Session(tag), Instant::now())
+        {
+            t.paused = true;
+            self.bus.publish(BoardEvent::TeamPaused {
+                team_id: team.id.clone(),
+            });
+        }
+        let changed = task.is_some();
+        let t = t.clone();
+        if changed || t.paused {
+            self.publish_team(&t);
+        }
+        tracing::info!(
+            team = %team.id,
+            chars = question.chars().count(),
+            options = options.len(),
+            task = ?task,
+            "team ask"
+        );
+        let message = TeamMessage {
+            id: st.log.next_id(),
+            reply_to: None,
+            team_id: team.id.clone(),
+            at: Timestamp::now(),
+            kind: MessageKind::Ask,
+            options: Some(options).filter(|o| !o.is_empty()),
+            task,
+            from: Some(leader.id.clone()),
+            from_name: Some(leader.name.clone().unwrap_or_else(|| leader.id.clone())),
+            to: Vec::new(),
+            text: question,
+            answer: None,
+            deliveries: BTreeMap::new(),
+        };
+        st.log.push(message.clone());
+        self.bus.publish(BoardEvent::TeamMessage {
+            message: Box::new(message.clone()),
+        });
+        Ok(message)
+    }
+
+    /// 사용자가 질문에 답한다. 답은 그 `ask` 메시지에 남고(다시 알린다), 리더가 있으면 앞머리 없는 사용자 말
+    /// `질문 "…"의 답: …`로 들어간다(반복 방지 연쇄는 0으로). 작업이 있으면 `ready`로 돌아가 바로 배정을 시도한다.
+    /// 같은 질문에 두 번째 답은 `AlreadyAnswered`. 돌려주는 것은 답이 적힌 `ask` 메시지다.
+    pub fn answer_ask(
+        self: &Arc<Self>,
+        team_id: &str,
+        msg: u64,
+        text: &str,
+    ) -> Result<TeamMessage, TeamError> {
+        let text = ask_line(text, ASK_MAX_CHARS)?;
+        let (answered, leader) = {
+            let mut st = self.lock();
+            let st = &mut *st;
+            let t = st.book.get_mut(team_id).ok_or(TeamError::NotFound)?;
+            let ask = st
+                .log
+                .get(team_id, msg)
+                .filter(|m| m.kind == MessageKind::Ask)
+                .ok_or(TeamError::NotFound)?;
+            if ask.answer.is_some() {
+                return Err(TeamError::AlreadyAnswered);
+            }
+            let (question, task) = (ask.text.clone(), ask.task);
+            let answered = st
+                .log
+                .set_answer(team_id, msg, text.clone())
+                .cloned()
+                .ok_or(TeamError::NotFound)?;
+            self.bus.publish(BoardEvent::TeamMessage {
+                message: Box::new(answered.clone()),
+            });
+            if let (Some(id), Some(plan)) = (task, t.plan.as_mut()) {
+                plan.answered(id);
+                let t = t.clone();
+                self.publish_team(&t);
+            }
+            let leader = t.leader.and_then(|l| {
+                self.session_of(l)
+                    .filter(|s| !s.status.is_terminal())
+                    .map(|s| (l, s))
+            });
+            if let Some(lead) = leader.clone() {
+                let head: String = question.chars().take(ASK_QUOTE_CHARS).collect();
+                let body = format!("질문 \"{head}\"의 답: {text}");
+                st.limiter.record(team_id, &Sender::User, Instant::now());
+                st.enqueue(&self.bus, team_id, (None, None), &[lead], &body);
+            }
+            (answered, leader)
+        };
+        tracing::info!(team = %team_id, chars = text.chars().count(), "team ask answered");
+        if let Some((tag, _)) = leader {
+            self.pump(tag);
+        }
+        self.dispatch_ready(team_id);
+        Ok(answered)
     }
 
     /// 그 작업의 담당이 `tag` 본인인지. 아니면 리더 비밀값이 필요하다(서버가 본다).
@@ -1844,6 +1999,35 @@ fn action_for(tag: Uuid, s: &Session, typing: bool) -> Action {
 /// 새로 띄운 팀원은 첫 지시 전까지 `starting`이다.
 fn free_for_task(tag: Uuid, s: &Session) -> bool {
     s.status == Status::Idle || s.status == Status::Starting && s.id != tag.to_string()
+}
+
+/// 질문 글자 수 한도(질문·답).
+const ASK_MAX_CHARS: usize = 500;
+/// 질문 선택지 개수·글자 수 한도.
+const ASK_MAX_OPTIONS: usize = 4;
+const ASK_OPTION_MAX_CHARS: usize = 40;
+/// 답을 리더에게 넘길 때 따오는 질문 앞부분 글자 수.
+const ASK_QUOTE_CHARS: usize = 80;
+
+/// 질문·선택지·답을 한 줄로 만든다: `\n`·`\r`·`\t`는 공백, 다른 제어 문자는 뺀다. 1~`max`자가 아니면 `InvalidText`.
+fn ask_line(text: &str, max: usize) -> Result<String, TeamError> {
+    let line: String = text
+        .chars()
+        .map(|c| {
+            if matches!(c, '\n' | '\r' | '\t') {
+                ' '
+            } else {
+                c
+            }
+        })
+        .filter(|c| !c.is_control())
+        .collect();
+    let line = line.trim();
+    let n = line.chars().count();
+    if n == 0 || n > max {
+        return Err(TeamError::InvalidText);
+    }
+    Ok(line.to_owned())
 }
 
 /// 보고 글을 한 줄로: 줄바꿈·탭 묶음은 공백 하나, 앞뒤 공백은 뺀다.
@@ -3759,5 +3943,187 @@ mod tests {
         let m = e.hub.report(lead, 1, false, Some("막힘")).unwrap();
         assert_eq!(m.text, "작업 1 실패: 막힘");
         assert_eq!(e.task_status(1), super::super::TaskStatus::Failed);
+    }
+
+    // ---- 리더 질문 (4.9) ----
+
+    #[tokio::test(start_paused = true)]
+    async fn ask_blocks_task_until_answer() {
+        let e = Env::new();
+        let lead = e.leader();
+        let api = e.member("sa", "api");
+        e.status("sa", api, Status::Working);
+        e.run_plan(lead, &[("서버", "api", &[])]);
+        assert_eq!(e.task_status(1), super::super::TaskStatus::Ready);
+        let before = e.chain();
+        let m = e
+            .hub
+            .ask(
+                lead,
+                "DB는\n뭘 쓸까\x07?",
+                vec!["pg".into(), "mysql".into()],
+                Some(1),
+            )
+            .unwrap();
+        assert_eq!(m.kind, MessageKind::Ask);
+        assert_eq!(m.text, "DB는 뭘 쓸까?");
+        assert_eq!(m.options, Some(vec!["pg".to_string(), "mysql".to_string()]));
+        assert_eq!(m.task, Some(1));
+        assert_eq!(m.from.as_deref(), Some("sl"));
+        assert!(m.to.is_empty() && m.deliveries.is_empty() && m.answer.is_none());
+        assert_eq!(e.chain(), before + 1);
+        assert_eq!(e.task_status(1), super::super::TaskStatus::Asking);
+        // 질문 중인 작업은 담당이 쉬어도 배정되지 않는다.
+        e.status("sa", api, Status::Idle);
+        assert_eq!(e.wrote("sa", "작업 1:"), 0);
+        let a = e.hub.answer_ask(&e.team, m.id, "pg로").unwrap();
+        assert_eq!(a.answer.as_deref(), Some("pg로"));
+        assert_eq!(e.wrote("sa", "작업 1:"), 1);
+        assert_eq!(e.task_status(1), super::super::TaskStatus::Running);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn answer_goes_to_leader_once() {
+        let e = Env::new();
+        let lead = e.leader();
+        let q = "가".repeat(100);
+        let m = e.hub.ask(lead, &q, vec![], None).unwrap();
+        assert!(m.options.is_none() && m.task.is_none());
+        let a = e.hub.answer_ask(&e.team, m.id, "이렇게\n해라").unwrap();
+        assert_eq!(a.answer.as_deref(), Some("이렇게 해라"));
+        let head = "가".repeat(80);
+        let want = format!("질문 \"{head}\"의 답: 이렇게 해라");
+        // 앞머리 없는 사용자 말.
+        assert_eq!(e.writes(), vec![("sl".to_string(), pasted(None, &want))]);
+        let user = e
+            .said()
+            .into_iter()
+            .find(|x| x.text == want)
+            .expect("answer message");
+        assert_eq!((user.from.clone(), user.from_name.clone()), (None, None));
+        assert_eq!(user.to, vec!["sl".to_string()]);
+        // 두 번째 답은 거절, 전달도 한 번뿐.
+        assert_eq!(
+            e.hub.answer_ask(&e.team, m.id, "또"),
+            Err(TeamError::AlreadyAnswered)
+        );
+        assert_eq!(e.writes().len(), 1);
+        // 답이 채널 메시지로 다시 나갔다.
+        let events = e.hub.messages(&e.team).unwrap();
+        let card = events.iter().find(|x| x.id == m.id).unwrap();
+        assert_eq!(card.answer.as_deref(), Some("이렇게 해라"));
+        // ask가 아니거나 없는 메시지.
+        let plain = e.user(&["sl"], "안녕").unwrap();
+        assert_eq!(
+            e.hub.answer_ask(&e.team, plain.id, "x"),
+            Err(TeamError::NotFound)
+        );
+        assert_eq!(
+            e.hub.answer_ask(&e.team, 999, "x"),
+            Err(TeamError::NotFound)
+        );
+        assert_eq!(
+            e.hub.answer_ask("nope", m.id, "x"),
+            Err(TeamError::NotFound)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ask_limits() {
+        let e = Env::new();
+        let lead = e.leader();
+        let member = e.member("sa", "api");
+        let before = e.chain();
+        let bad_opts = |n: usize| vec!["a".to_string(); n];
+        for (q, opts) in [
+            ("가".repeat(501), vec![]),
+            (String::new(), vec![]),
+            ("\n\x07".into(), vec![]),
+            ("q".into(), bad_opts(5)),
+            ("q".into(), vec![String::new()]),
+            ("q".into(), vec!["가".repeat(41)]),
+        ] {
+            assert_eq!(e.hub.ask(lead, &q, opts, None), Err(TeamError::InvalidText));
+        }
+        let ok = e
+            .hub
+            .ask(lead, &"가".repeat(500), bad_opts(4), None)
+            .unwrap();
+        assert_eq!(ok.text.chars().count(), 500);
+        assert_eq!(
+            e.hub
+                .ask(lead, "q", vec!["가".repeat(40)], None)
+                .unwrap()
+                .options
+                .unwrap()[0]
+                .chars()
+                .count(),
+            40
+        );
+        assert_eq!(e.chain(), before + 2);
+        // 답 길이.
+        for t in ["", " \n", &"가".repeat(501)] {
+            assert_eq!(
+                e.hub.answer_ask(&e.team, ok.id, t),
+                Err(TeamError::InvalidText)
+            );
+        }
+        assert!(e.hub.answer_ask(&e.team, ok.id, &"가".repeat(500)).is_ok());
+        // 리더가 아니면 거절.
+        assert_eq!(
+            e.hub.ask(member, "q", vec![], None),
+            Err(TeamError::NotLeader)
+        );
+        assert_eq!(
+            e.hub.ask(Uuid::new_v4(), "q", vec![], None),
+            Err(TeamError::NotInTeam)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ask_task_must_exist_and_be_ready() {
+        let e = Env::new();
+        let lead = e.leader();
+        let api = e.member("sa", "api");
+        assert_eq!(
+            e.hub.ask(lead, "q", vec![], Some(1)),
+            Err(TeamError::NoPlan)
+        );
+        e.run_plan(lead, &[("서버", "api", &[]), ("화면", "api", &[1])]);
+        assert_eq!(
+            e.hub.ask(lead, "q", vec![], Some(9)),
+            Err(TeamError::UnknownTask)
+        );
+        // 1은 이미 배정돼 running, 2는 pending.
+        e.status("sa", api, Status::Working);
+        assert_eq!(
+            e.hub.ask(lead, "q", vec![], Some(1)),
+            Err(TeamError::TaskNotReady)
+        );
+        assert_eq!(
+            e.hub.ask(lead, "q", vec![], Some(2)),
+            Err(TeamError::TaskNotReady)
+        );
+        assert!(e.said().iter().all(|m| m.kind != MessageKind::Ask));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ask_in_paused_team_is_refused() {
+        let e = Env::new();
+        let lead = e.leader();
+        e.hub.lock().book.get_mut(&e.team).unwrap().paused = true;
+        assert_eq!(e.hub.ask(lead, "q", vec![], None), Err(TeamError::Paused));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn answer_without_leader_is_recorded_only() {
+        let e = Env::new();
+        let lead = e.leader();
+        let m = e.hub.ask(lead, "q", vec![], None).unwrap();
+        e.hub.remove_member(&e.team, "sl").unwrap();
+        let a = e.hub.answer_ask(&e.team, m.id, "ok").unwrap();
+        assert_eq!(a.answer.as_deref(), Some("ok"));
+        assert!(e.writes().is_empty());
+        assert!(e.said().iter().all(|x| x.text != "ok"));
     }
 }

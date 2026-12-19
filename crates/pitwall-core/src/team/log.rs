@@ -60,6 +60,9 @@ pub struct TeamMessage {
     pub from_name: Option<String>,
     pub to: Vec<SessionId>,
     pub text: String,
+    /// `ask`에 사용자가 한 답. 답하기 전엔 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
     pub deliveries: BTreeMap<SessionId, DeliveryState>,
 }
 
@@ -100,6 +103,13 @@ impl MessageLog {
         Some(&*m)
     }
 
+    /// 질문 메시지에 답을 적는다.
+    pub fn set_answer(&mut self, team: &str, id: u64, text: String) -> Option<&TeamMessage> {
+        let m = self.teams.get_mut(team)?.iter_mut().find(|m| m.id == id)?;
+        m.answer = Some(text);
+        Some(&*m)
+    }
+
     pub fn get(&self, team: &str, id: u64) -> Option<&TeamMessage> {
         self.teams.get(team)?.iter().find(|m| m.id == id)
     }
@@ -133,6 +143,7 @@ mod tests {
             from_name: None,
             to: vec!["a".into()],
             text: format!("m{id}"),
+            answer: None,
             deliveries: BTreeMap::from([("a".to_string(), DeliveryState::Queued)]),
         }
     }
