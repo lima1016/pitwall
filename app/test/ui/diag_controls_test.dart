@@ -390,6 +390,15 @@ void main() {
       await deleteStaleTerminalTrace(now: now);
     });
 
+    test('기록 위치를 모르거나 그 자리가 폴더면 아무것도 지우지 않는다', () async {
+      final f = traceFile()!;
+      await Directory(f.path).create(recursive: true);
+      await deleteStaleTerminalTrace(now: DateTime.now().add(const Duration(days: 30)));
+      expect(Directory(f.path).existsSync(), isTrue);
+      traceFile = () => null;
+      await deleteStaleTerminalTrace();
+    });
+
     test('기록을 켜지 않았으면 아무것도 쓰지 않는다', () async {
       final s = DiagRecorder(
         addTimings: (_) {},

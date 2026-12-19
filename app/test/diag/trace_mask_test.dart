@@ -82,4 +82,28 @@ void main() {
   test('화면 줄도 같은 규칙', () {
     expect(TraceMask.screen('❯ git push 한글'), '❯ xxx xxxx 가가');
   });
+
+  test('국기 글자는 짝이 같게, 태그 글자는 하나로 바꾸고 끝 태그는 둔다', () {
+    expect(mask('🇰🇷'), '\u{1F1FD}\u{1F1FD}');
+    expect(mask('🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}'), '🏴${'\u{E0078}' * 5}\u{E007F}');
+  });
+
+  test('글자·숫자를 닮은 기호는 남기지 않는다', () {
+    for (final c in ['🄰', '🅐', '🅰', '🄁', '🈚', '❶', '➀', '①', 'ℂ', 'Ⅻ', '²', 'Ａ', '１', '𝐀']) {
+      expect(mask(c), matches(RegExp(r'^[?가]$')), reason: c);
+    }
+  });
+
+  test('8비트 C1 CSI·OSC도 ESC 형태와 같이 본다. C1 OSC 52도 내용을 뺀다', () {
+    expect(mask('\u009B31mab'), '\u009B31mxx');
+    expect(mask('\u009D0;ti\u0007a'), '\u009D0;xx\u0007x');
+    expect(mask('\u009D52;c;c2Vj\u009Cz'), '\u009D52;\u009Cx');
+    expect(mask('\u0090=1s\u009C'), '\u0090=1s\u009C');
+  });
+
+  test('너무 긴 CSI 매개변수는 숫자를 가리고 시퀀스로 보지 않는다', () {
+    expect(mask('\x1b[${'1' * 60}Hab'), '\x1b[${'1' * 48}${'x' * 12}xxx');
+    const truecolor = '\x1b[0;1;3;4;38;2;255;255;255;48;2;255;255;255m';
+    expect(mask(truecolor), truecolor);
+  });
 }

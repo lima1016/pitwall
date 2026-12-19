@@ -111,4 +111,17 @@ void main() {
     expect(outs, [(a, '\x1b[31mxxxxx-xxx '), (b, 'x'), (a, '가')]);
     expect(lines(t)[1]['screen'], ['xxxxxx 가가']);
   });
+
+  test('포커스가 없던 동안 끊긴 칸은 가리개를 새로 시작하고, 새 조각은 이어서 본다', () {
+    String last(TerminalTrace t) => utf8.decode(base64Decode(lines(t).last['d'] as String));
+    for (final (again, expected) in [('focus', 'xxx'), ('segment', '')]) {
+      final t = make();
+      final p = t.begin(cols: 80, rows: 1, cursorX: 0, cursorY: 0, screen: const []);
+      t.output(p, utf8.encode('\x1b]52;c;'));
+      t.begin(pane: p, again: again, cols: 80, rows: 1, cursorX: 0, cursorY: 0, screen: const []);
+      t.output(p, utf8.encode('abc'));
+      expect(last(t), expected, reason: again);
+    }
+  });
 }
+

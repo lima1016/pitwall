@@ -83,6 +83,8 @@ class TerminalTrace {
     (int, int)? sent,
   }) {
     final id = pane ?? ++_panes;
+    // 포커스가 없던 동안 놓친 출력이 있으면 그 사이 이스케이프 상태를 모르니 가리개를 새로 시작한다.
+    if (again != 'segment') _masks.remove(id);
     _add(id, 'begin', {
       'again': ?again,
       'cols': cols,
