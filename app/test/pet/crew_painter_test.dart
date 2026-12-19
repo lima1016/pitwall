@@ -1,3 +1,4 @@
+import 'dart:math' show Random;
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
@@ -5,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/main.dart' show themeFor;
 import 'package:pitwall_app/pet/crew_painter.dart';
+import 'package:pitwall_app/pet/mong_motion.dart';
 import 'package:pitwall_app/pet/pet_figure.dart';
 import 'package:pitwall_app/pet/pet_settings.dart';
 import 'package:pitwall_app/pet/pet_mood.dart';
@@ -28,6 +30,9 @@ Future<void> showPet(WidgetTester tester, BuiltinPet pet, PetMood mood, {bool re
   );
   final context = tester.element(find.byKey(_frame));
   await tester.runAsync(() => precacheImage(AssetImage('assets/pets/${pet.name}-${mood.name}.png'), context));
+  if (pet == BuiltinPet.mong && !reduce) {
+    await tester.runAsync(() => precacheImage(AssetImage('assets/pets/mong-actions-${mood.name}.png'), context));
+  }
   await tester.pump();
 }
 
@@ -180,11 +185,130 @@ void main() {
       expect(await highlights(), everyElement(lessThan(10)));
     });
   }
-  testWidgets('몽이는 동작 줄이기에서도 두 장 중 첫 표정만 한 마리 크기로 그린다', (tester) async {
-    for (final mood in [PetMood.idle, PetMood.working]) {
+
+  test('몽이는 몸을 낮춘 뒤 입을 두 번 벌려 짖고 토끼 인형을 물어서 흔들다가 내려놓는다', () {
+    expect(
+      [
+        for (final t in [0.0, .4, .6, .85, 1.1, 1.5]) MongMotion.bark.frameAt(t),
+      ],
+      [0, 1, 2, 1, 3, 0],
+    );
+    expect(
+      [
+        for (final t in [0.0, .6, 1.1, 1.4, 1.7, 4.5]) MongMotion.plush.frameAt(t),
+      ],
+      [0, 1, 2, 3, 2, 0],
+    );
+  });
+
+  testWidgets('완료 원반은 오른쪽 위에서 몽이에게 날아온다', (tester) async {
+    final clock = ValueNotifier(0.0);
+    addTearDown(clock.dispose);
+    await tester.pumpWidget(
+      Center(
+        child: RepaintBoundary(
+          key: _frame,
+          child: crewPicture(BuiltinPet.mong, PetMood.done, 136, clock: clock, mongMotion: MongMotion.frisbee),
+        ),
+      ),
+    );
+    final context = tester.element(find.byKey(_frame));
+    await tester.runAsync(() => precacheImage(const AssetImage('assets/pets/mong-actions-done.png'), context));
+    Future<int> rightEdge(double t) async {
+      clock.value = t;
+      await tester.pump();
+      final rgba = await pixels(tester);
+      for (var x = 135; x >= 0; x--) {
+        for (var y = 0; y < 48; y++) {
+          if (rgba[(136 * y + x) * 4 + 3] > 170) return x;
+        }
+      }
+      return -1;
+    }
+
+    final start = await rightEdge(0);
+    final approaching = await rightEdge(.24);
+    final caught = await rightEdge(.5);
+    expect(start, inInclusiveRange(125, 134));
+    expect(approaching, lessThan(start - 6));
+    expect(caught, inInclusiveRange(90, approaching - 1));
+  });
+
+  test('몽이는 상태마다 독립적으로 동작을 섞고 마지막에 나온 동작은 바로 반복하지 않는다', () {
+    final motions = MongMotions(Random(42));
+    final all = <MongMotion>{};
+    for (final mood in PetMood.values) {
+      final orders = <String>{};
+      MongMotion? last;
+      for (var round = 0; round < 10; round++) {
+        final group = List.generate(4, (_) => motions.next(mood));
+        expect(group.first, isNot(last));
+        expect(group, unorderedEquals(MongMotion.of(mood)));
+        last = group.last;
+        orders.add(group.join(','));
+        all.addAll(group);
+      }
+      expect(orders.length, greaterThan(1));
+    }
+    expect(all, hasLength(16));
+  });
+
+  testWidgets('몽이는 화면을 다시 그리거나 창이 비활성화돼도 동작을 바꾸지 않는다', (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+    for (final mood in [PetMood.idle, PetMood.working, PetMood.waiting]) {
+      await showPet(tester, BuiltinPet.mong, mood);
+      await tester.pump(const Duration(seconds: 3));
+      final move = painter(tester).mongMotion;
+      expect(move, isNotNull);
+      await showPet(tester, BuiltinPet.mong, mood);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump(const Duration(seconds: 6));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(painter(tester).mongMotion, move);
+      await tester.pump(const Duration(seconds: 1));
+      expect(painter(tester).mongMotion, isNot(move));
+    }
+  });
+
+  for (final mood in PetMood.values) {
+    testWidgets('몽이 ${mood.name} 동작 네 가지가 한 번씩 나오고 다음 묶음과도 겹치지 않는다', (tester) async {
+      final frames = <int>[];
+      for (var i = 0; i < 5; i++) {
+        // 대기는 한 상태로 이어 보고, 나머지는 다시 진입해 같은 시점의 그림을 비교한다.
+        if (mood != PetMood.waiting) {
+          await showPet(tester, BuiltinPet.mong, mood == PetMood.working ? PetMood.idle : PetMood.working);
+        }
+        if (i == 0 || mood != PetMood.waiting) {
+          await showPet(tester, BuiltinPet.mong, mood);
+          await tester.pump(Duration(milliseconds: mood == PetMood.done ? 530 : 1150));
+        } else {
+          await tester.pump(const Duration(milliseconds: 4600));
+        }
+        final current = painter(tester);
+        if (current.mongMotion != MongMotion.of(mood).first) {
+          expect((current.image.width, current.image.height), (1448, 1086));
+        }
+        frames.add(Object.hashAll(await pixels(tester)));
+        if (mood == PetMood.done) {
+          await tester.pump(const Duration(seconds: 1));
+          expect(debugPetClocksRunning, 0);
+        }
+      }
+      expect(frames.take(4).toSet(), hasLength(4));
+      expect(frames[4], isNot(frames[3]));
+    });
+  }
+
+  testWidgets('동작 줄이기에서는 몽이가 모든 상태에서 기존 정지 자세만 유지한다', (tester) async {
+    for (final mood in PetMood.values) {
       await showPet(tester, BuiltinPet.mong, mood, reduce: true);
       final image = painter(tester).image;
-      expect((image.width, image.height), (1024, 512));
+      if (mood == PetMood.idle || mood == PetMood.working) expect((image.width, image.height), (1024, 512));
+      expect(painter(tester).mongMotion, isNull);
+      expect(debugPetClocksRunning, 0);
       final frame = await pixels(tester);
       expect(frame[(68 * 136 + 68) * 4 + 3], greaterThan(220));
       await tester.pump(const Duration(seconds: 3));
@@ -192,7 +316,7 @@ void main() {
     }
   });
   testWidgets('몽이는 대기 중 앞발로 두 번 톡톡 신호를 보낸다', (tester) async {
-    await showPet(tester, BuiltinPet.mong, PetMood.waiting);
+    await showPet(tester, BuiltinPet.mong, PetMood.waiting, reduce: true);
     final clock = ValueNotifier(0.0);
     addTearDown(clock.dispose);
     final active = CrewPainter(
