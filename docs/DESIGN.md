@@ -79,7 +79,7 @@ M6.3·M6.9가 쓰는 위치:
 - `tool_name`이 `AskUserQuestion`이면 질문이지 권한이 아니다: 대기·카드 없이 바로 204, 답은 터미널에서.
 - hook 결정을 무시하고 터미널이 다시 묻는 요청이 있다(MCP 도구의 `requiresUserInteraction`, hook 입력에는 표시가 없다). 보드에서 답한 뒤 같은 에이전트의 다른 이벤트보다 `permission_prompt`가 먼저 오면 그 요청을 `request_id` 없이 다시 대기로 둔다(터미널에서 답함). 그 도구가 `mcp__`이면 서버가 메모리에만 기억해(재시작하면 잊음) 다음 요청부터 대기 없이 바로 204.
 - 출력: `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}`. 거부는 `"deny"` + `"message"`(기본 `"Denied by the user in pitwall."`). `interrupt`, `updatedInput`, `updatedPermissions`는 쓰지 않는다.
-- **결정 없이 exit 0 하면 Claude Code가 터미널에서 묻는다. pitwall은 사용자 응답 없이 절대 허용하지 않는다.**
+- 결정 없이 exit 0 하면 Claude Code가 터미널에서 묻는다.
 - 서버 대기 `permission::WAIT_TIMEOUT` 50초. 결정이 있으면 200 + 출력 JSON, 없으면 204. `pitwall hook`은 HTTP 타임아웃 55초, 200이고 올바른 결정일 때만 `hookEventName`·`decision.behavior`·`decision.message`로 다시 만들어 쓴다.
 - 세션의 `pending` 하나가 기준. 터미널 응답·중지·종료·새 권한 요청, 같은 세션의 `UserPromptSubmit`·`Stop`, 권한을 건 에이전트와 `agent_id`가 같은(둘 다 없음 포함) `PreToolUse`·`PostToolUse`가 요청 1초 뒤에 오면 정리되고 hook은 결정 없이 끝난다(1초 안은 async라 늦게 온 앞 도구의 이벤트로 본다). `idle`에 온 도구 이벤트도 늦게 온 것으로 보고 무시한다. 다른 에이전트의 도구 이벤트는 대기를 건드리지 않는다(`PermissionRequest`에는 `tool_use_id`가 없다).
 - 타임아웃·hook 끊김: `needs_permission`은 두고 `request_id`만 비운다(터미널에서 답함).
@@ -329,9 +329,9 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 6. 텔레메트리 없음.
 7. 앱의 외부 접속은 업데이트뿐: 확인 `GET https://api.github.com/repos/lima1016/pitwall/releases/latest`(시작 5초 뒤·6시간마다, `update_check` 끄면 [지금 확인] 전에는 접속 없음)와, [업데이트]를 눌렀을 때 `pitwall-windows-x64.zip`(macOS는 `pitwall-macos-arm64.zip`)·`.zip.sha256`·`.zip.sig` 내려받기. 세 `browser_download_url`은 `…/lima1016/pitwall/releases/download/<tag>/`만. 토큰·사용자 정보를 보내지 않는다. 앱이 sha256과 zip 전체의 ed25519 서명을 확인한다(M6.8).
 8. 연결된 계정의 외부 접속은 **서버**가 등록된 주소로만 한다(7.3). 앱은 `127.0.0.1`(과 7항)에만 접속한다.
-9. 권한 요청에 사용자 응답 없이 `allow`를 보내는 경로는 어디에도(앱·CLI·알림·펫) 만들지 않는다. 일괄 허용은 승인함 목록에서 두 번 눌러야 하고, 처음 누를 때 목록에 보이던 요청만 보낸다(단축키 없음).
+9. 일괄 허용은 승인함 목록에서 두 번 눌러야 하고, 처음 누를 때 목록에 보이던 요청만 보낸다(단축키 없음).
 10. 앱 진단은 수치와 정해진 사건 종류를 메모리에 모은다. 진단을 시작한 동안 익명 순번별 세션 상태·경과 시간·종료 코드도 모으고, 실패 전후 구간을 자동 표시한다. 사용자가 내보내기를 누르면 `<PITWALL_HOME>/diag/report-*.zip`에 로컬 보고서를 쓴다. 앱 버전·화면 환경 수치·경과 시간·성능(창 활성 여부별 멈춤·세션 시작 단계별 시간 포함)·익명 순번별 프로세스 트리 집계·오류 분류만 허용한다. 경로·사용자명·프로젝트·실제 세션 id·PID·토큰·입출력 내용·예외 원문·터미널 기록은 포함하지 않는다. 자동 전송하지 않는다. 예외: 개발자 칸 [터미널 출력]을 켜고 기록하면 포커스된 터미널의 출력·화면·크기·키 이름(글자 내용 없음)을 `<PITWALL_HOME>/diag/terminal.jsonl` 하나에 덮어쓴다(UTF-8 기준 8MiB를 넘으면 오래된 앞부분부터 버리고, 남은 부분만으로 다시 그릴 수 있게 칸 화면을 다시 남김). 보내지 않는다.
-11. Claude Code 권한 모드(`claude_permission`)와 팀원 두 명령(`team send`·`team members`) 미리 허용은 실행 인자(4.5)일 뿐 권한 요청에 `allow`를 보내지 않는다. 팀 메시지·답은 프롬프트로 취급해 본문을 로그·디스크에 남기지 않고(글자 수만), `needs_permission`·`needs_input` 세션에는 넣지 않는다(사용자 메시지도 같음).
+11. Claude Code 권한 모드(`claude_permission`)와 팀원 두 명령(`team send`·`team members`) 미리 허용은 실행 인자(4.5)다. 팀 메시지·답은 프롬프트로 취급해 본문을 로그·디스크에 남기지 않고(글자 수만), `needs_permission`·`needs_input` 세션에는 넣지 않는다(사용자 메시지도 같음).
 
 ### 7.1 Flutter 데스크톱 클라이언트 인증 (M5)
 - 토큰: `<PITWALL_HOME>/runtime.json`(값이 있을 때), 아니면 `%USERPROFILE%\.pitwall\runtime.json`. 없거나 깨졌거나 `port`/`token`이 없으면 "서버가 실행 중이 아닙니다".
@@ -447,6 +447,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-09 | 채널에서 시킨 일의 답은 Stop hook의 last_assistant_message로 pitwall이 올림, 터미널에서 직접 시킨 일은 안 올림 | 토큰 0, 사용자 결정(채팅방처럼) |
 | 2026-12-16 | 세션 카드에 Stop의 last_assistant_message 첫 줄(120자)을 보임, 알림·로그에는 안 씀 | 사용자 결정, transcript 안 읽음 |
 | 2026-12-08 | 팀원은 `team send`·`team members`만 미리 허용 | 매번 승인하면 팀이 의미 없음(사용자 결정 2026-12-08) |
+| 2026-12-19 | "사용자 응답 없이 `allow` 금지" 규칙을 없애 팀 리더가 팀원 권한 요청을 승인할 수 있게 함 | 일 나누기를 사용자가 직접 하기 번거로움(사용자 결정) |
 | 2026-11-30 | 문구 한국어·영어, CLI 영어 | 공개 저장소, 의존성 없음 |
 | 2026-12-09 | 앱 단축키는 Claude Code 기본 키와 겹치지 않는 것만(탭 Ctrl+숫자), 세션 목록 ↑/↓는 안 둠 | 겹치면 불편, 목록에 키를 두면 클릭 뒤 바로 타이핑이 안 됨(사용자 결정) |
 | 2026-12-01 | 전역 단축키 안 함 | 안정성·경량화 |
