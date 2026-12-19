@@ -188,6 +188,7 @@ impl std::fmt::Debug for SpawnSpec {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let keys: Vec<&str> = self.env.iter().map(|(k, _)| k.as_str()).collect();
         f.debug_struct("SpawnSpec")
+            .field("agent", &self.agent)
             .field("program", &self.program)
             .field("args", &self.args)
             .field("cwd", &self.cwd)
@@ -205,6 +206,7 @@ mod spec_debug_tests {
     #[test]
     fn spawn_spec_debug_hides_env_values() {
         let spec = SpawnSpec {
+            agent: Agent::Claude,
             program: "claude".into(),
             args: vec![],
             cwd: "/w".into(),
