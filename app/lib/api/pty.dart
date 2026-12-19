@@ -8,6 +8,8 @@
 //   안 보는 세션의 출력이 계속 오지 않게 한다. 다시 보면 새로 attach해서 서버가 그려 둔 화면으로 복원한다
 //   (DESIGN.md M6.7 오래 켜 두기). 타이머 없이 출력이 오거나 화면이 붙을 때 한꺼번에 정리한다:
 //   출력이 오지 않는 터미널은 비용도 없고, 위젯이 사라진 뒤 남는 타이머도 없다.
+// - 창이 숨은(최소화 등) 채로 [PtyHub.hiddenDetachAfter]가 지나면 모든 터미널을 detach하고, 다시 보이면 보이는 칸만
+//   다시 attach한다.
 // - `pty.output`의 `session_id`는 첫 hook 뒤에 tag에서 Claude session_id로 바뀐다.
 //   `session.upserted`로 id → tag를 배우고, 아직 모르는 id의 출력은 잠깐 잡아 둔다.
 // - 큰 출력(다시 붙을 때 오는 그려 둔 화면 1 MiB 남짓, 화면을 하나 더 열 때 보관 출력)은 [sliceBytes]씩 잘라 이벤트 루프를
@@ -313,6 +315,7 @@ class PtyHub {
     this.maxPending = 256,
     this.maxPendingBytes = 4 * 1024 * 1024,
     this.detachAfter = const Duration(seconds: 5),
+    this.hiddenDetachAfter = const Duration(seconds: 60),
     this.sliceBytes = 16 * 1024,
     DateTime Function()? clock,
     void Function(void Function())? defer,
@@ -382,8 +385,72 @@ class PtyHub {
     onPressure?.call(high);
   }
 
-  /// 창이 뒤에 있거나 숨었을 때의 간격(그래도 해석은 해 둔다: 돌아오면 바로 최신 화면).
+  /// 창이 뒤에 있거나 숨은 지 [hiddenDetachAfter] 전까지의 간격(그래도 해석은 해 둔다: 돌아오면 바로 최신 화면).
   final Duration backgroundOutputInterval;
+
+  /// 창이 숨은(최소화 등) 채로 이만큼 지나면 모든 터미널을 detach하고 해석을 멈춘다. 다시 보이면 보이는 칸만
+  /// 새로 attach해서 서버가 그려 둔 화면(`reset`)으로 복원한다(사용자 결정 2026-12-19). 포커스만 잃은 창은 그대로다.
+  final Duration hiddenDetachAfter;
+  Timer? _hiddenTimer;
+
+  /// 숨어서 detach한 터미널. 다시 보일 때 화면이 남은 것만 [_entries]로 돌려 attach한다.
+  /// [_entries]에서 빼 두므로 그 사이 늦게 온 출력은 출력 경로에 검사를 더하지 않고 버려진다.
+  final _suspended = <String, _Entry>{};
+  bool _isSuspended = false;
+
+  /// 창이 숨었는지(최소화 등, `inactive`는 아니다). 숨은 채로 [hiddenDetachAfter]가 지나면 [_suspend].
+  void setHidden(bool hidden) {
+    if (hidden) {
+      if (_isSuspended) return;
+      _hiddenTimer ??= Timer(hiddenDetachAfter, _suspend);
+      return;
+    }
+    _hiddenTimer?.cancel();
+    _hiddenTimer = null;
+    if (_isSuspended) _resume();
+  }
+
+  void _suspend() {
+    _hiddenTimer = null;
+    _isSuspended = true;
+    _flushTimer?.cancel();
+    _flushTimer = null;
+    _heldSince = null;
+    for (final f in _heldFeeds) {
+      f
+        ..clear()
+        ..release();
+    }
+    _heldFeeds.clear();
+    for (final tag in _entries.keys.toList()) {
+      final entry = _entries.remove(tag)!;
+      if (entry.attached && (_send?.call({'type': 'pty.detach', 'session_id': tag}) ?? false)) _detached.add(tag);
+      entry
+        ..attached = false
+        ..waitingForOutput = false
+        ..chunks.clear()
+        ..size = 0;
+      // 화면을 비운다(스크롤백 메모리도 놓는다). 숨은 탭은 이때 스스로 구독을 뗀다(다시 열면 새로 받는다).
+      for (final feed in entry.views.values.toList()) {
+        feed.clear();
+        feed.view.reset();
+      }
+      if (entry.views.isNotEmpty) _suspended[tag] = entry;
+    }
+  }
+
+  void _resume() {
+    _isSuspended = false;
+    _suspended.forEach((tag, entry) {
+      if (entry.views.isNotEmpty) _entries.putIfAbsent(tag, () => entry);
+    });
+    _suspended.clear();
+    for (final MapEntry(key: tag, value: entry) in _entries.entries) {
+      if (entry.attached || entry.views.isEmpty) continue;
+      _detached.remove(tag);
+      _attach(tag, entry);
+    }
+  }
 
   /// 키를 누른 뒤 이 시간 동안 그 터미널 출력은 바로 넘긴다(입력한 글자가 늦게 보이지 않게).
   final Duration typingWindow;
@@ -628,7 +695,7 @@ class PtyHub {
   /// 터미널 화면을 붙인다. 보관한 출력을 먼저 그려 준다. 반환값으로 뗀다.
   VoidCallback subscribe(String tag, PtyView view) {
     _detached.remove(tag);
-    final entry = _entries.putIfAbsent(tag, _Entry.new);
+    final entry = _entries.putIfAbsent(tag, () => _suspended.remove(tag) ?? _Entry());
     entry.idleSince = null;
     // 화면이 모두 떨어졌다 다시 열면 보관 출력(최근 [maxBuffer]만) 대신 다시 attach해서 서버가 그려 둔 화면(지난 줄
     // 전부)을 `reset`으로 받는다 (DESIGN.md 4.5). 연결이 없거나 화면이 하나 더 붙을 때만 보관 출력을 그린다.
@@ -847,7 +914,7 @@ class PtyHub {
 
   void _attach(String tag, _Entry entry) {
     final send = _send;
-    if (send == null) return;
+    if (send == null || _isSuspended) return;
     entry.attached = send({'type': 'pty.attach', 'session_id': tag});
     final size = entry.lastSize;
     if (entry.attached && size != null) {
