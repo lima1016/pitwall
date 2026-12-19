@@ -63,7 +63,6 @@ void main() {
     Map<String, Object?> task(Object? status, {int id = 1}) => {
       'id': id,
       'title': '화면',
-      'spec': '만든다',
       'assignee': '철수',
       'deps': [0],
       'status': status,
@@ -93,6 +92,8 @@ void main() {
       ]);
       expect(p.tasks[0].result, '끝');
       expect(p.tasks[1].result, isNull);
+      // 팀 JSON에는 spec이 없다(서버가 뺀다).
+      expect(p.tasks[0].spec, '');
       expect(p.newMembers.map((m) => (m.name, m.duty, m.face)), [('영희', '검수', 3), ('민수', null, null)]);
       expect(Team.fromJson({...teamJson(), 'plan': {'state': 'proposed', 'tasks': [], 'new_members': []}})!.plan!.started,
           isFalse);
