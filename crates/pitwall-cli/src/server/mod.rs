@@ -35,6 +35,8 @@ const FLUSH_EVERY: Duration = Duration::from_millis(250);
 
 /// `pitwall hook`이 보내는 헤더: owned 세션 tag, 세션 hook 표시 (DESIGN.md 4.5). 값은 hook과 같은 것 하나.
 pub use pitwall_hook::{AGENT_HEADER, PID_HEADER, SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
+/// 리더 명령이 함께 보내는 리더 비밀값 헤더 (DESIGN.md 4.9). 값은 로그·응답에 내지 않는다.
+pub const LEADER_HEADER: &str = "X-Pitwall-Leader-Key";
 
 /// 커밋 메시지·PR 본문(64 KiB) + 경로 2,000개가 들어가는 내보내기 요청 상한.
 const SHIP_MAX_BODY: usize = 1024 * 1024;
@@ -73,6 +75,8 @@ pub struct AppState {
     pub port: u16,
     /// 권한 요청에 대한 사용자 응답을 기다리는 최대 시간. 테스트에서만 줄인다.
     pub permission_timeout: Duration,
+    /// 리더 있는 팀의 리더 아닌 팀원 요청을 기다리는 최대 시간(DESIGN.md 4.4). 테스트에서만 줄인다.
+    pub leader_permission_timeout: Duration,
     /// 메모리 파일 감시. 프로젝트 등록·해제 때 감시 대상을 맞춘다. 없으면 감시하지 않는다.
     pub memory_watch: Option<Arc<MemoryWatcher>>,
     /// Claude Code 트랜스크립트 홈 (사용량 집계, DESIGN.md 3.3). 못 찾으면 None이고 사용량은 빈 결과다.
@@ -129,6 +133,7 @@ impl AppState {
             token,
             port,
             permission_timeout: pitwall_core::permission::WAIT_TIMEOUT,
+            leader_permission_timeout: pitwall_core::permission::LEADER_WAIT_TIMEOUT,
             memory_watch: None,
             claude_projects_dir: pitwall_core::paths::claude_projects_dir(),
             home_dir: pitwall_core::paths::home_dir(),
@@ -305,7 +310,15 @@ pub fn router(state: AppState) -> Router {
             axum::routing::delete(team::cancel),
         )
         .route("/api/teams/{id}/resume", post(team::resume))
+        .route("/api/teams/{id}/plan/start", post(team::start_plan))
+        .route("/api/teams/{id}/plan/cancel", post(team::cancel_plan))
+        .route("/api/teams/{id}/asks/{msg}", post(team::answer_ask))
         .route("/api/team/send", post(team::send_session))
+        .route("/api/team/ask", post(team::ask))
+        .route("/api/team/plan", post(team::submit_plan))
+        .route("/api/team/permission", post(team::permission))
+        .route("/api/team/tasks", get(team::tasks))
+        .route("/api/team/task", post(team::report_task))
         .route(
             "/api/projects/{id}/groups/{group}",
             patch(api::update_group).delete(api::delete_group),
@@ -2461,7 +2474,7 @@ mod tests {
     }
 
     /// 대기 요청이 생길 때까지 기다렸다가 request_id를 돌려준다.
-    async fn pending_request_id(st: &AppState, session: &str) -> String {
+    pub(super) async fn pending_request_id(st: &AppState, session: &str) -> String {
         for _ in 0..500 {
             let id = st
                 .board

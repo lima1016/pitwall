@@ -114,6 +114,8 @@ mod tests {
             name: "리뷰".into(),
             members: vec![Uuid::nil()],
             profiles: Default::default(),
+            leader: None,
+            plan: None,
             paused: false,
             created_at: jiff::Timestamp::UNIX_EPOCH,
         };
@@ -130,10 +132,13 @@ mod tests {
             team_id: "ab12cd34".into(),
             at: jiff::Timestamp::UNIX_EPOCH,
             kind: crate::team::MessageKind::Message,
+            options: None,
+            task: None,
             from: None,
             from_name: None,
             to: vec!["s1".into()],
             text: "hi".into(),
+            answer: None,
             deliveries: [("s1".to_string(), crate::team::DeliveryState::Queued)].into(),
         };
         let v = serde_json::to_value(BoardEvent::TeamMessage {

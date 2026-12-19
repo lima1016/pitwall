@@ -59,7 +59,101 @@ void main() {
     });
   });
 
+  group('리더·계획', () {
+    Map<String, Object?> task(Object? status, {int id = 1}) => {
+      'id': id,
+      'title': '화면',
+      'assignee': '철수',
+      'deps': [0],
+      'status': status,
+    };
+
+    test('parses_plan_and_tasks', () {
+      final t = Team.fromJson({
+        ...teamJson(),
+        'plan': {
+          'state': 'started',
+          'tasks': [
+            {...task('running'), 'result': '끝'},
+            task('done', id: 2),
+          ],
+          'new_members': [
+            {'name': '영희', 'duty': '검수', 'face': 3},
+            {'name': '민수'},
+          ],
+        },
+      })!;
+      final p = t.plan!;
+      expect(p.started, isTrue);
+      expect(p.tasks.map((x) => (x.id, x.status, x.assignee)), [(1, TaskStatus.running, '철수'), (2, TaskStatus.done, '철수')]);
+      expect(p.tasks.map((x) => x.deps), [
+        [0],
+        [0],
+      ]);
+      expect(p.tasks[0].result, '끝');
+      expect(p.tasks[1].result, isNull);
+      // 팀 JSON에는 spec이 없다(서버가 뺀다).
+      expect(p.tasks[0].spec, '');
+      expect(p.newMembers.map((m) => (m.name, m.duty, m.face)), [('영희', '검수', 3), ('민수', null, null)]);
+      expect(Team.fromJson({...teamJson(), 'plan': {'state': 'proposed', 'tasks': [], 'new_members': []}})!.plan!.started,
+          isFalse);
+      expect(Team.fromJson({...teamJson(), 'plan': null})!.plan, isNull);
+      expect(Team.fromJson(teamJson())!.plan, isNull);
+    });
+
+    test('unknown_task_status_is_pending', () {
+      final p = Team.fromJson({
+        ...teamJson(),
+        'plan': {
+          'state': 'proposed',
+          'tasks': [task('whatever'), task(null, id: 2), 5],
+        },
+      })!.plan!;
+      expect(p.tasks.map((x) => x.status), [TaskStatus.pending, TaskStatus.pending]);
+    });
+
+    test('leader_tag_parsed', () {
+      expect(Team.fromJson({...teamJson(), 'leader': 'tag-1'})!.leader, 'tag-1');
+      expect(Team.fromJson(teamJson())!.leader, isNull);
+      expect(Team.fromJson({...teamJson(), 'leader': 3})!.leader, isNull);
+    });
+
+    test('with_paused_keeps_leader_and_plan', () {
+      final t = Team.fromJson({
+        ...teamJson(),
+        'leader': 'tag-1',
+        'plan': {'state': 'proposed', 'tasks': [], 'new_members': []},
+      })!;
+      final p = t.withPaused(true);
+      expect((p.leader, p.plan, p.paused), ('tag-1', t.plan, true));
+    });
+
+    test('member_spec_serializes_leader_only_when_true', () {
+      expect(const TeamMemberSpec(name: 'a').toJson(), {'name': 'a'});
+      expect(const TeamMemberSpec(name: 'a', leader: true).toJson(), {'name': 'a', 'leader': true});
+    });
+  });
+
   group('TeamMessage', () {
+    test('ask_message_has_options', () {
+      final m = TeamMessage.fromJson({
+        ...messageJson(),
+        'kind': 'ask',
+        'options': ['예', '아니오', 3],
+        'task': 4,
+        'answer': '예',
+      })!;
+      expect((m.kind, m.task, m.answer), (TeamMessageKind.ask, 4, '예'));
+      expect(m.options, ['예', '아니오']);
+      final plain = TeamMessage.fromJson(messageJson())!;
+      expect(plain.options, isEmpty);
+      expect((plain.task, plain.answer), (null, null));
+      for (final k in ['plan', 'permission', 'task']) {
+        expect(TeamMessage.fromJson({...messageJson(), 'kind': k})!.kind.wire, k);
+      }
+      expect(TeamMessage.fromJson({...messageJson(), 'kind': 'zzz'})!.kind, TeamMessageKind.unknown);
+    });
+
     test('kind_defaults_to_message_and_parses_reply', () {
       expect(TeamMessage.fromJson({'id': 1, 'team_id': 't'})!.kind, TeamMessageKind.message);
       expect(TeamMessage.fromJson({'id': 1, 'team_id': 't', 'kind': 'reply'})!.isReply, isTrue);
@@ -246,6 +340,35 @@ void main() {
       final list = await api.teamMessages('t1');
       expect(list.map((m) => m.id), [1, 2]);
       expect((seen.single.$1, seen.single.$2), ('GET', '/api/teams/t1/messages'));
+    });
+
+    test('계획 시작·취소·질문 답', () async {
+      reply = {...teamJson(), 'plan': {'state': 'started', 'tasks': [], 'new_members': []}};
+      expect((await api.startPlan('t1')).plan!.started, isTrue);
+      await api.startPlan('t1', permission: ClaudePermission.auto);
+      await api.startPlan('t1', permission: ClaudePermission.claude);
+      status = HttpStatus.noContent;
+      reply = null; // 204는 본문이 없어야 한다 (남아 있으면 연결이 깨진다)
+      await api.cancelPlan('t1');
+      status = HttpStatus.created;
+      reply = {...messageJson(id: 9), 'kind': 'ask', 'answer': '예'};
+      expect((await api.answerAsk('t1', 9, '예')).answer, '예');
+      expect([for (final r in seen) (r.$1, r.$2)], [
+        ('POST', '/api/teams/t1/plan/start'),
+        ('POST', '/api/teams/t1/plan/start'),
+        ('POST', '/api/teams/t1/plan/start'),
+        ('POST', '/api/teams/t1/plan/cancel'),
+        ('POST', '/api/teams/t1/asks/9'),
+      ]);
+      expect(seen[1].$3, {'claude_permission': ClaudePermission.auto.wire});
+      expect(seen[2].$3, anyOf(isNull, isEmpty));
+      expect(seen[4].$3, {'text': '예'});
+      status = HttpStatus.conflict;
+      reply = {'error': 'already_answered'};
+      await expectLater(
+        api.answerAsk('t1', 9, 'x'),
+        throwsA(isA<ApiException>().having((e) => e.serverMessage, 'code', 'already_answered')),
+      );
     });
 
     test('보내기: to는 "all" 또는 목록 그대로, 응답은 TeamMessage', () async {

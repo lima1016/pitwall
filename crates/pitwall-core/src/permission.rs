@@ -1,8 +1,8 @@
 //! 대기 중인 권한 요청과 응답 대기 (DESIGN.md 4.4).
 //!
-//! 요청마다 oneshot 채널을 만들고, 사용자가 보드에서 답하거나 시간이 다 될 때까지 기다린다.
-//! 결정(`Decision`)은 사용자 응답(`Board::respond`)에서만 만들어진다. 타임아웃, 정리, 연결 끊김은
-//! 모두 "결정 없음"이다. pitwall이 대신 허용하는 경로는 없다.
+//! 요청마다 oneshot 채널을 만들고, 사용자(리더 팀 팀원이면 리더도)가 답하거나 시간이 다 될 때까지 기다린다.
+//! 결정(`Decision`)은 사용자 또는 리더의 응답(`Board::respond`)에서만 만들어진다. 타임아웃, 정리, 연결 끊김은
+//! 모두 "결정 없음"이다. pitwall이 스스로 허용하는 경로는 없다.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,6 +17,9 @@ use crate::session::registry::Board;
 
 /// 서버가 응답을 기다리는 최대 시간. Claude Code hook 타임아웃(command 기본 600초)보다 짧다.
 pub const WAIT_TIMEOUT: Duration = Duration::from_secs(50);
+
+/// 리더 있는 팀의 팀원 요청을 기다리는 시간. 리더가 일하는 중이면 알림을 늦게 읽는다(DESIGN.md 4.4).
+pub const LEADER_WAIT_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// 거부 사유가 없을 때 Claude에게 전할 문구.
 pub const DEFAULT_DENY_MESSAGE: &str = "Denied by the user in pitwall.";
@@ -148,6 +151,13 @@ mod tests {
     fn wait_timeout_is_shorter_than_claude_hook_default() {
         assert_eq!(WAIT_TIMEOUT, Duration::from_secs(50));
         assert!(WAIT_TIMEOUT < Duration::from_secs(600));
+    }
+
+    #[test]
+    fn leader_wait_is_five_minutes_and_under_the_hook_limit() {
+        assert_eq!(LEADER_WAIT_TIMEOUT, Duration::from_secs(300));
+        assert!(LEADER_WAIT_TIMEOUT > WAIT_TIMEOUT);
+        assert!(LEADER_WAIT_TIMEOUT < Duration::from_secs(600));
     }
 
     #[test]

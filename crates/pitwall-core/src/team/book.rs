@@ -38,6 +38,9 @@ pub struct MemberSpec {
     pub duty: Option<String>,
     #[serde(default)]
     pub face: Option<u8>,
+    /// 이 세션을 팀 리더로 띄운다(Claude 팀만, 한 팀에 한 명). 서버가 확인하고 비밀값을 만든다.
+    #[serde(default)]
+    pub leader: bool,
     /// 요청으로는 못 정한다. [`TeamHub::join_spawned`](super::TeamHub::join_spawned)가 켠다.
     #[serde(skip)]
     pub spawned: bool,
@@ -66,6 +69,7 @@ impl MemberSpec {
             name,
             duty: (!duty.is_empty()).then_some(duty),
             face: self.face,
+            leader: self.leader,
             spawned: false,
         })
     }
@@ -81,6 +85,10 @@ pub struct Team {
     pub members: Vec<Uuid>,
     /// 멤버 tag마다 하나.
     pub profiles: BTreeMap<Uuid, Profile>,
+    /// 리더 팀원의 tag. 비밀값은 여기 없다(허브 메모리에만).
+    pub leader: Option<Uuid>,
+    /// 열린 계획과 작업 장부. 없으면 `null`.
+    pub plan: Option<super::plan::Plan>,
     pub paused: bool,
     pub created_at: Timestamp,
 }
@@ -111,6 +119,26 @@ pub enum TeamError {
     InvalidDuty,
     #[error("unknown face")]
     InvalidFace,
+    #[error("leaders are only supported for Claude teams")]
+    LeaderUnsupported,
+    #[error("team already has a leader")]
+    LeaderTaken,
+    #[error("only the team leader can do this")]
+    NotLeader,
+    #[error("team has no plan")]
+    NoPlan,
+    #[error("unknown task")]
+    UnknownTask,
+    #[error("task is not running")]
+    TaskNotRunning,
+    #[error("task is not ready")]
+    TaskNotReady,
+    #[error("question is already answered")]
+    AlreadyAnswered,
+    #[error("invalid plan: {0}")]
+    InvalidPlan(&'static str),
+    #[error("request body is too large")]
+    TooLarge,
 }
 
 /// 이름 `all`과 쉼표는 `team send`의 받는 사람 표기와 겹쳐 안 된다.
@@ -180,6 +208,8 @@ impl TeamBook {
             name: name.to_owned(),
             members: Vec::new(),
             profiles: BTreeMap::new(),
+            leader: None,
+            plan: None,
             paused: false,
             created_at: now,
         };
@@ -252,7 +282,24 @@ impl TeamBook {
         let team = self.teams.iter_mut().find(|t| t.members.contains(&tag))?;
         team.members.retain(|m| *m != tag);
         team.profiles.remove(&tag);
+        if team.leader == Some(tag) {
+            team.leader = None;
+        }
         Some(team.id.clone())
+    }
+
+    /// 팀 리더 자리에 앉힌다. 팀원이어야 하고 자리가 비어 있어야 한다.
+    pub fn set_leader(&mut self, id: &str, tag: Uuid) -> Result<(), TeamError> {
+        let idx = self.index(id)?;
+        let team = &mut self.teams[idx];
+        if !team.members.contains(&tag) {
+            return Err(TeamError::NotInTeam);
+        }
+        if team.leader.is_some() {
+            return Err(TeamError::LeaderTaken);
+        }
+        team.leader = Some(tag);
+        Ok(())
     }
 
     /// 팀원 얼굴을 바꾼다.
@@ -407,6 +454,7 @@ mod tests {
             name: Some(name.into()),
             duty: Some(duty.into()),
             face,
+            leader: false,
             spawned: false,
         };
         let ok = spec(" 프론트 ", "화면만\n 고친다", Some(2))

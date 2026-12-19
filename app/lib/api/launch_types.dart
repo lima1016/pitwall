@@ -43,19 +43,22 @@ enum LaunchLocation {
 
 /// 새 팀원의 이름·맡을 일·그림 (DESIGN.md 4.9). `team`과 같이만 보낸다.
 class TeamMemberSpec {
-  const TeamMemberSpec({this.name, this.duty, this.face});
+  const TeamMemberSpec({this.name, this.duty, this.face, this.leader = false});
   final String? name;
   final String? duty;
   final int? face;
 
-  Map<String, Object?> toJson() => {'name': ?name, 'duty': ?duty, 'face': ?face};
+  /// 이 세션을 팀 리더로 띄운다 (Claude 팀만, 한 팀에 한 명).
+  final bool leader;
+
+  Map<String, Object?> toJson() => {'name': ?name, 'duty': ?duty, 'face': ?face, if (leader) 'leader': true};
 
   @override
   bool operator ==(Object other) =>
-      other is TeamMemberSpec && other.name == name && other.duty == duty && other.face == face;
+      other is TeamMemberSpec && other.name == name && other.duty == duty && other.face == face && other.leader == leader;
 
   @override
-  int get hashCode => Object.hash(name, duty, face);
+  int get hashCode => Object.hash(name, duty, face, leader);
 }
 
 /// `POST /api/sessions` 본문. 응답은 201 + `Session`.

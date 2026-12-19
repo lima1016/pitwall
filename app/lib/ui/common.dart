@@ -15,7 +15,7 @@ import 'beat.dart';
 /// 불러오는 중 고리 (목업 `.spin`): 오른쪽 1/4이 빈 고리가 천천히 돈다. 세션 상태는 [StatusGlyph](돌지 않음)로 보인다.
 /// 매 vsync가 아니라 [steps]단계로 끊어 돈다: 9px 고리 하나 때문에 창 전체를 초당 60번
 /// 다시 그리지 않게 한다(DESIGN.md 13장 2026-12-01). 단계 사이에는 프레임을 요청하지 않는다.
-/// 화면의 모든 고리가 시계 하나([_SpinClock])를 같이 쓰고, 그 시계는 펫과 같은 박자([Beat])에 맞춰 돈다:
+/// 화면의 모든 고리가 시계 하나([BeatClock])를 같이 쓰고, 그 시계는 펫과 같은 박자([Beat])에 맞춰 돈다:
 /// 따로 돌면 위상이 어긋나 창을 더 자주 다시 그린다. 보이는 고리가 없거나 입력이 30초 없으면 멈춘다.
 /// 접근성 "애니메이션 줄이기"(`MediaQuery.disableAnimations`)면 같은 고리가 멈춰 있다.
 /// `TickerMode`가 꺼진 곳(가려진 경로 등)에서도 멈춘다.
@@ -41,7 +41,7 @@ class RunSpinner extends StatelessWidget {
   /// 포커스를 잃은(inactive) 창이 이만큼 지나면 멈춘다. 펫과 같다.
   static const inactiveGrace = Duration(seconds: 3);
 
-  static final _clock = _SpinClock();
+  static final _clock = BeatClock(every: Beat.slow, wrap: steps, perUnit: steps, cause: DiagCause.spinner);
 
   /// 공유 시계가 박자를 듣는 중인지(테스트용).
   @visibleForTesting
@@ -63,10 +63,25 @@ class RunSpinner extends StatelessWidget {
   }
 }
 
-/// 모든 [RunSpinner]가 같이 듣는 단계 시계. 첫 고리가 들으면 0단계부터 돌고, 마지막 고리가 떠나면 멈춘다.
-/// 듣는 고리가 있어도 창이 활성이 아니면 멈춘다(창 상태는 듣는 동안만 본다).
-class _SpinClock extends Animation<double>
+/// 공용 박자([Beat])에서 [every]박자마다 한 단계씩 가는 시계. 값은 단계 ÷ [perUnit]이고 [wrap]단계마다 0으로 돌아간다.
+/// 첫 청취자가 생기면 0단계부터 돌고, 마지막 청취자가 떠나면 멈춘다.
+/// 듣는 것이 있어도 창이 숨거나 최소화되면 바로, 포커스를 잃고 [RunSpinner.inactiveGrace]가 지나면 멈춘다
+/// (창 상태는 듣는 동안만 본다). 단계마다 [cause]를 진단에 남긴다.
+/// 도는 고리([RunSpinner])와 파노라마 작업 별 반짝임이 같은 멈춤 규칙을 쓰도록 하나로 둔다.
+class BeatClock extends Animation<double>
     with AnimationLazyListenerMixin, AnimationLocalListenersMixin, AnimationLocalStatusListenersMixin {
+  BeatClock({required this.every, required this.wrap, required this.perUnit, required this.cause});
+
+  /// 한 단계가 몇 박자인지.
+  final int every;
+
+  /// 이만큼 가면 0단계로.
+  final int wrap;
+
+  /// 값 1이 몇 단계인지.
+  final int perUnit;
+  final DiagCause cause;
+
   bool _onBeat = false;
   int _step = 0;
   AppLifecycleListener? _life;
@@ -75,10 +90,11 @@ class _SpinClock extends Animation<double>
   bool _awake = true;
   Timer? _inactiveTimer;
 
+  /// 박자를 듣는 중인지.
   bool get running => _onBeat;
 
   @override
-  double get value => _step / RunSpinner.steps;
+  double get value => _step / perUnit;
 
   @override
   AnimationStatus get status => AnimationStatus.forward;
@@ -127,9 +143,9 @@ class _SpinClock extends Animation<double>
   }
 
   void _tick(int beat) {
-    if (beat % Beat.slow != 0) return;
-    _step = (_step + 1) % RunSpinner.steps;
-    diag.cause(DiagCause.spinner);
+    if (beat % every != 0) return;
+    _step = (_step + 1) % wrap;
+    diag.cause(cause);
     notifyListeners();
   }
 

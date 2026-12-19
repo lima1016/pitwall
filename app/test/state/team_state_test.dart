@@ -84,6 +84,19 @@ void main() {
       expect(n, 4, reason: '같은 내용은 알리지 않는다');
     });
 
+    test('team.upserted: leader와 plan이 통째로 바뀌고, 멈춤 갱신에도 남는다', () {
+      teams.apply(TeamUpserted(team('a')));
+      const plan = TeamPlan(started: true, tasks: [TeamTask(id: 1, title: 't', spec: 's', assignee: '철수')]);
+      teams.apply(
+        const TeamUpserted(Team(id: 'a', projectId: 'p1', name: '팀', leader: 'tag-1', plan: plan)),
+      );
+      var t = teams.teams('p1').single;
+      expect((t.leader, t.plan), ('tag-1', plan));
+      teams.apply(TeamUpserted(t.withPaused(true)));
+      t = teams.teams('p1').single;
+      expect((t.paused, t.leader, t.plan), (true, 'tag-1', plan));
+    });
+
     test('team.removed: 팀과 그 메시지·안 읽은 수를 지운다', () {
       teams.apply(TeamUpserted(team('t1')));
       teams.apply(TeamMessageEvent(msg(1)));
@@ -290,6 +303,49 @@ void main() {
       teams.apply(TeamMessageEvent(msg(1)));
       expect(teams.unread('t1'), 1);
     });
+  });
+
+  group('입력칸 받는 사람', () {
+    setUp(() {
+      teams.apply(const TeamUpserted(Team(id: 't1', projectId: 'p1', name: '팀', leader: 's1')));
+      board.apply(SessionUpserted(sess('s1', team: 't1')));
+      board.apply(SessionUpserted(sess('s2', team: 't1')));
+    });
+
+    test('고른 적이 없으면 리더, 고르면 그 값', () {
+      expect(teams.hasTarget('t1'), isFalse);
+      expect(teams.composerTarget('t1'), 's1');
+      teams.setTarget('t1', 's2');
+      expect((teams.hasTarget('t1'), teams.composerTarget('t1')), (true, 's2'));
+    });
+
+    test('[자동]을 고르면 리더로 돌아가지 않는다', () {
+      teams.setTarget('t1', null);
+      expect(teams.hasTarget('t1'), isTrue);
+      expect(teams.composerTarget('t1'), isNull);
+    });
+
+    test('리더가 팀원에 없으면 기본은 자동, 직접 고른 값은 그대로', () {
+      board.apply(SessionUpserted(sess('s1')));
+      expect(teams.composerTarget('t1'), isNull);
+      teams.setTarget('t1', 's1');
+      expect(teams.composerTarget('t1'), 's1');
+    });
+
+    test('리더 없는 팀은 자동', () {
+      teams.apply(TeamUpserted(team('t2')));
+      expect(teams.composerTarget('t2'), isNull);
+    });
+  });
+
+  test('reloadMessages: 이미 읽은 팀도 다시 읽는다', () async {
+    teams.apply(TeamUpserted(team('t1')));
+    fetched = [msg(1)];
+    await teams.loadMessages('t1');
+    fetched = [msg(1, text: '바뀜'), msg(2)];
+    await teams.reloadMessages('t1');
+    expect(fetches, 2);
+    expect(teams.messages('t1').map((m) => m.text), ['바뀜', 'hi']);
   });
 
   test('working_is_member_with_delivered_message_and_no_reply_yet', () {

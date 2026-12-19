@@ -9,7 +9,7 @@
 use std::io::{Read, Write};
 use std::time::Duration;
 
-use pitwall_core::permission::WAIT_TIMEOUT;
+use pitwall_core::permission::LEADER_WAIT_TIMEOUT;
 
 use crate::runtime::{self, Runtime};
 use crate::{AGENT_CODEX, AGENT_HEADER, PID_HEADER, SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
@@ -22,9 +22,10 @@ const SEND_TIMEOUT: Duration = Duration::from_millis(300);
 const SESSION_START_TIMEOUT: Duration = Duration::from_millis(500);
 /// `PermissionRequest`를 오래 기다리기 전에 서버가 답하는지 보는 `GET /api/health` 타임아웃.
 const PROBE_TIMEOUT: Duration = Duration::from_millis(300);
-/// `PermissionRequest` 전송 타임아웃: 서버 대기 시간 + 여유. 서버의 204나 마지막 순간의
-/// 결정이 도착할 수 있게 한다 (DESIGN.md 13장).
-const PERMISSION_SEND_TIMEOUT: Duration = WAIT_TIMEOUT.saturating_add(Duration::from_secs(5));
+/// `PermissionRequest` 전송 타임아웃: 가장 긴 서버 대기(리더 팀 팀원) + 여유. 서버의 204나 마지막 순간의
+/// 결정이 도착할 수 있게 한다. 리더 없는 세션은 서버가 50초에 끝낸다 (DESIGN.md 4.4).
+const PERMISSION_SEND_TIMEOUT: Duration =
+    LEADER_WAIT_TIMEOUT.saturating_add(Duration::from_secs(10));
 const PERMISSION_EVENT: &str = "PermissionRequest";
 /// stdin 최대 크기. 이보다 큰 입력은 잘라내지 않고 보내지 않는다.
 /// 서버의 `/hooks/{event}` 본문 한도도 이 값을 쓴다 (둘이 어긋나면 큰 요청이 413으로 사라진다).
@@ -694,8 +695,8 @@ mod tests {
         assert_eq!(timeout_for("SessionEnd"), Duration::from_millis(300));
         assert_eq!(timeout_for("PreToolUse"), Duration::from_millis(300));
         assert_eq!(timeout_for("SessionStart"), Duration::from_millis(500));
-        assert_eq!(timeout_for(PERMISSION_EVENT), Duration::from_secs(55));
-        assert!(timeout_for(PERMISSION_EVENT) > WAIT_TIMEOUT);
+        assert_eq!(timeout_for(PERMISSION_EVENT), Duration::from_secs(310));
+        assert!(timeout_for(PERMISSION_EVENT) > LEADER_WAIT_TIMEOUT);
         // Claude Code command hook 기본 타임아웃(600초)보다 짧다.
         assert!(timeout_for(PERMISSION_EVENT) < Duration::from_secs(600));
     }

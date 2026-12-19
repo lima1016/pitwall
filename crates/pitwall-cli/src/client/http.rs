@@ -58,14 +58,19 @@ impl Conn {
         self.request("POST", path, body, timeout)
     }
 
-    /// 헤더 하나를 더 붙여 POST한다 (`team send`의 세션 tag).
-    pub fn post_with_header(
+    /// 헤더를 더 붙여 POST한다 (`team` 명령의 세션 tag·리더 키).
+    pub fn post_with_headers(
         &self,
         path: &str,
         body: &Value,
-        header: (&str, &str),
+        headers: &[(&str, &str)],
     ) -> CliResult<Value> {
-        self.request_with("POST", path, Some(body), REQUEST_TIMEOUT, Some(header))
+        self.request_with("POST", path, Some(body), REQUEST_TIMEOUT, headers)
+    }
+
+    /// 헤더를 더 붙여 GET한다.
+    pub fn get_with_headers(&self, path: &str, headers: &[(&str, &str)]) -> CliResult<Value> {
+        self.request_with("GET", path, None, REQUEST_TIMEOUT, headers)
     }
 
     /// 2xx면 본문 JSON(빈 본문은 Null). 그 밖은 종료 코드로 나눈 오류.
@@ -76,7 +81,7 @@ impl Conn {
         body: Option<&Value>,
         timeout: Duration,
     ) -> CliResult<Value> {
-        self.request_with(method, path, body, timeout, None)
+        self.request_with(method, path, body, timeout, &[])
     }
 
     fn request_with(
@@ -85,19 +90,22 @@ impl Conn {
         path: &str,
         body: Option<&Value>,
         timeout: Duration,
-        extra: Option<(&str, &str)>,
+        extra: &[(&str, &str)],
     ) -> CliResult<Value> {
         let agent = agent(timeout);
         let url = format!("http://127.0.0.1:{}{path}", self.port);
         let result = match method {
-            "GET" => agent
-                .get(&url)
-                .header("Authorization", self.bearer())
-                .call(),
+            "GET" => {
+                let mut req = agent.get(&url).header("Authorization", self.bearer());
+                for (name, value) in extra {
+                    req = req.header(*name, *value);
+                }
+                req.call()
+            }
             _ => {
                 let mut req = agent.post(&url).header("Authorization", self.bearer());
-                if let Some((name, value)) = extra {
-                    req = req.header(name, value);
+                for (name, value) in extra {
+                    req = req.header(*name, *value);
                 }
                 match body {
                     Some(v) => req
@@ -152,6 +160,9 @@ pub fn status_error(status: u16, body: &str) -> CliError {
     let exit = match status {
         403 if error_code(body).as_deref() == Some("not_in_team") => {
             return CliError::new(Exit::Auth, "this session is not in a team");
+        }
+        403 if error_code(body).as_deref() == Some("not_leader") => {
+            return CliError::new(Exit::Auth, "not_leader");
         }
         401 | 403 => return auth_failed(),
         404 => Exit::NotFound,

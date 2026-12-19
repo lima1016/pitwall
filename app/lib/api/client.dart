@@ -322,6 +322,23 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
     return Team.fromJson(json) ?? (throw const FormatException('team'));
   }
 
+  /// 계획 [시작]. 새 팀원은 서버가 뒤에서 띄운다. 응답은 Team. 오류: `no_plan`·`team_paused`.
+  Future<Team> startPlan(String teamId, {ClaudePermission? permission}) async {
+    final json = await _send('POST', '/api/teams/${_seg(teamId)}/plan/start', {
+      if (permission != null && permission != ClaudePermission.claude) 'claude_permission': permission.wire,
+    });
+    return Team.fromJson(json) ?? (throw const FormatException('team'));
+  }
+
+  /// 계획 취소 (204). 오류: `no_plan`.
+  Future<void> cancelPlan(String teamId) => _write('POST', '/api/teams/${_seg(teamId)}/plan/cancel');
+
+  /// 리더·팀원의 질문(`ask`)에 답한다. 응답은 201 + TeamMessage. 오류: `already_answered`·`invalid_text`·`team_paused`.
+  Future<TeamMessage> answerAsk(String teamId, int messageId, String text) async {
+    final json = await _send('POST', '/api/teams/${_seg(teamId)}/asks/$messageId', {'text': text});
+    return TeamMessage.fromJson(json) ?? (throw const FormatException('team message'));
+  }
+
   /// 사용자가 팀에 보낸다. [to]는 세션(id·tag·이름) 목록, null이면 전체(`"all"`), 빈 목록이면 채널에만. 응답은 201 + TeamMessage.
   Future<TeamMessage> sendTeamMessage(String teamId, List<String>? to, String text) async {
     final json = await _send('POST', '/api/teams/${_seg(teamId)}/messages', {'to': to ?? 'all', 'text': text});

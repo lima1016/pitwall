@@ -1770,6 +1770,19 @@ class BoardController extends ChangeNotifier {
   /// 멈춘 팀 이어가기. 풀림은 서버의 `team.upserted`로 온다.
   Future<void> resumeTeam(String teamId) => _requireApi().resumeTeam(teamId);
 
+  /// 리더 계획 [시작]. [permission]은 새 Claude 세션과 같은 프로젝트 권한 모드다(화면이 [permissionFor]로 정한다).
+  Future<void> startTeamPlan(String teamId, {ClaudePermission? permission}) async {
+    teams.apply(TeamUpserted(await _requireApi().startPlan(teamId, permission: permission)));
+  }
+
+  /// 계획 [취소]. 바뀐 팀은 서버의 `team.upserted`로 온다.
+  Future<void> cancelTeamPlan(String teamId) => _requireApi().cancelPlan(teamId);
+
+  /// 리더 질문에 답한다. 답이 적힌 `ask` 메시지를 바로 넣는다.
+  Future<void> answerTeamAsk(String teamId, int messageId, String text) async {
+    teams.apply(TeamMessageEvent(await _requireApi().answerAsk(teamId, messageId, text)));
+  }
+
   /// 끝난 세션을 보드에서 지운다. 카드는 서버의 `session.removed`로 사라진다.
   Future<void> dismissSession(Session s) async {
     final key = s.key;
