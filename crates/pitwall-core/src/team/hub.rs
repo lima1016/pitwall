@@ -9,7 +9,7 @@
 //! 그 세션이 일을 시작했거나(`working`) 넣은 뒤에 다시 `idle`이 됐다고 보일 때까지 다음 것을 넣지 않는다.
 //! 메시지 본문은 로그에 남기지 않는다(팀 id·글자 수·받는 수만).
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use super::book::check_member_name;
 use super::delivery::is_dialog_key;
-use super::plan::{PlanError, PlanInput, Task, propose};
+use super::plan::{PlanError, PlanInput, PlanState, Task, TaskStatus, propose};
 use super::reply::ReplyWait;
 use super::{
     Action, DeliveryState, ENTER_DELAY, Limiter, Mate, MemberSpec, MessageKind, MessageLog, Sender,
@@ -39,6 +39,8 @@ const DOUBLE_ESC: Duration = Duration::from_millis(800);
 const END_GRACE: Duration = Duration::from_secs(5);
 /// 기존 세션을 팀에 넣을 때 보내는 소개 메시지의 보낸 이름.
 const INTRO_FROM: &str = "pitwall";
+/// 담당이 끝나거나 빠져 실패한 작업의 결과.
+const MEMBER_GONE: &str = "팀원이 끝남";
 
 /// 세션 PTY 입력. 서버는 기존 PTY 입력 큐(DESIGN.md 4.5)로 구현한다.
 pub trait Input: Send + Sync {
@@ -66,6 +68,16 @@ struct Item {
     sid: SessionId,
     from_name: Option<String>,
     text: String,
+    /// 작업 배정이면 그 번호. 리더가 빠지면 아직 안 넣은 배정은 버린다.
+    task: Option<u32>,
+}
+
+/// 기록할 메시지의 종류·작업 번호. `notice`면 pitwall 안내로 남기고 `[팀 · pitwall] `을 앞에 붙여 넣는다.
+#[derive(Default)]
+struct Extra {
+    kind: MessageKind,
+    task: Option<u32>,
+    notice: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -80,6 +92,8 @@ enum Busy {
 struct Slot {
     /// 마지막으로 본 세션 id. 입력 소식(`on_user_input`)을 Board를 거치지 않고 찾는다.
     sid: SessionId,
+    /// 마지막으로 본 세션 이름(작업 담당 이름). 보드에서 빠진 뒤에도 그 작업을 찾는다.
+    name: Option<String>,
     queue: VecDeque<Item>,
     typing: bool,
     busy: Option<Busy>,
@@ -128,6 +142,8 @@ struct State {
     leader_keys: HashMap<Uuid, String>,
     /// 팀마다 [시작] 차례. 시작할 때마다 늘고, 앞 차례의 띄우기는 멈춘다. 메모리만, 직렬화하지 않는다.
     starts: HashMap<TeamId, u64>,
+    /// 리더에게 `작업 모두 끝`을 이미 알린 팀. 계획이 바뀌거나 다시 안 끝난 작업이 생기면 뺀다.
+    all_told: HashSet<TeamId>,
 }
 
 impl State {
@@ -156,6 +172,29 @@ impl State {
         targets: &[(Uuid, Session)],
         text: &str,
     ) -> TeamMessage {
+        self.enqueue_with(bus, team, from, targets, text, Extra::default())
+    }
+
+    /// [`State::enqueue`]에 종류·작업 번호를 더한다.
+    fn enqueue_with(
+        &mut self,
+        bus: &EventBus,
+        team: &str,
+        from: (Option<SessionId>, Option<String>),
+        targets: &[(Uuid, Session)],
+        text: &str,
+        extra: Extra,
+    ) -> TeamMessage {
+        let from = if extra.notice {
+            (None, Some(INTRO_FROM.to_owned()))
+        } else {
+            from
+        };
+        let (paste_from, paste) = if extra.notice {
+            (None, format!("[팀 · {INTRO_FROM}] {text}"))
+        } else {
+            (from.1.clone(), text.to_owned())
+        };
         let id = self.log.next_id();
         let mut deliveries = BTreeMap::new();
         let mut items = Vec::new();
@@ -175,8 +214,9 @@ impl State {
                         team: team.to_owned(),
                         msg: id,
                         sid: s.id.clone(),
-                        from_name: from.1.clone(),
-                        text: text.to_owned(),
+                        from_name: paste_from.clone(),
+                        text: paste.clone(),
+                        task: extra.task,
                     },
                 ));
             }
@@ -186,9 +226,9 @@ impl State {
             id,
             team_id: team.to_owned(),
             at: Timestamp::now(),
-            kind: MessageKind::Message,
+            kind: extra.kind,
             options: None,
-            task: None,
+            task: extra.task,
             from: from.0,
             from_name: from.1,
             to: targets.iter().map(|(_, s)| s.id.clone()).collect(),
@@ -359,6 +399,7 @@ impl TeamHub {
             }
             st.log.drop_team(team_id);
             st.starts.remove(team_id);
+            st.all_told.remove(team_id);
             st.limiter.reset(team_id);
             self.bus.publish(BoardEvent::TeamRemoved {
                 team_id: team_id.to_owned(),
@@ -403,6 +444,7 @@ impl TeamHub {
         for tag in &team.members {
             self.pump(*tag);
         }
+        self.dispatch_ready(team_id);
         Ok(team)
     }
 
@@ -610,6 +652,7 @@ impl TeamHub {
             "team plan"
         );
         t.plan = Some(plan);
+        st.all_told.remove(&team.id);
         let t = t.clone();
         self.publish_team(&t);
         let name = leader.name.clone().unwrap_or_else(|| leader.id.clone());
@@ -625,14 +668,24 @@ impl TeamHub {
 
     /// 사용자가 [시작]했다. 제안을 시작하고 (시작 차례, 띄울 새 팀원)을 돌려준다(이미 팀에 있는 이름은 뺀다).
     /// 멈춘 팀은 `Paused`(계획은 제안 그대로). 이미 시작한 계획이면 지금 차례와 빈 목록.
-    pub fn start_plan(&self, team_id: &str) -> Result<(u64, Vec<MemberSpec>), TeamError> {
+    /// 쉬고 있는 담당에게는 바로 작업을 넣는다.
+    pub fn start_plan(
+        self: &Arc<Self>,
+        team_id: &str,
+    ) -> Result<(u64, Vec<MemberSpec>), TeamError> {
+        let started = self.start_plan_locked(team_id)?;
+        self.dispatch_ready(team_id);
+        Ok(started)
+    }
+
+    fn start_plan_locked(&self, team_id: &str) -> Result<(u64, Vec<MemberSpec>), TeamError> {
         let names = self.member_names(team_id);
         let mut st = self.lock();
         let st = &mut *st;
         let t = st.book.get_mut(team_id).ok_or(TeamError::NotFound)?;
         let plan = t.plan.as_mut().ok_or(TeamError::NoPlan)?;
         let generation = st.starts.entry(team_id.to_owned()).or_default();
-        if plan.state == super::PlanState::Started {
+        if plan.state == PlanState::Started {
             return Ok((*generation, Vec::new()));
         }
         if t.paused {
@@ -670,6 +723,202 @@ impl TeamHub {
         Ok(())
     }
 
+    /// 그 작업의 담당이 `tag` 본인인지. 아니면 리더 비밀값이 필요하다(서버가 본다).
+    pub fn owns_task(&self, tag: Uuid, task: u32) -> Result<bool, TeamError> {
+        let team = self.team_of(tag).ok_or(TeamError::NotInTeam)?;
+        let assignee = team
+            .plan
+            .and_then(|p| p.tasks.into_iter().find(|t| t.id == task))
+            .ok_or(TeamError::UnknownTask)?
+            .assignee;
+        let me = self.session_of(tag).ok_or(TeamError::NotInTeam)?;
+        Ok(me.name.as_deref() == Some(assignee.as_str()))
+    }
+
+    /// 작업 보고(`team done|failed`). 담당 본인 또는 리더만(리더 비밀값 확인은 부르는 쪽).
+    /// 채널에 `task`(보고자 → 리더)를 남기고 리더에게 넣는다. 모두 끝나면 리더에게 `작업 모두 끝` 한 통.
+    /// 반복 방지에 안 센다. 끝나고 열린 다음 작업은 쉬고 있는 담당에게 바로 넣는다.
+    pub fn report(
+        self: &Arc<Self>,
+        tag: Uuid,
+        task: u32,
+        ok: bool,
+        text: Option<&str>,
+    ) -> Result<TeamMessage, TeamError> {
+        let team = self.team_of(tag).ok_or(TeamError::NotInTeam)?;
+        let members = self.member_sessions(&team.members);
+        let (_, me) = members
+            .iter()
+            .find(|(t, _)| *t == tag)
+            .ok_or(TeamError::NotInTeam)?;
+        let my_name = me.name.clone().unwrap_or_else(|| me.id.clone());
+        // 리더 자신의 보고는 리더에게 다시 넣지 않는다.
+        let lead: Vec<(Uuid, Session)> = members
+            .iter()
+            .filter(|(t, _)| team.leader == Some(*t) && *t != tag)
+            .cloned()
+            .collect();
+        let message = {
+            let mut st = self.lock();
+            let st = &mut *st;
+            let t = st.book.get_mut(&team.id).ok_or(TeamError::NotFound)?;
+            if t.members != team.members {
+                return Err(TeamError::NotInTeam);
+            }
+            let is_leader = t.leader == Some(tag);
+            let plan = t.plan.as_mut().ok_or(TeamError::UnknownTask)?;
+            let found = plan
+                .tasks
+                .iter()
+                .find(|x| x.id == task)
+                .ok_or(TeamError::UnknownTask)?;
+            if found.assignee != my_name && !is_leader {
+                return Err(TeamError::NotLeader);
+            }
+            if found.status != TaskStatus::Running {
+                return Err(TeamError::TaskNotRunning);
+            }
+            plan.finish(task, ok, text.map(str::to_owned))
+                .map_err(|_| TeamError::TaskNotRunning)?;
+            let result = plan
+                .tasks
+                .iter()
+                .find(|x| x.id == task)
+                .and_then(|x| x.result.clone());
+            let all_done = plan.all_done();
+            let t = t.clone();
+            self.publish_team(&t);
+            let word = if ok { "끝" } else { "실패" };
+            let body = match result {
+                Some(r) => format!("작업 {task} {word}: {r}"),
+                None => format!("작업 {task} {word}"),
+            };
+            let message = st.enqueue_with(
+                &self.bus,
+                &team.id,
+                (Some(me.id.clone()), Some(my_name)),
+                &lead,
+                &body,
+                Extra {
+                    kind: MessageKind::Task,
+                    task: Some(task),
+                    notice: false,
+                },
+            );
+            if !all_done {
+                st.all_told.remove(&team.id);
+            } else if !lead.is_empty() && st.all_told.insert(team.id.clone()) {
+                st.enqueue_with(
+                    &self.bus,
+                    &team.id,
+                    (None, None),
+                    &lead,
+                    "작업 모두 끝",
+                    Extra {
+                        kind: MessageKind::Task,
+                        task: None,
+                        notice: true,
+                    },
+                );
+            }
+            message
+        };
+        tracing::info!(team = %team.id, task, ok, "team task report");
+        for (t, _) in &lead {
+            self.pump(*t);
+        }
+        self.dispatch_ready(&team.id);
+        let st = self.lock();
+        Ok(st.log.get(&team.id, message.id).cloned().unwrap_or(message))
+    }
+
+    /// 쉬고 있는 담당마다 다음 `ready` 작업을 리더 이름으로 넣는다(한 담당에 하나, 반복 방지에 안 센다).
+    /// 멈춘 팀·리더가 없거나 끝난 팀·시작 전 계획은 넣지 않는다. 넣는 순간 작업은 `running`이다.
+    fn dispatch_ready(self: &Arc<Self>, team_id: &str) {
+        let Some(team) = self.lock().book.get(team_id).cloned() else {
+            return;
+        };
+        let started = team
+            .plan
+            .as_ref()
+            .is_some_and(|p| p.state == PlanState::Started);
+        if team.paused || !started {
+            return;
+        }
+        let Some(leader) = team.leader else {
+            return;
+        };
+        let members = self.member_sessions(&team.members);
+        let Some((_, lead)) = members.iter().find(|(t, _)| *t == leader) else {
+            return;
+        };
+        if lead.status.is_terminal() {
+            return;
+        }
+        let from = (
+            Some(lead.id.clone()),
+            Some(lead.name.clone().unwrap_or_else(|| lead.id.clone())),
+        );
+        let woke: Vec<Uuid> = {
+            let mut st = self.lock();
+            let st = &mut *st;
+            let Some(t) = st.book.get_mut(team_id) else {
+                return;
+            };
+            if t.members != team.members || t.paused || t.leader != Some(leader) {
+                return;
+            }
+            let Some(plan) = t.plan.as_mut() else {
+                return;
+            };
+            let mut sends = Vec::new();
+            for (tag, s) in &members {
+                if !free_for_task(*tag, s) {
+                    continue;
+                }
+                let Some(id) = s.name.as_deref().and_then(|n| plan.next_for(n)) else {
+                    continue;
+                };
+                plan.run(id);
+                let Some(x) = plan.tasks.iter().find(|x| x.id == id) else {
+                    continue;
+                };
+                let text = format!(
+                    "작업 {id}: {}\n{}\n끝나면 team done {id} 한 줄 요약, 못 하면 team failed {id} 이유",
+                    x.title, x.spec
+                );
+                sends.push((*tag, s.clone(), id, text));
+            }
+            if sends.is_empty() {
+                return;
+            }
+            let t = t.clone();
+            self.publish_team(&t);
+            sends
+                .into_iter()
+                .map(|(tag, s, id, text)| {
+                    st.enqueue_with(
+                        &self.bus,
+                        team_id,
+                        from.clone(),
+                        &[(tag, s)],
+                        &text,
+                        Extra {
+                            kind: MessageKind::Task,
+                            task: Some(id),
+                            notice: false,
+                        },
+                    );
+                    tag
+                })
+                .collect()
+        };
+        tracing::info!(team = %team_id, tasks = woke.len(), "team tasks dispatched");
+        for tag in woke {
+            self.pump(tag);
+        }
+    }
+
     /// 그 팀원의 팀 작업 목록. 계획이 없으면 빈 목록.
     pub fn tasks(&self, tag: Uuid) -> Result<Vec<Task>, TeamError> {
         let team = self.team_of(tag).ok_or(TeamError::NotInTeam)?;
@@ -688,7 +937,7 @@ impl TeamHub {
             && !t.paused
             && st.starts.get(team_id) == Some(&generation)
             && t.plan.as_ref().is_some_and(|p| {
-                p.state == super::PlanState::Started && p.new_members.iter().any(|m| m.name == name)
+                p.state == PlanState::Started && p.new_members.iter().any(|m| m.name == name)
             })
     }
 
@@ -731,6 +980,7 @@ impl TeamHub {
             let blocked = st.blocked.remove(&tag).is_some();
             let slot = st.slots.entry(tag).or_default();
             slot.sid = session.id.clone();
+            slot.name = session.name.clone();
             slot.typing |= blocked;
             slot.asking = matches!(session.status, Status::NeedsInput | Status::NeedsPermission);
             let team = st.book.get(team_id).cloned().ok_or(TeamError::NotFound)?;
@@ -812,7 +1062,11 @@ impl TeamHub {
         Ok(session)
     }
 
-    pub fn remove_member(&self, team_id: &str, id_or_tag: &str) -> Result<(), TeamError> {
+    pub fn remove_member(
+        self: &Arc<Self>,
+        team_id: &str,
+        id_or_tag: &str,
+    ) -> Result<(), TeamError> {
         let tag = self.board.owned_tag(id_or_tag).ok_or(TeamError::NotFound)?;
         self.leave_team(tag, Some(team_id))
     }
@@ -896,11 +1150,55 @@ impl TeamHub {
     }
 
     /// tag를 팀에서 빼고 큐를 `dropped`로 버린다. 팀에 있었으면 세션의 `team`도 비운다.
-    fn leave(&self, tag: Uuid) {
+    fn leave(self: &Arc<Self>, tag: Uuid) {
         let _ = self.leave_team(tag, None);
     }
 
-    fn leave_team(&self, tag: Uuid, expected: Option<&str>) -> Result<(), TeamError> {
+    /// 빠진 팀원의 진행·질문 중 작업은 실패("팀원이 끝남")로 하고, 있었으면 리더에게 한 줄 알린다.
+    fn leave_team(self: &Arc<Self>, tag: Uuid, expected: Option<&str>) -> Result<(), TeamError> {
+        let failed = self.leave_locked(tag, expected)?;
+        if let Some((team_id, leader, text)) = failed {
+            self.tell_leader(&team_id, leader, &text);
+        }
+        Ok(())
+    }
+
+    /// 리더에게 pitwall 안내 한 줄을 넣는다. 그 사이 리더가 바뀌었거나 빠졌으면 넣지 않는다.
+    fn tell_leader(self: &Arc<Self>, team_id: &str, leader: Uuid, text: &str) {
+        let Some(lead) = self.session_of(leader).filter(|s| !s.status.is_terminal()) else {
+            return;
+        };
+        {
+            let mut st = self.lock();
+            if st
+                .book
+                .get(team_id)
+                .is_none_or(|t| t.leader != Some(leader))
+            {
+                return;
+            }
+            st.enqueue_with(
+                &self.bus,
+                team_id,
+                (None, None),
+                &[(leader, lead)],
+                text,
+                Extra {
+                    kind: MessageKind::Task,
+                    task: None,
+                    notice: true,
+                },
+            );
+        }
+        self.pump(leader);
+    }
+
+    /// 팀에서 뺀다. 실패로 바꾼 작업이 있고 남은 리더가 있으면 (팀, 리더, 알림 글).
+    fn leave_locked(
+        &self,
+        tag: Uuid,
+        expected: Option<&str>,
+    ) -> Result<Option<(TeamId, Uuid, String)>, TeamError> {
         let mut st = self.lock();
         if let Some(id) = expected {
             st.book.get(id).ok_or(TeamError::NotFound)?;
@@ -914,6 +1212,21 @@ impl TeamHub {
             slot.duties.remove(&tag);
             slot.news.retain(|m| m.tag != tag);
             slot.renames.retain(|r| r.0 != tag);
+        }
+        let mut failed = None;
+        if let Some(id) = &team_id
+            && let Some(name) = st.slots.get(&tag).and_then(|s| s.name.clone())
+            && let Some(team) = st.book.get_mut(id)
+            && let Some(plan) = team.plan.as_mut()
+        {
+            let ids = plan.fail_assignee(&name, MEMBER_GONE);
+            if !ids.is_empty()
+                && let Some(leader) = team.leader
+            {
+                let ids: Vec<String> = ids.iter().map(u32::to_string).collect();
+                let text = format!("{name} 끝남 · 작업 {} 실패", ids.join(", "));
+                failed = Some((id.clone(), leader, text));
+            }
         }
         if let Some(slot) = st.slots.remove(&tag) {
             if (slot.paste.is_some() || slot.typing)
@@ -942,7 +1255,7 @@ impl TeamHub {
         if team_id.is_some() {
             self.board.set_team(tag, None);
         }
-        Ok(())
+        Ok(failed)
     }
 
     // ---- 메시지 ----
@@ -1049,13 +1362,16 @@ impl TeamHub {
             return;
         }
         let asking = matches!(s.status, Status::NeedsPermission | Status::NeedsInput);
-        let wake = {
+        let (wake, dispatch) = {
             let mut st = self.lock();
             let Some(slot) = st.slots.get_mut(&tag) else {
                 return;
             };
             if slot.sid != s.id {
                 slot.sid = s.id.clone();
+            }
+            if slot.name != s.name {
+                slot.name = s.name.clone();
             }
             slot.asking = asking;
             if let Some(Busy::Awaiting(at)) = slot.busy {
@@ -1083,10 +1399,28 @@ impl TeamHub {
             for (team, msg, sid) in waiting {
                 st.set_delivery(&self.bus, &team, msg, &sid, to);
             }
-            wake
+            // 쉬는 담당에게 넣을 작업이 있는지만 잠금 안에서 본다(대부분 여기서 끝난다).
+            let name = st.slots.get(&tag).and_then(|slot| slot.name.as_deref());
+            let dispatch = st
+                .book
+                .team_of(tag)
+                .filter(|t| {
+                    free_for_task(tag, s)
+                        && !t.paused
+                        && t.leader.is_some()
+                        && t.plan
+                            .as_ref()
+                            .zip(name)
+                            .is_some_and(|(p, n)| p.next_for(n).is_some())
+                })
+                .map(|t| t.id.clone());
+            (wake, dispatch)
         };
         if wake {
             self.pump(tag);
+        }
+        if let Some(team) = dispatch {
+            self.dispatch_ready(&team);
         }
     }
 
@@ -1105,7 +1439,7 @@ impl TeamHub {
     }
 
     /// 세션이 보드에서 빠졌다. id만 바뀐 것(같은 tag가 보드에 남음)이면 그대로 둔다.
-    fn on_removed(&self, session_id: &str) {
+    fn on_removed(self: &Arc<Self>, session_id: &str) {
         self.lock().blocked.retain(|_, sid| sid != session_id);
         let as_tag = Uuid::parse_str(session_id).ok();
         let tag = self
@@ -1122,7 +1456,7 @@ impl TeamHub {
     }
 
     /// 보드에 없는 팀원을 뺀다(이벤트를 놓쳤을 때).
-    fn prune(&self) {
+    fn prune(self: &Arc<Self>) {
         let tags: Vec<Uuid> = self.lock().slots.keys().copied().collect();
         let sessions = self.board.sessions(None);
         for tag in tags {
@@ -1335,6 +1669,7 @@ impl TeamHub {
             if team.paused {
                 return;
             }
+            let leaderless = team.leader.is_none();
             let team = team.id.clone();
             let Some(slot) = st.slots.get_mut(&tag) else {
                 return;
@@ -1347,6 +1682,17 @@ impl TeamHub {
             }
             let item = slot.queue.pop_front().unwrap();
             if item.team != team {
+                continue;
+            }
+            // 리더가 끝난 팀에는 새 작업을 넣지 않는다.
+            if item.task.is_some() && leaderless {
+                st.set_delivery(
+                    &self.bus,
+                    &team,
+                    item.msg,
+                    &item.sid,
+                    DeliveryState::Dropped,
+                );
                 continue;
             }
             slot.sid = session.id.clone();
@@ -1433,6 +1779,12 @@ fn action_for(tag: Uuid, s: &Session, typing: bool) -> Action {
         return Action::Queue;
     }
     decide(s.status, typing)
+}
+
+/// 작업을 넣을 만큼 쉬고 있다: `idle` 또는 첫 hook을 받은 `starting`(전달 규칙과 같다, DESIGN.md 4.9).
+/// 새로 띄운 팀원은 첫 지시 전까지 `starting`이다.
+fn free_for_task(tag: Uuid, s: &Session) -> bool {
+    s.status == Status::Idle || s.status == Status::Starting && s.id != tag.to_string()
 }
 
 /// 받는 세션을 고른다. 하나라도 팀 밖이면 전부 거절한다.
@@ -2382,8 +2734,9 @@ mod tests {
         assert_eq!(specs[0].face, Some(2));
         assert!(e.hub.spawn_ok(&e.team, generation, "ui"));
         assert!(!e.hub.spawn_ok(&e.team, generation, "db"));
-        // 이미 팀원이 된 이름은 띄우지 않는다.
-        e.member("su", "ui");
+        // 이미 팀원이 된 이름은 띄우지 않는다. 일하는 중이라 작업도 아직 안 넣는다.
+        let ui = e.member("su", "ui");
+        e.status("su", ui, Status::Working);
         assert!(!e.hub.spawn_ok(&e.team, generation, "ui"));
         assert_eq!(e.hub.start_plan(&e.team).unwrap(), (generation, vec![]));
         e.hub.cancel_plan(&e.team).unwrap();
@@ -3023,5 +3376,244 @@ mod tests {
         after_enter().await;
         e.stop("sb", b, Some("끝"), 0);
         assert_eq!(e.replies()[0].reply_to, Some(next.id));
+    }
+
+    // ---- 작업 배정·보고 (4.9) ----
+
+    impl Env {
+        /// 리더(이름 `대장`, 세션 `sl`)를 넣는다.
+        fn leader(&self) -> Uuid {
+            let lead = self.session("sl", Some("대장"));
+            self.hub
+                .join_spawned(
+                    &self.team,
+                    lead,
+                    false,
+                    &MemberSpec::default(),
+                    &[],
+                    Some("ab".repeat(32)),
+                )
+                .unwrap();
+            lead
+        }
+
+        /// 계획을 내고 시작한다. `tasks`: (제목, 담당, deps).
+        fn run_plan(&self, lead: Uuid, tasks: &[(&str, &str, &[u32])]) {
+            let tasks: Vec<_> = tasks
+                .iter()
+                .map(|(t, a, d)| {
+                    serde_json::json!({"title": t, "spec": format!("{t} 내용"), "assignee": a, "deps": d})
+                })
+                .collect();
+            self.hub
+                .submit_plan(lead, plan_input(serde_json::json!({ "tasks": tasks })))
+                .unwrap();
+            self.hub.start_plan(&self.team).unwrap();
+        }
+
+        fn task_status(&self, id: u32) -> super::super::TaskStatus {
+            let team = self.hub.snapshot().into_iter().next().unwrap();
+            let plan = team.plan.unwrap();
+            plan.tasks.iter().find(|t| t.id == id).unwrap().status
+        }
+
+        /// `sid`에 쓴 글 중 `needle`이 든 것의 수.
+        fn wrote(&self, sid: &str, needle: &str) -> usize {
+            self.writes()
+                .iter()
+                .filter(|(s, d)| s == sid && d.contains(needle))
+                .count()
+        }
+
+        fn chain(&self) -> u32 {
+            self.hub.lock().limiter.chain(&self.team)
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ready_task_is_pasted_to_idle_assignee_once() {
+        let e = Env::new();
+        let lead = e.leader();
+        let api = e.member("sa", "api");
+        let before = e.chain();
+        e.run_plan(lead, &[("서버", "api", &[])]);
+        // 계획 제출 하나만 센다.
+        let before = before + 1;
+        assert_eq!(e.wrote("sa", "작업 1:"), 1);
+        let body =
+            "작업 1: 서버\n서버 내용\n끝나면 team done 1 한 줄 요약, 못 하면 team failed 1 이유";
+        assert_eq!(e.writes()[0], ("sa".into(), pasted(Some("대장"), body)));
+        assert_eq!(e.task_status(1), super::super::TaskStatus::Running);
+        let m = e
+            .said()
+            .into_iter()
+            .find(|m| m.kind == MessageKind::Task)
+            .unwrap();
+        assert_eq!(m.task, Some(1));
+        assert_eq!(m.from.as_deref(), Some("sl"));
+        assert_eq!(m.to, vec!["sa".to_string()]);
+        // 배정은 반복 방지에 안 센다.
+        assert_eq!(e.chain(), before);
+        after_enter().await;
+        e.status("sa", api, Status::Working);
+        e.status("sa", api, Status::Idle);
+        after_enter().await;
+        assert_eq!(e.wrote("sa", "작업 1:"), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn done_opens_next_and_tells_leader() {
+        let e = Env::new();
+        let lead = e.leader();
+        let api = e.member("sa", "api");
+        e.run_plan(lead, &[("서버", "api", &[]), ("화면", "api", &[1])]);
+        after_enter().await;
+        e.status("sa", api, Status::Working);
+        let m = e.hub.report(api, 1, true, Some("다 했다\x07")).unwrap();
+        assert_eq!(m.kind, MessageKind::Task);
+        assert_eq!(m.task, Some(1));
+        assert_eq!(m.from.as_deref(), Some("sa"));
+        assert_eq!(m.to, vec!["sl".to_string()]);
+        assert_eq!(m.text, "작업 1 끝: 다 했다");
+        assert_eq!(e.wrote("sl", "[팀 · api에게서] 작업 1 끝: 다 했다"), 1);
+        assert_eq!(e.task_status(1), super::super::TaskStatus::Done);
+        assert_eq!(e.task_status(2), super::super::TaskStatus::Ready);
+        assert_eq!(e.wrote("sa", "작업 2:"), 0);
+        e.status("sa", api, Status::Idle);
+        assert_eq!(e.wrote("sa", "작업 2:"), 1);
+        assert_eq!(e.task_status(2), super::super::TaskStatus::Running);
+        after_enter().await;
+        e.status("sa", api, Status::Working);
+        e.hub.report(api, 2, true, None).unwrap();
+        let all: Vec<_> = e
+            .said()
+            .into_iter()
+            .filter(|m| m.text == "작업 모두 끝")
+            .collect();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].from, None);
+        assert_eq!(all[0].from_name.as_deref(), Some("pitwall"));
+        assert_eq!(all[0].to, vec!["sl".to_string()]);
+        // 두 번째 보고는 409이고 안내도 다시 없다.
+        assert_eq!(
+            e.hub.report(api, 2, true, None).unwrap_err(),
+            TeamError::TaskNotRunning
+        );
+        assert_eq!(
+            e.said().iter().filter(|m| m.text == "작업 모두 끝").count(),
+            1
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn member_end_fails_its_task_and_tells_leader() {
+        let e = Env::new();
+        let lead = e.leader();
+        e.member("sa", "api");
+        e.run_plan(lead, &[("서버", "api", &[])]);
+        assert_eq!(e.task_status(1), super::super::TaskStatus::Running);
+        e.hub.remove_member(&e.team, "sa").unwrap();
+        let team = e.hub.snapshot().into_iter().next().unwrap();
+        let t = &team.plan.unwrap().tasks[0];
+        assert_eq!(t.status, super::super::TaskStatus::Failed);
+        assert_eq!(t.result.as_deref(), Some("팀원이 끝남"));
+        assert_eq!(e.wrote("sl", "[팀 · pitwall] api 끝남 · 작업 1 실패"), 1);
+        let note = e.said().into_iter().last().unwrap();
+        assert_eq!(note.text, "api 끝남 · 작업 1 실패");
+        assert_eq!(note.from_name.as_deref(), Some("pitwall"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn paused_team_does_not_dispatch_until_resume() {
+        let e = Env::new();
+        let lead = e.leader();
+        let api = e.member("sa", "api");
+        e.status("sa", api, Status::Working);
+        e.run_plan(lead, &[("서버", "api", &[])]);
+        e.hub.lock().book.get_mut(&e.team).unwrap().paused = true;
+        e.status("sa", api, Status::Idle);
+        assert_eq!(e.wrote("sa", "작업 1:"), 0);
+        assert_eq!(e.task_status(1), super::super::TaskStatus::Ready);
+        e.hub.resume(&e.team).unwrap();
+        assert_eq!(e.wrote("sa", "작업 1:"), 1);
+        assert_eq!(e.task_status(1), super::super::TaskStatus::Running);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn leader_end_stops_dispatch() {
+        let e = Env::new();
+        let lead = e.leader();
+        let api = e.member("sa", "api");
+        e.status("sa", api, Status::Working);
+        e.run_plan(lead, &[("서버", "api", &[])]);
+        e.hub.remove_member(&e.team, "sl").unwrap();
+        e.status("sa", api, Status::Idle);
+        after_enter().await;
+        assert_eq!(e.wrote("sa", "작업 1:"), 0);
+        // 계획은 사용자가 볼 수 있게 남는다.
+        assert_eq!(e.task_status(1), super::super::TaskStatus::Ready);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn queued_task_dropped_when_leader_ends() {
+        let e = Env::new();
+        let lead = e.leader();
+        e.member("sa", "api");
+        // 치다 만 줄이 있어 배정은 큐에서 기다린다.
+        e.hub.on_user_input("sa", b"x");
+        e.run_plan(lead, &[("서버", "api", &[])]);
+        let m = e
+            .said()
+            .into_iter()
+            .find(|m| m.kind == MessageKind::Task)
+            .unwrap();
+        assert_eq!(e.state(m.id, "sa"), DeliveryState::Queued);
+        e.hub.remove_member(&e.team, "sl").unwrap();
+        e.hub.on_user_input("sa", b"\x03");
+        after_enter().await;
+        assert_eq!(e.wrote("sa", "작업 1:"), 0);
+        assert_eq!(e.state(m.id, "sa"), DeliveryState::Dropped);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn new_member_gets_task_after_first_hook() {
+        let e = Env::new();
+        let lead = e.leader();
+        let tag = Uuid::new_v4();
+        e.board
+            .register_owned(tag, e.proj.clone(), None, Timestamp::now());
+        e.board.rename(&tag.to_string(), Some("ui")).unwrap();
+        e.hub
+            .join_spawned(&e.team, tag, false, &MemberSpec::default(), &[], None)
+            .unwrap();
+        e.run_plan(lead, &[("화면", "ui", &[])]);
+        // 첫 hook 전(시작 대화상자일 수 있음)에는 넣지 않는다.
+        assert_eq!(e.wrote(&tag.to_string(), "작업 1:"), 0);
+        e.hook(HookKind::SessionStart, "su", tag, |_| {});
+        e.hub.on_session(&e.get("su"));
+        assert_eq!(e.get("su").status, Status::Starting);
+        assert_eq!(e.wrote("su", "작업 1:"), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn member_cannot_close_others_task() {
+        let e = Env::new();
+        let lead = e.leader();
+        e.member("sa", "api");
+        let ui = e.member("su", "ui");
+        e.run_plan(lead, &[("서버", "api", &[])]);
+        assert_eq!(
+            e.hub.report(ui, 1, true, None).unwrap_err(),
+            TeamError::NotLeader
+        );
+        assert_eq!(
+            e.hub.report(ui, 9, true, None).unwrap_err(),
+            TeamError::UnknownTask
+        );
+        assert_eq!(e.task_status(1), super::super::TaskStatus::Running);
+        // 리더는 남의 작업도 닫는다(비밀값 확인은 서버).
+        let m = e.hub.report(lead, 1, false, Some("막힘")).unwrap();
+        assert_eq!(m.text, "작업 1 실패: 막힘");
+        assert_eq!(e.task_status(1), super::super::TaskStatus::Failed);
     }
 }

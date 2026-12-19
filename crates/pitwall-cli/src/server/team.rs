@@ -20,7 +20,7 @@ use uuid::Uuid;
 use super::api::error;
 use super::{AppState, LEADER_HEADER, TAG_HEADER};
 
-/// 리더 계획 본문 상한 (DESIGN.md 4.9 `team plan -`).
+/// 리더 계획·작업 보고 본문 상한 (DESIGN.md 4.9 `team plan -`).
 const PLAN_MAX_BYTES: usize = 64 * 1024;
 /// [시작] 뒤 새 팀원을 띄울 때 앞 세션의 첫 hook을 기다리는 최대 시간.
 const FIRST_HOOK_WAIT: Duration = Duration::from_secs(30);
@@ -44,6 +44,7 @@ pub(super) fn team_error(e: TeamError) -> Response {
         TeamError::NotLeader => (StatusCode::FORBIDDEN, "not_leader"),
         TeamError::NoPlan => (StatusCode::CONFLICT, "no_plan"),
         TeamError::UnknownTask => (StatusCode::NOT_FOUND, "unknown_task"),
+        TeamError::TaskNotRunning => (StatusCode::CONFLICT, "task_not_running"),
         TeamError::TooLarge => (StatusCode::BAD_REQUEST, "too_large"),
         // 계획 오류 코드를 그대로 돌려준다.
         TeamError::InvalidPlan(code) => (StatusCode::BAD_REQUEST, code),
@@ -338,6 +339,52 @@ pub async fn tasks(State(st): State<AppState>, headers: HeaderMap) -> Response {
     match st.teams.tasks(tag) {
         Ok(list) => Json(list).into_response(),
         Err(_) => not_member(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum TaskStatusBody {
+    Done,
+    Failed,
+}
+
+#[derive(Deserialize)]
+struct TaskBody {
+    task: u32,
+    status: TaskStatusBody,
+    #[serde(default)]
+    text: Option<String>,
+}
+
+/// 세션 CLI(`team done|failed`)의 작업 보고 → 201 채널 `task`. 남의 작업은 리더 비밀값이 맞아야 한다.
+pub async fn report_task(State(st): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    let tag = match member_tag(&st, &headers) {
+        Ok(tag) => tag,
+        Err(d) => return d.into_response(),
+    };
+    if body.len() > PLAN_MAX_BYTES {
+        return team_error(TeamError::TooLarge);
+    }
+    // 보고 글은 로그에 남기지 않는다.
+    let Ok(b) = serde_json::from_slice::<TaskBody>(&body) else {
+        return error(StatusCode::BAD_REQUEST, "invalid_body");
+    };
+    match st.teams.owns_task(tag, b.task) {
+        Ok(true) => {}
+        Ok(false) => {
+            if let Err(d) = leader_tag(&st, &headers) {
+                return d.into_response();
+            }
+        }
+        Err(TeamError::NotInTeam) => return not_member(),
+        Err(e) => return team_error(e),
+    }
+    let ok = matches!(b.status, TaskStatusBody::Done);
+    match st.teams.report(tag, b.task, ok, b.text.as_deref()) {
+        Ok(m) => (StatusCode::CREATED, Json(m)).into_response(),
+        Err(TeamError::NotInTeam) if st.teams.team_of(tag).is_none() => not_member(),
+        Err(e) => team_error(e),
     }
 }
 
@@ -2205,6 +2252,138 @@ mod tests {
             )
             .unwrap_err();
         assert_eq!(err, super::TeamError::LeaderTaken);
+        stop_all(&st);
+    }
+
+    fn task_req(tag: Option<&str>, key: Option<&str>, body: String) -> Request<Body> {
+        let mut r = authed("POST", "/api/team/task").header("content-type", "application/json");
+        if let Some(tag) = tag {
+            r = r.header(super::TAG_HEADER, tag);
+        }
+        if let Some(key) = key {
+            r = r.header(super::super::LEADER_HEADER, key);
+        }
+        r.body(Body::from(body)).unwrap()
+    }
+
+    #[tokio::test]
+    async fn task_report_needs_owner_or_leader_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = holding_state(dir.path());
+        let (_, project) = repo_project(&st, dir.path());
+        let team = new_team(&st, &project, "리뷰").await;
+        let leader = launch_leader(&st, &project, &team).await;
+        let api = launch_member(&st, &project, &team, "api").await;
+        let ui = launch_member(&st, &project, &team, "ui").await;
+        let outsider = launch(&st, &project).await;
+        // 첫 hook을 받은 팀원에게 [시작]이 바로 작업을 넣는다.
+        bind(&st, &api, "c-api");
+        bind(&st, &ui, "c-ui");
+        let (s, _) = submit(
+            &st,
+            &leader,
+            json!({"tasks": [task("서버", "api", &[]), task("화면", "ui", &[])]}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED);
+        assert_eq!(start(&st, &team).await.0, StatusCode::OK);
+        let tasks = team_json(&st, &project, &team).await["plan"]["tasks"].clone();
+        assert_eq!(tasks[0]["status"], "running");
+        assert_eq!(tasks[1]["status"], "running");
+        let (lt, at, ut, ot) = (
+            tag_of(&leader),
+            tag_of(&api),
+            tag_of(&ui),
+            tag_of(&outsider),
+        );
+        let done = |task: u32| json!({"task": task, "status": "done", "text": "요약"}).to_string();
+        let wrong = "cd".repeat(32);
+        for (tag, k, body, status, code) in [
+            (None, None, done(1), StatusCode::FORBIDDEN, "not_in_team"),
+            (
+                Some(&ot),
+                Some(key()),
+                done(1),
+                StatusCode::FORBIDDEN,
+                "not_in_team",
+            ),
+            // 남의 작업: 팀원은 비밀값이 없어 안 되고, 리더도 비밀값이 맞아야 한다.
+            (
+                Some(&ut),
+                None,
+                done(1),
+                StatusCode::FORBIDDEN,
+                "not_leader",
+            ),
+            (
+                Some(&ut),
+                Some(key()),
+                done(1),
+                StatusCode::FORBIDDEN,
+                "not_leader",
+            ),
+            (
+                Some(&lt),
+                None,
+                done(1),
+                StatusCode::FORBIDDEN,
+                "not_leader",
+            ),
+            (
+                Some(&lt),
+                Some(wrong),
+                done(1),
+                StatusCode::FORBIDDEN,
+                "not_leader",
+            ),
+            (
+                Some(&at),
+                None,
+                done(9),
+                StatusCode::NOT_FOUND,
+                "unknown_task",
+            ),
+            (
+                Some(&at),
+                None,
+                json!({"task": 1, "status": "maybe"}).to_string(),
+                StatusCode::BAD_REQUEST,
+                "invalid_body",
+            ),
+            (
+                Some(&at),
+                None,
+                json!({"task": 1, "status": "done", "text": "가".repeat(30_000)}).to_string(),
+                StatusCode::BAD_REQUEST,
+                "too_large",
+            ),
+        ] {
+            let (s, _, out) =
+                send(&st, task_req(tag.map(String::as_str), k.as_deref(), body)).await;
+            assert_eq!(s, status, "{tag:?} {out}");
+            assert_eq!(parse(&out), json!({"error": code}));
+        }
+        let tasks = team_json(&st, &project, &team).await["plan"]["tasks"].clone();
+        assert_eq!(tasks[0]["status"], "running");
+        let (s, _, out) = send(&st, task_req(Some(&at), None, done(1))).await;
+        assert_eq!(s, StatusCode::CREATED, "{out}");
+        let m = parse(&out);
+        assert_eq!(m["kind"], "task");
+        assert_eq!(m["task"], 1);
+        assert_eq!(m["from"], "c-api");
+        assert_eq!(m["to"], json!([leader.id]));
+        assert_eq!(m["text"], "작업 1 끝: 요약");
+        let (s, _, out) = send(&st, task_req(Some(&at), None, done(1))).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{out}");
+        assert_eq!(parse(&out), json!({"error": "task_not_running"}));
+        // 리더는 비밀값으로 남의 작업을 닫는다.
+        let failed = json!({"task": 2, "status": "failed"}).to_string();
+        let (s, _, out) = send(&st, task_req(Some(&lt), Some(&key()), failed)).await;
+        assert_eq!(s, StatusCode::CREATED, "{out}");
+        assert_eq!(parse(&out)["text"], "작업 2 실패");
+        let tasks = team_json(&st, &project, &team).await["plan"]["tasks"].clone();
+        assert_eq!(tasks[0]["status"], "done");
+        assert_eq!(tasks[1]["status"], "failed");
         stop_all(&st);
     }
 }

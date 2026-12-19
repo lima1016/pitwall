@@ -305,6 +305,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/team/send", post(team::send_session))
         .route("/api/team/plan", post(team::submit_plan))
         .route("/api/team/tasks", get(team::tasks))
+        .route("/api/team/task", post(team::report_task))
         .route(
             "/api/projects/{id}/groups/{group}",
             patch(api::update_group).delete(api::delete_group),

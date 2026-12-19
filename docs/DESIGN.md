@@ -234,7 +234,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | POST | `/api/teams/:id/resume` | 멈춤 풀기(앱만) → 204 |
 | POST | `/api/teams/:id/plan/start`·`plan/cancel`·`asks/:msg` | 앱: start `{ claude_permission? }` → 200 Team(새 팀원을 하나씩 띄움, 4.9), cancel → 204(제안은 지우고, 시작한 계획은 `ready`·`pending` 작업만), asks `{ text }` → 201 `TeamMessage`. 409 `no_plan`·`already_answered`·`team_paused`(멈춘 팀의 start, 계획은 제안 그대로), 400 `invalid_text`·`invalid_body`(start 본문, 없으면 기본값) |
 | POST | `/api/team/plan`·`ask`·`permission` | 세션 CLI(리더): plan `{ tasks: [{ title, spec, assignee, deps? }], new_members?: [{ name, duty?, face? }] }`(400 계획 오류 코드, 4.9), ask `{ question, options?, task? }`, permission `{ request, decision: "allow"\|"deny", reason(1~500자) }`. plan·ask → 201 `TeamMessage`, permission → 204. 400 `invalid_text`(ask 길이·이유 없음·500자 초과)·`too_large`, 404(요청 없음·이미 답함) |
-| GET·POST | `/api/team/tasks`(tag → 200 `[Task]`)·`/api/team/task` | 세션 CLI: `{ task, status: "done"\|"failed", text? }` → 201 `TeamMessage`. 담당 본인 또는 리더, 아니면 403 `not_leader`. 404 `unknown_task` |
+| GET·POST | `/api/team/tasks`(tag → 200 `[Task]`)·`/api/team/task` | 세션 CLI: `{ task, status: "done"\|"failed", text? }` → 201 `TeamMessage`. 담당 본인 또는 리더, 아니면 403 `not_leader`. 404 `unknown_task`, 409 `task_not_running`(진행 중 아님) |
 
 **메모리·git·파일·worktree**
 
