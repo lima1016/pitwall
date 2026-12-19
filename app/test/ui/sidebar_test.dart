@@ -96,12 +96,11 @@ Session session(String id, {String? project = 'p1', Status status = Status.worki
   projectId: project,
   workspace: r'C:\git\app',
   branch: null,
-  origin: tag == null ? const ObservedOrigin() : OwnedOrigin(tag),
+  origin: OwnedOrigin(tag ?? id),
   status: status,
   currentActivity: null,
   lastPrompt: null,
   pending: null,
-  stale: false,
   startedAt: null,
   updatedAt: null,
 );
@@ -517,13 +516,12 @@ void main() {
     });
 
     testWidgets('등록 해제는 확인 창에서 [등록 해제]를 눌러야 1건, [취소]면 0건', (tester) async {
-      // 돌고 있는 pitwall 세션만 센다: 끝난 것·지켜보기만 하는 것·다른 프로젝트 것은 빼고 1개.
+      // 돌고 있는 세션만 센다: 끝난 것·다른 프로젝트 것은 빼고 1개.
       final c = await pumpSidebar(
         tester,
         sessions: [
           session('a', project: 'p2', tag: 't-a'),
           session('b', project: 'p2', tag: 't-b', status: Status.stopped),
-          session('c', project: 'p2'),
           session('d', project: 'p1', tag: 't-d'),
         ],
       );

@@ -11,7 +11,7 @@ import 'package:pitwall_app/settings/app_settings.dart';
 
 void main() {
   test('session_agent_defaults_to_claude: 없거나 모르는 값이면 Claude Code', () {
-    final base = {'id': 's1', 'workspace': r'C:\w', 'origin': 'observed', 'status': 'idle'};
+    final base = {'id': 's1', 'workspace': r'C:\w', 'origin': {'kind': 'owned', 'tag': 's1'}, 'status': 'idle'};
     expect(Session.fromJson(base)!.agent, Agent.claude);
     expect(Session.fromJson({...base, 'agent': 'codex'})!.agent, Agent.codex);
     expect(Session.fromJson({...base, 'agent': 'gemini'})!.agent, Agent.claude);

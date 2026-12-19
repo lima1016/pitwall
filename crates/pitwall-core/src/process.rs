@@ -151,13 +151,36 @@ const POLL_EVERY: Duration = Duration::from_millis(20);
 /// 멈춘 git(네트워크 드라이브, 끝나지 않는 hook)이 blocking 스레드를 영영 잡지 않게 한다.
 /// stdout/stderr는 따로 스레드에서 읽는다(파이프가 차서 서로 기다리는 일이 없게).
 /// 죽인 프로세스의 손자가 파이프를 쥐고 있어도 기다리지 않는다(읽는 스레드는 그냥 놓아 둔다).
+/// 시간이 지나면 그 아래 프로세스까지 끝낸다([`Tree`], 멈춘 네트워크 git의 ssh·git-remote-https).
 pub fn output_with_timeout(cmd: &mut Command, timeout: Duration) -> io::Result<Output> {
+    output_with_timeout_input(cmd, timeout, None)
+}
+
+/// [`output_with_timeout`]에 stdin으로 `input`을 넣는다(따로 스레드에서 쓰고 닫는다).
+/// 커밋 메시지·PR 본문처럼 명령줄에 싣지 않을 값에 쓴다.
+pub fn output_with_timeout_input(
+    cmd: &mut Command,
+    timeout: Duration,
+    input: Option<Vec<u8>>,
+) -> io::Result<Output> {
     let deadline = Instant::now() + timeout;
+    Tree::prepare(cmd);
     let mut child = cmd
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
+    let tree = Tree::attach(&child);
+    if let (Some(bytes), Some(mut stdin)) = (input, child.stdin.take()) {
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let _ = stdin.write_all(&bytes);
+        });
+    }
     let read_all = |pipe: Option<Box<dyn Read + Send>>| {
         let (tx, rx) = mpsc::channel();
         if let Some(mut pipe) = pipe {
@@ -190,8 +213,7 @@ pub fn output_with_timeout(cmd: &mut Command, timeout: Duration) -> io::Result<O
         }
         let now = Instant::now();
         if now >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
+            tree.kill(&mut child);
             return Err(timed_out());
         }
         std::thread::sleep(POLL_EVERY.min(deadline - now));
@@ -206,6 +228,68 @@ pub fn output_with_timeout(cmd: &mut Command, timeout: Duration) -> io::Result<O
         stdout: collect(stdout)?,
         stderr: collect(stderr)?,
     })
+}
+
+/// 직접 띄운 프로세스와 그 아래 프로세스. 시간이 지났을 때만 함께 끝낸다([`Tree::kill`]).
+/// 제때 끝나면 아무것도 끝내지 않는다: git이 뒤에 남기는 작업(`gc --auto` 등)은 그대로 둔다.
+/// Windows는 Job(`BREAKAWAY_OK`만)에 넣었다가 끝낼 때 `KILL_ON_JOB_CLOSE`를 켜고 닫는다. 띄운 뒤에 넣으므로
+/// 그 사이 만든 손자는 빠질 수 있고, Job에 못 넣으면 직접 자식만 끝낸다. unix는 새 프로세스 그룹째 끝낸다.
+struct Tree {
+    #[cfg(windows)]
+    job: Option<win32job::Job>,
+}
+
+impl Tree {
+    /// 띄우기 전에: unix는 새 프로세스 그룹으로 띄운다.
+    fn prepare(cmd: &mut Command) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+        #[cfg(not(unix))]
+        let _ = cmd;
+    }
+
+    fn attach(child: &std::process::Child) -> Self {
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            let mut info = win32job::ExtendedLimitInfo::new();
+            info.limit_breakaway_ok();
+            let job = win32job::Job::create_with_limit_info(&info)
+                .ok()
+                .filter(|job| job.assign_process(child.as_raw_handle() as isize).is_ok());
+            Tree { job }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = child;
+            Tree {}
+        }
+    }
+
+    /// 직접 자식과 그 아래를 끝내고 직접 자식을 거둔다.
+    fn kill(self, child: &mut std::process::Child) {
+        #[cfg(windows)]
+        if let Some(job) = self.job {
+            let mut info = win32job::ExtendedLimitInfo::new();
+            info.limit_breakaway_ok().limit_kill_on_job_close();
+            let _ = job.set_extended_limit_info(&info);
+            drop(job);
+        }
+        #[cfg(unix)]
+        {
+            let _ = command("kill")
+                .args(["-KILL", "--", &format!("-{}", child.id())])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
 }
 
 /// 출력은 버리고 끝날 때까지 기다린다. `timeout`이 지나면 None. Windows는 Job(`KILL_ON_JOB_CLOSE`)에 넣어
@@ -264,6 +348,32 @@ pub fn parent_map() -> std::collections::HashMap<u32, u32> {
     }
 }
 
+/// 이 서버(`127.0.0.1:<server_port>`)로 붙은 루프백 연결 중 상대 포트가 `peer_port`인 것을 연 프로세스 id
+/// (DESIGN.md 7장 12). TCP 표를 못 읽거나 없으면 None. Windows만 본다(그 밖은 늘 None = 세션 밖).
+#[cfg(windows)]
+pub fn loopback_peer_pid(peer_port: u16, server_port: u16) -> Option<u32> {
+    use netstat_esr::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo};
+    let sockets =
+        netstat_esr::get_sockets_info(AddressFamilyFlags::IPV4, ProtocolFlags::TCP).ok()?;
+    sockets.iter().find_map(|s| match &s.protocol_socket_info {
+        ProtocolSocketInfo::Tcp(t)
+            if t.local_port == peer_port
+                && t.remote_port == server_port
+                && t.local_addr.is_loopback() =>
+        {
+            // 닫히는 중(TIME_WAIT)인 연결은 주인이 0이다: 모름.
+            s.associated_pids.first().copied().filter(|pid| *pid != 0)
+        }
+        _ => None,
+    })
+}
+
+/// Windows 밖은 아직 판정하지 않는다(macOS에서 netstat-esr가 연결을 찾지 못함, Linux는 빌드 안 됨).
+#[cfg(not(windows))]
+pub fn loopback_peer_pid(_peer_port: u16, _server_port: u16) -> Option<u32> {
+    None
+}
+
 /// 프로세스를 만든 시각(비교용 값). Windows는 `GetProcessTimes`의 만든 시각, 열 수 없으면 None.
 /// 그 밖은 부모가 끝나면 init이 새 부모가 되어(ppid가 바뀜) 비교할 필요가 없으므로 늘 `Some(0)`.
 pub fn birth_time(pid: u32) -> Option<u64> {
@@ -297,6 +407,25 @@ fn parse_ps_parents(text: &str) -> std::collections::HashMap<u32, u32> {
 mod tests {
     use super::*;
 
+    /// 같은 프로세스가 연 루프백 연결의 주인은 이 프로세스다. 없는 연결은 None.
+    #[cfg(windows)]
+    #[test]
+    fn loopback_peer_pid_finds_this_process() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let server_port = server.local_addr().unwrap().port();
+        let client = std::net::TcpStream::connect(("127.0.0.1", server_port)).unwrap();
+        let _accepted = server.accept().unwrap();
+        let peer_port = client.local_addr().unwrap().port();
+        assert_eq!(
+            loopback_peer_pid(peer_port, server_port),
+            Some(std::process::id())
+        );
+        assert_eq!(
+            loopback_peer_pid(peer_port, server_port.wrapping_add(1)),
+            None
+        );
+    }
+
     /// 시간이 지나면 손자 프로세스까지 끝낸다 (`codex delete`: node → codex.exe).
     #[cfg(windows)]
     #[test]
@@ -325,6 +454,77 @@ mod tests {
             String::from_utf8_lossy(&out.stdout).trim(),
             "0",
             "ping이 남았다"
+        );
+    }
+
+    /// `-n <n>`으로 띄운 ping 수 (Windows). 다른 시험과 겹치지 않게 시험마다 다른 n을 쓴다.
+    #[cfg(windows)]
+    fn pings(n: u32) -> String {
+        let out = command("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                &format!(
+                    "@(Get-CimInstance Win32_Process -Filter \"Name='PING.EXE'\" | Where-Object {{ $_.CommandLine -like '*-n {n} *' }}).Count"
+                ),
+            ])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    /// 멈춘 git이 띄운 ssh·git-remote-https처럼, 시간이 지나면 직접 자식 아래 프로세스까지 끝낸다.
+    #[cfg(windows)]
+    #[test]
+    fn output_with_timeout_kills_grandchildren() {
+        let mut slow = command("cmd");
+        slow.args(["/c", "ping -n 38 127.0.0.1"]);
+        let t = Instant::now();
+        let err = output_with_timeout(&mut slow, Duration::from_millis(800)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        assert!(t.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(pings(38), "0", "ping이 남았다");
+    }
+
+    /// 제때 끝나면 뒤에 남긴 프로세스(git `gc --auto` 등)는 건드리지 않는다.
+    #[cfg(windows)]
+    #[test]
+    fn output_with_timeout_leaves_background_work_on_success() {
+        // 파이프를 물려받지 않는 배경 작업(창 없이)을 남기고 끝난다.
+        let mut quick = command("powershell");
+        quick.args([
+            "-NoProfile",
+            "-Command",
+            "Start-Process -WindowStyle Hidden ping -ArgumentList '-n','39','127.0.0.1'",
+        ]);
+        let out = output_with_timeout(&mut quick, Duration::from_secs(10)).unwrap();
+        assert!(out.status.success());
+        std::thread::sleep(Duration::from_millis(500));
+        let left = pings(39);
+        let _ = command("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                "Get-CimInstance Win32_Process -Filter \"Name='PING.EXE'\" | Where-Object { $_.CommandLine -like '*-n 39 *' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }",
+            ])
+            .output();
+        assert_eq!(left, "1", "뒤에 남긴 ping까지 끝냈다");
+    }
+
+    /// unix도 시간이 지나면 프로세스 그룹째 끝낸다.
+    #[cfg(unix)]
+    #[test]
+    fn output_with_timeout_kills_process_group() {
+        let mut slow = command("sh");
+        slow.args(["-c", "sleep 38 & sleep 38; wait"]);
+        let err = output_with_timeout(&mut slow, Duration::from_millis(500)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        std::thread::sleep(Duration::from_millis(300));
+        let left = command("pgrep").args(["-f", "sleep 38"]).output().unwrap();
+        assert!(
+            String::from_utf8_lossy(&left.stdout).trim().is_empty(),
+            "sleep이 남았다"
         );
     }
 

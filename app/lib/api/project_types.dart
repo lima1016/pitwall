@@ -205,7 +205,12 @@ enum CleanBlock {
 
 /// `GET /api/projects/:id/worktrees/cleanable` (M6.1 "정리 가능 표시").
 class CleanableReport {
-  const CleanableReport({this.paths = const [], this.blocked = const [], this.archived = const []});
+  const CleanableReport({
+    this.paths = const [],
+    this.blocked = const [],
+    this.archived = const [],
+    this.unmerged = const {},
+  });
 
   /// 지워도 잃을 게 없는 worktree 경로.
   final List<String> paths;
@@ -215,6 +220,9 @@ class CleanableReport {
 
   /// 보관됨: worktree 없는 안 합친 로컬 브랜치 (최근 커밋 순). 옛 서버는 비어 있다.
   final List<String> archived;
+
+  /// 안 합친 worktree(서버가 준 경로) → 기준에 없는 커밋 수. 못 센 것·옛 서버는 없다.
+  final Map<String, int> unmerged;
 }
 
 /// [CleanableReport]. 이상한 값과 모르는 이유는 건너뛴다.
@@ -235,6 +243,12 @@ CleanableReport parseCleanable(Object? json) {
       for (final a in _as<List>(m?['archived']) ?? const [])
         if (_as<String>(_as<Map>(a)?['branch']) case final b? when b.isNotEmpty) b,
     ],
+    unmerged: {
+      for (final b in _as<List>(m?['blocked']) ?? const [])
+        if (_as<Map>(b) case final e?)
+          if ((_as<String>(e['path']), _as<int>(e['unmerged'])) case (final path?, final n?))
+            if (path.isNotEmpty && n > 0) path: n,
+    },
   );
 }
 
@@ -243,7 +257,7 @@ class WorktreeRemoved {
   const WorktreeRemoved({required this.branch, required this.branchDeleted});
   final String branch;
 
-  /// 합쳐진 브랜치라 지웠다. false면 브랜치는 남아 있다.
+  /// 브랜치를 지웠다(합쳐졌거나 사용자가 골랐다). false면 브랜치는 남아 있다.
   final bool branchDeleted;
 
   static WorktreeRemoved parse(Object? json) {

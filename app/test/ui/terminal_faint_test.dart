@@ -122,6 +122,31 @@ void main() {
       expect(row(t), '❯  문');
     });
 
+    // 새 ConPTY(2026-12-19 기록): Claude Code가 보낸 글자 집합 되돌리기(ESC ( B, SI)가 그대로 온다. 칸을 차지하지 않는다.
+    test('ESC ( B 뒤의 SI는 커서를 옮기지 않는다', () {
+      final t = FaintTerminal(maxLines: 10, windowsPtyMode: true)..resize(40, 3);
+      t.write('\u276f\u00a0\r\x1b[2C');
+      t.write('\x1b(B\x0f\x1b[?2004h\x1b(B\x0f\x1b[?2004h');
+      expect(t.buffer.cursorX, 2);
+      t.write('a');
+      expect(row(t), '\u276f\u00a0a');
+    });
+
+    test('ESC ( B와 SI가 조각 경계에 걸쳐도 커서를 옮기지 않는다', () {
+      final t = FaintTerminal(maxLines: 10, windowsPtyMode: true)..resize(40, 3);
+      t.write('ab\x1b(');
+      t.write('B\x0fc');
+      expect(row(t), 'abc');
+    });
+
+    test('ESC ( B 뒤 다른 출력이 지난 뒤 홀로 온 SI는 그대로 한 칸 옮긴다', () {
+      final t = FaintTerminal(maxLines: 10, windowsPtyMode: true)..resize(40, 3);
+      t.write('\x1b(B\x0f\r\x1b[K\u276f ');
+      t.write('\x1b[?2004h\x0f');
+      t.write('\x1b[25l\x08e\x1b[K');
+      expect(row(t), '\u276f e');
+    });
+
     test('Windows가 아니면 SI는 커서를 옮기지 않는다', () {
       final t = FaintTerminal(maxLines: 10)..resize(40, 3);
       t.write('abc');

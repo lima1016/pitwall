@@ -22,40 +22,50 @@ import '../theme/tokens.dart';
 import '../ui/beat.dart';
 import '../ui/frame_cost.dart';
 import 'crew_painter.dart';
+import 'mong_motion.dart';
+import 'mong_player.dart';
 import 'pet_affine.dart';
 import 'pet_anim.dart';
 import 'pet_mood.dart';
 import 'pet_pacer.dart';
 import 'pet_settings.dart';
 
-Widget crewPicture(BuiltinPet pet, PetMood mood, double size, {ValueListenable<double>? clock, double start = 0}) => Image.asset(
-  'assets/pets/${pet.name}-${mood.name}.png',
-  width: size,
-  height: size,
-  // 원화 묶음이 바뀔 때 이전 그림을 새 좌표로 잘라 그리지 않는다.
-  key: CrewPainter.usesSheet(pet, mood) ? ValueKey((pet, mood)) : null,
-  gaplessPlayback: true,
-  excludeFromSemantics: true,
-  frameBuilder: (context, child, frame, sync) {
-    if (frame == null || child is! RawImage || child.image == null) return child;
-    if (clock == null && mood != PetMood.working && !CrewPainter.usesSheet(pet, mood)) return child;
-    return CustomPaint(
-      size: Size.square(size),
-      painter: CrewPainter(image: child.image!, pet: pet, mood: mood, clock: clock, start: start),
-    );
-  },
-  errorBuilder: (_, _, _) => builtinPetPicture(size),
-);
+Widget crewPicture(
+  BuiltinPet pet,
+  PetMood mood,
+  double size, {
+  ValueListenable<double>? clock,
+  double start = 0,
+  MongMotion? mongMotion,
+  bool continuing = false,
+}) {
+  final motion = pet == BuiltinPet.mong && clock != null ? mongMotion : null;
+  final name = motion?.row == null ? pet.name : 'mong-actions';
+  final asset = 'assets/pets/$name-${mood.name}.png';
+  final original = Image.asset(
+    asset,
+    width: size,
+    height: size,
+    // 원화 묶음이 바뀔 때 이전 그림을 새 좌표로 잘라 그리지 않는다.
+    key: ValueKey(asset),
+    gaplessPlayback: true,
+    excludeFromSemantics: true,
+    frameBuilder: (context, child, frame, sync) {
+      if (frame == null || child is! RawImage || child.image == null) return child;
+      return CustomPaint(
+        size: Size.square(size),
+        painter: CrewPainter(image: child.image!, pet: pet, mood: mood, clock: clock, start: start, mongMotion: motion),
+      );
+    },
+    errorBuilder: (_, _, _) => SizedBox.square(dimension: size),
+  );
+  if (motion == null || clock == null) return original;
+  return MongPlayer(motion: motion, continuing: continuing, size: size, clock: clock, start: start, fallback: original);
+}
 
-/// 가져온 그림이 없거나 읽히지 않을 때 기본 랙돌을 보여 준다.
-Widget builtinPetPicture(double size) => Image.asset(
-  'assets/pets/pit-idle.png',
-  key: const ValueKey('pet-builtin'),
-  width: size,
-  height: size,
-  fit: BoxFit.contain,
-  errorBuilder: (_, _, _) => SizedBox.square(dimension: size),
-);
+/// 가져온 그림이 없거나 읽히지 않을 때 기본 펫(쉬는 몽이)을 보여 준다.
+Widget builtinPetPicture(double size) =>
+    KeyedSubtree(key: const ValueKey('pet-builtin'), child: crewPicture(BuiltinPet.mong, PetMood.idle, size));
 
 /// 가져온 SVG(검사·정리된 글자). 그리기에 실패하면 조용히 내장 펫.
 Widget petPicture(String? svg, double size) {
@@ -263,6 +273,9 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
   /// 지금 상태 움직임이 시작된 시계 값, SVG 애니메이션 0초인 시계 값.
   double _moodStart = 0;
   double _svgStart = 0;
+  late final _mongMotions = MongMotions();
+  MongMotion? _mongMotion;
+  bool _mongContinuing = false;
 
   /// 도는 중이면 박자를 듣고([_onBeat]), 깨운 뒤 그 프레임 시각을 받을 콜백 id.
   bool _running = false;
@@ -430,7 +443,14 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
   }
 
   void _sync({required bool restart}) {
-    if (restart) _moodStart = _clockNow;
+    if (restart) {
+      _moodStart = _clockNow;
+      _mongMotion = null;
+      _mongContinuing = false;
+    }
+    if (widget.crew == BuiltinPet.mong && !_reduce) {
+      _mongMotion ??= _mongMotions.next(widget.mood);
+    }
     if (_shouldRun) {
       _start();
     } else {
@@ -491,7 +511,16 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
       return;
     }
     final origin = _origin ??= stamp - Duration(microseconds: (_clock.value * 1e6).round());
-    _clock.value = (stamp - origin).inMicroseconds / 1e6;
+    final now = (stamp - origin).inMicroseconds / 1e6;
+    if (_mongMotion != null && widget.mood != PetMood.done && now - _moodStart >= MongMotion.cycle) {
+      // 그림을 다시 빌드하거나 잠시 멈췄을 때는 뽑지 않는다. 기존 펫 시계를 그대로 쓴다.
+      setState(() {
+        _moodStart = now - (now - _moodStart) % MongMotion.cycle;
+        _mongMotion = _mongMotions.next(widget.mood, continuing: true);
+        _mongContinuing = true;
+      });
+    }
+    _clock.value = now;
     if (!_shouldRun) {
       _stop(); // done 한 번 뛰기가 끝났다
       return;
@@ -500,7 +529,10 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
   }
 
   bool get _smooth =>
-      widget.crew != null && widget.mood != PetMood.idle && _life0 == AppLifecycleState.resumed && !FrameCost.heavy;
+      widget.crew != null &&
+      (widget.mood != PetMood.idle || (widget.crew == BuiltinPet.mong && _mongMotion != MongMotion.nap)) &&
+      _life0 == AppLifecycleState.resumed &&
+      !FrameCost.heavy;
 
   /// 이 펫이 있는 화면의 갱신 빈도. 모르면 0([PetPacer]는 건너뛰지 않는다).
   double get _hz => mounted ? View.maybeOf(context)?.display.refreshRate ?? 0 : 0;
@@ -622,7 +654,17 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
               ),
             ),
           if (crew != null)
-            Positioned.fill(child: crewPicture(crew, widget.mood, size, clock: _reduce ? null : _clock, start: _moodStart))
+            Positioned.fill(
+              child: crewPicture(
+                crew,
+                widget.mood,
+                size,
+                clock: _reduce ? null : _clock,
+                start: _moodStart,
+                mongMotion: _reduce ? null : _mongMotion,
+                continuing: _mongContinuing,
+              ),
+            )
           else
             Positioned.fill(
               child: AnimatedBuilder(

@@ -21,3 +21,15 @@ enum CodexReview {
   final String wire;
   static CodexReview parse(Object? value) => values.firstWhere((v) => v.wire == value, orElse: () => codex);
 }
+
+/// 새 Claude 세션의 권한 모드(`claude_permission`, DESIGN.md 4.5). claude는 Claude 설정을 따른다.
+enum ClaudePermission {
+  claude('claude'),
+  acceptEdits('accept_edits'),
+  auto('auto'),
+  bypass('bypass');
+
+  const ClaudePermission(this.wire);
+  final String wire;
+  static ClaudePermission parse(Object? value) => values.firstWhere((v) => v.wire == value, orElse: () => claude);
+}

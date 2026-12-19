@@ -9,7 +9,8 @@ import '../state/team_templates.dart';
 import '../settings/app_settings.dart';
 import '../api/hooks_types.dart';
 import '../api/team_types.dart';
-import 'new_session_dialog.dart' show AgentSegments;
+import 'new_session_dialog.dart' show AgentSegments, LocationSegments, WorktreeList;
+import 'team_face.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../theme/tokens.dart';
@@ -29,7 +30,6 @@ String teamErrorText(BoardController c, Object e, {bool member = false}) {
     'duplicate_name' => member ? L.teamMemberNameDuplicate : L.teamNameDuplicate,
     'too_many' => L.teamTooMany,
     'in_other_team' => L.teamInOther,
-    'not_owned' => L.teamNotOwned,
     'ended' => L.teamEnded,
     'not_in_team' => L.teamNotIn,
     _ => L.teamFailed(c.errorText(e)),
@@ -70,11 +70,21 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
   Team? _created;
   int _done = 0;
   Agent _agent = Agent.claude;
+
+  // 리더 두기 (Claude 팀만). 팀을 만든 뒤 이 위치에 리더 세션을 띄운다.
+  bool _leader = false;
+  bool _leaderDone = false;
+  late final _leaderName = TextEditingController(text: L.teamLeaderName);
+  int _leaderFace = 0;
+  LaunchLocation _leaderLocation = LaunchLocation.mainFolder;
+  String? _leaderTree;
+  List<WorktreeEntry>? _trees;
   bool get _missing => widget.controller.hooksFor(Agent.codex)?.state == HookState.unavailable;
 
   @override
   void dispose() {
     _text.dispose();
+    _leaderName.dispose();
     super.dispose();
   }
 
@@ -90,6 +100,15 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
       setState(() => _error = L.teamNameInvalid);
       return;
     }
+    final leaderName = _leaderName.text.trim();
+    if (_leader && !_leaderDone && (leaderName.characters.length > teamNameMaxChars || leaderName.contains(',') || leaderName == 'all')) {
+      setState(() => _error = L.teamMemberNameInvalid);
+      return;
+    }
+    if (_leader && !_leaderDone && _leaderLocation == LaunchLocation.existingWorktree && (_leaderTree ?? '').isEmpty) {
+      setState(() => _error = L.newWorktreeRequired);
+      return;
+    }
     final team = widget.team;
     if (team != null && team.name == name) {
       Navigator.of(context).pop();
@@ -102,6 +121,19 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
     try {
       if (team == null) {
         final made = _created ??= await widget.controller.createTeam(widget.projectId, name, agent: _agent);
+        if (_leader && !_leaderDone && _agent == Agent.claude) {
+          await widget.controller.createSession(
+            CreateSessionRequest(
+              projectId: widget.projectId,
+              team: made.id,
+              agent: made.agent,
+              location: _leaderLocation,
+              worktree: _leaderLocation == LaunchLocation.existingWorktree ? _leaderTree : null,
+              member: TeamMemberSpec(name: leaderName.isEmpty ? null : leaderName, face: _leaderFace, leader: true),
+            ),
+          );
+          _leaderDone = true;
+        }
         final members = _template?.members ?? const <TeamMemberSpec>[];
         while (_done < members.length) {
           if (!mounted) return;
@@ -163,6 +195,7 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
                     _text.text = t!.name;
                     if (_agent != t.agent) _ready = false;
                     _agent = t.agent;
+                    if (_agent != Agent.claude) _leader = false;
                     _error = null;
                   }),
           ),
@@ -215,6 +248,7 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
                 if (_error == null && _agent != value) {
                   _ready = false;
                   _agent = value;
+                  _leader = false;
                 }
               });
             },
@@ -222,6 +256,7 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
           const SizedBox(height: S.s1),
           Text(L.teamAgentHint, style: F.text(size: 12, color: context.pal.muted)),
         ],
+        if (widget.team == null && _agent == Agent.claude) ..._leaderFields(),
         if (widget.team == null) ...[
           if (_agent == Agent.codex) ...[
             CodexReadiness(
@@ -237,4 +272,74 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
       ],
     ),
   );
+
+  void _loadTrees() {
+    if (_trees != null) return;
+    final project = widget.controller.board.projects.where((p) => p.id == widget.projectId).firstOrNull;
+    if (project == null) return;
+    widget.controller.worktrees(project).then(
+      (list) {
+        if (mounted) setState(() => _trees = list);
+      },
+      onError: (Object _) {
+        if (mounted) setState(() => _trees = const []);
+      },
+    );
+  }
+
+  List<Widget> _leaderFields() {
+    final locked = _busy || _leaderDone;
+    return [
+      const SizedBox(height: S.s3),
+      Row(
+        children: [
+          Expanded(child: Text(L.teamLeaderSwitch)),
+          SettingsSwitch(
+            key: const ValueKey('team-leader-switch'),
+            label: L.teamLeaderSwitch,
+            on: _leader,
+            change: locked ? null : (v) => setState(() => _leader = v),
+          ),
+        ],
+      ),
+      if (_leader) ...[
+        const SizedBox(height: S.s2),
+        PwTextField(
+          key: const ValueKey('team-leader-name'),
+          controller: _leaderName,
+          hint: L.teamMemberName,
+          onChanged: (_) {
+            if (_error != null) setState(() => _error = null);
+          },
+        ),
+        const SizedBox(height: S.s2),
+        FieldLabel(L.teamMemberFace),
+        TeamFacePicker(value: _leaderFace, onChanged: (f) => setState(() => _leaderFace = f)),
+        const SizedBox(height: S.s2),
+        FieldLabel(L.newLocation),
+        LocationSegments(
+          value: _leaderLocation,
+          onChanged: (loc) {
+            if (locked) return;
+            setState(() {
+              _leaderLocation = loc;
+              _error = null;
+            });
+            if (loc == LaunchLocation.existingWorktree) _loadTrees();
+          },
+        ),
+        if (_leaderLocation == LaunchLocation.existingWorktree && (_trees?.isNotEmpty ?? false)) ...[
+          const SizedBox(height: S.s2),
+          WorktreeList(
+            list: _trees!,
+            selected: _leaderTree,
+            onSelect: (path) => setState(() {
+              _leaderTree = path;
+              _error = null;
+            }),
+          ),
+        ],
+      ],
+    ];
+  }
 }

@@ -1,7 +1,7 @@
 // 팀 API 타입 (DESIGN.md 4.9, 6.1 "팀", 6.2 `team.*`). Rust 정의: crates/pitwall-core/src/team/{book,log}.rs
 // 파싱 원칙은 types.dart와 같다: 모르는 필드·상태값에 크래시하지 않고, 못 읽는 항목만 건너뛴다.
 
-import 'package:flutter/foundation.dart' show mapEquals;
+import 'package:flutter/foundation.dart' show listEquals, mapEquals;
 
 import 'agent.dart';
 
@@ -27,6 +27,131 @@ class TeamProfile {
   int get hashCode => Object.hash(face, duty, spawned);
 }
 
+/// 작업 상태. 모르는 값은 [pending].
+enum TaskStatus {
+  pending('pending'),
+  ready('ready'),
+  running('running'),
+  asking('asking'),
+  done('done'),
+  failed('failed');
+
+  const TaskStatus(this.wire);
+  final String wire;
+
+  static TaskStatus parse(Object? v) {
+    for (final s in values) {
+      if (s.wire == v) return s;
+    }
+    return pending;
+  }
+}
+
+/// 계획의 작업 하나.
+class TeamTask {
+  const TeamTask({
+    required this.id,
+    required this.title,
+    required this.spec,
+    required this.assignee,
+    this.deps = const [],
+    this.status = TaskStatus.pending,
+    this.result,
+  });
+  final int id;
+  final String title;
+  final String spec;
+
+  /// 팀원 이름.
+  final String assignee;
+  final List<int> deps;
+  final TaskStatus status;
+  final String? result;
+
+  /// id가 없으면 null (이 항목만 건너뛴다).
+  static TeamTask? fromJson(Object? json) {
+    final m = _as<Map>(json);
+    final id = _as<int>(m?['id']);
+    if (m == null || id == null) return null;
+    return TeamTask(
+      id: id,
+      title: _as<String>(m['title']) ?? '',
+      spec: _as<String>(m['spec']) ?? '',
+      assignee: _as<String>(m['assignee']) ?? '',
+      deps: [
+        for (final d in _as<List>(m['deps']) ?? const [])
+          if (d is int) d,
+      ],
+      status: TaskStatus.parse(m['status']),
+      result: _as<String>(m['result']),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is TeamTask &&
+      other.id == id &&
+      other.title == title &&
+      other.spec == spec &&
+      other.assignee == assignee &&
+      listEquals(other.deps, deps) &&
+      other.status == status &&
+      other.result == result;
+
+  @override
+  int get hashCode => Object.hash(id, title, spec, assignee, Object.hashAll(deps), status, result);
+}
+
+/// 계획이 새로 띄울 팀원.
+class NewMember {
+  const NewMember({required this.name, this.duty, this.face});
+  final String name;
+  final String? duty;
+  final int? face;
+
+  static NewMember? fromJson(Object? json) {
+    final m = _as<Map>(json);
+    final name = _as<String>(m?['name']);
+    if (m == null || name == null || name.isEmpty) return null;
+    return NewMember(name: name, duty: _as<String>(m['duty']), face: _as<int>(m['face']));
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is NewMember && other.name == name && other.duty == duty && other.face == face;
+
+  @override
+  int get hashCode => Object.hash(name, duty, face);
+}
+
+/// 리더가 낸 계획. [started]가 false면 제안 중(사용자 [시작] 대기).
+class TeamPlan {
+  const TeamPlan({this.started = false, this.tasks = const [], this.newMembers = const []});
+  final bool started;
+  final List<TeamTask> tasks;
+  final List<NewMember> newMembers;
+
+  static TeamPlan? fromJson(Object? json) {
+    final m = _as<Map>(json);
+    if (m == null) return null;
+    return TeamPlan(
+      started: m['state'] == 'started',
+      tasks: (_as<List>(m['tasks']) ?? const []).map(TeamTask.fromJson).whereType<TeamTask>().toList(),
+      newMembers: (_as<List>(m['new_members']) ?? const []).map(NewMember.fromJson).whereType<NewMember>().toList(),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is TeamPlan &&
+      other.started == started &&
+      listEquals(other.tasks, tasks) &&
+      listEquals(other.newMembers, newMembers);
+
+  @override
+  int get hashCode => Object.hash(started, Object.hashAll(tasks), Object.hashAll(newMembers));
+}
+
 /// 한 프로젝트 안의 팀. 멤버는 `Session.team`으로 안다(서버 `members`(tag 목록)는 쓰지 않는다).
 class Team {
   const Team({
@@ -36,6 +161,8 @@ class Team {
     this.agent = Agent.claude,
     this.paused = false,
     this.profiles = const {},
+    this.leader,
+    this.plan,
   });
   final String id;
   final String projectId;
@@ -47,6 +174,12 @@ class Team {
 
   /// 팀원 tag(= [Session.key])별 소개.
   final Map<String, TeamProfile> profiles;
+
+  /// 리더 팀원의 tag. 없으면 null.
+  final String? leader;
+
+  /// 열린 계획. 없으면 null.
+  final TeamPlan? plan;
 
   /// id가 없으면 null (이 항목만 건너뛴다).
   static Team? fromJson(Object? json) {
@@ -68,11 +201,21 @@ class Team {
               spawned: _as<bool>(v['spawned']) ?? false,
             ),
       },
+      leader: _as<String>(m['leader']),
+      plan: TeamPlan.fromJson(m['plan']),
     );
   }
 
-  Team withPaused(bool v) =>
-      Team(id: id, projectId: projectId, name: name, agent: agent, paused: v, profiles: profiles);
+  Team withPaused(bool v) => Team(
+    id: id,
+    projectId: projectId,
+    name: name,
+    agent: agent,
+    paused: v,
+    profiles: profiles,
+    leader: leader,
+    plan: plan,
+  );
 
   @override
   bool operator ==(Object other) =>
@@ -82,7 +225,9 @@ class Team {
       other.name == name &&
       other.agent == agent &&
       other.paused == paused &&
-      mapEquals(other.profiles, profiles);
+      mapEquals(other.profiles, profiles) &&
+      other.leader == leader &&
+      other.plan == plan;
 
   @override
   int get hashCode => Object.hash(id, projectId, name, agent, paused, profiles.length);
@@ -121,6 +266,10 @@ enum TeamMessageKind {
   message('message'),
   reply('reply'),
   join('join'),
+  plan('plan'),
+  ask('ask'),
+  permission('permission'),
+  task('task'),
   unknown('');
 
   const TeamMessageKind(this.wire);
@@ -148,6 +297,9 @@ class TeamMessage {
     required this.deliveries,
     this.replyTo,
     this.kind = TeamMessageKind.message,
+    this.options = const [],
+    this.task,
+    this.answer,
   });
   final int? replyTo;
   final int id;
@@ -161,6 +313,15 @@ class TeamMessage {
   final String text;
   final Map<String, DeliveryState> deliveries;
   final TeamMessageKind kind;
+
+  /// `ask`의 선택지 (없으면 빈 목록).
+  final List<String> options;
+
+  /// 관련 작업 번호.
+  final int? task;
+
+  /// `ask`에 사용자가 한 답. 답하기 전엔 null.
+  final String? answer;
 
   bool get isReply => kind == TeamMessageKind.reply;
 
@@ -191,6 +352,12 @@ class TeamMessage {
       },
       replyTo: _as<int>(m['reply_to']),
       kind: TeamMessageKind.parse(m['kind']),
+      options: [
+        for (final o in _as<List>(m['options']) ?? const [])
+          if (o is String) o,
+      ],
+      task: _as<int>(m['task']),
+      answer: _as<String>(m['answer']),
     );
   }
 }

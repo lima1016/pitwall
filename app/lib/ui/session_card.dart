@@ -144,17 +144,16 @@ class SessionCard extends StatelessWidget {
             StatusPill(s.status),
             const SizedBox(width: 8),
             Expanded(
-              child: SessionMeta(projectName: projectName, branch: s.branch == s.name ? null : s.branch, stale: s.stale),
+              child: SessionMeta(projectName: projectName, branch: s.branch == s.name ? null : s.branch),
             ),
             ContextChip(session: s, controller: live, barWidth: 28),
           ],
         )
-      else if (projectName == null || s.stale || (s.branch != null && s.branch != s.name))
+      else if (projectName == null || (s.branch != null && s.branch != s.name))
         SessionMeta(
           projectName: projectName,
           showProject: projectName == null,
           branch: s.branch == s.name ? null : s.branch,
-          stale: s.stale,
         ),
       if (pending is PermissionPending && s.status == Status.needsPermission)
         _AskBox(session: s, pending: pending, answering: answering, onAnswer: onAnswer)
@@ -166,7 +165,7 @@ class SessionCard extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: F.text(size: 12.5, color: p.fg2, height: 1.45),
           ),
-        AnswerHint(owned: s.isOwned),
+        const AnswerHint(),
       ],
     ];
 
@@ -379,18 +378,16 @@ class StatusPill extends StatelessWidget {
   }
 }
 
-/// 메타 줄: 폴더 + 프로젝트, 가지 + 브랜치(있을 때만), stale 안내. 모델은 서버가 주지 않는다.
+/// 메타 줄: 폴더 + 프로젝트, 가지 + 브랜치(있을 때만). 모델은 서버가 주지 않는다.
 class SessionMeta extends StatelessWidget {
   const SessionMeta({
     super.key,
     required this.projectName,
     required this.branch,
     this.showProject = true,
-    this.stale = false,
   });
   final String? projectName;
   final String? branch;
-  final bool stale;
   final bool showProject;
 
   @override
@@ -417,7 +414,6 @@ class SessionMeta extends StatelessWidget {
       children: [
         if (showProject) item(Icons.folder_outlined, projectName ?? L.projectsUnclassified),
         if (branch case final b?) item(Icons.call_split, b, mono: true),
-        if (stale) item(Icons.schedule, L.cardStale),
       ],
     );
   }
@@ -452,7 +448,7 @@ class _AskBox extends StatelessWidget {
               // 요청이 바뀌면 사유 입력 상태를 새로 시작한다.
               PermissionActions(key: ValueKey(requestId), busy: answering, onAnswer: onAnswer)
             else
-              AnswerHint(owned: session.isOwned),
+              const AnswerHint(),
           ],
         ],
       ),
@@ -494,8 +490,6 @@ class SessionRow extends StatefulWidget {
     this.now,
     this.live,
     this.unseen = false,
-    this.onAdopt,
-    this.adopting = false,
     this.onResume,
     this.resuming = false,
   });
@@ -505,10 +499,6 @@ class SessionRow extends StatefulWidget {
   final bool dismissing;
   final VoidCallback onDismiss;
   final bool first;
-
-  /// 있으면 끝난 observed 세션 줄에 [pitwall로 가져오기] (DESIGN.md 6.1 adopt).
-  final VoidCallback? onAdopt;
-  final bool adopting;
 
   /// 있으면 끝난 owned 세션 줄에 [이어서].
   final VoidCallback? onResume;
@@ -536,7 +526,6 @@ class _SessionRowState extends State<SessionRow> {
     final meta = [
       if (p.racing || widget.projectName == null) widget.projectName ?? L.projectsUnclassified,
       if (s.branch != s.name) ?s.branch,
-      if (s.stale) L.cardStale,
     ].join(' · ');
     final muted = F.text(size: 12, color: p.muted);
     return MouseRegion(
@@ -660,15 +649,6 @@ class _SessionRowState extends State<SessionRow> {
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.end,
                         children: [
-                          if (widget.onAdopt case final adopt?) ...[
-                            const SizedBox(width: 6),
-                            PwIconButton(
-                              key: ValueKey('adopt-${s.key}'),
-                              icon: Icons.login_rounded,
-                              tooltip: L.adopt,
-                              onPressed: widget.adopting ? null : adopt,
-                            ),
-                          ],
                           if (widget.onResume case final resume?) ...[
                             const SizedBox(width: 6),
                             PwIconButton(

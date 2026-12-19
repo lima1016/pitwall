@@ -77,7 +77,7 @@ pub fn str_field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str)
 }
 
-/// 세션의 owned tag. observed면 None.
+/// 세션의 owned tag. 없으면 None.
 pub fn tag_of(session: &Value) -> Option<&str> {
     session.get("origin").and_then(|o| str_field(o, "tag"))
 }
@@ -208,16 +208,16 @@ mod tests {
                    "origin": {"kind": "owned", "tag": "abc"}, "branch": "feat/x",
                    "workspace": "C:\\w\\app-x", "started_at": "2026-11-30T09:58:00Z"}),
             json!({"id": "s-long-id", "project_id": null, "status": "idle",
-                   "origin": {"kind": "observed"}, "branch": null,
+                   "origin": {"kind": "owned", "tag": "def"}, "branch": null,
                    "workspace": "/home/u/repo/", "started_at": "2026-11-30T09:59:30Z"}),
         ];
         let projects = [json!({"id": "p1", "name": "app", "path": "C:\\w\\app"})];
         let text = session_table(&sessions, &projects, now);
         assert_eq!(
             text,
-            "ID         PROJECT  STATUS   ORIGIN    WHERE   AGE\n\
-             abc        app      working  owned     feat/x  2m\n\
-             s-long-id  -        idle     observed  repo    30s\n"
+            "ID         PROJECT  STATUS   ORIGIN  WHERE   AGE\n\
+             abc        app      working  owned   feat/x  2m\n\
+             s-long-id  -        idle     owned   repo    30s\n"
         );
         assert_eq!(session_table(&[], &projects, now), "no sessions\n");
     }

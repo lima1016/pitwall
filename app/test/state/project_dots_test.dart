@@ -8,12 +8,11 @@ Session s(String id, Status status) => Session(
   projectId: 'p1',
   workspace: 'w',
   branch: null,
-  origin: const ObservedOrigin(),
+  origin: OwnedOrigin(id),
   status: status,
   currentActivity: null,
   lastPrompt: null,
   pending: null,
-  stale: false,
   startedAt: null,
   updatedAt: null,
 );

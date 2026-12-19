@@ -33,9 +33,9 @@ void main() {
       'rows': 24,
       'x': 2,
       'y': 5,
-      'screen': ['❯ a'],
+      'screen': ['❯ x'],
     });
-    expect(l[2], {'ms': 15, 'p': p, 'k': 'out', 'd': base64Encode(utf8.encode('a\x08\x1b[K'))});
+    expect(l[2], {'ms': 15, 'p': p, 'k': 'out', 'd': base64Encode(utf8.encode('x\x08\x1b[K'))});
     expect(l[3], {'ms': 15, 'p': p, 'k': 'sent', 'cols': 100, 'rows': 30});
     expect(l[4], {'ms': 15, 'p': p, 'k': 'key', 'name': 'backspace'});
     expect(l[5], {'ms': 15, 'p': p, 'k': 'text', 'n': 3});
@@ -91,4 +91,37 @@ void main() {
     expect(lines(t).last, {'ms': 0, 'p': p, 'k': 'skip'});
     expect(t.cut, isFalse);
   });
+
+  test('출력·화면은 글자를 가려 남긴다. 칸마다 걸친 UTF-8을 따로 잇는다', () {
+    final t = make();
+    final a = t.begin(cols: 80, rows: 1, cursorX: 0, cursorY: 0, screen: ['secret 한글']);
+    final b = t.begin(cols: 80, rows: 1, cursorX: 0, cursorY: 0, screen: const []);
+    final han = utf8.encode('한');
+    t.output(a, [...utf8.encode('\x1b[31mTOKEN-123 '), han[0]]);
+    t.output(b, utf8.encode('z'));
+    t.output(a, han.sublist(1));
+    final text = t.toJsonl();
+    for (final word in ['secret', 'TOKEN', '123', '한글']) {
+      expect(text, isNot(contains(word)));
+    }
+    final outs = [
+      for (final l in lines(t))
+        if (l['k'] == 'out') (l['p'], utf8.decode(base64Decode(l['d'] as String))),
+    ];
+    expect(outs, [(a, '\x1b[31mxxxxx-xxx '), (b, 'x'), (a, '가')]);
+    expect(lines(t)[1]['screen'], ['xxxxxx 가가']);
+  });
+
+  test('포커스가 없던 동안 끊긴 칸은 가리개를 새로 시작하고, 새 조각은 이어서 본다', () {
+    String last(TerminalTrace t) => utf8.decode(base64Decode(lines(t).last['d'] as String));
+    for (final (again, expected) in [('focus', 'xxx'), ('segment', '')]) {
+      final t = make();
+      final p = t.begin(cols: 80, rows: 1, cursorX: 0, cursorY: 0, screen: const []);
+      t.output(p, utf8.encode('\x1b]52;c;'));
+      t.begin(pane: p, again: again, cols: 80, rows: 1, cursorX: 0, cursorY: 0, screen: const []);
+      t.output(p, utf8.encode('abc'));
+      expect(last(t), expected, reason: again);
+    }
+  });
 }
+

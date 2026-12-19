@@ -62,7 +62,7 @@ enum DiagCause {
   /// 움직이는 펫 한 장.
   pet,
 
-  /// 불러오는 중·작업 중 고리 한 단계.
+  /// 불러오는 중·작업 중 고리 한 단계, 파노라마 작업 별 반짝임 한 단계(같은 `BeatClock`).
   spinner,
 
   /// "N초 전" 같은 시간 표시(1초마다).
@@ -444,6 +444,9 @@ class DiagSummary {
 
   /// 서버 연결이 다시 열린 횟수(보던 터미널이 있을 때만). [terminalResets] 중 이 때문인 것을 가른다.
   int reconnects = 0;
+
+  /// 창이 오래 숨어 터미널을 모두 뗀 횟수. 그때 화면 지우기는 [terminalResets]에 넣지 않는다.
+  int hiddenDetaches = 0;
   int stalls = 0;
   int backgroundStalls = 0, backgroundMaxMs = 0;
   int syncMarkers = 0;
@@ -595,7 +598,8 @@ class DiagSummary {
       'composing row-jump $rowJump${rowJump > 0 ? ' (after output $rowJumpAfterOut, rows max $rowJumpRowsMax)' : ''}'
           ' · cursor-hidden $cursorHidden · at-edge $atEdge',
       'echo ${_echo()} (n ${echoMs.length})',
-      'output clear $clears (composing $clearsComposing) · sync $syncs (composing $syncsComposing) · terminal-reset $terminalResets (reconnect $reconnects)',
+      'output clear $clears (composing $clearsComposing) · sync $syncs (composing $syncsComposing) · terminal-reset $terminalResets (reconnect $reconnects)'
+          '${hiddenDetaches == 0 ? '' : ' · hidden-detach $hiddenDetaches'}',
       'size-mismatch $sizeMismatch',
       'frames $frames · slow(${refreshHz > 0 ? '${refreshHz.round()}Hz' : '>16ms'}) $slowFrames · max $max · stall max $stall (>100ms $stalls)'
           '${backgroundStalls == 0 ? '' : ' · background $backgroundStalls (max ${backgroundMaxMs}ms)'}',
@@ -1574,10 +1578,23 @@ class DiagRecorder extends ChangeNotifier {
   /// 터미널을 지우고 새로 받았다(다시 연결 등).
   void terminalReset() {
     final s = _s;
-    if (s == null) return;
+    if (s == null || _hiddenDetaching) return;
     s.terminalResets++;
     note(Incident.reset);
     event(DiagEvent.reset);
+  }
+
+  bool _hiddenDetaching = false;
+
+  /// 창이 오래 숨어 터미널을 모두 뗀다([run]). 그 안의 화면 지우기는 멈춤 후보로 남기지 않는다.
+  void hiddenDetach(void Function() run) {
+    _hiddenDetaching = true;
+    try {
+      run();
+    } finally {
+      _hiddenDetaching = false;
+    }
+    _s?.hiddenDetaches++;
   }
 
   /// 서버 연결이 다시 열려 보던 터미널을 다시 받는다.

@@ -259,6 +259,18 @@ void main() {
       expect(find.byKey(const ValueKey('history-cut2')), findsNothing);
     });
 
+    testWidgets('펼친 끊긴 줄의 버튼 4개가 패널 폭에서 한 줄에 든다', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')], tab: RightPanelTab.history);
+      c.debugSetResumable([cut('cut1')]);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      await tester.tap(find.byKey(const ValueKey('history-row-cut1')));
+      await tester.pump();
+      final keys = ['history-resume-cut1', 'history-forget-cut1', 'history-copy-id-cut1', 'history-copy-command-cut1'];
+      final ys = {for (final k in keys) tester.getCenter(find.byKey(ValueKey(k))).dy.round()};
+      expect(ys, hasLength(1), reason: '두 줄로 넘어가지 않는다');
+    });
+
     testWidgets('범위·검색이 끊긴 줄에도 같다', (tester) async {
       final c = await pumpWithGit(tester, sessions: [session('obsa1111')], tab: RightPanelTab.history);
       c.debugSetResumable([

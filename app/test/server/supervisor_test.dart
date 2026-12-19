@@ -24,6 +24,10 @@ class FakeServer {
   final stopped = <String>[];
   int sessionCalls = 0;
 
+  /// null이면 `/api/shutdown`을 모르는 옛 서버(404). 있으면 202로 받고 부른다(프로세스가 끝나는 흉내).
+  void Function()? onShutdown;
+  int shutdowns = 0;
+
   Future<void> start() async {
     _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     _server.listen(_handle);
@@ -40,6 +44,12 @@ class FakeServer {
     } else if (r.method == 'GET' && r.uri.path == '/api/sessions') {
       sessionCalls++;
       r.response.write(jsonEncode(sessions));
+    } else if (r.method == 'POST' && r.uri.path == '/api/shutdown' && onShutdown != null) {
+      shutdowns++;
+      r.response.statusCode = HttpStatus.accepted;
+      await r.response.close();
+      onShutdown!();
+      return;
     } else if (r.method == 'POST' && seg.length == 4 && seg[0] == 'api' && seg[3] == 'stop') {
       stopped.add(seg[2]);
       r.response.statusCode = HttpStatus.noContent;
@@ -90,7 +100,7 @@ Map<String, Object?> sessionJson(String id, String status, {String? tag}) => {
   'id': id,
   'project_id': 'p1',
   'workspace': r'C:\git\app',
-  'origin': tag == null ? {'kind': 'observed'} : {'kind': 'owned', 'tag': tag},
+  'origin': {'kind': 'owned', 'tag': tag ?? id},
   'status': status,
 };
 
@@ -110,11 +120,16 @@ void main() {
     return p;
   }
 
-  ServerSupervisor make({LocateResult? locate, Duration startTimeout = const Duration(seconds: 5)}) => ServerSupervisor(
+  ServerSupervisor make({
+    LocateResult? locate,
+    Duration startTimeout = const Duration(seconds: 5),
+    Duration stopTimeout = const Duration(seconds: 5),
+  }) => ServerSupervisor(
     loadRuntime: () => readRuntimeFile(rtFile),
     locate: () => locate ?? const ExeFound(exe, ExeSource.besideApp),
     ops: ops,
     startTimeout: startTimeout,
+    stopTimeout: stopTimeout,
     pollEvery: const Duration(milliseconds: 20),
     aliveCheckEvery: const Duration(milliseconds: 40),
   );
@@ -274,6 +289,20 @@ void main() {
       return answer;
     };
 
+    test('세션이 없으면 끄기 요청으로 끄고, 기다리는 동안은 띄운 서버로 보지 않는다(다시 띄우지 않게)', () async {
+      final s = await owned();
+      bool? ownedWhileStopping;
+      server.onShutdown = () => Timer(const Duration(milliseconds: 80), () {
+        ownedWhileStopping = s.ownsServer;
+        ops.images.remove(4242);
+      });
+      expect(await s.handleExit(asker([], ExitChoice.stopAll)), isTrue);
+      expect(server.shutdowns, 1);
+      expect(ownedWhileStopping, isFalse);
+      expect(ops.killed, isEmpty);
+      expect(s.ownsServer, isFalse);
+    });
+
     test('앱이 띄우지 않은 서버: 묻지 않고 종료, 서버는 그대로', () async {
       writeRuntime(port: server.port);
       final s = make();
@@ -299,7 +328,6 @@ void main() {
       server.sessions = [
         sessionJson('done', 'ended', tag: 'done'),
         sessionJson('stop', 'stopped', tag: 'stop'),
-        sessionJson('obs', 'working'), // observed는 세지 않는다
       ];
       final asked = <int>[];
       expect(await s.handleExit(asker(asked, ExitChoice.cancel)), isTrue);
@@ -402,6 +430,34 @@ void main() {
       ops.images[5555] = serverExeName;
       expect(await s.stopForUpdate(), isTrue);
       expect(ops.killed, [5555]);
+    });
+
+    test('서버가 끄기 요청을 받아 스스로 끝나면 강제로 끄지 않는다', () async {
+      writeRuntime(port: server.port);
+      ops.images[4242] = serverExeName;
+      server.onShutdown = () => Timer(const Duration(milliseconds: 80), () => ops.images.remove(4242));
+      expect(await make().stopForUpdate(), isTrue);
+      expect(server.shutdowns, 1);
+      expect(ops.killed, isEmpty);
+    });
+
+    test('끄기 요청을 받고도 시간 안에 끝나지 않으면 강제로 끈다', () async {
+      writeRuntime(port: server.port);
+      ops.images[4242] = serverExeName;
+      server.onShutdown = () {};
+      final sw = Stopwatch()..start();
+      expect(await make(stopTimeout: const Duration(milliseconds: 200)).stopForUpdate(), isTrue);
+      expect(sw.elapsed, greaterThanOrEqualTo(const Duration(milliseconds: 200)));
+      expect(server.shutdowns, 1);
+      expect(ops.killed, [4242]);
+    });
+
+    test('기다리는 사이 pid가 다른 프로그램에 쓰이면 끄지 않는다', () async {
+      writeRuntime(port: server.port);
+      ops.images[4242] = serverExeName;
+      server.onShutdown = () => ops.images[4242] = 'notepad.exe';
+      expect(await make(stopTimeout: const Duration(milliseconds: 200)).stopForUpdate(), isTrue);
+      expect(ops.killed, isEmpty);
     });
 
     test('서버가 없으면 아무것도 하지 않는다', () async {

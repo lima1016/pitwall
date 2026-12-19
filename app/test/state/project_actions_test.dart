@@ -247,7 +247,7 @@ void main() {
     const req = CreateSessionRequest(projectId: 'p1', location: LaunchLocation.newWorktree, branch: 'feat/x', prompt: 'go');
     final s = await c.createSession(req);
     expect(server.writes.single.path, '/api/sessions');
-    expect(server.writes.single.body, {'project_id': 'p1', 'location': 'new_worktree', 'branch': 'feat/x', 'prompt': 'go'});
+    expect(server.writes.single.body, {'project_id': 'p1', 'location': 'new_worktree', 'branch': 'feat/x', 'prompt': 'go', 'claude_permission': 'auto'});
     expect(s.key, 'tag-n');
     expect(c.board.byKey('tag-n'), isNotNull);
     expect(c.focused?.key, 'tag-n');
@@ -355,7 +355,7 @@ void main() {
     await first;
     await second;
     expect(server.writes.length, 2);
-    expect(server.writes.map((w) => w.body), everyElement({'project_id': 'p1', 'location': 'main_folder'}));
+    expect(server.writes.map((w) => w.body), everyElement({'project_id': 'p1', 'location': 'main_folder', 'claude_permission': 'auto'}));
     expect(c.isQuickStarting('p1'), isFalse);
     expect(c.focused?.key, 'tag-q');
   });
@@ -409,14 +409,14 @@ void main() {
       expect((c.cleanupOffer!.projectId, c.cleanupOffer!.path, c.cleanupOffer!.label), ('p1', wt, 'monza'));
     });
 
-    test('ended도 묻는다. failed·메인 폴더·정리 불가·observed는 묻지 않는다', () async {
+    test('ended도 묻는다. failed·메인 폴더·정리 불가·모르는 origin은 묻지 않는다', () async {
       final c = await connected();
       cleanable(['C:/git/app-monza', 'C:/git/app']);
       for (final (tag, workspace, origin) in [
         ('tag-f', wt, null),
         ('tag-m', r'C:\git\app', null),
         ('tag-x', r'C:\git\app-other', null),
-        ('tag-o', wt, {'kind': 'observed'}),
+        ('tag-o', wt, {'kind': 'mystery'}),
       ]) {
         server.push({'type': 'session.upserted', 'session': inWorktree('working', tag: tag, workspace: workspace, origin: origin)});
         server.push({
@@ -491,7 +491,7 @@ void main() {
     final c = await connected();
     server.onWrite = (m, p, b) => (status: 201, body: owned('tag-r', 'tag-r'));
     await c.openPastConversation(c.board.projects.first);
-    expect(server.writes.single.body, {'project_id': 'p1', 'location': 'main_folder', 'resume': true});
+    expect(server.writes.single.body, {'project_id': 'p1', 'location': 'main_folder', 'resume': true, 'claude_permission': 'auto'});
     expect(c.sidebarError, isNull);
     server.onWrite = (m, p, b) => (status: 500, body: {'error': 'boom'});
     await c.openPastConversation(c.board.projects.first);

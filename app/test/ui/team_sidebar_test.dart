@@ -1,5 +1,5 @@
 // 사이드바 팀 (DESIGN.md 4.9): 프로젝트 안 팀 줄, 그 아래 팀원, [+ 팀원] → 새 세션 창(팀 채움),
-// 새 팀 창, 끌어 넣기(observed·끝난 세션은 거부), 팀원 메뉴 "팀에서 빼기", 팀 넣기 실패 알림.
+// 새 팀 창, 끌어 넣기(다른 에이전트·끝난 세션은 거부), 팀원 메뉴 "팀에서 빼기", 팀 넣기 실패 알림.
 
 import 'package:flutter/gestures.dart' show kSecondaryMouseButton, PointerDeviceKind;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
@@ -26,6 +26,7 @@ class TeamController extends BoardController {
   final created = <(String, String)>[];
   final requests = <CreateSessionRequest>[];
   Object? createTeamError;
+  Object? createError;
   String readiness = 'ready';
 
   @override
@@ -50,25 +51,26 @@ class TeamController extends BoardController {
   @override
   Future<Session> createSession(CreateSessionRequest req, {int? intoPane}) async {
     requests.add(req);
-    return session('n1', owned: true);
+    if (createError case final e?) throw e;
+    return session('n1');
   }
 }
 
-Session session(String id, {String project = 'p1', String? team, Status status = Status.working, bool owned = false}) =>
+Session session(String id, {String project = 'p1', String? team, Status status = Status.working, Agent agent = Agent.claude}) =>
     Session(
       id: id,
       projectId: project,
       workspace: 'C:\\git\\app-$id',
       branch: 'b-$id',
-      origin: owned ? OwnedOrigin(id) : const ObservedOrigin(),
+      origin: OwnedOrigin(id),
       status: status,
       currentActivity: null,
       lastPrompt: null,
       pending: null,
-      stale: false,
       startedAt: null,
       updatedAt: null,
       team: team,
+      agent: agent,
     );
 
 const projects = [
@@ -123,11 +125,10 @@ Future<void> dragTo(WidgetTester tester, Finder from, Offset to, {Future<void> F
 }
 
 final sessions = [
-  session('s1', team: 't1', owned: true),
-  session('s2', team: 't1', owned: true),
-  session('s3', owned: true),
-  session('o1'),
-  session('g1s', owned: true),
+  session('s1', team: 't1'),
+  session('s2', team: 't1'),
+  session('s3'),
+  session('g1s'),
 ];
 
 void main() {
@@ -186,7 +187,6 @@ void main() {
       currentActivity: a,
       lastPrompt: null,
       pending: null,
-      stale: false,
       startedAt: null,
       updatedAt: null,
       team: s1.team,
@@ -200,15 +200,15 @@ void main() {
   });
 
   testWidgets('member_of_other_team_drop_is_refused', (tester) async {
-    final c = await pumpApp(tester, [...sessions, session('x1', team: 't2', owned: true)]);
+    final c = await pumpApp(tester, [...sessions, session('x1', team: 't2')]);
     c.teams.apply(const TeamUpserted(Team(id: 't2', projectId: 'p1', name: '온보딩')));
     await tester.pumpAndSettle();
     // t2 팀원 줄은 끌 수 없으므로 판정 함수로 확인한다.
     expect(
-      canJoinTeam(const Team(id: 't1', projectId: 'p1', name: '결제 개편'), session('x1', team: 't2', owned: true)),
+      canJoinTeam(const Team(id: 't1', projectId: 'p1', name: '결제 개편'), session('x1', team: 't2')),
       isFalse,
     );
-    expect(canJoinTeam(const Team(id: 't1', projectId: 'p1', name: '결제 개편'), session('s3', owned: true)), isTrue);
+    expect(canJoinTeam(const Team(id: 't1', projectId: 'p1', name: '결제 개편'), session('s3')), isTrue);
   });
 
   testWidgets('unread_badge_shows_count', (tester) async {
@@ -235,8 +235,8 @@ void main() {
     expect(find.descendant(of: badge, matching: find.text('3')), findsOneWidget);
   });
 
-  testWidgets('observed_drop_is_refused', (tester) async {
-    final c = await pumpApp(tester, sessions);
+  testWidgets('other_agent_drop_is_refused', (tester) async {
+    final c = await pumpApp(tester, [...sessions, session('o1', agent: Agent.codex)]);
     final block = find.byKey(const ValueKey('tree-team-t1'));
     await dragTo(
       tester,
@@ -246,7 +246,7 @@ void main() {
     );
     expect(c.added, isEmpty);
     expect(find.byKey(const ValueKey('team-drop-refused-t1')), findsNothing);
-    // owned·살아 있는 세션은 넣는다.
+    // 같은 에이전트의 살아 있는 세션은 넣는다.
     await dragTo(tester, row('s3'), tester.getCenter(teamHead));
     expect(c.added, [('t1', 's3')]);
     expect(block, findsOneWidget);

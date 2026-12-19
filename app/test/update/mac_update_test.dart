@@ -1,5 +1,6 @@
 // macOS 앱 안 업데이트 (DESIGN.md M6.11).
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
@@ -89,7 +90,8 @@ void main() {
       log: UpdateLog(File('${dir.path}/update.log')),
       readZip: (_) async => Uint8List(3),
       readSum: (_) async => null,
-      readSig: (_) async => null,
+      readSig: (_) async => base64.encode(List.filled(64, 0)),
+      verifySignature: (_, _) async => true,
       stage: ({required installDir, required zip, version, current}) async {
         createUpdateWork(installDir);
         steps.add('stage');
@@ -142,6 +144,48 @@ void main() {
       expect(c.staged, isNull);
       expect(File('${dir.path}/update.log').readAsStringSync(), contains('errno=1'));
       c.dispose();
+    });
+  });
+
+  // 명령은 가짜(어느 OS에서나 돈다). 진짜 명령은 아래 "실제 번들"이 macOS CI에서 본다.
+  group('준비 버전 확인', () {
+    late Directory dir;
+    late String installed;
+    setUp(() {
+      dir = Directory.systemTemp.createTempSync('pitwall-mac-stage-');
+      installed = '${dir.path}/pitwall.app';
+    });
+    tearDown(() => dir.deleteSync(recursive: true));
+
+    CommandRunner inside(String version) =>
+        (exe, args) async => (code: 0, out: exe.endsWith('PlistBuddy') ? '$version\n' : '');
+    final v021 = ReleaseVersion.parse('0.2.1')!, v030 = ReleaseVersion.parse('0.3.0')!;
+
+    test('고른 zip(태그 없음): 지금보다 낮으면 older, 같거나 높으면 준비', () async {
+      await expectLater(
+        stageMacUpdate(installDir: installed, zip: zipOf(), current: v021, run: inside('0.2.0')),
+        failsWith(UpdateFailReason.older),
+      );
+      expect(Directory(updateWorkDir(installed)).existsSync(), isFalse);
+      for (final v in ['0.2.1', '0.3.0']) {
+        await stageMacUpdate(installDir: installed, zip: zipOf(), current: v021, run: inside(v));
+        expect(File('${updateWorkDir(installed)}/pending.json').existsSync(), isTrue, reason: v);
+      }
+      await expectLater(
+        stageMacUpdate(installDir: installed, zip: zipOf(), current: v021, run: inside('garbage')),
+        failsWith(UpdateFailReason.version),
+      );
+    });
+
+    test('릴리스: 안의 버전이 태그와 같고 지금보다 높아야 한다(같은 버전도 거부)', () async {
+      await stageMacUpdate(installDir: installed, zip: zipOf(), version: v030, current: v021, run: inside('0.3.0'));
+      for (final (v, tag) in [('0.2.1', v021), ('0.2.0', v030)]) {
+        await expectLater(
+          stageMacUpdate(installDir: installed, zip: zipOf(), version: tag, current: v021, run: inside(v)),
+          failsWith(UpdateFailReason.version),
+          reason: '$v in $tag',
+        );
+      }
     });
   });
 

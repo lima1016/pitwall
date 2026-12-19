@@ -96,6 +96,7 @@ impl Server {
             runtime_path,
             cwd: dir.path().to_owned(),
             session_tag: None,
+            leader_key: None,
         };
         Server {
             st,
@@ -235,6 +236,7 @@ fn without_a_server_every_command_exits_3() {
         runtime_path: dir.path().join("runtime.json"),
         cwd: dir.path().to_owned(),
         session_tag: None,
+        leader_key: None,
     };
     let commands: [&[&str]; 6] = [
         &["sessions"],
@@ -508,34 +510,6 @@ fn send_and_tail_through_the_terminal() {
 }
 
 #[test]
-fn observed_sessions_have_no_terminal_to_send_stop_or_tail() {
-    let server = Server::start();
-    let ctx = &server.ctx;
-    server.hook(HookKind::UserPromptSubmit, "obs-1", None);
-    let table = ok(ctx, &["sessions"]);
-    assert!(
-        table.contains("obs-1") && table.contains("observed"),
-        "{table}"
-    );
-    for args in [
-        &["send", "obs-1", "hi"][..],
-        &["stop", "obs-1"][..],
-        &["tail", "obs-1"][..],
-    ] {
-        assert_eq!(exit_of(ctx, args), Exit::Refused, "{args:?}");
-    }
-    // 기다리기는 observed 세션도 된다.
-    server.hook(HookKind::Stop, "obs-1", None);
-    assert_eq!(
-        ok(
-            ctx,
-            &["wait", "obs-1", "--until", "idle", "--timeout", "10s"]
-        ),
-        "obs-1 idle\n"
-    );
-}
-
-#[test]
 fn send_refuses_a_session_waiting_for_a_permission_answer_without_force() {
     let server = Server::start();
     let ctx = &server.ctx;
@@ -642,7 +616,14 @@ fn team_message_reaches_shell_intact() {
     let team = st.teams.create(&project, "리뷰").unwrap().id;
     for tag in [&a, &b] {
         st.teams
-            .join_spawned(&team, tag.parse().unwrap(), false, &Default::default(), &[])
+            .join_spawned(
+                &team,
+                tag.parse().unwrap(),
+                false,
+                &Default::default(),
+                &[],
+                None,
+            )
             .unwrap();
     }
 
@@ -694,7 +675,12 @@ fn team_message_reaches_shell_intact() {
         std::thread::sleep(Duration::from_millis(500));
         ok(ctx, &["stop", &b]);
         let seen = plain_text(&follower.join().unwrap());
-        assert_eq!(seen.matches(&body.replace('\n', "")).count(), 1, "{seen:?}");
+        // 팀원 글은 둘째 줄부터 `│ `가 붙는다(DESIGN.md 4.9).
+        assert_eq!(
+            seen.matches(&body.replace('\n', "│ ")).count(),
+            1,
+            "{seen:?}"
+        );
         for line in [first, middle.as_str(), last] {
             assert_eq!(
                 seen.matches(line).count(),
@@ -739,6 +725,7 @@ fn as_member(server: &Server, tag: &str) -> Ctx {
         runtime_path: server.ctx.runtime_path.clone(),
         cwd: server.ctx.cwd.clone(),
         session_tag: Some(tag.to_owned()),
+        leader_key: None,
     }
 }
 
@@ -750,6 +737,7 @@ fn team_send_without_tag_exits_4_without_calling_the_server() {
         runtime_path: dir.path().join("runtime.json"),
         cwd: dir.path().to_owned(),
         session_tag: None,
+        leader_key: None,
     };
     for args in [&["team", "send", "all", "hi"][..], &["team", "members"][..]] {
         let (result, out) = run(&ctx, args);
@@ -885,4 +873,388 @@ b
     assert!(team_text("-", &mut edge.as_slice()).is_ok());
     let e = team_text("-", &mut [0xffu8, 0xfe].as_slice()).unwrap_err();
     assert_eq!(e.exit, Exit::Usage);
+}
+
+const LEADER_KEY: &str = "ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12";
+
+/// 팀에 리더(비밀값 `LEADER_KEY`)와 팀원 `n`명을 넣는다. (팀 id, 리더 ctx, [(팀원 ctx, 이름)]).
+fn leader_team(server: &Server, n: usize) -> (String, Ctx, Vec<(Ctx, String)>) {
+    let ctx = &server.ctx;
+    let spawn = || {
+        ok(ctx, &["spawn", "--project", "app", "--main"])
+            .trim_end()
+            .to_owned()
+    };
+    let tags: Vec<String> = (0..=n).map(|_| spawn()).collect();
+    let list = sessions_json(ctx);
+    let project = list[0]["project_id"].as_str().unwrap().to_owned();
+    let _guard = server._rt.enter();
+    let team = server.st.teams.create(&project, "리뷰").unwrap().id;
+    let name_of = |tag: &str| {
+        list.iter().find(|s| s["origin"]["tag"] == tag).unwrap()["name"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    for (i, tag) in tags.iter().enumerate() {
+        let key = (i == 0).then(|| LEADER_KEY.to_owned());
+        server
+            .st
+            .teams
+            .join_spawned(
+                &team,
+                tag.parse().unwrap(),
+                false,
+                &Default::default(),
+                &[],
+                key,
+            )
+            .unwrap();
+    }
+    let mut leader = as_member(server, &tags[0]);
+    leader.leader_key = Some(LEADER_KEY.to_owned());
+    let members = tags[1..]
+        .iter()
+        .map(|t| (as_member(server, t), name_of(t)))
+        .collect();
+    (team, leader, members)
+}
+
+fn plan_json(assignee: &str) -> String {
+    serde_json::json!({"tasks": [
+        {"title": "서버", "spec": "api를 만든다", "assignee": assignee},
+        {"title": "화면", "spec": "화면을 만든다", "assignee": assignee, "deps": [1]},
+    ]})
+    .to_string()
+}
+
+#[test]
+fn leader_commands_send_key_header() {
+    use super::commands::team_plan;
+    let server = Server::start();
+    let (team, leader, members) = leader_team(&server, 1);
+    let name = &members[0].1;
+    // 키가 서버에 닿았으면 계획이 들어간다(없으면 403 not_leader).
+    team_plan(&leader, "-", &mut plan_json(name).as_bytes()).unwrap();
+    let plan = server.st.teams.snapshot();
+    let tasks = &plan.iter().find(|t| t.id == team).unwrap().plan;
+    assert_eq!(tasks.as_ref().unwrap().tasks.len(), 2);
+    ok(
+        &leader,
+        &[
+            "team",
+            "ask",
+            "계속할까?",
+            "--option",
+            "예",
+            "--option",
+            "아니오",
+        ],
+    );
+    let log = server.st.teams.messages(&team).unwrap();
+    assert!(
+        log.iter()
+            .any(|m| m.kind == pitwall_core::team::MessageKind::Ask),
+        "{log:?}"
+    );
+    // 승인은 키가 맞아야 요청 조회까지 간다: 없는 요청은 404(exit 5), 키가 틀리면 4.
+    let (r, _) = run(
+        &leader,
+        &["team", "approve", "deadbeef", "k7pq", "안전하다"],
+    );
+    assert_eq!(r.unwrap_err().exit, Exit::NotFound);
+    let mut wrong = as_member(&server, leader.session_tag.as_deref().unwrap());
+    wrong.leader_key = Some("cd".repeat(32));
+    let (r, _) = run(&wrong, &["team", "deny", "deadbeef", "k7pq", "안 된다"]);
+    let e = r.unwrap_err();
+    assert_eq!(
+        (e.exit, e.message.as_str()),
+        (Exit::Auth, "not the team leader")
+    );
+}
+
+#[test]
+fn leader_commands_without_key_exit_4_without_calling_the_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Ctx {
+        runtime_path: dir.path().join("runtime.json"),
+        cwd: dir.path().to_owned(),
+        session_tag: Some("t".into()),
+        leader_key: None,
+    };
+    for args in [
+        &["team", "plan", "-"][..],
+        &["team", "ask", "q"][..],
+        &["team", "approve", "deadbeef", "k7pq", "ok"][..],
+        &["team", "deny", "deadbeef", "k7pq", "no"][..],
+    ] {
+        let (result, out) = run(&ctx, args);
+        let e = result.unwrap_err();
+        assert_eq!(
+            (e.exit, e.message.as_str()),
+            (Exit::Auth, "not the team leader"),
+            "{args:?}"
+        );
+        assert!(out.is_empty());
+    }
+    // 코드·이유는 필수: 요청 전에 사용법 오류.
+    assert!(parse(&["team", "approve", "deadbeef"]).is_err());
+    assert!(parse(&["team", "deny", "deadbeef"]).is_err());
+    assert!(parse(&["team", "approve", "deadbeef", "k7pq"]).is_err());
+    assert!(parse(&["team", "deny", "deadbeef", "k7pq"]).is_err());
+}
+
+#[test]
+fn member_commands_do_not_need_key() {
+    let server = Server::start();
+    let (team, leader, members) = leader_team(&server, 2);
+    let (ctx, name) = &members[0];
+    let (other, _) = &members[1];
+    super::commands::team_plan(&leader, "-", &mut plan_json(name).as_bytes()).unwrap();
+    // 시작 전에도 목록은 보인다: `번호<TAB>상태<TAB>담당<TAB>제목`.
+    let out = ok(ctx, &["team", "tasks"]);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 2, "{out}");
+    assert!(
+        lines[0].starts_with("1\t") && lines[0].ends_with(&format!("\t{name}\t서버")),
+        "{out}"
+    );
+    assert_eq!(lines[1].split('\t').count(), 4, "{out}");
+    let _guard = server._rt.enter();
+    server.st.teams.start_plan(&team).unwrap();
+    let out = ok(ctx, &["team", "tasks"]);
+    assert!(
+        out.contains("\trunning\t") || out.contains("\tready\t"),
+        "{out}"
+    );
+    // 남의 작업을 키 없이 닫으면 4.
+    let (r, _) = run(other, &["team", "done", "1", "내", "것", "아님"]);
+    assert_eq!(r.unwrap_err().exit, Exit::Auth);
+    // 내 작업: 키 없이 서버까지 간다. 쉘 세션은 작업을 못 받아(ready) 서버가 거절한다(409 → 6).
+    let (r, _) = run(ctx, &["team", "done", "1", "끝", "냈다"]);
+    let e = r.unwrap_err();
+    assert_eq!(
+        (e.exit, e.message.as_str()),
+        (Exit::Refused, "the task is not running")
+    );
+    // 리더는 키로 남의 작업까지 닿는다(403이 아니라 같은 409).
+    let (r, _) = run(&leader, &["team", "failed", "2", "취소"]);
+    let e = r.unwrap_err();
+    assert_eq!(
+        (e.exit, e.message.as_str()),
+        (Exit::Refused, "the task is not running")
+    );
+}
+
+#[test]
+fn plan_reads_json_from_stdin() {
+    use super::commands::team_plan_input;
+    assert_eq!(
+        team_plan_input("-", &mut "{\"a\":1}".as_bytes())
+            .unwrap()
+            .to_string(),
+        "{\"a\":1}"
+    );
+    // 64 KiB 경계
+    let pad = |n: usize| format!("{{\"a\":\"{}\"}}", "x".repeat(n - 8));
+    assert!(team_plan_input("-", &mut pad(65536).as_bytes()).is_ok());
+    let e = team_plan_input("-", &mut pad(65537).as_bytes()).unwrap_err();
+    assert_eq!(
+        (e.exit, e.message.as_str()),
+        (Exit::Usage, "plan is too large")
+    );
+    // UTF-8 BOM은 벗고 읽는다.
+    assert_eq!(
+        team_plan_input("-", &mut b"\xEF\xBB\xBF{\"a\":1}".as_slice())
+            .unwrap()
+            .to_string(),
+        "{\"a\":1}"
+    );
+    let e = team_plan_input("-", &mut "not json".as_bytes()).unwrap_err();
+    assert_eq!(e.exit, Exit::Usage);
+    let e = team_plan_input("plan.json", &mut std::io::empty()).unwrap_err();
+    assert_eq!(e.exit, Exit::Usage);
+}
+
+#[test]
+fn plan_error_is_one_line() {
+    use super::commands::team_plan;
+    let server = Server::start();
+    let (_, leader, members) = leader_team(&server, 1);
+    let name = &members[0].1;
+    let bad_dep = serde_json::json!({"tasks": [
+        {"title": "a", "spec": "s", "assignee": name, "deps": [1]}]})
+    .to_string();
+    let e = team_plan(&leader, "-", &mut bad_dep.as_bytes()).unwrap_err();
+    assert_eq!(e.exit, Exit::Refused);
+    assert_eq!(e.message, "a task can only depend on earlier tasks");
+    let nobody = serde_json::json!({"tasks": [
+        {"title": "a", "spec": "s", "assignee": "nobody"}]})
+    .to_string();
+    let e = team_plan(&leader, "-", &mut nobody.as_bytes()).unwrap_err();
+    assert!(
+        !e.message.contains('\n') && !e.message.contains('{'),
+        "{e:?}"
+    );
+    assert_eq!(
+        e.message,
+        "a task is assigned to someone who is not on the team"
+    );
+}
+
+#[test]
+fn error_codes_map_to_short_lines() {
+    use super::commands::team_error_line;
+    for code in [
+        "not_in_team",
+        "not_leader",
+        "no_plan",
+        "unknown_task",
+        "task_not_running",
+        "task_not_ready",
+        "too_many_tasks",
+        "too_many_members",
+        "invalid_task",
+        "bad_dep",
+        "unknown_assignee",
+        "duplicate_name",
+        "running_task_changed",
+        "invalid_text",
+        "too_large",
+        "team_paused",
+        "already_answered",
+        "leader_taken",
+        "invalid_body",
+        "not_found",
+        "bad_code",
+    ] {
+        let line = team_error_line(code);
+        assert!(
+            !line.contains('_') && !line.is_empty() && !line.contains('\n'),
+            "{code}: {line}"
+        );
+    }
+    // 틀린 확인 코드는 409(exit 6)이고 어디서 코드를 찾는지 알려 준다.
+    assert!(team_error_line("bad_code").starts_with("wrong approval code"));
+    assert_eq!(
+        team_error_line("weird_new_code"),
+        "request failed: weird_new_code"
+    );
+}
+
+#[test]
+fn key_is_never_printed() {
+    use super::commands::team_plan;
+    let server = Server::start();
+    let (_, leader, members) = leader_team(&server, 1);
+    let mut seen = String::new();
+    let bad =
+        serde_json::json!({"tasks": [{"title": "a", "spec": "s", "assignee": "x"}]}).to_string();
+    let e = team_plan(&leader, "-", &mut bad.as_bytes()).unwrap_err();
+    seen += &format!("{e:?} {}", e.message);
+    let mut wrong = as_member(&server, leader.session_tag.as_deref().unwrap());
+    wrong.leader_key = Some("cd".repeat(32));
+    for (ctx, args) in [
+        (&wrong, &["team", "ask", "q"][..]),
+        (&leader, &["team", "approve", "deadbeef", "k7pq", "r"][..]),
+        (&members[0].0, &["team", "tasks"][..]),
+    ] {
+        let (r, out) = run(ctx, args);
+        seen += &out;
+        if let Err(e) = r {
+            seen += &format!("{e:?} {}", e.message);
+        }
+    }
+    assert!(!seen.is_empty());
+    assert!(
+        !seen.contains(LEADER_KEY) && !seen.contains(&"cd".repeat(32)),
+        "{seen}"
+    );
+}
+
+/// MCP 도구 하나를 부르고 (isError, 글).
+fn mcp_call(ctx: &Ctx, name: &str, args: Value) -> (bool, String) {
+    let msg = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": name, "arguments": args },
+    });
+    let mut out = Vec::new();
+    super::mcp::serve(ctx, format!("{msg}\n").as_bytes(), &mut out).unwrap();
+    let reply: Value = serde_json::from_slice(&out).unwrap();
+    let result = &reply["result"];
+    (
+        result["isError"].as_bool().unwrap(),
+        result["content"][0]["text"].as_str().unwrap().to_owned(),
+    )
+}
+
+#[test]
+fn mcp_team_tools_use_the_same_api_as_the_cli() {
+    let server = Server::start();
+    let (team, m) = team_with(&server, 3);
+    let ctx = as_member(&server, &m[0].0);
+    // 셸을 거치지 않으니 따옴표·줄바꿈·`-`·`;`도 글자 그대로 간다.
+    let text = "\"따옴표\"; rm -rf x\n- 둘째 줄";
+    let to = format!("{}, {}", m[1].1, m[2].1);
+    assert_eq!(
+        mcp_call(
+            &ctx,
+            "team_send",
+            serde_json::json!({"to": to, "text": text})
+        ),
+        (false, "ok".to_owned())
+    );
+    assert_eq!(
+        mcp_call(
+            &ctx,
+            "team_send",
+            serde_json::json!({"to": "all", "text": "-"})
+        ),
+        (false, "ok".to_owned()),
+        "`-`는 stdin이 아니라 글이다"
+    );
+    let log = server.st.teams.messages(&team).unwrap();
+    let sent: Vec<_> = log
+        .iter()
+        .filter(|x| x.from.is_some() && x.kind == pitwall_core::team::MessageKind::Message)
+        .collect();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].text, text);
+    assert_eq!(sent[0].to.len(), 2);
+    assert_eq!(sent[1].text, "-");
+
+    let (err, members) = mcp_call(&ctx, "team_members", serde_json::json!({}));
+    assert!(!err);
+    assert_eq!(members, ok(&ctx, &["team", "members"]));
+
+    // 실패는 CLI와 같은 한 줄로.
+    let (err, line) = mcp_call(
+        &ctx,
+        "team_send",
+        serde_json::json!({"to": "nobody", "text": "x"}),
+    );
+    assert!(err);
+    let (cli, _) = run(&ctx, &["team", "send", "nobody", "x"]);
+    assert_eq!(line, cli.unwrap_err().message);
+}
+
+#[test]
+fn mcp_leader_plan_and_member_done() {
+    let server = Server::start();
+    let (_team, leader, members) = leader_team(&server, 1);
+    let (ctx, name) = &members[0];
+    let plan: Value = serde_json::from_str(&plan_json(name)).unwrap();
+    assert_eq!(
+        mcp_call(&leader, "team_plan", plan),
+        (false, "ok".to_owned())
+    );
+    let (err, tasks) = mcp_call(ctx, "team_tasks", serde_json::json!({}));
+    assert!(!err);
+    assert_eq!(tasks, ok(ctx, &["team", "tasks"]));
+    assert_eq!(tasks.lines().count(), 2, "{tasks}");
+    // 팀원은 리더 도구를 못 부른다.
+    assert_eq!(
+        mcp_call(ctx, "team_plan", serde_json::json!({"tasks": []})),
+        (true, "unknown tool".to_owned())
+    );
 }

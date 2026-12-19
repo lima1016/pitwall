@@ -425,10 +425,8 @@ class _HistoryTabState extends State<HistoryTab> {
                     SelectableText(e.firstPrompt, style: F.text(size: 12, color: p.fg2)),
                   ],
                   const SizedBox(height: S.s2),
-                  Wrap(
-                    spacing: S.s1,
-                    runSpacing: S.s1,
-                    crossAxisAlignment: WrapCrossAlignment.center,
+                  // 300px 패널에서 한 줄: 주 동작 [이어서]만 글자, 나머지는 아이콘(이름은 툴팁).
+                  Row(
                     children: [
                       Tooltip(
                         message: canResume ? '' : L.historyFolderGone,
@@ -439,29 +437,27 @@ class _HistoryTabState extends State<HistoryTab> {
                           onPressed: canResume && !busy ? () => _resume(r) : null,
                         ),
                       ),
-                      if (cut != null)
-                        Tooltip(
-                          message: L.resumeForgetTip,
-                          child: PwButton(
-                            key: ValueKey('history-forget-$id'),
-                            label: L.resumeForget,
-                            kind: ButtonKind.secondary,
-                            onPressed: busy ? null : () => _forget(cut),
-                          ),
-                        ),
-                      PwButton(
+                      if (busy) ...[const SizedBox(width: S.s1), RunSpinner(color: p.muted)],
+                      const Spacer(),
+                      PwIconButton(
                         key: ValueKey('history-copy-id-$id'),
-                        label: L.historyCopyId,
-                        kind: ButtonKind.secondary,
+                        icon: Icons.tag,
+                        tooltip: L.historyCopyId,
                         onPressed: () => Clipboard.setData(ClipboardData(text: id)),
                       ),
-                      PwButton(
+                      PwIconButton(
                         key: ValueKey('history-copy-command-$id'),
-                        label: L.historyCopyCommand,
-                        kind: ButtonKind.secondary,
+                        icon: Icons.terminal,
+                        tooltip: L.historyCopyCommand,
                         onPressed: () => Clipboard.setData(ClipboardData(text: command)),
                       ),
-                      if (busy) RunSpinner(color: p.muted),
+                      if (cut != null)
+                        PwIconButton(
+                          key: ValueKey('history-forget-$id'),
+                          icon: Icons.close,
+                          tooltip: L.resumeForgetTip,
+                          onPressed: busy ? null : () => _forget(cut),
+                        ),
                     ],
                   ),
                   if (failed != null) ...[

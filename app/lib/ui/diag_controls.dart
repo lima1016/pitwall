@@ -432,6 +432,20 @@ File? defaultTraceFile() {
 @visibleForTesting
 File? Function() traceFile = defaultTraceFile;
 
+/// 앱을 켤 때: 마지막으로 쓴 지 24시간 지난 터미널 출력 기록은 지운다(DESIGN.md 7장 10). 실패해도 넘어간다.
+Future<void> deleteStaleTerminalTrace({DateTime? now}) async {
+  final file = traceFile();
+  if (file == null) return;
+  try {
+    final stat = await file.stat();
+    if (stat.type != FileSystemEntityType.file) return;
+    if ((now ?? DateTime.now()).difference(stat.modified) < const Duration(hours: 24)) return;
+    await file.delete();
+  } on FileSystemException {
+    return;
+  }
+}
+
 /// 이전 요약을 열어 둔 사이 같은 경로에 새 기록이 생겼으면 지우지 않는다.
 Future<bool> deleteTerminalTrace(DiagSummary summary) async {
   final file = traceFile();

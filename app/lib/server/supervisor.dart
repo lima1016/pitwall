@@ -6,6 +6,8 @@
 //
 // 종료: 이번 실행에서 띄운 서버만 끈다. 살아 있는 owned 세션이 0개로 확인될 때만 묻지 않고 끄고,
 // 있으면 사용자에게 묻는다. 끄기 전에 health pid와 이미지 이름(pitwall.exe)을 확인한다.
+// 먼저 `POST /api/shutdown`으로 서버가 세션의 창 없는 손자(MCP·dev 서버)까지 정리하게 하고,
+// [stopTimeout] 안에 끝나지 않거나 옛 서버(404)면 강제로 끈다.
 // 사용자 확인 없이 세션을 죽이는 경로는 없다.
 //
 // 앱이 띄운 서버가 붙은 뒤 죽으면([superviseConnection]) 1·2·5초 뒤 다시 띄운다. 앱이 띄우지 않은 서버(터미널)는 그대로 둔다.
@@ -61,6 +63,7 @@ class ServerSupervisor extends ChangeNotifier {
     this.pollEvery = const Duration(milliseconds: 200),
     this.aliveCheckEvery = const Duration(seconds: 1),
     this.sessionsTimeout = const Duration(seconds: 3),
+    this.stopTimeout = const Duration(seconds: 5),
     this.restartDelays = defaultRestartDelays,
     this.restartWindow = const Duration(minutes: 5),
     DateTime Function()? now,
@@ -78,6 +81,9 @@ class ServerSupervisor extends ChangeNotifier {
   final Duration pollEvery;
   final Duration aliveCheckEvery;
   final Duration sessionsTimeout;
+
+  /// 끄기 요청 뒤 서버가 스스로 끝나기를 기다리는 시간. 지나면 강제로 끈다.
+  final Duration stopTimeout;
 
   static const defaultRestartDelays = [Duration(seconds: 1), Duration(seconds: 2), Duration(seconds: 5)];
 
@@ -202,8 +208,8 @@ class ServerSupervisor extends ChangeNotifier {
         // 0개임을 확인하지 못했다: 서버를 끄지 않고 둔다.
         return true;
       }
-      // observed는 서버가 꺼져도 hook이 조용히 끝난다. 모르는 origin은 보수적으로 센다.
-      final live = sessions.where((s) => s.origin is! ObservedOrigin && !s.status.isFinished).toList();
+      // 모르는 origin도 보수적으로 센다.
+      final live = sessions.where((s) => !s.status.isFinished).toList();
       if (live.isEmpty) {
         await _stopOwnedServer();
         return true;
@@ -241,7 +247,7 @@ class ServerSupervisor extends ChangeNotifier {
     final h = await _probe(rt.info);
     if (h == null || h.pid != rt.info.pid) return false;
     if (!_isServerImage(await _ops.imageName(h.pid))) return false;
-    return _ops.kill(h.pid);
+    return _endServer(h.pid, rt.info);
   }
 
   /// 띄운 서버가 맞는지 두 가지로 확인한 뒤에만 끈다. 끄면 true.
@@ -252,12 +258,39 @@ class ServerSupervisor extends ChangeNotifier {
     final h = await _probe(info);
     if (h == null || h.pid != pid) return false;
     if (!_isServerImage(await _ops.imageName(pid))) return false;
-    final ok = _ops.kill(pid);
-    if (ok) {
-      _ownedPid = null;
-      _ownedRuntime = null;
+    // 끝나기를 기다리는 동안 연결이 끊겨도 죽은 서버로 보고 다시 띄우지 않게 먼저 놓는다.
+    _ownedPid = null;
+    _ownedRuntime = null;
+    final ok = await _endServer(pid, info);
+    if (!ok) {
+      _ownedPid = pid;
+      _ownedRuntime = info;
     }
     return ok;
+  }
+
+  /// 확인을 마친 서버([pid])를 끈다. 끄기 요청을 받았으면 [stopTimeout]까지 스스로 끝나기를 기다린다.
+  /// 그 사이 pid가 다른 프로그램에 쓰였으면 끝난 것으로 본다. 끝났으면 true.
+  Future<bool> _endServer(int pid, RuntimeInfo info) async {
+    final api = PitwallApi(info);
+    var asked = false;
+    try {
+      await api.shutdown();
+      asked = true;
+    } catch (_) {
+      // 옛 서버(404)이거나 답이 없다: 바로 강제로 끈다.
+    } finally {
+      api.close();
+    }
+    if (asked) {
+      final sw = Stopwatch()..start();
+      while (sw.elapsed < stopTimeout) {
+        if (!_isServerImage(await _ops.imageName(pid))) return true;
+        await Future<void>.delayed(pollEvery);
+      }
+      if (!_isServerImage(await _ops.imageName(pid))) return true;
+    }
+    return _ops.kill(pid);
   }
 
   // ---- 붙었던 서버가 죽었을 때 ----

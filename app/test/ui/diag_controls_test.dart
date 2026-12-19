@@ -1,6 +1,7 @@
 // 진단 기록: 설정 버전 글자를 10번 눌러야 시작 버튼이 보이고, 기록 중에는 위 줄에 [끝내기], 끝내면 요약.
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:pitwall_app/api/types.dart' show Session;
 
@@ -316,7 +317,7 @@ void main() {
       )..traceTerminal = true;
       r.start(const DiagEnv(appVersion: 't', os: 'Windows', locale: 'ko', dpr: 1));
       final p = r.trace!.begin(cols: 1, rows: 1, cursorX: 0, cursorY: 0, screen: const []);
-      r.trace!.output(p, out.codeUnits);
+      r.trace!.output(p, utf8.encode(out));
       return r.stop()!;
     }
 
@@ -330,8 +331,12 @@ void main() {
       expect(dir.listSync(recursive: true).whereType<File>(), hasLength(1));
       final text = f.readAsStringSync();
       expect(text, startsWith('{"k":"env"'));
-      expect(text, contains('c2Vjb25k')); // base64("second")
-      expect(text, isNot(contains('Zmlyc3Q'))); // base64("first")
+      // 글자는 가려서 남는다: "second" → "xxxxxx"(6자), "first" → "xxxxx".
+      final out = [
+        for (final l in const LineSplitter().convert(text))
+          if ((jsonDecode(l) as Map)['k'] == 'out') utf8.decode(base64Decode((jsonDecode(l) as Map)['d'] as String)),
+      ];
+      expect(out, ['xxxxxx']);
     });
 
     test('저장한 진단 기록만 지우고 다른 경로면 거부한다', () async {
@@ -347,11 +352,51 @@ void main() {
     });
 
     test('같은 경로에 새로 쓴 기록은 이전 요약에서 삭제하지 않는다', () async {
+      // 글자는 가려지므로 길이가 다른 출력으로 구분한다.
       final old = summaryWith('old');
       await saveTerminalTrace(old);
-      await saveTerminalTrace(summaryWith('new'));
+      await saveTerminalTrace(summaryWith('newer'));
       expect(await deleteTerminalTrace(old), isFalse);
       expect(await traceFile()!.exists(), isTrue);
+    });
+
+    test('기록기로 저장한 파일에 원래 글자가 남지 않는다', () async {
+      final s = summaryWith('secret-TOKEN-123 한글');
+      await saveTerminalTrace(s);
+      final text = traceFile()!.readAsStringSync();
+      final decoded = [
+        for (final l in const LineSplitter().convert(text))
+          if ((jsonDecode(l) as Map)['k'] == 'out') utf8.decode(base64Decode((jsonDecode(l) as Map)['d'] as String)),
+      ].join();
+      for (final word in ['secret', 'TOKEN', '123', '한글']) {
+        expect(text, isNot(contains(word)));
+        expect(decoded, isNot(contains(word)));
+      }
+      expect(decoded, 'xxxxxx-xxxxx-xxx 가가');
+    });
+
+    test('앱을 켤 때 24시간 지난 기록은 지우고 새 기록은 둔다', () async {
+      final f = traceFile()!;
+      await f.parent.create(recursive: true);
+      await f.writeAsString('{}');
+      final now = DateTime.now();
+      await f.setLastModified(now.subtract(const Duration(hours: 23)));
+      await deleteStaleTerminalTrace(now: now);
+      expect(f.existsSync(), isTrue);
+      await f.setLastModified(now.subtract(const Duration(hours: 25)));
+      await deleteStaleTerminalTrace(now: now);
+      expect(f.existsSync(), isFalse);
+      // 파일이 없어도 조용히 넘어간다.
+      await deleteStaleTerminalTrace(now: now);
+    });
+
+    test('기록 위치를 모르거나 그 자리가 폴더면 아무것도 지우지 않는다', () async {
+      final f = traceFile()!;
+      await Directory(f.path).create(recursive: true);
+      await deleteStaleTerminalTrace(now: DateTime.now().add(const Duration(days: 30)));
+      expect(Directory(f.path).existsSync(), isTrue);
+      traceFile = () => null;
+      await deleteStaleTerminalTrace();
     });
 
     test('기록을 켜지 않았으면 아무것도 쓰지 않는다', () async {

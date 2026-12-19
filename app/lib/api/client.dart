@@ -11,6 +11,7 @@ import 'dart:typed_data' show BytesBuilder, Uint8List;
 import '../diag/diag_recorder.dart';
 import 'accounts_types.dart';
 import 'diff_types.dart';
+import 'ship_types.dart';
 import 'file_types.dart';
 import 'hooks_types.dart';
 import 'jira_types.dart';
@@ -67,6 +68,9 @@ List<String>? ignoredFiles(Object e) => _conflictPaths(e, 'ignored');
 
 /// worktree 정리 응답이 "링크·정션 있음"(409 `links`)이면 그 경로들, 아니면 null.
 List<String>? linkPaths(Object e) => _conflictPaths(e, 'links');
+
+/// worktree 정리 409의 커밋 안 된 변경(`git status --porcelain` 줄). 아니면 null.
+List<String>? changedLines(Object e) => _conflictPaths(e, 'changes');
 
 List<String>? _conflictPaths(Object e, String key) {
   if (e is! ApiException || e.statusCode != 409) return null;
@@ -144,7 +148,12 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   Future<List<Session>> sessions() async => parseSessions(await _getJson('/api/sessions'));
 
   /// 본문 없는 성공(204 등)을 기대하는 쓰기 요청. 실패면 [ApiException].
-  Future<void> _write(String method, String path, [Map<String, Object?>? body]) => _send(method, path, body);
+  Future<void> _write(
+    String method,
+    String path, [
+    Map<String, Object?>? body,
+    Duration timeout = const Duration(seconds: 15),
+  ]) => _send(method, path, body, timeout);
 
   /// 쓰기 요청. 성공이면 응답 JSON(없거나 깨졌으면 null), 실패면 [ApiException].
   /// 새 worktree 만들기는 git을 돌려 오래 걸릴 수 있어 [timeout]을 따로 받는다.
@@ -170,7 +179,7 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
         return null;
       }
     }
-    throw ApiException(status, _errorMessage(text));
+    throw ApiException(status, _errorMessage(text), _errorBody(text));
   }
 
   /// 응답 JSON 풀기. 진단 기록 중이면 걸린 시간을 센다(멈춤 원인).
@@ -187,6 +196,15 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
     return null;
   }
 
+  /// 오류 본문 JSON 전체(예: 내보내기의 `detail`). JSON이 아니면 null.
+  static Object? _errorBody(String text) {
+    try {
+      return jsonDecode(text);
+    } on FormatException {
+      return null;
+    }
+  }
+
   static String _seg(String id) => Uri.encodeComponent(id);
 
   /// 보드의 [허용] / [거부]. 사용자가 누른 버튼에서만 부른다 (DESIGN.md 4.4, CLAUDE.md).
@@ -198,7 +216,10 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
         if (decision == Decision.deny && message != null && message.isNotEmpty) 'message': message,
       });
 
-  /// owned 세션 중지. observed는 400.
+  /// 서버를 끈다(202, DESIGN.md 7.2). 이 API가 없는 옛 서버는 404.
+  Future<void> shutdown() => _write('POST', '/api/shutdown', null, const Duration(seconds: 2));
+
+  /// owned 세션 중지. 끝난 세션은 400.
   Future<void> stopSession(String id) => _write('POST', '/api/sessions/${_seg(id)}/stop');
 
   /// 세션 이름(탭 이름 바꾸기). null이나 빈 문자열이면 자동 이름으로. 바뀐 세션은 `session.updated`로도 온다.
@@ -263,7 +284,7 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   };
 
   // ---- 팀 (DESIGN.md 4.9, 6.1 "팀"). 모두 사용자가 누른 버튼에서만 부른다. 오류 코드는 [ApiException.serverMessage]
-  // (`invalid_name`·`duplicate_name`·`too_many`·`in_other_team`·`not_owned`·`ended`·`not_in_team`·`invalid_text`·`team_paused`, 팀으로 세션 띄우기(`createSession`의 `team`)는 400 `unknown_team`). ----
+  // (`invalid_name`·`duplicate_name`·`too_many`·`in_other_team`·`ended`·`not_in_team`·`invalid_text`·`team_paused`, 팀으로 세션 띄우기(`createSession`의 `team`)는 400 `unknown_team`). ----
 
   /// 팀 만들기. 응답은 201 + Team. 못 읽으면 [FormatException].
   Future<Team> createTeam(String projectId, String name, {Agent agent = Agent.claude}) async {
@@ -309,6 +330,23 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
     return Team.fromJson(json) ?? (throw const FormatException('team'));
   }
 
+  /// 계획 [시작]. 새 팀원은 서버가 뒤에서 띄운다. 응답은 Team. 오류: `no_plan`·`team_paused`.
+  Future<Team> startPlan(String teamId, {ClaudePermission? permission}) async {
+    final json = await _send('POST', '/api/teams/${_seg(teamId)}/plan/start', {
+      if (permission != null && permission != ClaudePermission.claude) 'claude_permission': permission.wire,
+    });
+    return Team.fromJson(json) ?? (throw const FormatException('team'));
+  }
+
+  /// 계획 취소 (204). 오류: `no_plan`.
+  Future<void> cancelPlan(String teamId) => _write('POST', '/api/teams/${_seg(teamId)}/plan/cancel');
+
+  /// 리더·팀원의 질문(`ask`)에 답한다. 응답은 201 + TeamMessage. 오류: `already_answered`·`invalid_text`·`team_paused`.
+  Future<TeamMessage> answerAsk(String teamId, int messageId, String text) async {
+    final json = await _send('POST', '/api/teams/${_seg(teamId)}/asks/$messageId', {'text': text});
+    return TeamMessage.fromJson(json) ?? (throw const FormatException('team message'));
+  }
+
   /// 사용자가 팀에 보낸다. [to]는 세션(id·tag·이름) 목록, null이면 전체(`"all"`), 빈 목록이면 채널에만. 응답은 201 + TeamMessage.
   Future<TeamMessage> sendTeamMessage(String teamId, List<String>? to, String text) async {
     final json = await _send('POST', '/api/teams/${_seg(teamId)}/messages', {'to': to ?? 'all', 'text': text});
@@ -326,12 +364,6 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   /// 같은 폴더에서 `claude --resume <id>`를 owned로 띄운다. 응답은 201 + Session. 못 읽으면 [FormatException].
   Future<Session> resumeSession(String sessionId) async {
     final json = await _send('POST', '/api/sessions/resumable/${_seg(sessionId)}/resume', null, const Duration(seconds: 60));
-    return Session.fromJson(json) ?? (throw const FormatException('session'));
-  }
-
-  /// pitwall로 가져오기: 끝난 observed 세션을 같은 폴더에서 `claude --resume <id>`로 owned로 띄운다. 201 + Session.
-  Future<Session> adoptSession(String sessionId) async {
-    final json = await _send('POST', '/api/sessions/${_seg(sessionId)}/adopt', null, const Duration(seconds: 60));
     return Session.fromJson(json) ?? (throw const FormatException('session'));
   }
 
@@ -472,6 +504,35 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
         }),
       );
 
+  // ---- 내보내기 (M6.2-2): 사용자가 누를 때만 ----
+
+  /// 브랜치·올릴 원격·앞섬·진행 중인 merge와 충돌·커밋 안 된 파일.
+  Future<ShipState> ship(String projectId, String root) async =>
+      ShipState.parse(await _json('GET', '/api/projects/${_seg(projectId)}/ship', null, {'root': root}));
+
+  /// 고른 파일만 커밋. 실패 코드는 [ApiException.serverMessage](`not_changed`·`in_progress`·`failed` 등).
+  /// commit hook을 기다리므로 길게 둔다.
+  Future<void> shipCommit(String projectId, String root, List<String> paths, String message) =>
+      _send('POST', '/api/projects/${_seg(projectId)}/ship/commit', {
+        'root': root,
+        'paths': paths,
+        'message': message,
+      }, const Duration(seconds: 130));
+
+  Future<void> shipPush(String projectId, String root) =>
+      _send('POST', '/api/projects/${_seg(projectId)}/ship/push', {'root': root}, const Duration(seconds: 130));
+
+  /// 만든 PR 주소.
+  Future<String?> shipPr(String projectId, String root, {required String base, required String title, bool draft = false}) async {
+    final json = await _send('POST', '/api/projects/${_seg(projectId)}/ship/pr', {
+      'root': root,
+      'base': base,
+      'title': title,
+      'draft': draft,
+    }, const Duration(seconds: 40));
+    return json is Map && json['url'] is String ? json['url'] as String : null;
+  }
+
   /// 그림 파일 원본(png·jpg·gif·webp·bmp). 다른 종류 415, 10 MiB 초과 413 [ApiException].
   Future<Uint8List> fileRaw(String projectId, String root, String path) async {
     final req = await _http.getUrl(
@@ -496,14 +557,24 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
 
   /// git이 무시하는 파일이 있으면 409([ignoredFiles]): 사용자가 확인하면 [ignoredOk]로 다시 보낸다.
   /// 링크·정션이 있으면 409([linkPaths]): 확인하면 [linksOk]로 다시 보내 링크만 지우고 정리한다.
-  Future<WorktreeRemoved> removeWorktree(String projectId, String path, {bool ignoredOk = false, bool linksOk = false}) async =>
-      WorktreeRemoved.parse(
-        await _json('POST', '/api/projects/${_seg(projectId)}/worktrees/remove', {
-          'path': path,
-          if (ignoredOk) 'ignored_ok': true,
-          if (linksOk) 'links_ok': true,
-        }),
-      );
+  /// 커밋 안 된 변경이 있으면 409([changedLines]): 확인하면 [force]로 다시 보낸다.
+  /// [deleteBranch]면 합치지 않은 브랜치도 지운다(기준 브랜치는 서버가 남긴다).
+  Future<WorktreeRemoved> removeWorktree(
+    String projectId,
+    String path, {
+    bool ignoredOk = false,
+    bool linksOk = false,
+    bool force = false,
+    bool deleteBranch = false,
+  }) async => WorktreeRemoved.parse(
+    await _json('POST', '/api/projects/${_seg(projectId)}/worktrees/remove', {
+      'path': path,
+      if (ignoredOk) 'ignored_ok': true,
+      if (linksOk) 'links_ok': true,
+      if (force) 'force': true,
+      if (deleteBranch) 'delete_branch': true,
+    }),
+  );
 
   // ---- M6.9 관리 패널 (DESIGN.md 9장 M6.9) ----
   // 대시보드를 열 때와 [새로고침]을 누를 때만 부른다. 재기·정리가 겹치면 409.
@@ -729,6 +800,17 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   Future<JiraNotifySettings> putJiraSettings(JiraNotifySettings s) async =>
       JiraNotifySettings.parse(await _json('PUT', '/api/jira/notify-settings', s.toJson())) ??
       (throw const FormatException('jira settings'));
+
+  /// 리더가 팀원 권한 요청에 답하는가 (`GET|PUT /api/team-settings`, DESIGN.md 4.9).
+  Future<bool> leaderApprovals() async => _leaderApprovals(await _json('GET', '/api/team-settings'));
+
+  Future<bool> setLeaderApprovals(bool on) async =>
+      _leaderApprovals(await _json('PUT', '/api/team-settings', {'leader_approvals': on}));
+
+  static bool _leaderApprovals(Object? json) => switch (json) {
+    {'leader_approvals': final bool on} => on,
+    _ => throw const FormatException('team settings'),
+  };
 
   @override
   Future<bool> hasJiraAccount() async =>

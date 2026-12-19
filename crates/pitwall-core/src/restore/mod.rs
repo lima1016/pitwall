@@ -515,22 +515,26 @@ impl Restore {
         result
     }
 
-    /// 보드 세션 하나를 기록에 반영한다. owned만. 파일에 쓸 변화였으면 true. 블로킹.
+    /// 보드 세션 하나를 기록에 반영한다. 파일에 쓸 변화였으면 true. 블로킹.
     pub fn observe(&self, session: &Session, board: &Board) -> io::Result<bool> {
-        let Some(tag) = session.origin.tag() else {
-            return Ok(false);
-        };
+        let tag = session.origin.tag();
         let location = location_of(session.project_id.as_deref(), &session.workspace, board);
         let mut inner = self.lock();
-        let old = inner.store.find_tag(tag);
+        // 같은 터미널에서 /clear 등으로 대화가 바뀌면 이전 지시·복원 여부를 물려받지 않는다.
+        let old = inner
+            .store
+            .find_tag(tag)
+            .filter(|r| r.session_id.as_deref().is_none_or(|id| id == session.id));
         let resumed_from = old.and_then(|r| r.resumed_from.clone());
         let prompted = old.is_some_and(|r| r.prompted) || session.last_prompt.is_some();
         let mut record = record_of(session, tag, location, resumed_from, prompted);
+        let first_binding =
+            record.session_id.is_some() && old.and_then(|r| r.session_id.as_ref()).is_none();
         // 대화 고르기로 연 지난 대화는 지시 전에도 이어 열 수 있다. 새 id를 얻는 순간 한 번만 본다
         // (DESIGN.md 5장 `prompted`, CLAUDE.md 예외 2: 파일이 있는지만).
         if !record.prompted
             && let Some(sid) = record.session_id.as_deref()
-            && old.and_then(|r| r.session_id.as_deref()) != Some(sid)
+            && first_binding
             && is_safe_session_id(sid)
             && let Some(dir) = self.transcripts.as_deref()
             && transcript::has_transcript(dir, sid) == Some(true)
@@ -552,9 +556,9 @@ impl Restore {
             }
             return Ok(removed);
         }
-        // 사용자가 끝낸 세션은 목록에서 빼고, 이번 실행에서 크래시로 끝난 세션은 바로 넣는다
+        // 기록에서 직접 복원한 대화도 처음 연결되면 이전 실패를 지운다. 다시 실패하면 새 기록을 넣는다
         // (DESIGN.md 2026-12-02).
-        if session.status.is_terminal()
+        if (first_binding || session.status.is_terminal())
             && let Some(sid) = record.session_id.clone()
         {
             inner
@@ -669,28 +673,26 @@ impl Restore {
             record
         };
         // resume_record가 패닉해도 진행 중 표시는 풀린다.
-        let guard = InFlight(self, session_id);
+        let _guard = InFlight(self, session_id);
         let session = self.resume_record(launcher, &board, &record, session_id)?;
         // 후보에서 먼저 뺀 뒤 진행 중 표시를 푼다. 그 사이에 온 같은 요청이 한 번 더 띄우지 못한다.
         self.lock()
             .candidates
             .retain(|r| r.session_id.as_deref() != Some(session_id));
-        drop(guard);
         let session = carry_name(&board, session, record.name.as_deref());
         let mut inner = self.lock();
-        if let Some(tag) = session.origin.tag() {
-            let location = location_of(session.project_id.as_deref(), &session.workspace, &board);
-            let record = record_of(
-                &session,
-                tag,
-                location,
-                Some(session_id.to_owned()),
-                record.prompted,
-            );
-            inner.store.upsert(record);
-            // 기록을 못 써도 세션은 이미 떴다. 다음 변화 때 다시 쓴다.
-            let _ = inner.store.save();
-        }
+        let tag = session.origin.tag();
+        let location = location_of(session.project_id.as_deref(), &session.workspace, &board);
+        let record = record_of(
+            &session,
+            tag,
+            location,
+            Some(session_id.to_owned()),
+            record.prompted,
+        );
+        inner.store.upsert(record);
+        // 기록을 못 써도 세션은 이미 떴다. 다음 변화 때 다시 쓴다.
+        let _ = inner.store.save();
         Ok(session)
     }
 
@@ -717,52 +719,6 @@ impl Restore {
             session_id,
             record.agent,
         )
-    }
-
-    /// pitwall로 가져오기: 끝난 observed 세션을 같은 폴더에서 `claude --resume <id>`로 owned로 띄운다.
-    /// 돌고 있으면 [`ResumeError::Running`]. 블로킹. (DESIGN.md 6.1 `POST /api/sessions/:id/adopt`)
-    pub fn adopt(&self, launcher: &Launcher, session_id: &str) -> Result<Session, ResumeError> {
-        if !is_safe_session_id(session_id) {
-            return Err(ResumeError::InvalidId);
-        }
-        let board = launcher.board().clone();
-        let source = board
-            .sessions(None)
-            .into_iter()
-            .find(|s| s.id == session_id && s.origin.tag().is_none())
-            .ok_or(ResumeError::NotFound)?;
-        if !source.status.is_terminal() {
-            return Err(ResumeError::Running);
-        }
-        if source.agent == Agent::Claude && !self.has_conversation(session_id) {
-            return Err(ResumeError::NotFound);
-        }
-        {
-            let mut inner = self.lock();
-            if !inner.in_flight.insert(session_id.to_owned()) {
-                return Err(ResumeError::Running);
-            }
-        }
-        let guard = InFlight(self, session_id);
-        let result = launch_resume(
-            launcher,
-            &board,
-            source.project_id.as_deref(),
-            &source.workspace,
-            session_id,
-            source.agent,
-        );
-        drop(guard);
-        let session = carry_name(&board, result?, source.name.as_deref());
-        if let Some(tag) = session.origin.tag() {
-            let location = location_of(session.project_id.as_deref(), &session.workspace, &board);
-            let record = record_of(&session, tag, location, Some(session_id.to_owned()), true);
-            let mut inner = self.lock();
-            inner.store.upsert(record);
-            // 기록을 못 써도 세션은 이미 떴다. 다음 변화 때 다시 쓴다.
-            let _ = inner.store.save();
-        }
-        Ok(session)
     }
 }
 
@@ -892,9 +848,6 @@ impl Restore {
                     true
                 }
             };
-        if live_ids(&board).contains(session_id) {
-            return Err(ResumeError::Running);
-        }
         // cwd를 담은 가장 깊은 루트·worktree의 프로젝트.
         let project_id = board
             .projects()
@@ -915,7 +868,10 @@ impl Restore {
         if !self.lock().in_flight.insert(session_id.to_owned()) {
             return Err(ResumeError::Running);
         }
-        let guard = InFlight(self, session_id);
+        let _guard = InFlight(self, session_id);
+        if live_ids(&board).contains(session_id) {
+            return Err(ResumeError::Running);
+        }
         // 보드에 남은 끝난 세션의 이름. 새 세션이 그 id로 묶이면 옛 세션은 보드에서 빠진다.
         let name = board
             .sessions(None)
@@ -930,16 +886,14 @@ impl Restore {
             session_id,
             if codex { Agent::Codex } else { Agent::Claude },
         );
-        drop(guard);
         let session = carry_name(&board, result?, name.as_deref());
-        if let Some(tag) = session.origin.tag() {
-            let location = location_of(session.project_id.as_deref(), &session.workspace, &board);
-            let record = record_of(&session, tag, location, Some(session_id.to_owned()), true);
-            let mut inner = self.lock();
-            inner.store.upsert(record);
-            // 기록을 못 써도 세션은 이미 떴다. 다음 변화 때 다시 쓴다.
-            let _ = inner.store.save();
-        }
+        let tag = session.origin.tag();
+        let location = location_of(session.project_id.as_deref(), &session.workspace, &board);
+        let record = record_of(&session, tag, location, Some(session_id.to_owned()), true);
+        let mut inner = self.lock();
+        inner.store.upsert(record);
+        // 기록을 못 써도 세션은 이미 떴다. 다음 변화 때 다시 쓴다.
+        let _ = inner.store.save();
         Ok(session)
     }
 }
@@ -974,7 +928,7 @@ fn launch_resume(
     if args.iter().any(|a| a.chars().any(is_cmd_special)) {
         return Err(ResumeError::InvalidId);
     }
-    let session = launcher.launch_in(workspace, agent, args)?;
+    let session = launcher.launch_in(&project.id, Some(session_id), workspace, agent, args)?;
     // 같은 id의 끝난 세션은 띄운 뒤에 지운다. 먼저 지우면 띄우기가 실패하거나 느릴 때 마지막 화면과 탭이 사라진다.
     // 첫 hook이 이보다 먼저 와도 된다: `resume` SessionStart가 끝난 세션을 빼고 묶이며, 그때 아래는 할 일이 없다.
     if board
@@ -1018,7 +972,7 @@ fn live_ids(board: &Board) -> HashSet<String> {
         .sessions(None)
         .into_iter()
         .filter(|s| !s.status.is_terminal())
-        .map(|s| s.id)
+        .flat_map(|s| std::iter::once(s.id).chain(s.resuming))
         .collect()
 }
 
@@ -1097,7 +1051,7 @@ fn live_tags(board: &Board) -> HashSet<Uuid> {
         .sessions(None)
         .into_iter()
         .filter(|s| !s.status.is_terminal())
-        .filter_map(|s| s.origin.tag())
+        .map(|s| s.origin.tag())
         .collect()
 }
 

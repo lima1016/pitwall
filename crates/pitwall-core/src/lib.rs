@@ -9,8 +9,11 @@ pub mod discover;
 pub mod events;
 pub mod files;
 pub mod git;
+pub mod gitlab;
 pub mod hooks;
 pub mod jira;
+#[cfg(windows)]
+pub mod job_ledger;
 #[cfg(windows)]
 mod job_tree;
 pub mod launch;
@@ -25,6 +28,7 @@ pub mod project;
 pub mod pty;
 pub mod restore;
 pub mod session;
+pub mod ship;
 pub mod team;
 pub mod term_modes;
 pub mod term_screen;

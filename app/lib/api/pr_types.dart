@@ -5,7 +5,15 @@ enum PrState { open, draft, merged, closed }
 enum PrCi { pending, pass, fail }
 
 class PrChip {
-  const PrChip({required this.number, required this.title, required this.url, required this.state, this.ci, this.failed = 0});
+  const PrChip({
+    required this.number,
+    required this.title,
+    required this.url,
+    required this.state,
+    this.ci,
+    this.failed = 0,
+    this.gitlab = false,
+  });
   final int number;
   final String title;
   final String url;
@@ -15,7 +23,10 @@ class PrChip {
   final PrCi? ci;
   final int failed;
 
-  String get checksUrl => '$url/checks';
+  /// GitLab MR(`!번호`). 실패 수를 세지 않는다.
+  final bool gitlab;
+
+  String get checksUrl => gitlab ? '$url/pipelines' : '$url/checks';
 
   /// `GET /api/sessions/{id}/pr`의 `pr`. 없거나 못 읽으면 null.
   static PrChip? parse(Object? v) {
@@ -23,7 +34,10 @@ class PrChip {
     final number = v['number'];
     final url = v['url'];
     final state = PrState.values.asNameMap()[v['state']];
-    if (number is! int || url is! String || !url.startsWith('https://') || state == null) return null;
+    final gitlab = v['gitlab'] == true;
+    // 사내 GitLab은 http를 허용한 계정일 수 있다.
+    final web = url is String && (url.startsWith('https://') || (gitlab && url.startsWith('http://')));
+    if (number is! int || !web || state == null) return null;
     final failed = v['failed'];
     final title = v['title'];
     return PrChip(
@@ -33,6 +47,7 @@ class PrChip {
       state: state,
       ci: PrCi.values.asNameMap()[v['ci']],
       failed: failed is int ? failed : 0,
+      gitlab: gitlab,
     );
   }
 }

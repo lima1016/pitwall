@@ -77,14 +77,13 @@ Session s(String id, {Status status = Status.working, String? project = 'p1', St
   projectId: project,
   workspace: r'C:\git\app',
   branch: null,
-  origin: tag == null ? const ObservedOrigin() : OwnedOrigin(tag),
+  origin: OwnedOrigin(tag ?? id),
   status: status,
   currentActivity: null,
   lastPrompt: 'prompt',
   pending: status == Status.needsPermission
       ? const PermissionPending(requestId: 'r1', toolName: 'Bash', summary: 'Bash: rm -rf x')
       : null,
-  stale: false,
   startedAt: null,
   updatedAt: null,
 );

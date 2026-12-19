@@ -143,7 +143,7 @@ class _FocusScreenState extends State<FocusScreen> {
     }
   }
 
-  /// 활성 칸에 입력을 받는 터미널이 없으면(observed, 끝남, 끊김) 포커스를 터미널 밖으로 옮긴다.
+  /// 활성 칸에 입력을 받는 터미널이 없으면(끝남, 끊김) 포커스를 터미널 밖으로 옮긴다.
   /// 그래야 키가 활성이 아닌 칸 터미널로 가지 않는다. 터미널이 있으면 그 칸 터미널이 스스로 잡는다.
   void _sinkFocusUnlessTerminal() {
     final key = _layout.activeKey;
@@ -844,7 +844,7 @@ class _PaneDropTargetState extends State<_PaneDropTarget> {
 }
 
 /// 탭 닫기. 탭 ×, 가운데 버튼, 메뉴의 닫기가 부르는 한 곳.
-/// owned 살아 있음 = 확인 없이 바로 중지(orca처럼, 2026-12-03), 끝남 = 보드에서 지우기, observed = 탭만 닫기.
+/// owned 살아 있음 = 확인 없이 바로 중지(orca처럼, 2026-12-03), 끝남 = 보드에서 지우기, 그 밖(모르는 origin) = 탭만 닫기.
 /// 닫은 탭은 다시 열 때([BoardController.openSession])까지 칸에 다시 붙지 않는다. 권한 응답은 보내지 않는다.
 Future<void> closeFocusTab(BuildContext context, BoardController c, Session s) async {
   // 잠든 탭: 서버에 없는 세션이다. 탭만 닫고 [기록] 탭 [끊김] 줄에는 남긴다.
@@ -1235,6 +1235,22 @@ class SplitPaneView extends StatelessWidget {
   }
 }
 
+/// 탭이 다른 칸으로 옮겨져도 터미널과 구독을 그대로 옮긴다.
+/// 새로 구독하면 보관 출력의 질의에 다시 답하고, 이전 칸도 숨은 채로 같은 질의에 답한다.
+class _WarmTabKey extends GlobalKey {
+  const _WarmTabKey(this.controller, this.tag) : super.constructor();
+
+  final BoardController controller;
+  final String tag;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _WarmTabKey && identical(controller, other.controller) && tag == other.tag;
+
+  @override
+  int get hashCode => Object.hash(identityHashCode(controller), tag);
+}
+
 /// 칸 본문: 활성 탭과, 최근에 본 탭 몇 개([TerminalKeep.capacity])의 터미널을 뒤에 붙여 둔다.
 /// 탭을 바꿀 때 터미널 그리기 객체를 새로 만들면 글자 모양을 모두 다시 계산해 회사 PC에서 100ms 넘게 걸렸다
 /// (2026-12-18 진단, orca와 같은 방식). 숨은 것은 그리지 않고 포커스·애니메이션도 막는다([TerminalPane.hidden]).
@@ -1316,7 +1332,7 @@ class _WarmTabsState extends State<_WarmTabs> {
     _parked.removeWhere((k, _) => !hidden.contains(k));
 
     Widget slot(String key, {required bool show, required Widget child}) => KeyedSubtree(
-      key: ValueKey('warm-$key'),
+      key: _WarmTabKey(c, key),
       child: Offstage(
         offstage: !show,
         child: TickerMode(

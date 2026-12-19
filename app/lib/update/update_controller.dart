@@ -25,13 +25,12 @@ import 'version.dart';
 
 enum UpdatePhase { idle, checking, upToDate, available, preparing, ready, failed }
 
-/// 준비해 둔 업데이트. 내려받은 것이면 [version], 고른 zip이면 [zipName]과 검증 여부.
+/// 준비해 둔 업데이트. 내려받은 것이면 [version], 고른 zip이면 [zipName]. 둘 다 서명을 확인한 것이다.
 class StagedUpdate {
-  const StagedUpdate.release(ReleaseVersion this.version) : zipName = null, verified = true;
-  const StagedUpdate.zip(String this.zipName, {required this.verified}) : version = null;
+  const StagedUpdate.release(ReleaseVersion this.version) : zipName = null;
+  const StagedUpdate.zip(String this.zipName) : version = null;
   final ReleaseVersion? version;
   final String? zipName;
-  final bool verified;
 }
 
 /// 이보다 크면 sha256을 별도 isolate에서 계산한다(릴리스 zip은 수십 MB라 UI 스레드에서 끊긴다).
@@ -401,13 +400,12 @@ class UpdateController extends ChangeNotifier {
     }, signature: () => sigText);
   }
 
-  /// 사용자가 고른 zip을 준비한다. 옆에 `.sha256`·`.sig`가 있으면 확인하고 맞지 않으면 거부한다.
-  /// 검증됨은 `.sig`가 맞을 때뿐이다. 같은 곳의 `.sha256`은 무결성만 보여 주고 출처는 보여 주지 못한다.
+  /// 사용자가 고른 zip을 준비한다. 옆 `.sig`가 맞아야 하고(없으면 [UpdateFailReason.unsigned]) `.sha256`은 있으면 확인한다.
+  /// 같은 곳의 `.sha256`은 무결성만 보여 주고 출처는 보여 주지 못한다. 안 버전이 지금보다 낮으면 준비가 거부한다.
   Future<void> prepareZip(String path) async {
     if (_applying || !canInstall || _phase == UpdatePhase.preparing) return;
     final name = path.split(RegExp(r'[\\/]')).last;
-    var verified = false;
-    await _prepare(null, () async {
+    await _prepare(StagedUpdate.zip(name), () async {
       final Uint8List zip;
       try {
         zip = await _readZip(path);
@@ -422,21 +420,13 @@ class UpdateController extends ChangeNotifier {
         if (want == null || await _sha256(zip) != want) throw const UpdateFailure(UpdateFailReason.checksum);
       }
       final sigText = await _readSig(path);
-      if (sigText != null) {
-        await _checkSignature(zip, sigText, _verifySignature);
-        verified = true;
-      }
+      if (sigText == null) throw const UpdateFailure(UpdateFailReason.unsigned);
+      await _checkSignature(zip, sigText, _verifySignature);
       return zip;
-    }, zipStaged: () => StagedUpdate.zip(name, verified: verified));
+    });
   }
 
-  /// [staged]가 없으면 [zipStaged]로 만든다(zip은 검증 여부를 읽은 뒤에 안다).
-  Future<void> _prepare(
-    StagedUpdate? staged,
-    Future<Uint8List> Function() obtain, {
-    StagedUpdate Function()? zipStaged,
-    String Function()? signature,
-  }) async {
+  Future<void> _prepare(StagedUpdate staged, Future<Uint8List> Function() obtain, {String Function()? signature}) async {
     // 수동 설치가 먼저 끝나더라도 이전 조회 응답이 준비 상태를 덮지 못한다.
     ++_checkGeneration;
     final before = _phase == UpdatePhase.checking
@@ -455,12 +445,11 @@ class UpdateController extends ChangeNotifier {
       if (_disposed) return;
       _progress = null;
       _notify();
-      final result = staged ?? zipStaged!();
-      await _stage(installDir: installDir, zip: zip, version: result.version, current: current);
+      await _stage(installDir: installDir, zip: zip, version: staged.version, current: current);
       if (_disposed) return;
       if (signature != null) await _saveDownload(zip, signature());
       if (_disposed) return;
-      _staged = result;
+      _staged = staged;
       _phase = UpdatePhase.ready;
       _notify();
     } on UpdateFailure catch (e) {

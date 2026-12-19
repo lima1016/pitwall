@@ -20,21 +20,19 @@ pub use state::Status;
 /// Claude Code `session_id`.
 pub type SessionId = String;
 
-/// 세션 출처.
+/// 세션 출처. 보드의 세션은 모두 pitwall이 PTY로 띄운 owned 세션이다 (DESIGN.md 2장).
+/// 보내는 모양(`{"kind":"owned","tag":...}`)은 클라이언트와의 약속이라 enum으로 둔다.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Origin {
-    /// 사용자가 직접 띄운 세션. hook으로만 상태를 받는다.
-    Observed,
-    /// pitwall이 PTY로 띄운 세션. `tag`는 spawn 때 `PITWALL_SESSION_TAG`로 심은 값.
+    /// `tag`는 spawn 때 `PITWALL_SESSION_TAG`로 심은 값.
     Owned { tag: Uuid },
 }
 
 impl Origin {
-    pub fn tag(&self) -> Option<Uuid> {
+    pub fn tag(&self) -> Uuid {
         match self {
-            Origin::Observed => None,
-            Origin::Owned { tag } => Some(*tag),
+            Origin::Owned { tag } => *tag,
         }
     }
 }
@@ -79,8 +77,6 @@ pub struct Session {
     #[serde(skip)]
     pub turn_log: TurnLog,
     pub pending: Option<PendingRequest>,
-    /// observed 세션에서 hook이 오래 오지 않음. 상태는 바꾸지 않는 표시용 플래그.
-    pub stale: bool,
     /// 컨텍스트 창 사용률(0~100, 정수). owned 세션의 statusLine에서만 온다.
     /// 아직 모르면 None. 상태가 아니라 표시용 값이다.
     pub context_percent: Option<u8>,
@@ -102,6 +98,9 @@ pub struct Session {
     /// 보드에서 방금 답한 권한 요청. 터미널이 그래도 다시 묻는지 보려고 다음 이벤트까지만 둔다 (DESIGN.md 4.4).
     #[serde(skip)]
     pub(crate) answered: Option<PendingRequest>,
+    /// 복원 실행 뒤 첫 훅까지, 같은 대화의 중복 실행을 막는 원래 id.
+    #[serde(skip)]
+    pub(crate) resuming: Option<SessionId>,
     /// 터미널이 살아 있는 동안 대화 종료 직후의 새 시작만 같은 탭에 연결한다.
     #[serde(
         rename = "conversation_ended",
@@ -114,13 +113,14 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(id: SessionId, workspace: PathBuf, now: Timestamp) -> Self {
+    /// pitwall이 `tag`로 띄운 세션. 첫 hook 전까지 `id`는 tag 문자열이다.
+    pub fn new(id: SessionId, workspace: PathBuf, tag: Uuid, now: Timestamp) -> Self {
         Session {
             id,
             project_id: None,
             workspace,
             branch: None,
-            origin: Origin::Observed,
+            origin: Origin::Owned { tag },
             status: Status::Starting,
             current_activity: None,
             last_prompt: None,
@@ -128,7 +128,6 @@ impl Session {
             turn: None,
             turn_log: TurnLog::default(),
             pending: None,
-            stale: false,
             context_percent: None,
             name: None,
             group: None,
@@ -138,6 +137,7 @@ impl Session {
             updated_at: now,
             status_since: now,
             late_guard_at: None,
+            resuming: None,
             answered: None,
             codex_conversation_ended: false,
             exit_code: None,
@@ -195,6 +195,8 @@ pub enum SessionEvent {
         reply: Option<String>,
     },
     Ended,
+    /// Codex 대화만 끝났다. 터미널은 계속 쓸 수 있다.
+    ConversationEnded,
     /// owned 프로세스가 끝남. exit code 0이면 success.
     ProcessExited {
         success: bool,

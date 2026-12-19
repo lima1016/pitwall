@@ -5,6 +5,7 @@
 import '../api/accounts_types.dart';
 import '../api/maintenance.dart';
 import '../api/project_types.dart' show CleanBlock;
+import '../api/ship_types.dart' show ShipOperation;
 import '../api/team_types.dart' show DeliveryState;
 import '../api/types.dart';
 import 'en.dart';
@@ -63,9 +64,6 @@ abstract class Strings {
   String get boardEmptyFilteredTitle;
   String get boardEmptyFiltered;
 
-  String get cardStale;
-  String get cardLastPrompt;
-  String get cardActivity;
   String get cardPermission;
   String get cardNoBranch;
   String get prCiPending;
@@ -74,21 +72,16 @@ abstract class Strings {
   String get prMerged;
   String get prClosed;
   String get prRefresh;
-  String get originObserved;
 
   String get focusNewTab;
   String get detailWorkspace;
   String get detailBranch;
-  String get detailProject;
-  String get detailOrigin;
 
   // 크게 보기
-  String get focusObserved;
   String get focusDisconnected;
   String get focusFinished;
   String get focusInputLost;
   String get focusRestart;
-  String get answerInIde;
   String get answerInTerminal;
 
   // 크게 보기 이동과 제자리 분할
@@ -119,7 +112,7 @@ abstract class Strings {
   String get sessionDismiss;
   String dismissFailed(String m);
 
-  /// 크게 보기 탭 × 툴팁: observed(탭만 닫기), 끝난 세션(닫고 보드에서 지우기). owned 살아 있음은 [sessionStop].
+  /// 크게 보기 탭 × 툴팁: 잠든 탭(탭만 닫기), 끝난 세션(닫고 보드에서 지우기). owned 살아 있음은 [sessionStop].
   String get tabClose;
   String get tabCloseDismiss;
 
@@ -157,7 +150,6 @@ abstract class Strings {
   String get teamNameDuplicate;
   String get teamTooMany;
   String get teamInOther;
-  String get teamNotOwned;
   String get teamEnded;
   String get teamNotIn;
   String get teamJoinFailed;
@@ -169,6 +161,30 @@ abstract class Strings {
   String get teamMe;
   String get teamSend;
   String get teamSeparate;
+  String get teamLeaderSwitch;
+  String get teamLeaderName;
+
+  /// 리더 계획 카드: 작업 수, 새 팀원 수, 새로 띄울 담당 표시, 버튼, 고칠 점 안내, 시작한 계획, 계획 없음 오류.
+  String teamPlanTasks(int n);
+  String teamPlanNewMembers(int n);
+  String get teamPlanNew;
+  String get teamPlanStart;
+  String get teamPlanCancel;
+  String get teamPlanHint;
+  String get teamPlanStarted;
+  String get teamNoPlan;
+
+  /// 리더 질문 카드: 작업 번호, 직접 쓰는 답 칸.
+  String teamTaskNo(int n);
+  String get teamAskOther;
+
+  /// 리더 팀 작업 패널: 머리, 시작 전 한 줄, 작업 칸 상태(기다리는 작업은 표시 없음).
+  String get teamTasks;
+  String get teamTasksEmpty;
+  String get teamTaskDone;
+  String get teamTaskRunning;
+  String get teamTaskAsking;
+  String get teamTaskFailed;
   String get teamPausedReason;
   String get routeAll;
   String get routeNote;
@@ -285,6 +301,35 @@ abstract class Strings {
   String get diffUncommitted;
   String get diffCompareWith;
   String get diffAuto;
+  String get shipStepCommit;
+  String get shipStepPush;
+  String get shipStepPr;
+  String get shipStepCi;
+  String get shipUncommitted;
+  String get shipCommitted;
+  String get shipConflicts;
+  String get shipNewFile;
+  String get shipMessageHint;
+  String shipFiles(int n);
+  String get shipCommit;
+  String get shipCommitAndPush;
+  String get shipPush;
+  String shipPushAsk(String target);
+  String get shipCancel;
+  String get shipPrTitle;
+  String shipPrBase(String base);
+  String get shipDraft;
+  String get shipCreatePr;
+  String get shipCreateMr;
+  String get shipCiPending;
+  String get shipCiPass;
+  String shipCiFail(int n);
+  String get shipHandOff;
+  String shipInProgress(ShipOperation? op, int conflicts);
+  String shipBehind(int behind);
+  String shipFailed(String action, String? code, String? detail);
+  String shipHandOffConflict(ShipOperation? op, List<String> files);
+  String shipHandOffBehind(String target);
   String includeSkipped(int n);
   String get reviewHeader;
   String get reviewDeletedMark;
@@ -297,9 +342,12 @@ abstract class Strings {
   String get reviewDelete;
   String get reviewStale;
   String get reviewTyping;
+  String get reviewFinishEdit;
   String get reviewWaiting;
   String get reviewStarting;
   String get reviewNoSession;
+  String get reviewChooseTarget;
+  String get reviewSendFailed;
   String get reviewBinary;
   String get reviewTooLarge;
   String get reviewSendTo;
@@ -317,8 +365,14 @@ abstract class Strings {
   String get rpCleanup;
   String get rpSessionOpen;
   String get rpSessionDelete;
-  String get rpSessionDeleteObserved;
   String rpCleanupConfirm(String path);
+  String rpCleanupConfirmMerged(String path, String branch);
+  String rpCleanupConfirmFolder(String path);
+  String rpDeleteBranchToo(String branch);
+  /// 합치지 않은 커밋 수를 모르면 null.
+  String rpUnmergedLost(int? n);
+  String get rpForceDelete;
+  String rpCleanupChanges(List<String> lines);
   String rpCleanupIgnored(List<String> files);
   String rpCleanupLinks(List<String> links);
   String rpCleaned(String branch);
@@ -486,12 +540,8 @@ abstract class Strings {
   String get tabSleeping;
   String get sleepingWaking;
 
-  /// 끝난 observed 세션을 pitwall 안에서 이어서 열기 (DESIGN.md 6.1 adopt).
-  String get adopt;
-  String adoptFailed(String error);
   String get resumeAction;
   String get resumeForgetTip;
-  String get resumeForget;
 
   /// [기록] 탭 맨 위 끊긴 세션 표시 (서버가 다시 켜지기 전에 끝나지 않은 pitwall 세션).
   String get historyInterrupted;
@@ -673,10 +723,8 @@ abstract class Strings {
   String get petBubble;
   String get petBubbleHint;
   String get petList;
-  String get petBuiltinName;
   String get petMong;
   String get petSomi;
-  String get petBunny;
   String get petInUse;
   String get petUse;
   String get petImport;
@@ -776,12 +824,14 @@ abstract class Strings {
   final settingsGithub = 'GitHub';
   String get settingsConnect;
   // 연결된 계정 (DESIGN.md M6.5)
+  final accGitlab = 'GitLab';
   final accJira = 'Jira';
   String get accGithubHint;
   String get accGhMissing;
   String get accGhLoggedOut;
   String get accGhEnterprise;
   String get accGhHostError;
+  String get accGitlabHint;
   String get accJiraHint;
   String get accAdd;
   String get accRecheck;
@@ -795,6 +845,7 @@ abstract class Strings {
   String get accLoadFailed;
   String accDisconnectTitle(String name);
   String get accDisconnectBody;
+  String get accAddGitlab;
   String get accAddJira;
   String accReplaceTitle(String name);
   String get accUrl;
@@ -805,6 +856,7 @@ abstract class Strings {
   String get accJiraServer;
   String get accAllowInsecure;
   String get accTokenWhere;
+  String get accGitlabScope;
   String get accJiraServerPat;
   String get accTokenStored;
   String accCheckMessage(AccountCheck c);
@@ -1045,6 +1097,14 @@ abstract class Strings {
   String get codexReviewAuto;
   String get codexReviewHint;
   String get codexReviewScope;
+  String get claudePermTitle;
+  String get claudePermCli;
+  String get claudePermEdits;
+  String get claudePermAuto;
+  String get claudePermBypass;
+  String get claudePermHint;
+  String get leaderApprovalTitle;
+  String get leaderApprovalHint;
   String get settingsClaudeDesc;
   String settingsVersionFooter(String version);
   String get settingsDeveloper;
@@ -1099,7 +1159,6 @@ abstract class Strings {
   String get diagExitCode;
   String get diagDetails;
   String get diagEventExit;
-  String get diagEventObserved;
   String get diagEventOutput;
   String get diagReplay;
   String get diagDetail;
@@ -1198,8 +1257,10 @@ abstract class Strings {
   String get updateFailDownload;
   String get updateFailChecksum;
   String get updateFailSignature;
+  String get updateFailUnsigned;
   String get updateFailArchive;
   String get updateFailVersion;
+  String get updateFailOlder;
   String get updateFailFiles;
   String get updateFailLaunch;
   String get updateFailStop;
@@ -1220,7 +1281,6 @@ abstract class Strings {
   String whatsNewFeatures(int n);
   String get updateZipFilter;
   String updateZipConfirmBody(String name);
-  String get updateZipUnverified;
   String updateDone(String tag);
   String get updateNotFinished;
   String get updateNotFinishedInUse;

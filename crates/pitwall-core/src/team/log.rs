@@ -31,6 +31,14 @@ pub enum MessageKind {
     Reply,
     /// 팀원이 들어왔다(`from`·`from_name` = 그 팀원, 본문 없음).
     Join,
+    /// 리더가 낸 계획(본문 = 작업 수·새 팀원 수 요약 한 줄, 아무에게도 전달 안 함).
+    Plan,
+    /// 리더가 사용자에게 묻는 질문.
+    Ask,
+    /// 리더 팀 팀원의 권한 요청과 그 결정 한 줄.
+    Permission,
+    /// 작업 배정·보고.
+    Task,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -41,11 +49,20 @@ pub struct TeamMessage {
     pub team_id: TeamId,
     pub at: Timestamp,
     pub kind: MessageKind,
+    /// `ask`의 선택지.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub options: Option<Vec<String>>,
+    /// 관련 작업 번호.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task: Option<u32>,
     /// None = 사용자.
     pub from: Option<SessionId>,
     pub from_name: Option<String>,
     pub to: Vec<SessionId>,
     pub text: String,
+    /// `ask`에 사용자가 한 답. 답하기 전엔 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
     pub deliveries: BTreeMap<SessionId, DeliveryState>,
 }
 
@@ -86,8 +103,24 @@ impl MessageLog {
         Some(&*m)
     }
 
+    /// 질문 메시지에 답을 적는다.
+    pub fn set_answer(&mut self, team: &str, id: u64, text: String) -> Option<&TeamMessage> {
+        let m = self.teams.get_mut(team)?.iter_mut().find(|m| m.id == id)?;
+        m.answer = Some(text);
+        Some(&*m)
+    }
+
     pub fn get(&self, team: &str, id: u64) -> Option<&TeamMessage> {
         self.teams.get(team)?.iter().find(|m| m.id == id)
+    }
+
+    /// `id`보다 뒤에 기록된 그 팀 메시지.
+    pub fn after(&self, team: &str, id: u64) -> impl Iterator<Item = &TeamMessage> {
+        self.teams
+            .get(team)
+            .into_iter()
+            .flatten()
+            .filter(move |m| m.id > id)
     }
 
     pub fn recent(&self, team: &str) -> Vec<TeamMessage> {
@@ -113,10 +146,13 @@ mod tests {
             team_id: team.to_string(),
             at: Timestamp::now(),
             kind: MessageKind::Message,
+            options: None,
+            task: None,
             from: None,
             from_name: None,
             to: vec!["a".into()],
             text: format!("m{id}"),
+            answer: None,
             deliveries: BTreeMap::from([("a".to_string(), DeliveryState::Queued)]),
         }
     }

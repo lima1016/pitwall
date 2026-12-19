@@ -8,6 +8,8 @@
 //   안 보는 세션의 출력이 계속 오지 않게 한다. 다시 보면 새로 attach해서 서버가 그려 둔 화면으로 복원한다
 //   (DESIGN.md M6.7 오래 켜 두기). 타이머 없이 출력이 오거나 화면이 붙을 때 한꺼번에 정리한다:
 //   출력이 오지 않는 터미널은 비용도 없고, 위젯이 사라진 뒤 남는 타이머도 없다.
+// - 창이 숨은(최소화 등) 채로 [PtyHub.hiddenDetachAfter]가 지나면 모든 터미널을 detach하고, 다시 보이면 보이는 칸만
+//   다시 attach한다.
 // - `pty.output`의 `session_id`는 첫 hook 뒤에 tag에서 Claude session_id로 바뀐다.
 //   `session.upserted`로 id → tag를 배우고, 아직 모르는 id의 출력은 잠깐 잡아 둔다.
 // - 큰 출력(다시 붙을 때 오는 그려 둔 화면 1 MiB 남짓, 화면을 하나 더 열 때 보관 출력)은 [sliceBytes]씩 잘라 이벤트 루프를
@@ -87,6 +89,48 @@ List<Object>? _replayItems(Iterable<Uint8List> chunks) {
 
 /// 열린 소켓으로 메시지 하나를 보낸다. 보냈으면 true.
 typedef PtySend = bool Function(Map<String, Object?> msg);
+
+typedef _KeyEffect = ({int id, bool? effect, DateTime? esc});
+typedef _LineState = ({bool dirty, DateTime? esc});
+
+/// 실패 통지가 늦게 와도 그 키만 제외하고 뒤의 키를 다시 반영한다.
+/// 입력 내용은 남기지 않고 최근 키의 효과와 Esc 시각만 보관한다.
+class _InputLine {
+  final _recent = ListQueue<_KeyEffect>();
+  _LineState _base = (dirty: false, esc: null);
+  _LineState _current = (dirty: false, esc: null);
+  bool get dirty => _current.dirty;
+
+  static _LineState _apply(_LineState state, _KeyEffect key) {
+    final last = state.esc;
+    final esc = key.esc;
+    if (last != null && esc != null && esc.difference(last) < PtyHub.doubleEsc) {
+      return (dirty: false, esc: null);
+    }
+    return (dirty: key.effect ?? state.dirty, esc: esc);
+  }
+
+  void add(int? id, bool? effect, DateTime? esc) {
+    final key = (id: id ?? 0, effect: effect, esc: esc);
+    _current = _apply(_current, key);
+    // 리뷰 입력은 이미 서버가 확인했다.
+    if (id == null) return commit();
+    if (_recent.length == 64) _base = _apply(_base, _recent.removeFirst());
+    _recent.add(key);
+  }
+
+  void reject(int? id) {
+    // 옛 서버는 번호가 없어 한 건만 보냈을 때만 구분할 수 있다.
+    if (id == null && _recent.length != 1) return;
+    _recent.removeWhere((key) => id == null || key.id == id);
+    _current = _recent.fold(_base, _apply);
+  }
+
+  void commit() {
+    _recent.clear();
+    _base = _current = (dirty: dirty, esc: null);
+  }
+}
 
 /// 화면 하나로 가는 출력 줄. 큰 조각은 잘라서 이벤트 루프를 돌려 가며 넘기고, 그동안 온 출력은 뒤에 붙인다.
 /// 평소 출력은 바로 넘기지 않고 모아 두었다가 허브의 박자([PtyHub.outputInterval])에 한꺼번에 넘긴다:
@@ -271,6 +315,7 @@ class PtyHub {
     this.maxPending = 256,
     this.maxPendingBytes = 4 * 1024 * 1024,
     this.detachAfter = const Duration(seconds: 5),
+    this.hiddenDetachAfter = const Duration(seconds: 60),
     this.sliceBytes = 16 * 1024,
     DateTime Function()? clock,
     void Function(void Function())? defer,
@@ -306,19 +351,27 @@ class PtyHub {
   final VoidCallback? onInputLost;
 
   /// 서버가 친 글을 버린 터미널(tag). 화면을 새로 받을 때(`reset`)나 다시 연결할 때까지 남는다.
-  final _inputLost = <String>{};
+  final _inputLost = <String, int>{};
+  int _failureVersion = 0;
 
   /// 서버가 이 터미널에 친 글을 버렸다(`pty.input_failed`, DESIGN.md 6.2).
-  bool inputLost(String tag) => _inputLost.contains(tag);
+  bool inputLost(String tag) => _inputLost.containsKey(tag);
+
+  /// 이전 경고와 리뷰를 보내는 도중에 생긴 새 누락을 구분한다.
+  int inputFailureVersion(String tag) => _inputLost[tag] ?? 0;
 
   /// `pty.input_failed`. [sessionId]는 보낸 값(tag)이지만 id로 와도 찾는다.
-  void handleInputFailed(String sessionId) {
+  void handleInputFailed(String sessionId, {int? inputId}) {
     final tag = _entries.containsKey(sessionId) ? sessionId : _idToTag[sessionId] ?? sessionId;
-    if (_inputLost.add(tag)) onInputLost?.call();
+    final hadWarning = inputLost(tag);
+    final before = lineDirty(tag);
+    _lines[tag]?.reject(inputId);
+    _inputLost[tag] = ++_failureVersion;
+    if (!hadWarning || before != lineDirty(tag)) onInputLost?.call();
   }
 
   void _forgetInputLost(String tag) {
-    if (_inputLost.remove(tag)) onInputLost?.call();
+    if (_inputLost.remove(tag) != null) onInputLost?.call();
   }
   int _queuedBytes = 0;
   bool _pressured = false;
@@ -332,8 +385,89 @@ class PtyHub {
     onPressure?.call(high);
   }
 
-  /// 창이 뒤에 있거나 숨었을 때의 간격(그래도 해석은 해 둔다: 돌아오면 바로 최신 화면).
+  /// 창이 뒤에 있거나 숨은 지 [hiddenDetachAfter] 전까지의 간격(그래도 해석은 해 둔다: 돌아오면 바로 최신 화면).
   final Duration backgroundOutputInterval;
+
+  /// 창이 숨은(최소화 등) 채로 이만큼 지나면 모든 터미널을 detach하고 해석을 멈춘다. 다시 보이면 보이는 칸만
+  /// 새로 attach해서 서버가 그려 둔 화면(`reset`)으로 복원한다(사용자 결정 2026-12-19). 포커스만 잃은 창은 그대로다.
+  final Duration hiddenDetachAfter;
+  Timer? _hiddenTimer;
+
+  /// 숨어서 detach한 터미널. 다시 보일 때 화면이 남은 것만 [_entries]로 돌려 attach한다.
+  /// [_entries]에서 빼 두므로 그 사이 늦게 온 출력은 출력 경로에 검사를 더하지 않고 버려진다.
+  final _suspended = <String, _Entry>{};
+  bool _isSuspended = false;
+
+  /// 창이 숨었는지(최소화 등, `inactive`는 아니다). 숨은 채로 [hiddenDetachAfter]가 지나면 [_suspend].
+  void setHidden(bool hidden) {
+    if (hidden) {
+      if (_isSuspended) return;
+      _hiddenTimer ??= Timer(hiddenDetachAfter, _suspend);
+      return;
+    }
+    _hiddenTimer?.cancel();
+    _hiddenTimer = null;
+    if (_isSuspended) _resume();
+  }
+
+  /// 허브를 버릴 때(컨트롤러가 바뀌거나 닫힐 때) 남은 타이머를 멈춘다.
+  void dispose() {
+    _hiddenTimer?.cancel();
+    _hiddenTimer = null;
+    _flushTimer?.cancel();
+    _flushTimer = null;
+  }
+
+  void _suspend() {
+    _hiddenTimer = null;
+    _isSuspended = true;
+    _pending.clear();
+    _pendingReset.clear();
+    _pendingCount = 0;
+    _pendingBytes = 0;
+    _flushTimer?.cancel();
+    _flushTimer = null;
+    _heldSince = null;
+    for (final f in _heldFeeds) {
+      f
+        ..clear()
+        ..release();
+    }
+    _heldFeeds.clear();
+    // 화면 지우기는 진단에서 멈춤 후보(reset)로 세지 않는다.
+    diag.hiddenDetach(_detachAll);
+  }
+
+  void _detachAll() {
+    for (final tag in _entries.keys.toList()) {
+      final entry = _entries.remove(tag)!;
+      if (entry.attached && (_send?.call({'type': 'pty.detach', 'session_id': tag}) ?? false)) _detached.add(tag);
+      entry
+        ..attached = false
+        ..waitingForOutput = false
+        ..chunks.clear()
+        ..size = 0;
+      // 화면을 비운다(스크롤백 메모리도 놓는다). 숨은 탭은 이때 스스로 구독을 뗀다(다시 열면 새로 받는다).
+      for (final feed in entry.views.values.toList()) {
+        feed.clear();
+        feed.view.reset();
+      }
+      if (entry.views.isNotEmpty) _suspended[tag] = entry;
+    }
+  }
+
+  void _resume() {
+    _isSuspended = false;
+    _suspended.forEach((tag, entry) {
+      if (entry.views.isNotEmpty) _entries.putIfAbsent(tag, () => entry);
+    });
+    _suspended.clear();
+    for (final MapEntry(key: tag, value: entry) in _entries.entries) {
+      if (entry.attached || entry.views.isEmpty) continue;
+      _detached.remove(tag);
+      _attach(tag, entry);
+    }
+  }
 
   /// 키를 누른 뒤 이 시간 동안 그 터미널 출력은 바로 넘긴다(입력한 글자가 늦게 보이지 않게).
   final Duration typingWindow;
@@ -446,6 +580,10 @@ class PtyHub {
 
   /// 연결이 (다시) 열렸다. 이전 출력은 버리고 보고 있는 터미널만 다시 attach한다.
   void connected(PtySend send) {
+    _cancelReviewInputs();
+    for (final line in _lines.values) {
+      line.commit();
+    }
     _send = send;
     _pending.clear();
     _pendingReset.clear();
@@ -481,6 +619,7 @@ class PtyHub {
 
   void disconnected() {
     _send = null;
+    _cancelReviewInputs();
     for (final e in _entries.values) {
       e.attached = false;
     }
@@ -573,7 +712,7 @@ class PtyHub {
   /// 터미널 화면을 붙인다. 보관한 출력을 먼저 그려 준다. 반환값으로 뗀다.
   VoidCallback subscribe(String tag, PtyView view) {
     _detached.remove(tag);
-    final entry = _entries.putIfAbsent(tag, _Entry.new);
+    final entry = _entries.putIfAbsent(tag, () => _suspended.remove(tag) ?? _Entry());
     entry.idleSince = null;
     // 화면이 모두 떨어졌다 다시 열면 보관 출력(최근 [maxBuffer]만) 대신 다시 attach해서 서버가 그려 둔 화면(지난 줄
     // 전부)을 `reset`으로 받는다 (DESIGN.md 4.5). 연결이 없거나 화면이 하나 더 붙을 때만 보관 출력을 그린다.
@@ -604,19 +743,25 @@ class PtyHub {
     };
   }
 
+  int _wireId = 0;
+
+  bool _sendInput(String tag, String data, int id) =>
+      _send?.call({'type': 'pty.input', 'session_id': tag, 'input_id': id, 'data': data}) ?? false;
+
   /// 터미널이 출력 해석 중 보내는 응답. 입력 우선 처리와 응답 시간 측정에서 제외한다.
-  bool reply(String tag, String data) => _send?.call({'type': 'pty.input', 'session_id': tag, 'data': data}) ?? false;
+  bool reply(String tag, String data) => _sendInput(tag, data, ++_wireId);
 
   /// 키 입력. 연결이 없으면 보내지 못하고 false.
   bool input(String tag, String data) {
     _typedAt[tag] = _clock();
     _inputs[tag] = (_inputs[tag] ?? 0) + 1;
-    _trackLine(tag, data);
     // 모아 둔 출력이 있으면 바로 넘긴다(입력에 대한 답이 그 뒤에 이어진다).
     for (final f in [...?_entries[tag]?.views.values]) {
       if (_heldFeeds.remove(f)) f.release();
     }
-    final sent = reply(tag, data);
+    final id = ++_wireId;
+    final sent = _sendInput(tag, data, id);
+    if (sent) _trackLine(tag, data, id);
     _entries[tag]?.waitingForOutput = sent;
     if (diag.active) {
       if (sent) {
@@ -628,19 +773,71 @@ class PtyHub {
     return sent;
   }
 
-  final _dirty = <String, bool>{};
+  int _reviewId = 0;
+  int _connectionEpoch = 0;
+  int get connectionEpoch => _connectionEpoch;
+  final _reviewInputs = <String, ({int id, Completer<bool> result})>{};
+
+  void _cancelReviewInputs() {
+    _connectionEpoch++;
+    for (final pending in _reviewInputs.values) {
+      if (!pending.result.isCompleted) pending.result.complete(false);
+    }
+    _reviewInputs.clear();
+  }
+
+  void handleReviewResult(ReviewInputResult reply) {
+    final pending = _reviewInputs[reply.tag];
+    if (pending == null || pending.id != reply.inputId || pending.result.isCompleted) return;
+    pending.result.complete(reply.accepted);
+  }
+
+  /// 리뷰는 키 입력과 달리 서버가 큐에 넣은 것까지 확인한다. 응답이 없으면 다시 보내지 않는다.
+  Future<bool> reviewInput(String tag, String conversationId, String data) async {
+    final send = _send;
+    if (send == null || _reviewInputs.containsKey(tag) || asking(tag)) return false;
+    final id = ++_reviewId;
+    final result = Completer<bool>();
+    _reviewInputs[tag] = (id: id, result: result);
+    final count = _inputs[tag] = inputCount(tag) + 1;
+    try {
+      final sent = send({
+        'type': 'pty.review_input',
+        'session_id': tag,
+        'conversation_id': conversationId,
+        'input_id': id,
+        'data': data,
+      });
+      if (!sent) return false;
+      final ok = await result.future.timeout(const Duration(seconds: 3), onTimeout: () => false);
+      if (!ok || _reviewInputs[tag]?.id != id) return false;
+      if (inputCount(tag) == count) _trackLine(tag, data);
+      return true;
+    } finally {
+      if (_reviewInputs[tag]?.id == id) _reviewInputs.remove(tag);
+    }
+  }
+
+  final _lines = <String, _InputLine>{};
   final _inputs = <String, int>{};
   final _asking = <String>{};
-  final _escAt = <String, DateTime>{};
 
   /// Esc 두 번이 입력 줄을 비우는 간격(서버 팀 허브 `DOUBLE_ESC`와 같은 값).
   static const doubleEsc = Duration(milliseconds: 800);
 
   /// 입력칸에 사용자가 쓰다 만 글이 있는지(M6.2 [세션에 보내기]). 모르면 false.
-  bool lineDirty(String tag) => _dirty[tag] ?? false;
+  bool lineDirty(String tag) => _lines[tag]?.dirty ?? false;
 
   /// 세션이 권한·질문 메뉴를 띄우고 있는지. 그동안 고르는 키(숫자·화살표)는 글로 치지 않는다.
   void setAsking(String tag, bool asking) => asking ? _asking.add(tag) : _asking.remove(tag);
+
+  /// 처음 연결하거나 재연결하면 끊긴 동안 바뀐 메뉴 상태까지 맞춘다.
+  void replaceAsking(Iterable<Session> sessions) {
+    _asking.clear();
+    for (final s in sessions) {
+      if (s.isOwned && s.status.isWaiting) _asking.add(s.key);
+    }
+  }
 
   /// 세션이 메뉴를 띄우고 있는지([setAsking]).
   bool asking(String tag) => _asking.contains(tag);
@@ -648,17 +845,10 @@ class PtyHub {
   /// 그 세션에 보낸 입력 수. 두 시점 사이에 다른 입력이 있었는지 볼 때 쓴다.
   int inputCount(String tag) => _inputs[tag] ?? 0;
 
-  void _trackLine(String tag, String data) {
-    final prev = _dirty[tag] ?? false;
-    final esc = data == '\x1b';
-    final last = _escAt.remove(tag);
-    final twice = esc && last != null && _clock().difference(last) < doubleEsc;
-    if (esc && !twice) _escAt[tag] = _clock();
-    _dirty[tag] = twice
-        ? false
-        : (_asking.contains(tag) && isDialogKey(data))
-        ? prev
-        : typingAfter(prev, data);
+  void _trackLine(String tag, String data, [int? id]) {
+    final line = _lines.putIfAbsent(tag, _InputLine.new);
+    final effect = asking(tag) && isDialogKey(data) ? null : lineEffect(data);
+    line.add(id, effect, data == '\x1b' ? _clock() : null);
   }
 
   /// 화면에 아무것도 오지 않을 수 있는 입력: 글자 없는 제어 키(백스페이스, Tab, Ctrl+…)와 ESC로 시작하는 키
@@ -692,6 +882,11 @@ class PtyHub {
   }
 
   bool resize(String tag, int cols, int rows) {
+    if (_isSuspended) {
+      // 뗀 동안은 보내지 않고 기억만 한다. 다시 붙일 때 이 크기를 보낸다.
+      (_entries[tag] ?? _suspended[tag])?.lastSize = (cols, rows);
+      return false;
+    }
     final entry = _entries[tag];
     if (entry != null) {
       entry.lastSize = (cols, rows);
@@ -729,6 +924,7 @@ class PtyHub {
       if (idle == null || now.difference(idle) < detachAfter) continue;
       _entries.remove(tag);
       _typedAt.remove(tag);
+      _lines[tag]?.commit();
       _forgetInputLost(tag);
       if (entry.attached && (_send?.call({'type': 'pty.detach', 'session_id': tag}) ?? false)) {
         _detached.add(tag);
@@ -736,11 +932,37 @@ class PtyHub {
         if (_detached.length > maxPending) _detached.remove(_detached.first);
       }
     }
+    _pruneTags();
   }
+
+  /// 지난 정리에서 주인이 없던 tag. 이번에도 없으면 입력 기록을 지운다.
+  var _orphanTags = <String>{};
+
+  /// 세션이 사라진 tag의 입력 기록([_lines]·[_inputs]·[_asking]·[_typedAt])을 잊는다. 주인 = 그 tag에 묶인
+  /// 세션 id, 열린 터미널, 보내는 중인 리뷰. owned id 교체(옛 id 지움 → 새 id) 틈에 지우지 않게 정리 두 번
+  /// 연속 주인이 없을 때만 지운다.
+  void _pruneTags() {
+    if (_lines.isEmpty && _inputs.isEmpty && _typedAt.isEmpty && _orphanTags.isEmpty) return;
+    final owners = {..._idToTag.values, ..._entries.keys, ..._suspended.keys, ..._reviewInputs.keys};
+    final orphans = {
+      for (final tag in [..._lines.keys, ..._inputs.keys, ..._typedAt.keys])
+        if (!owners.contains(tag)) tag,
+    };
+    for (final tag in orphans.intersection(_orphanTags)) {
+      _lines.remove(tag);
+      _inputs.remove(tag);
+      _asking.remove(tag);
+      _typedAt.remove(tag);
+    }
+    _orphanTags = orphans.difference(_orphanTags);
+  }
+
+  @visibleForTesting
+  int get tagStateCount => _lines.length + _inputs.length + _typedAt.length;
 
   void _attach(String tag, _Entry entry) {
     final send = _send;
-    if (send == null) return;
+    if (send == null || _isSuspended) return;
     entry.attached = send({'type': 'pty.attach', 'session_id': tag});
     final size = entry.lastSize;
     if (entry.attached && size != null) {

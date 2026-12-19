@@ -55,6 +55,12 @@ impl Limiter {
         self.chain.remove(team);
         self.window.remove(team);
     }
+
+    /// 지금 연쇄 수(시험용).
+    #[cfg(test)]
+    pub fn chain(&self, team: &str) -> u32 {
+        self.chain.get(team).copied().unwrap_or(0)
+    }
 }
 
 #[cfg(test)]

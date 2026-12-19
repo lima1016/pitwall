@@ -8,6 +8,7 @@ import '../i18n/strings.dart';
 import '../state/team_mentions.dart';
 import '../theme/tokens.dart';
 import 'team_face.dart';
+import 'team_plan_card.dart' show TaskNumber;
 
 /// 답은 5줄 안으로 쓰라고 안내한다. 조금 넘는 것까지는 접지 않는다.
 const _foldLines = 6;
@@ -18,9 +19,15 @@ const _maxBody = 760.0;
 /// 같은 사람이 이 시간 안에 이어 쓴 말은 그림·이름 없이 붙인다.
 const _groupGap = Duration(minutes: 5);
 
+/// 이름 없이 한 줄로 보이는 메시지: 들어옴, 권한 처리, 작업 배정·보고.
+bool isTeamLine(TeamMessage m) => switch (m.kind) {
+  TeamMessageKind.join || TeamMessageKind.permission || TeamMessageKind.task => true,
+  _ => false,
+};
+
 /// [m]을 바로 앞 말 [prev]에 붙여 보일지.
 bool continuesSpeaker(TeamMessage? prev, TeamMessage m) {
-  if (prev == null || prev.kind == TeamMessageKind.join || prev.from != m.from || prev.fromName != m.fromName) {
+  if (prev == null || isTeamLine(prev) || prev.from != m.from || prev.fromName != m.fromName) {
     return false;
   }
   final (a, b) = (prev.at, m.at);
@@ -126,6 +133,36 @@ class TeamJoinRow extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// 권한 처리·작업 줄: 작은 그림, (작업 번호), 첫 줄만. 권한 줄은 서버가 도구 입력을 빼고 보내지만
+/// 혹시 여러 줄이 와도 첫 줄만 보인다.
+class TeamLineRow extends StatelessWidget {
+  const TeamLineRow({super.key, required this.message, required this.avatar});
+  final TeamMessage message;
+  final Widget avatar;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final m = message;
+    final cut = m.text.indexOf('\n');
+    final line = cut < 0 ? m.text : m.text.substring(0, cut);
+    final text = Text(line, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 12.5, color: p.muted));
+    return Padding(
+      padding: const EdgeInsets.only(top: S.s2),
+      child: Row(
+        children: [
+          SizedBox(width: 38, child: Align(alignment: Alignment.centerRight, child: avatar)),
+          const SizedBox(width: S.s3 - 4),
+          if (m.task case final id? when m.kind == TeamMessageKind.task) ...[TaskNumber(id), const SizedBox(width: 6)],
+          Flexible(
+            child: m.kind == TeamMessageKind.task ? Tooltip(message: line, child: text) : text,
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class TeamMessageRow extends StatefulWidget {

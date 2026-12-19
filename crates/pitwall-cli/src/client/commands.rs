@@ -13,6 +13,7 @@ use super::http::{Conn, REQUEST_TIMEOUT, SPAWN_TIMEOUT, encode};
 use super::track::Tracked;
 use super::ws::{Incoming, Ws};
 use super::{CliError, CliResult, Ctx, Exit, SpawnArgs};
+use crate::server::{LEADER_HEADER, TAG_HEADER};
 
 /// `session.removed` 뒤에 같은 tag의 세션이 다시 오기를 기다리는 시간 (id 바뀜, 4.5).
 const REMOVED_GRACE: Duration = Duration::from_secs(3);
@@ -82,19 +83,6 @@ pub fn pick_project<'a>(projects: &'a [Value], wanted: &str, cwd: &Path) -> CliR
                 ),
             )
         })
-}
-
-fn require_owned(session: &Value, what: &str) -> CliResult {
-    if tag_of(session).is_some() {
-        return Ok(());
-    }
-    Err(CliError::new(
-        Exit::Refused,
-        format!(
-            "cannot {what} session {}: pitwall did not start it, so it has no terminal for it",
-            str_field(session, "id").unwrap_or_default()
-        ),
-    ))
 }
 
 pub fn sessions(ctx: &Ctx, project: Option<&str>, json: bool, out: &mut dyn Write) -> CliResult {
@@ -209,11 +197,7 @@ fn follow(
     check: impl Fn(&Tracked) -> Verdict,
 ) -> CliResult {
     loop {
-        // observed 세션은 id가 바뀌지 않으니 지워지면 곧 사라진 것이다.
-        let gone_at = t.removed_at.map(|at| match t.tag() {
-            Some(_) => at + REMOVED_GRACE,
-            None => at,
-        });
+        let gone_at = t.removed_at.map(|at| at + REMOVED_GRACE);
         if gone_at.is_none() {
             match check(t) {
                 Verdict::Done => return Ok(()),
@@ -293,7 +277,6 @@ pub fn wait(
 
 /// `send`를 보내도 되는 세션인지 (DESIGN.md 4.7). 권한 프롬프트에 글자를 넣는 것은 `--force`만.
 pub fn check_send(session: &Value, force: bool) -> CliResult {
-    require_owned(session, "send to")?;
     let id = str_field(session, "id").unwrap_or_default();
     let status = str_field(session, "status").unwrap_or_default();
     if is_terminal(status) {
@@ -335,16 +318,31 @@ pub fn send(ctx: &Ctx, id: &str, text: &str, enter: bool, force: bool) -> CliRes
         }
         ws.input(session_id, "\r")?;
     }
-    // 서버가 입력을 PTY에 쓴 뒤에 끊는다.
-    ws.sync(|_| {})?;
+    // 서버가 입력을 PTY에 쓴 뒤에 끊는다. 세션 안이라 버린 입력이면 실패다 (DESIGN.md 7장 12).
+    let mut refused = false;
+    ws.sync(|event| refused |= is_from_session_refusal(&event))?;
     ws.close();
+    if refused {
+        return Err(crate::client::http::from_session());
+    }
     Ok(())
+}
+
+/// 세션 안에서 온 입력이라 서버가 버렸다는 알림인지.
+/// 세션 안에서 attach를 거절당했다.
+fn is_attach_refusal(event: &Value) -> bool {
+    str_field(event, "type") == Some("pty.attach_failed")
+        && str_field(event, "error") == Some("from_session")
+}
+
+fn is_from_session_refusal(event: &Value) -> bool {
+    str_field(event, "type") == Some("pty.input_failed")
+        && str_field(event, "error") == Some("from_session")
 }
 
 pub fn stop(ctx: &Ctx, id: &str) -> CliResult {
     let conn = Conn::load(&ctx.runtime_path)?;
     let session = find_session(&conn, id)?;
-    require_owned(&session, "stop")?;
     let path = format!(
         "/api/sessions/{}/stop",
         encode(str_field(&session, "id").unwrap_or_default())
@@ -372,15 +370,23 @@ pub fn tail(
     let conn = Conn::load(&ctx.runtime_path)?;
     let mut ws = Ws::connect(&conn)?;
     let session = find_session(&conn, id)?;
-    require_owned(&session, "tail")?;
     let mut tracked = Tracked::new(session);
     // 이 연결은 터미널 하나만 attach하므로 오는 pty.output은 모두 이 세션의 것이다.
     ws.attach(tracked.id())?;
     let mut backlog = Vec::new();
+    let mut refused = false;
     ws.sync(|v| match output_bytes(&v) {
         Some(chunk) => backlog.extend_from_slice(&chunk),
-        None => tracked.apply(&v, Instant::now()),
+        None => {
+            refused |= is_attach_refusal(&v);
+            tracked.apply(&v, Instant::now());
+        }
     })?;
+    // 세션 안에서 남의 리더 터미널은 볼 수 없다(DESIGN.md 4.9).
+    if refused {
+        ws.close();
+        return Err(crate::client::http::from_session());
+    }
     let start = bytes.map_or(0, |n| backlog.len().saturating_sub(n));
     write_out(out, &backlog[start..])?;
     if !follow {
@@ -439,8 +445,14 @@ pub fn team_text(text: &str, stdin: &mut dyn Read) -> CliResult<String> {
 }
 
 pub fn team_send(ctx: &Ctx, to: &str, text: &str) -> CliResult {
-    let tag = session_tag(ctx)?;
+    session_tag(ctx)?;
     let text = team_text(text, &mut std::io::stdin())?;
+    team_send_text(ctx, to, &text)
+}
+
+/// 본문을 그대로 보낸다(`-`도 글자 그대로). MCP 도구는 stdin이 프로토콜이라 이것만 쓴다.
+pub fn team_send_text(ctx: &Ctx, to: &str, text: &str) -> CliResult {
+    let tag = session_tag(ctx)?;
     let to = if to.trim() == "all" {
         json!("all")
     } else {
@@ -455,10 +467,10 @@ pub fn team_send(ctx: &Ctx, to: &str, text: &str) -> CliResult {
         json!(names)
     };
     let conn = Conn::load(&ctx.runtime_path)?;
-    conn.post_with_header(
+    conn.post_with_headers(
         "/api/team/send",
         &json!({ "to": to, "text": text }),
-        ("X-Pitwall-Session-Tag", tag),
+        &[("X-Pitwall-Session-Tag", tag)],
     )
     .map(|_| ())
     .map_err(|e| match e.message.as_str() {
@@ -510,6 +522,187 @@ pub fn team_members(ctx: &Ctx, out: &mut dyn Write) -> CliResult {
         ));
     }
     write_out(out, text.as_bytes())
+}
+
+/// `team plan` 입력 한도 (서버의 64 KiB와 같다).
+const TEAM_PLAN_MAX: u64 = 64 * 1024;
+
+/// 서버 오류 코드 → 짧은 영어 한 줄. 모르는 코드는 `request failed: <코드>`.
+pub fn team_error_line(code: &str) -> String {
+    let line = match code {
+        "not_in_team" => "this session is not in a team",
+        "not_leader" => "not the team leader",
+        "no_plan" => "there is no plan yet",
+        "unknown_task" => "no such task",
+        "task_not_running" => "the task is not running",
+        "task_not_ready" => "the task is not ready",
+        "too_many_tasks" => "a plan can have at most 20 tasks",
+        "too_many_members" => "a plan can add at most 6 new members",
+        "invalid_task" => {
+            "a task needs a title (1-80 chars), a spec (up to 4096 bytes) and an assignee"
+        }
+        "bad_dep" => "a task can only depend on earlier tasks",
+        "unknown_assignee" => "a task is assigned to someone who is not on the team",
+        "duplicate_name" => "that name is already taken in the team",
+        "running_task_changed" => "a task that already started cannot be changed",
+        "invalid_text" => "the text is empty, too long or has control characters",
+        "too_large" => "the request is too large",
+        "team_paused" => "team is paused; the user must resume it",
+        "already_answered" => "that request was already answered",
+        "leader_taken" => "this team already has a leader",
+        "invalid_body" => "the request is malformed",
+        "not_found" => "no such request",
+        "bad_code" => "wrong approval code; copy it from the [팀 · 권한 …] notice",
+        other => return format!("request failed: {other}"),
+    };
+    line.to_owned()
+}
+
+/// 서버가 준 코드(공백 없는 소문자·밑줄)만 바꾼다. 그 밖의 설명은 그대로.
+fn team_error(e: CliError) -> CliError {
+    let is_code = !e.message.is_empty()
+        && e.message
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c == '_');
+    if is_code {
+        CliError::new(e.exit, team_error_line(&e.message))
+    } else {
+        e
+    }
+}
+
+/// 리더 명령: 세션 tag와 리더 키가 모두 있어야 한다(서버를 부르기 전에 본다). (tag, key).
+fn leader_ids(ctx: &Ctx) -> CliResult<(&str, &str)> {
+    let tag = session_tag(ctx)?;
+    let key = ctx
+        .leader_key
+        .as_deref()
+        .ok_or_else(|| CliError::new(Exit::Auth, "not the team leader"))?;
+    Ok((tag, key))
+}
+
+/// `-`만 받는다: stdin에서 최대 64 KiB를 읽어 JSON으로 푼다.
+pub fn team_plan_input(source: &str, stdin: &mut dyn Read) -> CliResult<Value> {
+    if source != "-" {
+        return Err(CliError::new(
+            Exit::Usage,
+            "give `-` and pass the plan JSON on stdin",
+        ));
+    }
+    let mut buf = Vec::new();
+    stdin
+        .take(TEAM_PLAN_MAX + 1)
+        .read_to_end(&mut buf)
+        .map_err(|_| CliError::new(Exit::Usage, "could not read the plan from stdin"))?;
+    if buf.len() as u64 > TEAM_PLAN_MAX {
+        return Err(CliError::new(Exit::Usage, "plan is too large"));
+    }
+    // Windows PowerShell·리다이렉트가 붙이는 UTF-8 BOM은 벗긴다.
+    let json = buf.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&buf);
+    serde_json::from_slice(json)
+        .map_err(|_| CliError::new(Exit::Usage, "the plan from stdin is not valid JSON"))
+}
+
+pub fn team_plan(ctx: &Ctx, source: &str, stdin: &mut dyn Read) -> CliResult {
+    leader_ids(ctx)?;
+    let plan = team_plan_input(source, stdin)?;
+    team_plan_value(ctx, &plan)
+}
+
+/// 이미 읽은 계획 JSON을 낸다(MCP 도구).
+pub fn team_plan_value(ctx: &Ctx, plan: &Value) -> CliResult {
+    let (tag, key) = leader_ids(ctx)?;
+    let conn = Conn::load(&ctx.runtime_path)?;
+    conn.post_with_headers(
+        "/api/team/plan",
+        plan,
+        &[(TAG_HEADER, tag), (LEADER_HEADER, key)],
+    )
+    .map(|_| ())
+    .map_err(team_error)
+}
+
+/// 한 줄에 `번호<TAB>상태<TAB>담당<TAB>제목`.
+pub fn team_tasks(ctx: &Ctx, out: &mut dyn Write) -> CliResult {
+    let tag = session_tag(ctx)?;
+    let conn = Conn::load(&ctx.runtime_path)?;
+    let tasks = as_list(
+        conn.get_with_headers("/api/team/tasks", &[(TAG_HEADER, tag)])
+            .map_err(team_error)?,
+    )?;
+    let mut text = String::new();
+    for t in &tasks {
+        let field = |k| one_line(str_field(t, k).unwrap_or_default());
+        text.push_str(&format!(
+            "{}\t{}\t{}\t{}\n",
+            t["id"].as_u64().unwrap_or_default(),
+            field("status"),
+            field("assignee"),
+            field("title")
+        ));
+    }
+    write_out(out, text.as_bytes())
+}
+
+/// `team task|done|failed`. 리더 키가 있으면 같이 보낸다(남의 작업을 닫을 때만 서버가 본다).
+pub fn team_task(ctx: &Ctx, id: u32, done: bool, text: &str) -> CliResult {
+    let tag = session_tag(ctx)?;
+    let mut body = json!({ "task": id, "status": if done { "done" } else { "failed" } });
+    if !text.trim().is_empty() {
+        body["text"] = json!(text);
+    }
+    let mut headers = vec![(TAG_HEADER, tag)];
+    if let Some(key) = ctx.leader_key.as_deref() {
+        headers.push((LEADER_HEADER, key));
+    }
+    let conn = Conn::load(&ctx.runtime_path)?;
+    conn.post_with_headers("/api/team/task", &body, &headers)
+        .map(|_| ())
+        .map_err(team_error)
+}
+
+pub fn team_ask(ctx: &Ctx, question: &str, options: &[String], task: Option<u32>) -> CliResult {
+    let (tag, key) = leader_ids(ctx)?;
+    let mut body = json!({ "question": question });
+    if !options.is_empty() {
+        body["options"] = json!(options);
+    }
+    if let Some(task) = task {
+        body["task"] = json!(task);
+    }
+    let conn = Conn::load(&ctx.runtime_path)?;
+    conn.post_with_headers(
+        "/api/team/ask",
+        &body,
+        &[(TAG_HEADER, tag), (LEADER_HEADER, key)],
+    )
+    .map(|_| ())
+    .map_err(team_error)
+}
+
+/// `team approve|deny <요청 id> <코드> <이유>`. 코드·이유는 필수(clap이 막는다).
+pub fn team_permission(
+    ctx: &Ctx,
+    request: &str,
+    code: &str,
+    allow: bool,
+    reason: &str,
+) -> CliResult {
+    let (tag, key) = leader_ids(ctx)?;
+    let body = json!({
+        "request": request,
+        "code": code,
+        "decision": if allow { "allow" } else { "deny" },
+        "reason": reason,
+    });
+    let conn = Conn::load(&ctx.runtime_path)?;
+    conn.post_with_headers(
+        "/api/team/permission",
+        &body,
+        &[(TAG_HEADER, tag), (LEADER_HEADER, key)],
+    )
+    .map(|_| ())
+    .map_err(team_error)
 }
 
 /// 탭·줄바꿈이 열을 깨지 않게 공백으로 바꾼다.
@@ -596,13 +789,11 @@ mod tests {
     }
 
     #[test]
-    fn send_is_refused_for_observed_ended_and_permission_prompts() {
+    fn send_is_refused_for_ended_and_permission_prompts() {
         let owned = |status: &str| {
             json!({"id": "s1", "status": status,
                    "origin": {"kind": "owned", "tag": "3f0c1c4e-0000-4000-8000-000000000001"}})
         };
-        let observed = json!({"id": "s2", "status": "working", "origin": {"kind": "observed"}});
-        assert_eq!(check_send(&observed, true).unwrap_err().exit, Exit::Refused);
         for status in ["ended", "failed", "stopped"] {
             assert_eq!(
                 check_send(&owned(status), true).unwrap_err().exit,
@@ -617,6 +808,32 @@ mod tests {
         assert_eq!(e.exit, Exit::Refused);
         assert!(e.message.contains("--force"), "{}", e.message);
         assert_eq!(check_send(&owned("needs_permission"), true), Ok(()));
+    }
+
+    #[test]
+    fn attach_refusal_is_only_the_tagged_attach_failure() {
+        assert!(is_attach_refusal(
+            &json!({"type": "pty.attach_failed", "session_id": "s", "error": "from_session"})
+        ));
+        assert!(!is_attach_refusal(
+            &json!({"type": "pty.attach_failed", "session_id": "s"})
+        ));
+        assert!(!is_attach_refusal(
+            &json!({"type": "pty.input_failed", "error": "from_session"})
+        ));
+    }
+
+    #[test]
+    fn from_session_refusal_is_only_the_tagged_input_failure() {
+        assert!(is_from_session_refusal(
+            &json!({"type": "pty.input_failed", "session_id": "s", "error": "from_session"})
+        ));
+        assert!(!is_from_session_refusal(
+            &json!({"type": "pty.input_failed", "session_id": "s"})
+        ));
+        assert!(!is_from_session_refusal(
+            &json!({"type": "pty.output", "error": "from_session"})
+        ));
     }
 
     #[test]

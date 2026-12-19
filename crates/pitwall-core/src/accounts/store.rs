@@ -3,8 +3,6 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use uuid::Uuid;
-
 use super::Account;
 use crate::paths;
 
@@ -13,35 +11,16 @@ pub fn accounts_path() -> PathBuf {
     paths::pitwall_home().join("accounts.json")
 }
 
-/// 읽은 목록과, 빼낸 옛 항목의 id.
+/// 읽은 목록.
 #[derive(Debug, Default)]
 pub struct Loaded {
     pub accounts: Vec<Account>,
-    /// `provider: "gitlab"` 항목 (id를 읽을 수 있는 것만). 토큰을 지우는 데 쓴다.
-    pub dropped: Vec<Uuid>,
 }
 
-/// 없앤 provider. 이 항목은 깨진 것으로 보지 않고 뺀다.
-const DROPPED_PROVIDERS: [&str; 1] = ["gitlab"];
-
 fn parse(text: &str) -> Option<Loaded> {
-    let items: Vec<serde_json::Value> = serde_json::from_str(text).ok()?;
-    let mut loaded = Loaded::default();
-    for item in items {
-        let provider = item.get("provider").and_then(serde_json::Value::as_str);
-        if provider.is_some_and(|p| DROPPED_PROVIDERS.contains(&p)) {
-            if let Some(id) = item
-                .get("id")
-                .and_then(serde_json::Value::as_str)
-                .and_then(|s| Uuid::parse_str(s).ok())
-            {
-                loaded.dropped.push(id);
-            }
-            continue;
-        }
-        loaded.accounts.push(serde_json::from_value(item).ok()?);
-    }
-    Some(loaded)
+    Some(Loaded {
+        accounts: serde_json::from_str(text).ok()?,
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -63,7 +42,7 @@ impl AccountStore {
         self.load_all().accounts
     }
 
-    /// [`load`](Self::load)와 같고, 없앤 provider(`gitlab`) 항목의 id도 돌려준다. 파일은 고쳐 쓰지 않는다.
+    /// [`load`](Self::load)와 같다. 파일은 고쳐 쓰지 않는다.
     pub fn load_all(&self) -> Loaded {
         self.try_load_all().unwrap_or_default()
     }
@@ -134,25 +113,17 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
-    /// GitLab 연결을 없앴다(2026-12-08). 옛 파일의 `gitlab` 항목은 빼고, 토큰을 지울 수 있게 id를 돌려준다.
+    /// GitLab 항목도 계정으로 읽는다(2026-12-19에 되살림).
     #[test]
-    fn old_gitlab_entries_are_dropped_with_their_ids() {
+    fn gitlab_entries_load_as_accounts() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("accounts.json");
-        let jira = account(Provider::Jira, "https://j", Some("kim"));
-        let gitlab_id = Uuid::new_v4();
-        let mut list = vec![serde_json::to_value(&jira).unwrap()];
-        list.push(serde_json::json!({
-            "id": gitlab_id, "provider": "gitlab", "base_url": "https://g", "allow_insecure": false
-        }));
-        list.push(serde_json::json!({ "provider": "gitlab" }));
-        std::fs::write(&path, serde_json::to_string(&list).unwrap()).unwrap();
-
-        let loaded = AccountStore::new(path.clone()).load_all();
-        assert_eq!(loaded.accounts, vec![jira.clone()]);
-        assert_eq!(loaded.dropped, vec![gitlab_id]);
-        assert!(path.exists(), "load does not rewrite the file");
-        assert_eq!(AccountStore::new(path).load(), vec![jira]);
+        let store = AccountStore::new(dir.path().join("accounts.json"));
+        let list = vec![
+            account(Provider::Jira, "https://j", Some("kim")),
+            account(Provider::Gitlab, "https://gitlab.corp", Some("kim")),
+        ];
+        store.save(&list).unwrap();
+        assert_eq!(store.load(), list);
     }
 
     #[test]

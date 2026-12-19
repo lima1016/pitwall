@@ -114,7 +114,8 @@ mod tests {
         let mut t = Tracked::new(owned("claude-1", "working", "2026-11-30T10:00:05Z"));
         t.apply(
             &upsert(
-                json!({"id": "other", "status": "idle", "origin": {"kind": "observed"},
+                json!({"id": "other", "status": "idle",
+                           "origin": {"kind": "owned", "tag": "3f0c1c4e-0000-4000-8000-0000000000ff"},
                            "updated_at": "2026-11-30T10:00:09Z"}),
             ),
             now,
@@ -141,17 +142,16 @@ mod tests {
         assert!(t.removed_at.is_none());
     }
 
+    /// tag를 모르는 세션끼리(응답에 `origin`이 없음) tag로 잇지 않는다.
     #[test]
-    fn observed_sessions_match_by_id_only() {
+    fn sessions_without_tag_match_by_id_only() {
         let now = Instant::now();
         let mut t = Tracked::new(json!({"id": "obs", "status": "working",
-            "origin": {"kind": "observed"}, "updated_at": "2026-11-30T10:00:00Z"}));
+            "updated_at": "2026-11-30T10:00:00Z"}));
         assert_eq!(t.tag(), None);
         t.apply(
-            &upsert(
-                json!({"id": "obs2", "status": "idle", "origin": {"kind": "observed"},
-                           "updated_at": "2026-11-30T10:00:01Z"}),
-            ),
+            &upsert(json!({"id": "obs2", "status": "idle",
+                           "updated_at": "2026-11-30T10:00:01Z"})),
             now,
         );
         assert_eq!(t.id(), "obs");

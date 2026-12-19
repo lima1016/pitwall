@@ -5,6 +5,7 @@
 mod commands;
 mod format;
 mod http;
+mod mcp;
 mod track;
 mod ws;
 
@@ -57,7 +58,12 @@ pub struct Ctx {
     pub cwd: PathBuf,
     /// `PITWALL_SESSION_TAG`: pitwall이 띄운 세션 안에서만 있다 (`team` 명령용, 4.9).
     pub session_tag: Option<String>,
+    /// `PITWALL_LEADER_KEY`: 리더 세션에만 있다. 어떤 출력·오류에도 넣지 않는다.
+    pub leader_key: Option<String>,
 }
+
+/// 리더 세션의 비밀값 환경 변수 (서버가 `launch.rs`에서 넣는다).
+const LEADER_KEY_ENV: &str = "PITWALL_LEADER_KEY";
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
@@ -105,6 +111,9 @@ pub enum Command {
         #[command(subcommand)]
         cmd: TeamCmd,
     },
+    /// Team tools as an MCP server on stdio (started by Claude Code in a pitwall team session)
+    #[command(hide = true)]
+    Mcp,
     /// Stop an owned session. Does not ask for confirmation
     Stop {
         /// Session id, or the tag `spawn` printed
@@ -135,6 +144,63 @@ pub enum TeamCmd {
     },
     /// List the members of your team. A `*` marks you
     Members,
+    /// Leader: submit the plan as JSON on stdin: {tasks: [{title, spec, assignee, deps}], new_members: [{name, duty}]} (up to 6 new members, started in your folder after the user's Start)
+    Plan {
+        /// `-` reads the plan JSON from stdin (up to 64 KiB)
+        json: String,
+    },
+    /// List the plan's tasks: number, status, assignee, title (tab separated)
+    Tasks,
+    /// Report a task as done or failed (your own; the leader may close any)
+    Task {
+        /// Task number
+        id: u32,
+        #[arg(value_parser = ["done", "failed"])]
+        status: String,
+        /// What happened (optional)
+        #[arg(allow_hyphen_values = true, trailing_var_arg = true)]
+        text: Vec<String>,
+    },
+    /// Leader: ask the user a question. A task that is `ready` can be waiting on it
+    Ask {
+        question: String,
+        /// An answer to offer (repeat for more)
+        #[arg(long = "option", value_name = "TEXT")]
+        options: Vec<String>,
+        /// The task this question blocks
+        #[arg(long, value_name = "N")]
+        task: Option<u32>,
+    },
+    /// Leader: allow a member's permission request (the 8-character id and the code from the notice)
+    Approve {
+        id: String,
+        /// The code from the notice
+        code: String,
+        /// Why (required)
+        #[arg(required = true, allow_hyphen_values = true, trailing_var_arg = true)]
+        reason: Vec<String>,
+    },
+    /// Leader: deny a member's permission request
+    Deny {
+        id: String,
+        /// The code from the notice
+        code: String,
+        /// Why (required)
+        #[arg(required = true, allow_hyphen_values = true, trailing_var_arg = true)]
+        reason: Vec<String>,
+    },
+    /// Same as `task <N> done`
+    Done {
+        id: u32,
+        #[arg(allow_hyphen_values = true, trailing_var_arg = true)]
+        text: Vec<String>,
+    },
+    /// Same as `task <N> failed`
+    Failed {
+        id: u32,
+        #[arg(allow_hyphen_values = true, trailing_var_arg = true)]
+        text: Vec<String>,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -195,7 +261,26 @@ pub fn execute(cmd: Command, ctx: &Ctx, out: &mut dyn Write) -> CliResult {
         Command::Team { cmd } => match cmd {
             TeamCmd::Send { to, text } => commands::team_send(ctx, &to, &text),
             TeamCmd::Members => commands::team_members(ctx, out),
+            TeamCmd::Plan { json } => commands::team_plan(ctx, &json, &mut std::io::stdin()),
+            TeamCmd::Tasks => commands::team_tasks(ctx, out),
+            TeamCmd::Task { id, status, text } => {
+                commands::team_task(ctx, id, status == "done", &text.join(" "))
+            }
+            TeamCmd::Ask {
+                question,
+                options,
+                task,
+            } => commands::team_ask(ctx, &question, &options, task),
+            TeamCmd::Approve { id, code, reason } => {
+                commands::team_permission(ctx, &id, &code, true, &reason.join(" "))
+            }
+            TeamCmd::Deny { id, code, reason } => {
+                commands::team_permission(ctx, &id, &code, false, &reason.join(" "))
+            }
+            TeamCmd::Done { id, text } => commands::team_task(ctx, id, true, &text.join(" ")),
+            TeamCmd::Failed { id, text } => commands::team_task(ctx, id, false, &text.join(" ")),
         },
+        Command::Mcp => mcp::serve(ctx, std::io::stdin().lock(), out),
         Command::Stop { id } => commands::stop(ctx, &id),
         Command::Tail { id, follow, bytes } => commands::tail(ctx, &id, follow, bytes, out),
     }
@@ -211,6 +296,7 @@ pub fn run(cmd: Command) -> ExitCode {
         runtime_path: crate::runtime::path(),
         cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
         session_tag: env_nonempty(pitwall_core::pty::SESSION_TAG_ENV),
+        leader_key: env_nonempty(LEADER_KEY_ENV),
     };
     let stdout = std::io::stdout();
     match execute(cmd, &ctx, &mut stdout.lock()) {

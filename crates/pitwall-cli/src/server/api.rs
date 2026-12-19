@@ -26,6 +26,7 @@ use pitwall_core::project::{AddProjectError, GroupError};
 use pitwall_core::session::registry::{
     BoardError, DismissError, RenameError, RespondError, SessionPatch, StopError,
 };
+use pitwall_core::ship;
 use pitwall_core::worktree_include;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -265,6 +266,12 @@ pub async fn health() -> Response {
     Json(json!({ "pid": std::process::id(), "version": pitwall_core::VERSION })).into_response()
 }
 
+/// 서버를 끈다 (DESIGN.md 6.1, 7.2). 응답을 보낸 뒤 종료 신호와 같은 길로 끝난다.
+pub async fn shutdown(State(st): State<AppState>) -> Response {
+    st.shutdown.notify_one();
+    StatusCode::ACCEPTED.into_response()
+}
+
 pub async fn list_projects(State(st): State<AppState>) -> Response {
     Json(st.board.projects()).into_response()
 }
@@ -320,20 +327,12 @@ pub async fn remove_project(State(st): State<AppState>, Path(id): Path<String>) 
     let project_id = id.clone();
     let s = st.clone();
     let result = blocking(move || {
-        // 해제하면 세션의 프로젝트가 지워지므로 그 전에 owned 세션을 모은다.
-        let owned: Vec<String> = s
-            .board
-            .sessions(Some(&id))
-            .into_iter()
-            .filter(|x| x.origin.tag().is_some())
-            .map(|x| x.id)
-            .collect();
-        let r = s.board.remove_project(&id);
-        if matches!(r, Ok(true)) {
-            s.launcher.end_and_dismiss(&owned);
+        let owned = s.board.remove_project_with_owned(&id)?;
+        if let Some(tags) = &owned {
+            s.launcher.end_and_dismiss(tags);
             s.sync_memory_watch();
         }
-        r
+        Ok::<_, BoardError>(owned.is_some())
     })
     .await;
     match result {
@@ -455,6 +454,12 @@ pub struct WorktreeTarget {
     /// 안의 링크·정션(링크 자체만)을 지워도 된다고 사용자가 확인했다.
     #[serde(default)]
     links_ok: bool,
+    /// 커밋 안 된 변경도 지워도 된다고 사용자가 확인했다.
+    #[serde(default)]
+    force: bool,
+    /// 기준에 합치지 않은 브랜치도 지운다고 사용자가 골랐다.
+    #[serde(default)]
+    delete_branch: bool,
 }
 
 fn worktree_error(e: git::WorktreeOpError) -> Response {
@@ -466,6 +471,11 @@ fn worktree_error(e: git::WorktreeOpError) -> Response {
         E::Ignored(files) => (
             StatusCode::CONFLICT,
             Json(json!({ "error": E::Ignored(files.clone()).to_string(), "ignored": files })),
+        )
+            .into_response(),
+        E::Changes(lines) => (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": E::Changes(lines.clone()).to_string(), "changes": lines })),
         )
             .into_response(),
         E::Links(links) => (
@@ -480,7 +490,7 @@ fn worktree_error(e: git::WorktreeOpError) -> Response {
     }
 }
 
-/// worktree를 지우고, 합쳐진 브랜치면 브랜치도 지운다. 그 경로 안에 끝나지 않은 세션이 있으면 409.
+/// worktree를 지우고, 합쳐졌거나 `delete_branch`면 브랜치도 지운다. 그 경로 안에 끝나지 않은 세션이 있으면 409.
 pub async fn remove_worktree(
     State(st): State<AppState>,
     Path(id): Path<String>,
@@ -498,8 +508,12 @@ pub async fn remove_worktree(
             &project.path,
             &body.path,
             live,
-            body.ignored_ok,
-            body.links_ok,
+            git::RemoveOptions {
+                ignored_ok: body.ignored_ok,
+                links_ok: body.links_ok,
+                force: body.force,
+                delete_branch: body.delete_branch,
+            },
         );
         // 실패했어도 일부 지웠을 수 있다. 보드의 worktree 목록(cwd 매칭)도 그 프로젝트만 다시 읽는다.
         board.refresh_project(&project.id);
@@ -741,6 +755,166 @@ pub async fn get_file_diff(
     }
 }
 
+// ---- 내보내기 (DESIGN.md M6.2-2) ----
+// 사용자가 누를 때만 온다. 메시지·본문·git 출력은 로그에 남기지 않는다.
+
+fn ship_error(e: ship::ShipError) -> Response {
+    use ship::ShipError as E;
+    let status = match &e {
+        E::Invalid | E::NotChanged => StatusCode::BAD_REQUEST,
+        E::InProgress
+        | E::Nothing
+        | E::Busy
+        | E::Detached
+        | E::NoRemote
+        | E::Behind
+        | E::NoGh
+        | E::NotGithub
+        | E::Exists
+        | E::NotPushed => StatusCode::CONFLICT,
+        E::Auth | E::Network | E::Failed(_) | E::Git(_) | E::UnknownResult => {
+            StatusCode::UNPROCESSABLE_ENTITY
+        }
+    };
+    let mut body = json!({ "error": e.code() });
+    if let Some(d) = e.detail() {
+        body["detail"] = json!(d);
+    }
+    (status, Json(body)).into_response()
+}
+
+/// worktree를 찾은 뒤 `f`를 블로킹 스레드에서. 경로 검사는 파일 API와 같다.
+async fn in_worktree<T: Serialize + Send + 'static>(
+    st: &AppState,
+    id: &str,
+    root: PathBuf,
+    created: bool,
+    f: impl FnOnce(&std::path::Path) -> Result<T, ship::ShipError> + Send + 'static,
+) -> Response {
+    let Some(project) = st.board.project(id) else {
+        return project_not_found();
+    };
+    let result = blocking(move || match files::find_worktree(&project.path, &root) {
+        Ok(root) => Ok(f(&root)),
+        Err(e) => Err(e),
+    })
+    .await;
+    match result {
+        Some(Ok(Ok(v))) if created => (StatusCode::CREATED, Json(v)).into_response(),
+        Some(Ok(Ok(v))) => Json(v).into_response(),
+        Some(Ok(Err(e))) => ship_error(e),
+        Some(Err(e)) => files_error(e),
+        None => internal(),
+    }
+}
+
+/// 내보내기 상태: 브랜치, 올릴 원격, 앞섬·뒤처짐, 진행 중인 merge·rebase와 충돌 파일.
+pub async fn get_ship(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<FilesQuery>,
+) -> Response {
+    let gitlab = st.accounts.gitlab_accounts();
+    in_worktree(&st, &id, q.root, false, move |root| {
+        if !git::is_repo(root) {
+            return Err(ship::ShipError::Git(git::GitError(
+                "not a git repository".into(),
+            )));
+        }
+        let mut s = ship::state(root)?;
+        s.gitlab = git::origin_url(root)
+            .is_some_and(|u| pitwall_core::gitlab::match_account(&u, &gitlab).is_some());
+        Ok(s)
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+pub struct CommitBody {
+    root: PathBuf,
+    paths: Vec<String>,
+    message: String,
+}
+
+pub async fn post_commit(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(b): Json<CommitBody>,
+) -> Response {
+    let r = in_worktree(&st, &id, b.root, true, move |root| {
+        ship::commit(root, &b.paths, &b.message)
+    })
+    .await;
+    st.git_cache.clear();
+    r
+}
+
+#[derive(Deserialize)]
+pub struct PushBody {
+    root: PathBuf,
+}
+
+pub async fn post_push(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(b): Json<PushBody>,
+) -> Response {
+    let r = in_worktree(&st, &id, b.root, false, ship::push).await;
+    st.git_cache.clear();
+    r
+}
+
+#[derive(Deserialize)]
+pub struct PrBody {
+    root: PathBuf,
+    base: String,
+    title: String,
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    draft: bool,
+}
+
+pub async fn post_pr(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(b): Json<PrBody>,
+) -> Response {
+    let gitlab = st.accounts.gitlab_accounts();
+    let secrets = st.accounts.secret_store();
+    let http = st.gitlab.clone();
+    in_worktree(&st, &id, b.root, true, move |root| {
+        let req = ship::PrRequest {
+            base: &b.base,
+            title: &b.title,
+            body: &b.body,
+            draft: b.draft,
+        };
+        // 연결된 GitLab이면 서버가 MR을 만든다(7.3). 아니면 `gh`.
+        if let Some(remote) = git::origin_url(root)
+            && let Some((account, project)) = pitwall_core::gitlab::match_account(&remote, &gitlab)
+        {
+            let branch = git::current_branch(root).ok_or(ship::ShipError::Detached)?;
+            let secret = secrets
+                .get(account.id)
+                .ok()
+                .flatten()
+                .ok_or(ship::ShipError::Auth)?;
+            return pitwall_core::gitlab::create_mr(
+                http.as_ref(),
+                account,
+                &secret,
+                &project,
+                &branch,
+                &req,
+            )
+            .map(|url| json!({ "url": url }));
+        }
+        ship::create_pr(root, &req).map(|url| json!({ "url": url }))
+    })
+    .await
+}
+
 /// worktree 안 그림 파일 하나의 원본 바이트. 다른 종류 415, 10 MiB 초과 413.
 pub async fn get_file_raw(
     State(st): State<AppState>,
@@ -839,18 +1013,19 @@ pub async fn create_session(
             }
             let include_skipped = t.include_skipped;
             let session = match &team {
-                Some(team) => super::team::join_launched(&st, team, launched),
+                Some(team) => super::team::join_launched(&st, team, launched)?,
                 None => launched.session,
             };
-            CreatedSession {
+            Ok::<_, pitwall_core::team::TeamError>(CreatedSession {
                 session,
                 launch_ms,
                 include_skipped,
-            }
+            })
         })
     });
     match result {
-        Some(Ok(created)) => {
+        Some(Ok(Err(e))) => super::team::team_error(e),
+        Some(Ok(Ok(created))) => {
             tracing::info!(session = %created.session.id, "owned session started");
             (StatusCode::CREATED, Json(created)).into_response()
         }
@@ -859,13 +1034,12 @@ pub async fn create_session(
     }
 }
 
-/// owned 세션 중지. observed는 400.
+/// 세션 중지. 이미 끝난 세션은 400.
 pub async fn stop_session(State(st): State<AppState>, Path(id): Path<String>) -> Response {
     let launcher = st.launcher.clone();
     match blocking(move || launcher.stop(&id)).await {
         Some(Ok(())) => StatusCode::NO_CONTENT.into_response(),
         Some(Err(e @ StopError::NotFound)) => error(StatusCode::NOT_FOUND, e),
-        Some(Err(e @ StopError::NotOwned)) => error(StatusCode::BAD_REQUEST, e),
         None => internal(),
     }
 }
@@ -1099,7 +1273,7 @@ pub async fn receive_hook(
         // 세션 hook은 그 터미널의 claude만 가진다: 새 대화 id로 시작하면 탭이 따라간다 (DESIGN.md 4.5).
         let id = match tag {
             Some(tag) if from_session && !codex => {
-                board.handle_terminal_hook(kind, &payload, tag, agent, now)
+                board.handle_terminal_hook(kind, &payload, tag, now)
             }
             tag => board.handle_hook_agent(kind, &payload, tag, agent, now),
         };
@@ -1173,13 +1347,27 @@ pub async fn receive_statusline(
 /// - `/ws` 클라이언트(앱)가 하나도 없으면 기다리지 않고 바로 204. 보드에서 답할 사람이 없다.
 ///   세션 상태(`needs_permission`, 보드에서 답할 수 없는 요청)는 그대로 반영한다.
 ///
-/// 결정은 `answer_permission`(사용자 응답)에서만 온다. 여기서 결정을 만들지 않는다.
+/// - 리더 있는 팀의 리더 아닌 팀원(Claude)이면 리더 큐 맨 앞에 알리고 [`LEADER_WAIT_TIMEOUT`]까지 기다린다
+///   (DESIGN.md 4.4, 4.9). 결정 없이 끝나면 아직 넣지 않은 리더 알림을 취소한다.
+///
+/// 결정은 `answer_permission`(사용자 응답)이나 `team::permission`(리더 응답)에서만 온다. 여기서 결정을 만들지 않는다.
+///
+/// [`LEADER_WAIT_TIMEOUT`]: pitwall_core::permission::LEADER_WAIT_TIMEOUT
 async fn wait_for_permission(
     st: AppState,
     payload: HookPayload,
     tag: Option<Uuid>,
     agent: Agent,
 ) -> Response {
+    // 리더 알림에 쓴다. 도구 입력은 로그에 남기지 않는다.
+    let tool = match (tag, agent) {
+        (Some(tag), Agent::Claude) => Some((
+            tag,
+            payload.tool_name.clone().unwrap_or_default(),
+            payload.tool_input.clone().unwrap_or_default(),
+        )),
+        _ => None,
+    };
     let board = st.board.clone();
     if !has_ui(&st) {
         return match blocking(move || {
@@ -1198,9 +1386,7 @@ async fn wait_for_permission(
         };
     }
     let wait = match blocking(move || {
-        let wait = board.request_permission(&payload, tag, jiff::Timestamp::now());
-        board.set_observed_agent(&payload.session_id, agent);
-        wait
+        board.request_permission_agent(&payload, tag, agent, jiff::Timestamp::now())
     })
     .await
     {
@@ -1214,10 +1400,52 @@ async fn wait_for_permission(
         drop(wait);
         return StatusCode::NO_CONTENT.into_response();
     }
-    // hook 연결이 끊기면 이 future가 버려지고, wait의 Drop이 요청을 만료시킨다.
-    match wait.wait(st.permission_timeout).await {
-        Some(decision) => (StatusCode::OK, Json(decision.hook_output())).into_response(),
+    let request_id = wait.request_id();
+    // 알림을 넣기 전에 잡는다: 그 사이 hook이 끊겨도 넣은 알림을 취소한다(없으면 아무것도 안 한다).
+    let mut notice = tool.is_some().then(|| LeaderNotice {
+        teams: st.teams.clone(),
+        request_id,
+        decided: false,
+    });
+    let teams = st.teams.clone();
+    let to_leader = match tool {
+        Some((tag, name, input)) => {
+            blocking(move || teams.permission_requested(tag, request_id, &name, &input))
+                .await
+                .unwrap_or(false)
+        }
+        None => false,
+    };
+    let timeout = if to_leader {
+        st.leader_permission_timeout
+    } else {
+        st.permission_timeout
+    };
+    // hook 연결이 끊기면 이 future가 버려지고, wait의 Drop이 요청을 만료시킨다(리더 알림은 `LeaderNotice`가 취소).
+    match wait.wait(timeout).await {
+        Some(decision) => {
+            // 답한 쪽(`permission_answered`)이 알림을 정리한다.
+            if let Some(n) = notice.as_mut() {
+                n.decided = true;
+            }
+            (StatusCode::OK, Json(decision.hook_output())).into_response()
+        }
         None => StatusCode::NO_CONTENT.into_response(),
+    }
+}
+
+/// 리더에게 알린 요청이 결정 없이 끝나면(타임아웃·정리·hook 끊김) 아직 넣지 않은 알림을 취소한다.
+struct LeaderNotice {
+    teams: Arc<pitwall_core::team::TeamHub>,
+    request_id: Uuid,
+    decided: bool,
+}
+
+impl Drop for LeaderNotice {
+    fn drop(&mut self) {
+        if !self.decided {
+            self.teams.permission_closed(self.request_id);
+        }
     }
 }
 
@@ -1255,11 +1483,22 @@ pub async fn answer_permission(
         },
     };
     let resolution = decision.resolution();
+    // 리더 팀 팀원의 요청이면 채널 줄에 쓴다(거절 사유만).
+    let reason = match &decision {
+        Decision::Deny { message } => message.clone(),
+        Decision::Allow => None,
+    };
     match st
         .board
         .respond(&id, body.request_id, decision, jiff::Timestamp::now())
     {
         Ok(()) => {
+            st.teams.permission_answered(
+                body.request_id,
+                false,
+                resolution == pitwall_core::permission::Resolution::Allow,
+                reason.as_deref(),
+            );
             tracing::info!(session = %id, request = %body.request_id, ?resolution, "permission answered");
             StatusCode::NO_CONTENT.into_response()
         }
@@ -1343,9 +1582,7 @@ async fn codex_tag_by_pid(st: &AppState, headers: &HeaderMap, body: &Bytes) -> O
         .sessions(None)
         .iter()
         .any(|s| {
-            s.origin.tag() == Some(tag)
-                && s.agent == Agent::Codex
-                && paths::is_within(&cwd, &s.workspace)
+            s.origin.tag() == tag && s.agent == Agent::Codex && paths::is_within(&cwd, &s.workspace)
         })
         .then_some(tag)
 }

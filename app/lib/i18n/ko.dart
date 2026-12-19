@@ -4,6 +4,7 @@
 import '../api/accounts_types.dart';
 import '../api/maintenance.dart';
 import '../api/project_types.dart' show CleanBlock;
+import '../api/ship_types.dart' show ShipOperation;
 import '../api/team_types.dart' show DeliveryState;
 import '../api/types.dart';
 import '../platform.dart';
@@ -86,8 +87,6 @@ class KoStrings extends Strings {
   String get diagDetails => '성능 상세';
   @override
   String get diagEventExit => '세션 종료';
-  @override
-  String get diagEventObserved => '외부 세션';
   @override
   String get diagEventOutput => '출력 후 프레임 지연';
   @override
@@ -219,12 +218,6 @@ class KoStrings extends Strings {
   final boardEmptyFiltered = '이 프로젝트의 세션이 없습니다.';
 
   @override
-  final cardStale = '30분 넘게 소식 없음';
-  @override
-  final cardLastPrompt = '마지막 지시';
-  @override
-  final cardActivity = '현재';
-  @override
   final cardPermission = '실행하려는 작업';
   @override
   final cardNoBranch = '브랜치 없음';
@@ -233,15 +226,13 @@ class KoStrings extends Strings {
   @override
   final prCiPass = 'CI 통과';
   @override
-  String prCiFail(int n) => 'CI 실패 $n';
+  String prCiFail(int n) => n > 0 ? 'CI 실패 $n' : 'CI 실패';
   @override
   final prMerged = '합쳐짐';
   @override
   final prClosed = '닫힘';
   @override
   final prRefresh = '다시 확인';
-  @override
-  final originObserved = 'pitwall 밖에서 시작';
 
   @override
   final focusNewTab = '새 세션 (메인 폴더에서 바로 시작)';
@@ -249,14 +240,8 @@ class KoStrings extends Strings {
   final detailWorkspace = '작업 위치';
   @override
   final detailBranch = '브랜치';
-  @override
-  final detailProject = '프로젝트';
-  @override
-  final detailOrigin = '시작한 곳';
 
   // 크게 보기 (웹 focus.*)
-  @override
-  final focusObserved = 'pitwall 밖에서 시작한 세션이라 여기서 터미널을 볼 수 없습니다.';
   @override
   final focusDisconnected = 'pitwall 연결이 끊겼습니다. 다시 연결될 때까지 터미널 입력이 멈춥니다.';
   @override
@@ -265,8 +250,6 @@ class KoStrings extends Strings {
   final focusInputLost = '입력이 세션에 전달되지 않습니다. 세션을 끝내고 새로 시작하세요.';
   @override
   final focusRestart = '새로 시작';
-  @override
-  final answerInIde = 'IDE 터미널에서 답하세요.';
   @override
   final answerInTerminal = '세션을 열어 터미널에서 답하세요.';
 
@@ -368,8 +351,6 @@ class KoStrings extends Strings {
   @override
   final teamInOther = '이미 다른 팀에 있습니다';
   @override
-  final teamNotOwned = 'pitwall이 띄운 세션만 넣을 수 있습니다';
-  @override
   final teamEnded = '끝난 세션입니다';
   @override
   final teamNotIn = '팀에 없는 세션입니다';
@@ -385,6 +366,42 @@ class KoStrings extends Strings {
   final teamSend = '보내기';
   @override
   String get teamSeparate => '팀원마다 별도 worktree 만들기';
+  @override
+  String get teamLeaderSwitch => '리더 두기';
+  @override
+  String get teamLeaderName => '리더';
+  @override
+  String teamPlanTasks(int n) => '작업 $n개';
+  @override
+  String teamPlanNewMembers(int n) => '새 팀원 $n명';
+  @override
+  String get teamPlanNew => '새로';
+  @override
+  String get teamPlanStart => '시작';
+  @override
+  String get teamPlanCancel => '취소';
+  @override
+  String get teamPlanHint => '고칠 점은 아래에';
+  @override
+  String get teamPlanStarted => '시작함';
+  @override
+  String get teamNoPlan => '계획 없음';
+  @override
+  String teamTaskNo(int n) => '작업 $n';
+  @override
+  String get teamAskOther => '다른 답';
+  @override
+  String get teamTasks => '작업';
+  @override
+  String get teamTasksEmpty => '시작하면 여기 보여요';
+  @override
+  String get teamTaskDone => '끝남';
+  @override
+  String get teamTaskRunning => '작업 중';
+  @override
+  String get teamTaskAsking => '답 기다림';
+  @override
+  String get teamTaskFailed => '안 됨';
   @override
   String get teamPausedReason => '연속 20건 또는 60초 30건 초과';
   @override
@@ -610,6 +627,98 @@ class KoStrings extends Strings {
   @override
   final diffAuto = '자동';
   @override
+  final shipStepCommit = '커밋';
+  @override
+  final shipStepPush = '푸시';
+  @override
+  final shipStepPr = 'PR';
+  @override
+  final shipStepCi = 'CI';
+  @override
+  final shipUncommitted = '커밋 안 함';
+  @override
+  final shipCommitted = '커밋함';
+  @override
+  final shipConflicts = '충돌';
+  @override
+  final shipNewFile = '새 파일';
+  @override
+  final shipMessageHint = '커밋 메시지';
+  @override
+  String shipFiles(int n) => '$n개 파일';
+  @override
+  final shipCommit = '커밋';
+  @override
+  final shipCommitAndPush = '커밋하고 푸시';
+  @override
+  final shipPush = '푸시';
+  @override
+  String shipPushAsk(String target) => '$target에 올릴까요?';
+  @override
+  final shipCancel = '취소';
+  @override
+  final shipPrTitle = '제목';
+  @override
+  String shipPrBase(String base) => '기준 $base';
+  @override
+  final shipDraft = '초안';
+  @override
+  final shipCreatePr = 'PR 만들기';
+  @override
+  final shipCreateMr = 'MR 만들기';
+  @override
+  final shipCiPending = '검사 중';
+  @override
+  final shipCiPass = '검사 통과';
+  @override
+  String shipCiFail(int n) => n > 0 ? '검사 실패 $n' : '검사 실패';
+  @override
+  final shipHandOff = '세션에 맡기기';
+  @override
+  String shipInProgress(ShipOperation? op, int conflicts) =>
+      '${_op(op)} 중${conflicts > 0 ? ' · 충돌 $conflicts' : ''}';
+  @override
+  String shipBehind(int behind) => behind > 0 ? '푸시 못 함: 원격에 받지 않은 커밋 $behind개' : '푸시 못 함: 원격이 앞서 있음';
+  @override
+  String shipFailed(String action, String? code, String? detail) {
+    final what = switch (action) {
+      'commit' => '커밋 못 함',
+      'push' => '푸시 못 함',
+      _ => 'PR 못 만듦',
+    };
+    final why = switch (code) {
+      'not_changed' => '목록이 바뀜, 다시 읽기',
+      'in_progress' => '합치는 중',
+      'nothing' => '커밋할 변경 없음',
+      'busy' => '다른 git 작업 중',
+      'detached' => '브랜치 없음',
+      'no_remote' => '원격 없음',
+      'auth' => '인증 실패',
+      'network' => '연결 실패',
+      'no_gh' => 'gh 없음',
+      'not_github' => 'GitHub 저장소 아님',
+      'exists' => 'PR이 이미 있음',
+      'not_pushed' => '먼저 푸시',
+      _ => detail?.split('\n').lastWhere((l) => l.trim().isNotEmpty, orElse: () => '') ?? '',
+    };
+    return why.isEmpty ? what : '$what: $why';
+  }
+
+  @override
+  String shipHandOffConflict(ShipOperation? op, List<String> files) => [
+    '${_op(op)} 중 충돌이 났어. 충돌을 풀고 계속해 줘.',
+    for (final f in files) '- $f',
+  ].join('\n');
+  @override
+  String shipHandOffBehind(String target) => '푸시가 거절됐어: $target에 받지 않은 커밋이 있어. 받아서 합친 뒤 알려 줘(force 푸시는 하지 마).';
+
+  String _op(ShipOperation? op) => switch (op) {
+    ShipOperation.rebase => '리베이스',
+    ShipOperation.cherryPick => '체리픽',
+    ShipOperation.revert => '되돌리기',
+    _ => '합치기',
+  };
+  @override
   String includeSkipped(int n) => '.worktreeinclude 항목 $n개를 복사하지 못함';
   @override
   final reviewHeader = '아래 리뷰 댓글대로 고쳐줘.';
@@ -634,11 +743,17 @@ class KoStrings extends Strings {
   @override
   final reviewTyping = '입력칸에 쓰던 글이 있어요';
   @override
+  final reviewFinishEdit = '댓글을 먼저 저장하거나 취소해 주세요';
+  @override
   final reviewWaiting = '응답을 기다리는 중';
   @override
   final reviewStarting = '시작 중';
   @override
   final reviewNoSession = '보낼 세션 없음';
+  @override
+  final reviewChooseTarget = '보낼 세션을 다시 선택하세요';
+  @override
+  final reviewSendFailed = '전송을 확인하지 못했습니다. 터미널을 확인하세요.';
   @override
   final reviewBinary = '바이너리 파일';
   @override
@@ -670,13 +785,23 @@ class KoStrings extends Strings {
   @override
   final rpSessionDelete = '세션 삭제';
   @override
-  final rpSessionDeleteObserved = '터미널에서 직접 띄운 세션은 끝난 뒤에 지울 수 있습니다';
-  @override
   String rpCleanupIgnored(List<String> files) => 'git이 무시하는 파일도 지워집니다.\n\n${files.join('\n')}';
   @override
   String rpCleanupLinks(List<String> links) => '링크만 지우고, 링크가 가리키는 폴더는 그대로 둡니다.\n\n${links.join('\n')}';
   @override
   String rpCleanupConfirm(String path) => '$path 폴더를 지웁니다(git worktree remove). 합쳐진 브랜치면 브랜치도 지우고, 아니면 브랜치는 남깁니다.';
+  @override
+  String rpCleanupConfirmMerged(String path, String branch) => '$path 폴더와 $branch 브랜치를 지웁니다.';
+  @override
+  String rpCleanupConfirmFolder(String path) => '$path 폴더를 지웁니다.';
+  @override
+  String rpDeleteBranchToo(String branch) => '$branch 브랜치도 지우기';
+  @override
+  String rpUnmergedLost(int? n) => n == null ? '합치지 않은 커밋이 사라집니다.' : '합치지 않은 커밋 $n개가 사라집니다.';
+  @override
+  final rpForceDelete = '강제로 지우기';
+  @override
+  String rpCleanupChanges(List<String> lines) => '커밋 안 된 변경이 사라집니다.\n\n${lines.join('\n')}';
   @override
   String rpCleaned(String branch) => 'worktree와 $branch 브랜치를 지웠습니다.';
   @override
@@ -964,15 +1089,9 @@ class KoStrings extends Strings {
   @override
   final sleepingWaking = '이어서 여는 중';
   @override
-  final adopt = 'pitwall로 가져오기';
-  @override
-  String adoptFailed(String error) => '가져오지 못했습니다: $error';
-  @override
   final resumeAction = '이어서';
   @override
   final resumeForgetTip = '목록에서 지우기 — git·폴더는 그대로';
-  @override
-  final resumeForget = '지우기';
   @override
   final historyInterrupted = '끊김';
 
@@ -1339,13 +1458,10 @@ class KoStrings extends Strings {
   @override
   final petList = '펫';
   @override
-  final petBuiltinName = '피트 (기본)';
   @override
   final petMong = '몽이';
   @override
   final petSomi = '솜이';
-  @override
-  final petBunny = '코니';
   @override
   final petInUse = '사용 중';
   @override
@@ -1517,6 +1633,7 @@ class KoStrings extends Strings {
   @override
   final accGhHostError = '로그인이 만료됐습니다';
   @override
+  final accGitlabHint = '회사 GitLab도 됩니다. 주소와 개인 액세스 토큰으로 연결합니다.';
   @override
   final accJiraHint = 'Jira Cloud와 회사 Jira(Server/Data Center)를 연결합니다.';
   @override
@@ -1544,6 +1661,7 @@ class KoStrings extends Strings {
   @override
   String get accDisconnectBody => isMac ? '저장된 토큰도 이 Mac의 키체인에서 지웁니다.' : '저장된 토큰도 이 PC의 자격 증명 관리자에서 지웁니다.';
   @override
+  final accAddGitlab = 'GitLab 연결';
   @override
   final accAddJira = 'Jira 연결';
   @override
@@ -1565,6 +1683,7 @@ class KoStrings extends Strings {
   @override
   final accTokenWhere = '토큰 만드는 곳';
   @override
+  final accGitlabScope = '권한 api. LDAP 계정도 개인 액세스 토큰으로.';
   @override
   final accJiraServerPat = 'Jira 8.14 이상의 개인 액세스 토큰(PAT)을 씁니다.';
   @override
@@ -2056,6 +2175,22 @@ class KoStrings extends Strings {
   @override
   final codexReviewScope = '적용 대상';
   @override
+  final claudePermTitle = '권한 요청';
+  @override
+  final claudePermCli = 'Claude 설정 따르기';
+  @override
+  final claudePermEdits = '수정 자동 허용';
+  @override
+  final claudePermAuto = '자동';
+  @override
+  final claudePermBypass = '전부 허용';
+  @override
+  final claudePermHint = '새 Claude 세션에 적용됩니다. 자동은 Claude Code가 위험하지 않은 요청을 스스로 허용하고, 전부 허용은 아무것도 묻지 않습니다.';
+  @override
+  final leaderApprovalTitle = '리더가 팀원 권한 승인';
+  @override
+  final leaderApprovalHint = '끄면 나만 답합니다.';
+  @override
   final settingsClaudeDesc = '기본 에이전트, 연결 상태 및 외부 계정';
   @override
   String settingsVersionFooter(String version) => 'pitwall v$version';
@@ -2180,9 +2315,13 @@ class KoStrings extends Strings {
   @override
   final updateFailSignature = '서명이 맞지 않습니다. 같은 릴리스의 zip과 서명 파일을 다시 받으세요';
   @override
+  final updateFailUnsigned = '서명 파일(.zip.sig)이 없습니다. 릴리스에서 zip과 .zip.sig를 같은 폴더에 받으세요';
+  @override
   final updateFailArchive = 'zip 파일이 올바르지 않습니다';
   @override
   final updateFailVersion = 'zip 안 버전이 맞지 않습니다';
+  @override
+  final updateFailOlder = '지금보다 낮은 버전은 설치할 수 없습니다';
   @override
   final updateFailFiles = '디스크 여유 공간과 설치 폴더 옆 .update 폴더에 다른 파일이 있는지 확인하세요';
   @override
@@ -2199,7 +2338,7 @@ class KoStrings extends Strings {
   final updateZipTitle = 'zip 파일로 설치';
   @override
   String get updateZipHint =>
-      'github.com/lima1016/pitwall/releases에서 ${isMac ? 'pitwall-macos-arm64.zip' : 'pitwall-windows-x64.zip'}을 받아 고릅니다';
+      'github.com/lima1016/pitwall/releases에서 ${isMac ? 'pitwall-macos-arm64.zip' : 'pitwall-windows-x64.zip'}과 .zip.sig를 같은 폴더에 받아 zip을 고릅니다';
   @override
   final updateZipPick = 'zip 고르기…';
   @override
@@ -2224,8 +2363,6 @@ class KoStrings extends Strings {
   final updateZipFilter = 'pitwall zip';
   @override
   String updateZipConfirmBody(String name) => 'pitwall을 닫고 $name 파일의 버전으로 바꾼 뒤 다시 켭니다.';
-  @override
-  final updateZipUnverified = '확인 안 됨: 옆에 .sig 파일이 없습니다';
   @override
   String updateDone(String tag) => '$tag 버전으로 업데이트했습니다';
   @override

@@ -11,8 +11,8 @@ import '../widget_test.dart' show FakeController, pumpApp, session;
 Session owned(String id) => session(id, tag: id);
 
 void main() {
-  test('닫은 탭 기억은 그 세션이 지워지면 버린다. 다시 나타난 세션은 탭이 보인다', () {
-    final c = FakeController();
+  test('닫은 탭 기억은 그 세션이 지워지고 id 교체 틈이 지나면 버린다. 그 뒤 다시 나타난 세션은 탭이 보인다', () async {
+    final c = FakeController()..ownedSwapGraceOverride = const Duration(milliseconds: 10);
     addTearDown(c.dispose);
     final a = session('aaaa1111'), b = session('bbbb2222');
     c.board.replace(const [], [a, b]);
@@ -23,11 +23,13 @@ void main() {
       c.hideTab(s.key);
       c.debugApplyLive(SessionRemoved(s.id));
     }
+    await Future<void>.delayed(const Duration(milliseconds: 30));
     expect(c.closedTabCount, 0);
 
     c.hideTab(b.key);
     expect(c.split!.paneOf(b.key), isNull);
     c.debugApplyLive(SessionRemoved(b.id));
+    await Future<void>.delayed(const Duration(milliseconds: 30));
     c.debugApplyLive(SessionUpserted(b));
     expect(c.split!.paneOf(b.key), isNotNull);
   });

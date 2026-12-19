@@ -21,7 +21,6 @@ Session _codex(Session s) => Session(
   currentActivity: null,
   lastPrompt: null,
   pending: null,
-  stale: false,
   startedAt: null,
   updatedAt: null,
   agent: Agent.codex,
@@ -216,5 +215,46 @@ void main() {
     await tester.pump(const Duration(seconds: 6));
     expect(checks, 1);
     expect(c.hookWrites, isEmpty);
+  });
+
+  testWidgets('codex_trust_stops_when_window_not_active: 창이 앞에 없으면 묻지 않고, 돌아오면 바로 한 번 묻는다', (
+    tester,
+  ) async {
+    addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+    final c = await pumpApp(tester);
+    c.debugSetHooks(
+      const HookStatus(
+        state: HookState.installed,
+        settingsPath: r'C:\u\.codex\hooks.json',
+        needsTrust: true,
+      ),
+      agent: Agent.codex,
+    );
+    await tester.tap(find.byKey(const ValueKey('topbar-settings')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.byKey(const ValueKey('settings-nav-claude')));
+    await tester.pumpAndSettle();
+    expect(find.text(ko.codexTrustLine), findsOneWidget);
+    var checks = 0;
+    c.onTrustCheck = () async => checks++;
+    await tester.pump(const Duration(seconds: 3));
+    expect(checks, 1);
+
+    for (final away in [AppLifecycleState.inactive, AppLifecycleState.hidden]) {
+      tester.binding.handleAppLifecycleStateChanged(away);
+    }
+    checks = 0;
+    await tester.pump(const Duration(seconds: 30));
+    expect(checks, 0);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump(const Duration(seconds: 6));
+    expect(checks, 0);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(checks, 1);
+    await tester.pump(const Duration(seconds: 3));
+    expect(checks, 2);
   });
 }

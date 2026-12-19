@@ -4,6 +4,7 @@
 import '../api/accounts_types.dart';
 import '../api/maintenance.dart';
 import '../api/project_types.dart' show CleanBlock;
+import '../api/ship_types.dart' show ShipOperation;
 import '../api/team_types.dart' show DeliveryState;
 import '../api/types.dart';
 import '../platform.dart';
@@ -90,8 +91,6 @@ class EnStrings extends Strings {
   String get diagDetails => 'Performance details';
   @override
   String get diagEventExit => 'Session ended';
-  @override
-  String get diagEventObserved => 'External session';
   @override
   String get diagEventOutput => 'Slow output frame';
   @override
@@ -224,12 +223,6 @@ class EnStrings extends Strings {
   final boardEmptyFiltered = 'This project has no sessions.';
 
   @override
-  final cardStale = 'No updates for 30+ min';
-  @override
-  final cardLastPrompt = 'Last prompt';
-  @override
-  final cardActivity = 'Now';
-  @override
   final cardPermission = 'Wants to run';
   @override
   final cardNoBranch = 'no branch';
@@ -238,15 +231,13 @@ class EnStrings extends Strings {
   @override
   final prCiPass = 'CI passed';
   @override
-  String prCiFail(int n) => 'CI failed $n';
+  String prCiFail(int n) => n > 0 ? 'CI failed $n' : 'CI failed';
   @override
   final prMerged = 'merged';
   @override
   final prClosed = 'closed';
   @override
   final prRefresh = 'Check again';
-  @override
-  final originObserved = 'Started outside pitwall';
 
   @override
   final focusNewTab = 'New session (start now in the main folder)';
@@ -254,14 +245,8 @@ class EnStrings extends Strings {
   final detailWorkspace = 'Workspace';
   @override
   final detailBranch = 'Branch';
-  @override
-  final detailProject = 'Project';
-  @override
-  final detailOrigin = 'Started from';
 
   // 크게 보기
-  @override
-  final focusObserved = 'This session was started outside pitwall, so its terminal is not available here.';
   @override
   final focusDisconnected = 'Disconnected from pitwall. Terminal input is paused until it reconnects.';
   @override
@@ -270,8 +255,6 @@ class EnStrings extends Strings {
   final focusInputLost = "Input isn't reaching this session. End it and start fresh.";
   @override
   final focusRestart = 'Start fresh';
-  @override
-  final answerInIde = 'Answer in your IDE terminal.';
   @override
   final answerInTerminal = 'Open the session and answer in its terminal.';
 
@@ -374,8 +357,6 @@ class EnStrings extends Strings {
   @override
   final teamInOther = 'Already in another team';
   @override
-  final teamNotOwned = 'Only sessions started by pitwall';
-  @override
   final teamEnded = 'Session has ended';
   @override
   final teamNotIn = 'Not in this team';
@@ -391,6 +372,42 @@ class EnStrings extends Strings {
   final teamSend = 'Send';
   @override
   String get teamSeparate => 'New worktree for each member';
+  @override
+  String get teamLeaderSwitch => 'Add a leader';
+  @override
+  String get teamLeaderName => 'Leader';
+  @override
+  String teamPlanTasks(int n) => n == 1 ? '1 task' : '$n tasks';
+  @override
+  String teamPlanNewMembers(int n) => n == 1 ? '1 new member' : '$n new members';
+  @override
+  String get teamPlanNew => 'new';
+  @override
+  String get teamPlanStart => 'Start';
+  @override
+  String get teamPlanCancel => 'Cancel';
+  @override
+  String get teamPlanHint => 'Changes below';
+  @override
+  String get teamPlanStarted => 'Started';
+  @override
+  String get teamNoPlan => 'No plan';
+  @override
+  String teamTaskNo(int n) => 'Task $n';
+  @override
+  String get teamAskOther => 'Other answer';
+  @override
+  String get teamTasks => 'Tasks';
+  @override
+  String get teamTasksEmpty => 'Shows here once started';
+  @override
+  String get teamTaskDone => 'Done';
+  @override
+  String get teamTaskRunning => 'Working';
+  @override
+  String get teamTaskAsking => 'Needs answer';
+  @override
+  String get teamTaskFailed => 'Failed';
   @override
   String get teamPausedReason => 'Message limit exceeded';
   @override
@@ -617,6 +634,100 @@ class EnStrings extends Strings {
   @override
   final diffAuto = 'auto';
   @override
+  final shipStepCommit = 'Commit';
+  @override
+  final shipStepPush = 'Push';
+  @override
+  final shipStepPr = 'PR';
+  @override
+  final shipStepCi = 'CI';
+  @override
+  final shipUncommitted = 'Uncommitted';
+  @override
+  final shipCommitted = 'Committed';
+  @override
+  final shipConflicts = 'Conflicts';
+  @override
+  final shipNewFile = 'new';
+  @override
+  final shipMessageHint = 'Commit message';
+  @override
+  String shipFiles(int n) => n == 1 ? '1 file' : '$n files';
+  @override
+  final shipCommit = 'Commit';
+  @override
+  final shipCommitAndPush = 'Commit and push';
+  @override
+  final shipPush = 'Push';
+  @override
+  String shipPushAsk(String target) => 'Push to $target?';
+  @override
+  final shipCancel = 'Cancel';
+  @override
+  final shipPrTitle = 'Title';
+  @override
+  String shipPrBase(String base) => 'into $base';
+  @override
+  final shipDraft = 'Draft';
+  @override
+  final shipCreatePr = 'Create PR';
+  @override
+  final shipCreateMr = 'Create MR';
+  @override
+  final shipCiPending = 'Checks running';
+  @override
+  final shipCiPass = 'Checks passed';
+  @override
+  String shipCiFail(int n) => n > 0 ? '$n checks failed' : 'Checks failed';
+  @override
+  final shipHandOff = 'Hand to session';
+  @override
+  String shipInProgress(ShipOperation? op, int conflicts) =>
+      '${_op(op)} in progress${conflicts > 0 ? ' · $conflicts conflicts' : ''}';
+  @override
+  String shipBehind(int behind) =>
+      behind > 0 ? 'Push rejected: $behind new commits on the remote' : 'Push rejected: the remote is ahead';
+  @override
+  String shipFailed(String action, String? code, String? detail) {
+    final what = switch (action) {
+      'commit' => 'Commit failed',
+      'push' => 'Push failed',
+      _ => 'PR not created',
+    };
+    final why = switch (code) {
+      'not_changed' => 'files changed, reload',
+      'in_progress' => 'merge in progress',
+      'nothing' => 'nothing to commit',
+      'busy' => 'another git command is running',
+      'detached' => 'no branch',
+      'no_remote' => 'no remote',
+      'auth' => 'authentication failed',
+      'network' => 'cannot reach the remote',
+      'no_gh' => 'gh is not installed',
+      'not_github' => 'not a GitHub repository',
+      'exists' => 'a PR already exists',
+      'not_pushed' => 'push first',
+      _ => detail?.split('\n').lastWhere((l) => l.trim().isNotEmpty, orElse: () => '') ?? '',
+    };
+    return why.isEmpty ? what : '$what: $why';
+  }
+
+  @override
+  String shipHandOffConflict(ShipOperation? op, List<String> files) => [
+    'The ${_op(op).toLowerCase()} stopped with conflicts. Please resolve them and continue.',
+    for (final f in files) '- $f',
+  ].join('\n');
+  @override
+  String shipHandOffBehind(String target) =>
+      'The push was rejected: $target has commits this branch does not. Please bring them in and tell me (no force push).';
+
+  String _op(ShipOperation? op) => switch (op) {
+    ShipOperation.rebase => 'Rebase',
+    ShipOperation.cherryPick => 'Cherry-pick',
+    ShipOperation.revert => 'Revert',
+    _ => 'Merge',
+  };
+  @override
   String includeSkipped(int n) => "Couldn't copy $n .worktreeinclude ${n == 1 ? 'item' : 'items'}";
   @override
   final reviewHeader = 'Please address these review comments.';
@@ -641,11 +752,17 @@ class EnStrings extends Strings {
   @override
   final reviewTyping = 'Text in the input line';
   @override
+  final reviewFinishEdit = 'Save or cancel the comment first';
+  @override
   final reviewWaiting = 'Waiting for an answer';
   @override
   final reviewStarting = 'Starting';
   @override
   final reviewNoSession = 'No session to send to';
+  @override
+  final reviewChooseTarget = 'Select a session again';
+  @override
+  final reviewSendFailed = 'Could not confirm delivery. Check the terminal.';
   @override
   final reviewBinary = 'Binary file';
   @override
@@ -677,14 +794,28 @@ class EnStrings extends Strings {
   @override
   final rpSessionDelete = 'Delete session';
   @override
-  final rpSessionDeleteObserved = 'Sessions started from your own terminal can be deleted once they end';
-  @override
   String rpCleanupIgnored(List<String> files) => 'Files git ignores will be deleted too.\n\n${files.join('\n')}';
   @override
   String rpCleanupLinks(List<String> links) => 'Only the links are removed. The folders they point to are kept.\n\n${links.join('\n')}';
   @override
   String rpCleanupConfirm(String path) =>
       'Delete the folder $path (git worktree remove). A merged branch is deleted too; an unmerged branch is kept.';
+  @override
+  String rpCleanupConfirmMerged(String path, String branch) => 'Delete the folder $path and the $branch branch.';
+  @override
+  String rpCleanupConfirmFolder(String path) => 'Delete the folder $path.';
+  @override
+  String rpDeleteBranchToo(String branch) => 'Also delete the $branch branch';
+  @override
+  String rpUnmergedLost(int? n) => switch (n) {
+    null => 'Unmerged commits will be lost.',
+    1 => '1 unmerged commit will be lost.',
+    _ => '$n unmerged commits will be lost.',
+  };
+  @override
+  final rpForceDelete = 'Force delete';
+  @override
+  String rpCleanupChanges(List<String> lines) => 'Uncommitted changes will be lost.\n\n${lines.join('\n')}';
   @override
   String rpCleaned(String branch) => 'Removed the worktree and the $branch branch.';
   @override
@@ -978,15 +1109,9 @@ class EnStrings extends Strings {
   @override
   final sleepingWaking = 'Resuming';
   @override
-  final adopt = 'Open in pitwall';
-  @override
-  String adoptFailed(String error) => "Couldn't open in pitwall: $error";
-  @override
   final resumeAction = 'Resume';
   @override
   final resumeForgetTip = 'Remove from list — git and folders stay';
-  @override
-  final resumeForget = 'Remove';
   @override
   final historyInterrupted = 'Interrupted';
 
@@ -1365,13 +1490,10 @@ class EnStrings extends Strings {
   @override
   final petList = 'Pets';
   @override
-  final petBuiltinName = 'Pit (default)';
   @override
   final petMong = 'Mongi';
   @override
   final petSomi = 'Somi';
-  @override
-  final petBunny = 'Coni';
   @override
   final petInUse = 'In use';
   @override
@@ -1546,6 +1668,7 @@ class EnStrings extends Strings {
   @override
   final accGhHostError = 'Sign-in expired';
   @override
+  final accGitlabHint = 'Self-hosted GitLab works too. Connect with the address and a personal access token.';
   @override
   final accJiraHint = 'Connect Jira Cloud or your company Jira (Server/Data Center).';
   @override
@@ -1575,6 +1698,7 @@ class EnStrings extends Strings {
       ? 'The saved token is also removed from the keychain on this Mac.'
       : 'The saved token is also removed from Credential Manager on this PC.';
   @override
+  final accAddGitlab = 'Connect GitLab';
   @override
   final accAddJira = 'Connect Jira';
   @override
@@ -1596,6 +1720,7 @@ class EnStrings extends Strings {
   @override
   final accTokenWhere = 'Create a token at';
   @override
+  final accGitlabScope = 'Scope: api. LDAP accounts use a personal access token too.';
   @override
   final accJiraServerPat = 'Uses a personal access token (Jira 8.14 or later).';
   @override
@@ -2091,6 +2216,22 @@ class EnStrings extends Strings {
   @override
   final codexReviewScope = 'Applies to';
   @override
+  final claudePermTitle = 'Permission requests';
+  @override
+  final claudePermCli = 'Use Claude settings';
+  @override
+  final claudePermEdits = 'Auto-accept edits';
+  @override
+  final claudePermAuto = 'Auto';
+  @override
+  final claudePermBypass = 'Allow all';
+  @override
+  final claudePermHint = 'Applies to new Claude sessions. Auto lets Claude Code approve safe requests itself; Allow all never asks.';
+  @override
+  final leaderApprovalTitle = 'Leader approves member permissions';
+  @override
+  final leaderApprovalHint = 'Off: only you answer.';
+  @override
   final settingsClaudeDesc = 'Default agent, connection status and linked accounts';
   @override
   String settingsVersionFooter(String version) => 'pitwall v$version';
@@ -2216,9 +2357,13 @@ class EnStrings extends Strings {
   @override
   final updateFailSignature = 'signature mismatch. Download the zip and signature from the same release';
   @override
+  final updateFailUnsigned = 'no signature file (.zip.sig). Download the zip and its .zip.sig from the release into the same folder';
+  @override
   final updateFailArchive = 'the zip file is not valid';
   @override
   final updateFailVersion = 'the version inside the zip does not match';
+  @override
+  final updateFailOlder = "can't install a version older than the current one";
   @override
   final updateFailFiles = 'check free disk space and look for unrelated files in the adjacent .update folder';
   @override
@@ -2235,7 +2380,7 @@ class EnStrings extends Strings {
   final updateZipTitle = 'Install from zip';
   @override
   String get updateZipHint =>
-      'Download ${isMac ? 'pitwall-macos-arm64.zip' : 'pitwall-windows-x64.zip'} from github.com/lima1016/pitwall/releases and pick it';
+      'Download ${isMac ? 'pitwall-macos-arm64.zip' : 'pitwall-windows-x64.zip'} and its .zip.sig from github.com/lima1016/pitwall/releases into the same folder, then pick the zip';
   @override
   final updateZipPick = 'Choose zip…';
   @override
@@ -2260,8 +2405,6 @@ class EnStrings extends Strings {
   final updateZipFilter = 'pitwall zip';
   @override
   String updateZipConfirmBody(String name) => 'pitwall will close, switch to the version in $name, and start again.';
-  @override
-  final updateZipUnverified = 'Not verified: no .sig file next to it';
   @override
   String updateDone(String tag) => 'Updated to $tag';
   @override

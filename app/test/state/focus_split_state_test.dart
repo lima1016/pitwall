@@ -11,12 +11,11 @@ Session s(String id, {String? project = 'p1', String? tag}) => Session(
   projectId: project,
   workspace: r'C:\git\app',
   branch: null,
-  origin: tag == null ? const ObservedOrigin() : OwnedOrigin(tag),
+  origin: OwnedOrigin(tag ?? id),
   status: Status.working,
   currentActivity: null,
   lastPrompt: null,
   pending: null,
-  stale: false,
   startedAt: null,
   updatedAt: null,
 );
@@ -104,20 +103,24 @@ void main() {
     expect(c.focusKey, 'n');
   });
 
-  test('보드에서 사라진 세션의 탭은 빠지고 빈 칸은 닫힌다', () {
-    final c = controller([s('a'), s('b')]);
+  test('보드에서 사라진 세션의 탭은 (id 교체 틈 뒤에) 빠지고 빈 칸은 닫힌다', () async {
+    final c = controller([s('a'), s('b')])..ownedSwapGraceOverride = const Duration(milliseconds: 10);
     c.openSession(at(c, 'a'));
     c.dropTab(c.split!.activeId, at(c, 'b'), DropEdge.right);
     expect(c.focusKey, 'b');
     c.debugApplyLive(const SessionRemoved('b'));
+    expect(c.split!.paneIds, hasLength(2));
+    await Future<void>.delayed(const Duration(milliseconds: 30));
     expect(c.split!.paneIds, hasLength(1));
     expect(c.focusKey, 'a');
   });
 
-  test('마지막 세션이 사라지면 크게 보기를 닫는다', () {
-    final c = controller([s('a')]);
+  test('마지막 세션이 사라지면 (id 교체 틈 뒤에) 크게 보기를 닫는다', () async {
+    final c = controller([s('a')])..ownedSwapGraceOverride = const Duration(milliseconds: 10);
     c.openSession(at(c, 'a'));
     c.debugApplyLive(const SessionRemoved('a'));
+    expect(c.focusKey, 'a');
+    await Future<void>.delayed(const Duration(milliseconds: 30));
     expect(c.split, isNull);
     expect(c.focusKey, isNull);
   });
@@ -144,7 +147,7 @@ void main() {
     expect(c.focusKey, 'a');
   });
 
-  test('닫은 observed 탭은 갱신으로 다시 붙지 않고, openSession으로 활성 칸에 돌아온다', () {
+  test('닫은 탭은 갱신으로 다시 붙지 않고, openSession으로 활성 칸에 돌아온다', () {
     final c = controller([s('a'), s('b')]);
     c.openSession(at(c, 'a'));
     c.hideTab('b');
@@ -258,13 +261,14 @@ void main() {
     expect(c.split!.paneOf('t'), isNull);
   });
 
-  test('여러 탭이 한꺼번에 사라져도 남은 탭이 있으면 그 탭으로 (보드로 나가지 않는다)', () {
-    final c = controller([s('a'), s('b'), s('c')]);
+  test('여러 탭이 한꺼번에 사라져도 남은 탭이 있으면 그 탭으로 (보드로 나가지 않는다)', () async {
+    final c = controller([s('a'), s('b'), s('c')])..ownedSwapGraceOverride = const Duration(milliseconds: 10);
     c.openSession(at(c, 'c'));
     c.openSession(at(c, 'b'));
     c.openSession(at(c, 'a'));
     c.board.replace(projects, [s('c')]);
     c.debugSet();
+    await Future<void>.delayed(const Duration(milliseconds: 30));
     expect(c.focusKey, 'c');
     expect(c.split!.tabsOf(c.split!.activeId), ['c']);
   });

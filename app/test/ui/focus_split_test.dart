@@ -132,6 +132,7 @@ void main() {
     expect(c.wakeError('tagz9999'), isNotNull);
     expect(find.byKey(const ValueKey('sleeping-retry-tagz9999')), findsOneWidget);
     expect(find.byType(TerminalPane), findsNothing);
+    expect(find.byTooltip(ko.tabClose), findsOneWidget, reason: '잠든 탭은 탭만 닫는다');
     await tester.tap(find.byKey(const ValueKey('focus-tab-close-tagz9999')));
     await tester.pump();
     expect(tabOf('tagz9999'), findsNothing);
@@ -806,6 +807,36 @@ void main() {
       expect(menuItem(tester, ko.splitDown).onPressed, isNotNull);
     });
 
+    for (final direction in [ko.splitLeft, ko.splitRight]) {
+      testWidgets('활성 탭을 분할하면 지난 터미널 질의는 건너뛰고 새 질의에만 한 번 답한다 ($direction)', (tester) async {
+        windows();
+        const tag = 'taga1111';
+        final c = await pumpApp(tester, sessions: [owned(tag), owned('tagb2222')]);
+        final sent = connectFakeSocket(c);
+        await open(tester, tag);
+        const queries = '\x1b[?2004h\x1b[?2004\$p\x1b[?9001\$p\x1b]10;?\x1b\\\x1b]11;?\x1b\\';
+        // 한 번에 그리는 양을 넘겨 분할한 칸이 뜬 뒤에도 보관 출력을 이어 그리게 한다.
+        c.pty.handleOutput(tag, base64Encode(utf8.encode(queries + ' ' * (c.pty.sliceBytes + 1))));
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(inputs(sent, tag), [
+          '\x1b[?2004;1\$y',
+          '\x1b[?9001;0\$y',
+          startsWith('\x1b]10;rgb:'),
+          startsWith('\x1b]11;rgb:'),
+        ]);
+        sent.clear();
+
+        await moveToSplit(tester, tag, direction);
+        expect(tabsIn(tester, direction == ko.splitRight ? 1 : 0), [tag]);
+        expect(inputs(sent, tag), isEmpty);
+        c.pty.handleOutput(tag, base64Encode(utf8.encode('\x1b[?2004\$p')));
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(inputs(sent, tag), ['\x1b[?2004;1\$y']);
+        await typeKey(tester, LogicalKeyboardKey.keyH, 'h');
+        expect(inputs(sent, tag).last, 'h');
+      });
+    }
+
     testWidgets('키 입력은 활성 칸 터미널로만. 다른 칸을 누르면 그 칸이 활성', (tester) async {
       windows();
       final c = await pumpApp(tester, sessions: [owned('taga1111'), owned('tagc3333')]);
@@ -984,24 +1015,14 @@ void main() {
       expect(c.answers, [('obsp2222', Decision.allow, null)]);
     });
 
-    testWidgets('세션이 지워지면 그 탭만 빠지고, 칸이 비면 닫힌다', (tester) async {
-      final c = await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
-      await open(tester, 'obsa1111');
-      await moveToSplit(tester, 'obsb2222', ko.splitRight);
-      expect(c.focused?.key, 'obsb2222');
-      c.debugApplyLive(const SessionRemoved('obsb2222'));
-      await tester.pump();
-      expect(panes, findsOneWidget);
-      expect(c.focused?.key, 'obsa1111');
-    });
-
     testWidgets('owned 세션은 id 교체 틈에 탭을 빼지 않고, 1.5초 넘게 없으면 뺀다', (tester) async {
       windows();
       final c = await pumpApp(tester, sessions: [session('obsa1111'), owned('tagc3333')]);
       connectFakeSocket(c);
       await open(tester, 'obsa1111');
       await moveToSplit(tester, 'tagc3333', ko.splitRight);
-      final term = tester.state(find.byType(TerminalPane));
+      final paneC = find.byWidgetPredicate((w) => w is TerminalPane && w.tag == 'tagc3333');
+      final term = tester.state(paneC);
 
       c.debugApplyLive(const SessionRemoved('tagc3333'));
       await tester.pump(const Duration(milliseconds: 500));
@@ -1009,7 +1030,7 @@ void main() {
       c.debugApplyLive(SessionUpserted(session('claude-99999', tag: 'tagc3333', status: Status.idle)));
       await tester.pump(const Duration(seconds: 2));
       expect(panes, findsNWidgets(2));
-      expect(tester.state(find.byType(TerminalPane)), same(term), reason: '같은 tag라 터미널이 이어진다');
+      expect(tester.state(paneC), same(term), reason: '같은 tag라 터미널이 이어진다');
 
       c.debugApplyLive(const SessionRemoved('claude-99999'));
       await tester.pump(const Duration(milliseconds: 1000));
@@ -1136,15 +1157,12 @@ void main() {
 
     testWidgets('활성 탭에만 ×가 보이고 툴팁이 종류를 말한다', (tester) async {
       windows();
-      final c = await pumpApp(tester, sessions: [owned('taga1111'), session('obsb2222'), owned('tagd4444', status: Status.ended)]);
+      final c = await pumpApp(tester, sessions: [owned('taga1111'), owned('tagd4444', status: Status.ended)]);
       connectFakeSocket(c);
       await open(tester, 'taga1111');
       expect(closeOf('taga1111'), findsOneWidget);
-      expect(closeOf('obsb2222'), findsNothing);
+      expect(closeOf('tagd4444'), findsNothing);
       expect(find.byTooltip(ko.sessionStop), findsOneWidget);
-      c.openSession(c.board.byKey('obsb2222')!);
-      await tester.pump();
-      expect(find.byTooltip(ko.tabClose), findsOneWidget);
       c.openSession(c.board.byKey('tagd4444')!);
       await tester.pump();
       expect(find.byTooltip(ko.tabCloseDismiss), findsOneWidget);
@@ -1203,21 +1221,6 @@ void main() {
       expect(c.dismissals, ['obsb2222']);
       expect(c.stops, isEmpty);
       expect(c.focused?.key, 'obsa1111');
-    });
-
-    testWidgets('observed 살아 있음: 탭만 닫는다(중지·지우기 0건). 다시 열면 탭이 돌아온다', (tester) async {
-      final c = await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222'), session('obsc3333')]);
-      await open(tester, 'obsa1111');
-      await middleClick(tester, 'obsb2222');
-      expect(tabOf('obsb2222'), findsNothing);
-      expect(c.focused?.key, 'obsa1111');
-      expect(c.stops, isEmpty);
-      expect(c.dismissals, isEmpty);
-      expect(c.board.byKey('obsb2222'), isNotNull, reason: '보드 카드는 그대로');
-
-      c.openSession(c.board.byKey('obsb2222')!);
-      await tester.pump();
-      expect(tabOf('obsb2222'), findsOneWidget);
     });
 
     testWidgets('마지막 탭을 닫으면 보드로 돌아간다', (tester) async {

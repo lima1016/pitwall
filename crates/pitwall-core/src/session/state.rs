@@ -4,7 +4,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 use uuid::Uuid;
 
-use super::{Origin, PendingRequest, Session, SessionEvent};
+use super::{PendingRequest, Session, SessionEvent};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -33,9 +33,6 @@ impl Status {
 /// 이 시간 안에 온 도구 이벤트는 그 앞 도구의 늦은 이벤트로 본다 (DESIGN.md 4.4, 2026-12-09).
 pub const LATE_TOOL_EVENT: SignedDuration = SignedDuration::from_secs(1);
 
-/// hook이 이 시간 동안 오지 않으면 stale.
-pub const STALE_AFTER: SignedDuration = SignedDuration::from_mins(30);
-
 /// 다음 상태. 순수 함수라 전환표를 그대로 테스트한다.
 pub fn transition(current: Status, event: &SessionEvent) -> Status {
     use SessionEvent as E;
@@ -58,6 +55,8 @@ pub fn transition(current: Status, event: &SessionEvent) -> Status {
         E::InputRequested { .. } => Status::NeedsInput,
         // 백그라운드 작업이 남아도 차례는 끝났다. 남은 개수는 현재 작업 칸에만 보인다.
         E::Stopped { .. } | E::WaitingOnBackground { .. } => Status::Idle,
+        E::ConversationEnded if current.is_waiting() => Status::Idle,
+        E::ConversationEnded => current,
         E::Ended | E::ProcessExited { success: true } => Status::Ended,
         E::ProcessExited { success: false } => Status::Failed,
         E::StopRequested => Status::Stopped,
@@ -92,7 +91,6 @@ pub fn apply(session: &mut Session, event: &SessionEvent, now: Timestamp) {
         && !session.status.is_terminal()
     {
         session.updated_at = now;
-        session.stale = false;
         return;
     }
     // 늦게 온 도구 이벤트: 권한 요청(같은 에이전트) 또는 Stop(idle) 바로 뒤. 아무것도 바꾸지 않는다.
@@ -111,7 +109,6 @@ pub fn apply(session: &mut Session, event: &SessionEvent, now: Timestamp) {
     }
     session.status = next;
     session.updated_at = now;
-    session.stale = false;
     if !changed {
         return;
     }
@@ -202,7 +199,11 @@ pub fn apply(session: &mut Session, event: &SessionEvent, now: Timestamp) {
             session.pending = None;
             session.current_activity = Some(background_activity(*tasks));
         }
-        E::Stopped { .. } | E::Ended | E::ProcessExited { .. } | E::StopRequested => {
+        E::Stopped { .. }
+        | E::Ended
+        | E::ConversationEnded
+        | E::ProcessExited { .. }
+        | E::StopRequested => {
             if let E::Stopped { reply } = event {
                 set_reply(session, reply);
                 session.late_guard_at = Some(now);
@@ -242,27 +243,6 @@ pub fn pending_request_id(session: &Session) -> Option<Uuid> {
         Some(PendingRequest::Permission { request_id, .. }) => *request_id,
         _ => None,
     }
-}
-
-/// observed 세션에 hook이 이 시간 동안 오지 않으면 SessionEnd 없이 사라진 것으로 보고 보드에서 뺀다.
-pub const PRUNE_AFTER: SignedDuration = SignedDuration::from_hours(6);
-
-/// 보드에서 뺄 만큼 오래 조용한 observed 세션인가. 상태 전환이 아니다(지우기와 같다):
-/// 살아 있던 세션이면 다음 hook이 새로 잡는다. owned는 PTY가 끝을 알려 주므로 보지 않는다.
-pub fn is_abandoned(session: &Session, now: Timestamp) -> bool {
-    session.origin == Origin::Observed
-        && !session.status.is_terminal()
-        && now - session.updated_at > PRUNE_AFTER
-}
-
-/// stale 플래그를 다시 계산한다. 바뀌었으면 true.
-pub fn refresh_stale(session: &mut Session, now: Timestamp) -> bool {
-    let stale = session.origin == Origin::Observed
-        && !session.status.is_terminal()
-        && now - session.updated_at > STALE_AFTER;
-    let changed = stale != session.stale;
-    session.stale = stale;
-    changed
 }
 
 #[cfg(test)]
@@ -349,7 +329,12 @@ mod tests {
     }
 
     fn session() -> Session {
-        Session::new("s1".into(), PathBuf::from("/w"), Timestamp::now())
+        Session::new(
+            "s1".into(),
+            PathBuf::from("/w"),
+            uuid::Uuid::new_v4(),
+            Timestamp::now(),
+        )
     }
 
     #[test]
@@ -473,29 +458,12 @@ mod tests {
     }
 
     #[test]
-    fn apply_updates_timestamp_and_clears_stale() {
+    fn apply_updates_timestamp() {
         let start = Timestamp::now();
         let mut s = session();
-        s.stale = true;
         let later = start + SignedDuration::from_mins(1);
         apply(&mut s, &ev_prompt(), later);
         assert_eq!(s.updated_at, later);
-        assert!(!s.stale);
-    }
-
-    #[test]
-    fn stale_after_thirty_minutes_without_hooks() {
-        let mut s = session();
-        let t0 = s.updated_at;
-        assert!(!refresh_stale(&mut s, t0 + SignedDuration::from_mins(29)));
-        assert!(!s.stale);
-        assert!(refresh_stale(&mut s, t0 + SignedDuration::from_mins(31)));
-        assert!(s.stale);
-        assert_eq!(s.status, Starting, "stale은 상태를 바꾸지 않는다");
-        assert!(
-            !refresh_stale(&mut s, t0 + SignedDuration::from_mins(40)),
-            "이미 stale"
-        );
     }
 
     /// owned 프로세스 종료와 중지 API (DESIGN.md 2.1, 4.5).
@@ -523,9 +491,6 @@ mod tests {
     fn stop_clears_pending_and_activity() {
         let now = Timestamp::now();
         let mut s = session();
-        s.origin = Origin::Owned {
-            tag: uuid::Uuid::new_v4(),
-        };
         apply(&mut s, &ev_perm(), now);
         apply(&mut s, &SessionEvent::StopRequested, now);
         assert_eq!(s.status, Stopped);
@@ -858,34 +823,14 @@ mod tests {
     }
 
     #[test]
-    fn owned_sessions_never_go_stale() {
-        let mut s = session();
-        s.origin = Origin::Owned {
-            tag: uuid::Uuid::new_v4(),
-        };
-        let t0 = s.updated_at;
-        assert!(!refresh_stale(&mut s, t0 + SignedDuration::from_hours(5)));
-    }
-
-    #[test]
     fn owned_origin_serializes_with_tag() {
+        use crate::session::Origin;
         let tag = uuid::Uuid::nil();
         let v = serde_json::to_value(Origin::Owned { tag }).unwrap();
         assert_eq!(
             v,
             serde_json::json!({"kind": "owned", "tag": tag.to_string()})
         );
-        let v = serde_json::to_value(Origin::Observed).unwrap();
-        assert_eq!(v, serde_json::json!({"kind": "observed"}));
-    }
-
-    #[test]
-    fn ended_sessions_never_go_stale() {
-        let mut s = session();
-        let t0 = s.updated_at;
-        apply(&mut s, &SessionEvent::Ended, t0);
-        assert!(!refresh_stale(&mut s, t0 + SignedDuration::from_hours(5)));
-        assert_eq!(s.origin, Origin::Observed);
     }
 
     /// `status_since`는 상태가 실제로 바뀔 때만 움직인다. 같은 상태 이벤트·다른 에이전트 도구 이벤트에는 그대로다.
@@ -893,7 +838,7 @@ mod tests {
     fn status_since_moves_only_on_status_change() {
         let t0 = Timestamp::now();
         let at = |secs: i64| t0 + SignedDuration::from_secs(secs);
-        let mut s = Session::new("s1".into(), PathBuf::from("/w"), t0);
+        let mut s = Session::new("s1".into(), PathBuf::from("/w"), uuid::Uuid::new_v4(), t0);
         assert_eq!(s.status_since, t0);
 
         apply(&mut s, &ev_prompt(), at(1));

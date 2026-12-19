@@ -20,12 +20,11 @@ Session s(
   projectId: project,
   workspace: workspace,
   branch: null,
-  origin: tag == null ? const ObservedOrigin() : OwnedOrigin(tag),
+  origin: OwnedOrigin(tag ?? id),
   status: status,
   currentActivity: activity,
   lastPrompt: prompt,
   pending: pending,
-  stale: false,
   startedAt: null,
   updatedAt: null,
 );

@@ -61,7 +61,6 @@ bool onlyActivityChanged(Session before, Session after) =>
     before.branch == after.branch &&
     before.status == after.status &&
     !before.status.isWaiting &&
-    before.stale == after.stale &&
     before.startedAt == after.startedAt &&
     // 이름·그룹은 사이드바 트리와 탭에 보인다 (8.1 "탭 이름 바꾸기", "세션 그룹").
     before.customName == after.customName &&
@@ -89,7 +88,7 @@ class BoardState {
     return _numbers[session.key] ??= _nextNumber++;
   }
 
-  /// key(owned는 tag, observed는 id) → 세션. 목록이 바뀌면 버리고 다시 만든다.
+  /// key(owned는 tag) → 세션. 목록이 바뀌면 버리고 다시 만든다.
   Map<String, Session>? _byKey;
 
   /// 프로젝트 id → 그 프로젝트 세션(시작 순). 사이드바가 프로젝트마다 전체 세션을 훑지 않게 한 번에 나눈다.
@@ -167,6 +166,7 @@ class BoardState {
       case IgnoredEvent() ||
           PtyOutputEvent() ||
           PtyInputFailed() ||
+          ReviewInputResult() ||
           MemoryChanged() ||
           JiraNoticeEvent() ||
           JiraUnreadEvent() ||

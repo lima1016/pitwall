@@ -1,6 +1,6 @@
 //! WebSocket `/ws` (DESIGN.md 6.2).
 //! 서버 → 클라이언트: 보드 이벤트, `pty.output`.
-//! 클라이언트 → 서버: `pty.attach`, `pty.detach`, `pty.input`, `pty.resize`.
+//! 클라이언트 → 서버: `pty.attach`, `pty.detach`, `pty.input`, `pty.review_input`, `pty.resize`.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -61,7 +61,18 @@ enum ClientMessage {
     #[serde(rename = "pty.detach")]
     Detach { session_id: String },
     #[serde(rename = "pty.input")]
-    Input { session_id: String, data: String },
+    Input {
+        session_id: String,
+        data: String,
+        input_id: Option<u64>,
+    },
+    #[serde(rename = "pty.review_input")]
+    ReviewInput {
+        session_id: String,
+        conversation_id: String,
+        input_id: u64,
+        data: String,
+    },
     #[serde(rename = "pty.resize")]
     Resize {
         session_id: String,
@@ -151,13 +162,16 @@ async fn relay(mut rx: broadcast::Receiver<BoardEvent>, tx: broadcast::Sender<Fe
 pub async fn handler(
     State(st): State<AppState>,
     headers: HeaderMap,
+    from_session: Option<axum::Extension<super::auth::FromSession>>,
     ws: WebSocketUpgrade,
 ) -> Response {
-    let ui = !is_cli(&headers);
+    // 세션 안에서 온 연결은 보기만 한다(DESIGN.md 7장 12): 답할 UI로 세지 않고 입력·크기 메시지는 버린다.
+    let caller = from_session.map(|axum::Extension(f)| f.0);
+    let ui = !is_cli(&headers) && caller.is_none();
     ws.protocols([WS_PROTOCOL])
         .max_message_size(MAX_CLIENT_MESSAGE)
         .max_frame_size(MAX_CLIENT_MESSAGE)
-        .on_upgrade(move |socket| run(socket, st, ui))
+        .on_upgrade(move |socket| run(socket, st, ui, caller))
 }
 
 /// CLI라고 밝힌 연결인지. 권한에 답할 수 없어 답할 UI로 세지 않는다 (DESIGN.md 4.4).
@@ -408,7 +422,7 @@ impl Attached {
     fn note_event(&self, event: &BoardEvent) {
         match event {
             BoardEvent::SessionUpserted { session } => {
-                if let Some(f) = session.origin.tag().and_then(|tag| self.tasks.get(&tag)) {
+                if let Some(f) = self.tasks.get(&session.origin.tag()) {
                     set_id(&f.id, &session.id);
                 }
             }
@@ -473,7 +487,8 @@ impl Drop for ClientCount {
     }
 }
 
-async fn run(mut socket: WebSocket, st: AppState, ui: bool) {
+/// `caller`: 세션 안에서 온 연결이면 그 세션 tag(보기 전용).
+async fn run(mut socket: WebSocket, st: AppState, ui: bool, caller: Option<Uuid>) {
     let _count = ui.then(|| ClientCount::new(&st));
     // 구독을 먼저 해야 스냅샷과 그 사이의 변경을 놓치지 않는다.
     let mut rx = st.ws_feed.subscribe(&st.board);
@@ -522,7 +537,7 @@ async fn run(mut socket: WebSocket, st: AppState, ui: bool) {
                 heartbeat.heard(Instant::now());
                 match msg {
                     Some(Ok(Message::Text(text))) => {
-                        if !handle_client(&mut socket, &st, &text, &out_tx, &mut attached).await {
+                        if !handle_client(&mut socket, &st, &text, &out_tx, &mut attached, caller).await {
                             return;
                         }
                     }
@@ -701,6 +716,7 @@ async fn handle_client(
     text: &str,
     out_tx: &mpsc::Sender<Queued>,
     attached: &mut Attached,
+    caller: Option<Uuid>,
 ) -> bool {
     let msg = match serde_json::from_str::<ClientMessage>(text) {
         Ok(m) => m,
@@ -709,8 +725,40 @@ async fn handle_client(
             return true;
         }
     };
+    if caller.is_some()
+        && !matches!(
+            msg,
+            ClientMessage::Attach { .. } | ClientMessage::Detach { .. }
+        )
+    {
+        tracing::debug!("ignored websocket message from a session process");
+        // 입력은 버렸다고 알린다: `pitwall send`가 성공으로 보이지 않게.
+        if let ClientMessage::Input { session_id, .. }
+        | ClientMessage::ReviewInput { session_id, .. } = &msg
+        {
+            let text = serde_json::json!({
+                "type": "pty.input_failed", "session_id": session_id, "error": "from_session"
+            });
+            return send_text(socket, text.to_string()).await;
+        }
+        return true;
+    }
     match msg {
         ClientMessage::Attach { session_id } => {
+            // 세션 안에서는 남의 리더 터미널을 보지 못한다: 리더 권한 안내의 확인 코드가 거기에만 있다(4.9).
+            if let Some(me) = caller
+                && let Some(target) = st.board.owned_tag(&session_id)
+                && target != me
+                && st
+                    .teams
+                    .team_of(target)
+                    .is_some_and(|t| t.leader == Some(target))
+            {
+                let text = serde_json::json!({
+                    "type": "pty.attach_failed", "session_id": session_id, "error": "from_session"
+                });
+                return send_text(socket, text.to_string()).await;
+            }
             // 화면 만들기와 base64·JSON은 blocking 스레드에서 한다 ([`snapshot_message`]와 같은 까닭).
             let launcher = st.launcher.clone();
             let board = st.board.clone();
@@ -764,7 +812,11 @@ async fn handle_client(
                 attached.tasks.remove(&tag);
             }
         }
-        ClientMessage::Input { session_id, data } => {
+        ClientMessage::Input {
+            session_id,
+            data,
+            input_id,
+        } => {
             if let Some(window) = attached.window(st, &session_id) {
                 window
                     .apply(None, |size| resize_pty(st, &session_id, size))
@@ -791,10 +843,36 @@ async fn handle_client(
             }
             // owned 세션에 친 글을 버렸으면 보낸 연결에 알린다 (DESIGN.md 6.2). 보드에 없는 id는 지금처럼 무시한다.
             if matches!(sent, Err(PtyAccessError::Pty(_))) {
-                let text =
+                let mut text =
                     serde_json::json!({"type": "pty.input_failed", "session_id": session_id});
+                if let Some(id) = input_id {
+                    text["input_id"] = id.into();
+                }
                 return send_text(socket, text.to_string()).await;
             }
+        }
+        ClientMessage::ReviewInput {
+            session_id,
+            conversation_id,
+            input_id,
+            data,
+        } => {
+            if let Some(window) = attached.window(st, &session_id) {
+                window
+                    .apply(None, |size| resize_pty(st, &session_id, size))
+                    .await;
+            }
+            let accepted = input_id != 0
+                && st
+                    .launcher
+                    .review_input(&session_id, &conversation_id, data.as_bytes());
+            if accepted {
+                st.teams.on_user_input(&session_id, data.as_bytes());
+            }
+            let result = serde_json::json!({
+                "type": "pty.review_result", "session_id": session_id, "input_id": input_id, "accepted": accepted
+            });
+            return send_text(socket, result.to_string()).await;
         }
         ClientMessage::Resize {
             session_id,
@@ -1249,13 +1327,11 @@ mod tests {
         assert_eq!(SNAPSHOT_END, r#"{"type":"board.snapshot_end"}"#);
 
         for id in ["s1", "s2"] {
-            b.handle_hook(
+            crate::server::tests::owned_hook(
+                &b,
                 pitwall_core::hooks::HookKind::Stop,
-                &pitwall_core::hooks::HookPayload {
-                    session_id: id.into(),
-                    cwd: Some(dir.path().to_owned()),
-                    ..Default::default()
-                },
+                id,
+                dir.path(),
                 jiff::Timestamp::now(),
             );
         }
@@ -1344,7 +1420,7 @@ mod tests {
     fn only_full_input_queue_counts_as_dropped_input() {
         assert!(input_dropped(&PtyAccessError::Pty(PtyError::InputBusy)));
         assert!(!input_dropped(&PtyAccessError::Pty(PtyError::Exited)));
-        assert!(!input_dropped(&PtyAccessError::NotOwned));
+        assert!(!input_dropped(&PtyAccessError::NotFound));
     }
 
     /// 출력의 현재 id는 보드 이벤트로 바뀐다 (출력 조각마다 보드를 뒤지지 않는다).
@@ -1370,7 +1446,9 @@ mod tests {
         // 다른 세션의 이벤트는 건드리지 않는다.
         let mut other = session.clone();
         other.id = "x".into();
-        other.origin = pitwall_core::session::Origin::Observed;
+        other.origin = pitwall_core::session::Origin::Owned {
+            tag: Uuid::new_v4(),
+        };
         attached.note_event(&BoardEvent::SessionUpserted {
             session: Box::new(other),
         });

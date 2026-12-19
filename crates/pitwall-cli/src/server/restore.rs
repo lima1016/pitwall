@@ -79,11 +79,7 @@ pub fn spawn_recorder(board: Arc<Board>, restore: Arc<Restore>) {
             let result = tokio::select! {
                 item = rx.recv() => {
                     let sessions = match item {
-                        Ok(BoardEvent::SessionUpserted { session })
-                            if session.origin.tag().is_some() =>
-                        {
-                            vec![*session]
-                        }
+                        Ok(BoardEvent::SessionUpserted { session }) => vec![*session],
                         Ok(_) => continue,
                         Err(RecvError::Lagged(_)) => board.sessions(None),
                         Err(RecvError::Closed) => return,
@@ -140,22 +136,6 @@ pub async fn resume(State(st): State<AppState>, Path(session_id): Path<String>) 
     match blocking(move || restore.resume(&launcher, &session_id)).await {
         Some(Ok(session)) => {
             tracing::info!(session = %session.id, "owned session resumed");
-            (StatusCode::CREATED, Json(session)).into_response()
-        }
-        Some(Err(e)) => error(resume_status(&e), e),
-        None => internal(),
-    }
-}
-
-/// `POST /api/sessions/:id/adopt`: 끝난 observed 세션을 pitwall 안에서 이어서 연다 (DESIGN.md 6.1).
-pub async fn adopt(State(st): State<AppState>, Path(session_id): Path<String>) -> Response {
-    let Some(restore) = st.restore.clone() else {
-        return error(StatusCode::NOT_FOUND, ResumeError::NotFound);
-    };
-    let launcher = st.launcher.clone();
-    match blocking(move || restore.adopt(&launcher, &session_id)).await {
-        Some(Ok(session)) => {
-            tracing::info!(session = %session.id, "observed session adopted");
             (StatusCode::CREATED, Json(session)).into_response()
         }
         Some(Err(e)) => error(resume_status(&e), e),

@@ -43,19 +43,22 @@ enum LaunchLocation {
 
 /// 새 팀원의 이름·맡을 일·그림 (DESIGN.md 4.9). `team`과 같이만 보낸다.
 class TeamMemberSpec {
-  const TeamMemberSpec({this.name, this.duty, this.face});
+  const TeamMemberSpec({this.name, this.duty, this.face, this.leader = false});
   final String? name;
   final String? duty;
   final int? face;
 
-  Map<String, Object?> toJson() => {'name': ?name, 'duty': ?duty, 'face': ?face};
+  /// 이 세션을 팀 리더로 띄운다 (Claude 팀만, 한 팀에 한 명).
+  final bool leader;
+
+  Map<String, Object?> toJson() => {'name': ?name, 'duty': ?duty, 'face': ?face, if (leader) 'leader': true};
 
   @override
   bool operator ==(Object other) =>
-      other is TeamMemberSpec && other.name == name && other.duty == duty && other.face == face;
+      other is TeamMemberSpec && other.name == name && other.duty == duty && other.face == face && other.leader == leader;
 
   @override
-  int get hashCode => Object.hash(name, duty, face);
+  int get hashCode => Object.hash(name, duty, face, leader);
 }
 
 /// `POST /api/sessions` 본문. 응답은 201 + `Session`.
@@ -72,14 +75,16 @@ class CreateSessionRequest {
     this.member,
     this.agent = Agent.claude,
     this.reviewer = CodexReview.codex,
+    this.permission = ClaudePermission.claude,
   });
   final String projectId;
 
   /// 띄울 에이전트. Claude Code면 보내지 않는다(서버 기본, DESIGN.md 4.8).
   final Agent agent;
   final CodexReview reviewer;
+  final ClaudePermission permission;
 
-  CreateSessionRequest withReviewer(CodexReview value) => CreateSessionRequest(
+  CreateSessionRequest withModes({CodexReview? reviewer, ClaudePermission? permission}) => CreateSessionRequest(
     projectId: projectId,
     location: location,
     branch: branch,
@@ -90,7 +95,8 @@ class CreateSessionRequest {
     team: team,
     member: member,
     agent: agent,
-    reviewer: value,
+    reviewer: reviewer ?? this.reviewer,
+    permission: permission ?? this.permission,
   );
   final LaunchLocation location;
 
@@ -121,6 +127,7 @@ class CreateSessionRequest {
     'member': ?member?.toJson(),
     if (agent != Agent.claude) 'agent': agent.wire,
     if (agent == Agent.codex && reviewer != CodexReview.codex) 'codex_reviewer': reviewer.wire,
+    if (agent == Agent.claude && permission != ClaudePermission.claude) 'claude_permission': permission.wire,
   };
 
   @override
@@ -136,11 +143,12 @@ class CreateSessionRequest {
       other.team == team &&
       other.member == member &&
       other.agent == agent &&
-      other.reviewer == reviewer;
+      other.reviewer == reviewer &&
+      other.permission == permission;
 
   @override
   int get hashCode =>
-      Object.hash(projectId, location, branch, base, worktree, prompt, resume, team, member, agent, reviewer);
+      Object.hash(projectId, location, branch, base, worktree, prompt, resume, team, member, agent, reviewer, permission);
 
   @override
   String toString() => 'CreateSessionRequest(${toJson()})';

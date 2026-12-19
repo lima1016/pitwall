@@ -15,12 +15,11 @@ Session s(
   projectId: project,
   workspace: r'C:\git\app',
   branch: null,
-  origin: const ObservedOrigin(),
+  origin: OwnedOrigin(id),
   status: status,
   currentActivity: null,
   lastPrompt: null,
   pending: null,
-  stale: false,
   startedAt: started,
   updatedAt: updated,
 );

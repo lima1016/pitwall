@@ -43,26 +43,20 @@ enum Status {
   bool get isFinished => this == ended || this == failed || this == stopped;
 }
 
-/// observed: 사용자가 직접 띄운 세션. owned: pitwall이 PTY로 띄운 세션.
-/// owned 세션의 id는 첫 hook에서 바뀌므로 화면은 tag로 식별한다 (DESIGN.md 4.5).
+/// 보드의 세션은 pitwall이 PTY로 띄운 owned 세션뿐이다 (DESIGN.md 2장).
+/// owned 세션의 id는 첫 hook에서 바뀌므로 화면은 tag로 식별한다 (DESIGN.md 4.5). 모르는 값은 [UnknownOrigin].
 sealed class Origin {
   const Origin();
 
   static Origin parse(Object? v) {
     final m = _as<Map>(v);
     switch (m?['kind']) {
-      case 'observed':
-        return const ObservedOrigin();
       case 'owned':
         final tag = _as<String>(m!['tag']);
         if (tag != null && tag.isNotEmpty) return OwnedOrigin(tag);
     }
     return const UnknownOrigin();
   }
-}
-
-class ObservedOrigin extends Origin {
-  const ObservedOrigin();
 }
 
 class OwnedOrigin extends Origin {
@@ -118,7 +112,6 @@ class Session {
     required this.currentActivity,
     required this.lastPrompt,
     required this.pending,
-    required this.stale,
     required this.startedAt,
     required this.updatedAt,
     this.statusSince,
@@ -149,7 +142,6 @@ class Session {
   final String? currentActivity;
   final String? lastPrompt;
   final PendingRequest? pending;
-  final bool stale;
   final DateTime? startedAt;
   final DateTime? updatedAt;
 
@@ -195,7 +187,6 @@ class Session {
       currentActivity: _as<String>(m['current_activity']),
       lastPrompt: _as<String>(m['last_prompt']),
       pending: PendingRequest.parse(m['pending']),
-      stale: _as<bool>(m['stale']) ?? false,
       startedAt: _date(m['started_at']),
       updatedAt: _date(m['updated_at']),
       statusSince: _date(m['status_since']),
@@ -226,9 +217,8 @@ class Session {
   /// 중지 버튼: pitwall이 띄웠고 아직 끝나지 않은 세션만 (web `canStop`).
   bool get canStop => isOwned && !status.isFinished;
 
-  /// 보드에서 지울 수 있는 세션: 끝났거나, 오래 소식 없는(`stale`) observed 세션.
-  /// 서버 `DELETE /api/sessions/:id` 규칙과 같다 (DESIGN.md 2.1). owned는 끝나야 한다.
-  bool get canDismiss => status.isFinished || (origin is ObservedOrigin && stale);
+  /// 보드에서 지울 수 있는 세션: 끝난 세션만. 서버 `DELETE /api/sessions/:id` 규칙과 같다 (DESIGN.md 6.1).
+  bool get canDismiss => status.isFinished;
 
   /// 끝난 owned 세션 (이어서 하기 목록에 들어갈 수 있다, M6.3).
   bool get isFinishedOwned => isOwned && status.isFinished;
@@ -349,7 +339,13 @@ sealed class BoardEvent {
             : PtyOutputEvent(id, data, reset: reset, sizes: SizeMark.parseList(m['sizes']));
       case 'pty.input_failed':
         final id = _as<String>(m['session_id']);
-        return id == null ? null : PtyInputFailed(id);
+        return id == null ? null : PtyInputFailed(id, _as<int>(m['input_id']));
+      case 'pty.review_result':
+        final tag = _as<String>(m['session_id']);
+        final inputId = _as<int>(m['input_id']);
+        final accepted = _as<bool>(m['accepted']);
+        if (tag == null || inputId == null || inputId <= 0 || accepted == null) return null;
+        return ReviewInputResult(tag, inputId, accepted);
       case 'memory.changed':
         final project = _as<String>(m['project_id']);
         return project == null ? null : MemoryChanged(project, _as<String>(m['path']) ?? '');      case 'jira.notice':
@@ -417,8 +413,17 @@ class JiraUnreadEvent extends BoardEvent {
 
 /// 서버가 이 연결이 보낸 `pty.input`을 버렸다 (DESIGN.md 6.2). `sessionId`는 보낸 값 그대로(tag).
 class PtyInputFailed extends BoardEvent {
-  const PtyInputFailed(this.sessionId);
+  const PtyInputFailed(this.sessionId, [this.inputId]);
   final String sessionId;
+  final int? inputId;
+}
+
+/// 리뷰 입력 한 건이 해당 터미널의 입력 큐에 들어갔는지 확인한다.
+class ReviewInputResult extends BoardEvent {
+  const ReviewInputResult(this.tag, this.inputId, this.accepted);
+  final String tag;
+  final int inputId;
+  final bool accepted;
 }
 
 /// 서버 → 클라이언트 터미널 출력. `sessionId`는 보낼 때의 현재 id, `data`는 base64.

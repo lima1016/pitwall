@@ -105,6 +105,18 @@ void main() {
     expect(c.reviewFor('p2').wire, 'auto_review');
     await tap('codex-review-inherit');
     expect(c.reviewFor('p1').wire, 'auto_review');
+
+    // Claude Code 권한 모드도 같은 모양: 기본 auto, 프로젝트별로 바꾸고 기본값으로 돌린다.
+    expect(c.permissionFor('p1').wire, 'auto');
+    await tap('claude-permission-bypass');
+    expect(c.permissionFor('p1').wire, 'bypass');
+    await tap('claude-scope');
+    await tap('claude-project-p1');
+    await tap('claude-permission-claude');
+    expect(c.permissionFor('p1').wire, 'claude');
+    expect(c.permissionFor('p2').wire, 'bypass');
+    await tap('claude-permission-inherit');
+    expect(c.permissionFor('p1').wire, 'bypass');
   });
 
   testWidgets('⚙를 누르면 설정 창: 왼쪽 목록(업데이트 컨트롤러가 없으면 업데이트 칸 없음), 처음은 일반. Esc로 닫힌다', (tester) async {

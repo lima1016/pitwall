@@ -309,3 +309,94 @@ Future<bool> showConfirm(
   );
   return ok == true;
 }
+
+/// 확인 창 + 체크 하나(꺼진 채로 열림). [확인 라벨]을 누르면 체크 값, Esc·[취소]·바깥은 null.
+/// 체크하면 칸과 [hint]가 위험 색으로 바뀐다(체크가 무언가를 잃는 선택일 때 쓴다).
+Future<bool?> showConfirmWithCheck(
+  BuildContext context, {
+  required String title,
+  required String body,
+  required String checkLabel,
+  required String hint,
+  required String confirmLabel,
+}) => showDialog<bool>(
+  context: context,
+  builder: (ctx) => _CheckConfirm(title: title, body: body, checkLabel: checkLabel, hint: hint, confirmLabel: confirmLabel),
+);
+
+class _CheckConfirm extends StatefulWidget {
+  const _CheckConfirm({
+    required this.title,
+    required this.body,
+    required this.checkLabel,
+    required this.hint,
+    required this.confirmLabel,
+  });
+  final String title, body, checkLabel, hint, confirmLabel;
+
+  @override
+  State<_CheckConfirm> createState() => _CheckConfirmState();
+}
+
+class _CheckConfirmState extends State<_CheckConfirm> {
+  bool _on = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    void toggle() => setState(() => _on = !_on);
+    return PwDialog(
+      title: widget.title,
+      width: 420,
+      actions: [
+        PwButton(label: L.permCancel, kind: ButtonKind.secondary, onPressed: () => Navigator.of(context).pop()),
+        PwButton(
+          key: const ValueKey('confirm-ok'),
+          label: widget.confirmLabel,
+          kind: ButtonKind.danger,
+          onPressed: () => Navigator.of(context).pop(_on),
+        ),
+      ],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(widget.body, style: F.text(size: 13, color: p.fg2, height: 1.5)),
+          const SizedBox(height: S.s2 + 4),
+          GestureDetector(
+            onTap: toggle,
+            behavior: HitTestBehavior.opaque,
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(4, 4, 12, 8),
+              decoration: BoxDecoration(
+                color: _on ? p.badBg : p.surface2,
+                borderRadius: BorderRadius.circular(R.md),
+                border: Border.all(color: _on ? p.bad.withValues(alpha: 0.35) : p.line),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Checkbox(key: const ValueKey('confirm-check'), value: _on, onChanged: (_) => toggle()),
+                  const SizedBox(width: S.s1),
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 7),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(widget.checkLabel, style: F.text(size: 13, weight: 510, color: p.fg)),
+                          const SizedBox(height: 1),
+                          Text(widget.hint, style: F.text(size: 12, color: _on ? p.bad : p.faint)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

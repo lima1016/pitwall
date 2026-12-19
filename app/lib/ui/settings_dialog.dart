@@ -715,6 +715,9 @@ class _SettingsDialogState extends State<SettingsDialog> {
                 Padding(padding: const EdgeInsets.symmetric(horizontal: 14), child: CodexReadiness(controller: widget.controller)),
               HooksSettingsSection(controller: widget.controller, agent: agent),
               if (agent == Agent.codex) CodexReviewSettings(controller: widget.controller),
+              if (agent == Agent.claude) ClaudePermissionSettings(controller: widget.controller),
+              if (widget.controller.api case final api? when agent == Agent.claude)
+                LeaderApprovalSetting(load: api.leaderApprovals, save: api.setLeaderApprovals),
             ],
           ),
         ],
@@ -1171,6 +1174,58 @@ class _JiraNotifyGroupState extends State<_JiraNotifyGroup> {
         ),
         _Muted(L.settingsJiraHint),
       ],
+    );
+  }
+}
+
+/// Claude Code 묶음의 "리더가 팀원 권한 승인" 스위치 (DESIGN.md 4.9). 서버 설정(`/api/team-settings`)을 읽고 쓴다.
+/// 못 읽으면 숨긴다.
+class LeaderApprovalSetting extends StatefulWidget {
+  const LeaderApprovalSetting({super.key, required this.load, required this.save});
+  final Future<bool> Function() load;
+  final Future<bool> Function(bool on) save;
+
+  @override
+  State<LeaderApprovalSetting> createState() => _LeaderApprovalSettingState();
+}
+
+class _LeaderApprovalSettingState extends State<LeaderApprovalSetting> {
+  bool? _on;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.load().then((v) {
+      if (mounted) setState(() => _on = v);
+    }, onError: (Object _) {});
+  }
+
+  Future<void> _put(bool next) async {
+    final before = _on;
+    setState(() => _on = next);
+    try {
+      final saved = await widget.save(next);
+      if (mounted) setState(() => _on = saved);
+    } catch (_) {
+      if (mounted) setState(() => _on = before);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final on = _on;
+    if (on == null) return const SizedBox.shrink();
+    return _SettingRow(
+      key: const ValueKey('leader-approval'),
+      icon: Icons.groups_outlined,
+      title: L.leaderApprovalTitle,
+      hint: L.leaderApprovalHint,
+      control: SettingsSwitch(
+        key: const ValueKey('leader-approval-switch'),
+        label: L.leaderApprovalTitle,
+        on: on,
+        change: _put,
+      ),
     );
   }
 }

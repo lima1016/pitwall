@@ -146,6 +146,36 @@ void main() {
     expect(screen(tester), isNot(contains('old')));
   });
 
+  testWidgets('reset은 다시 빌드하기 전에(창이 숨어 프레임이 없어도) 옛 터미널의 줄을 놓는다', (tester) async {
+    final hub = await pump(tester);
+    hub.handleOutput('t1', base64Encode(utf8.encode('old\r\n' * 50)));
+    await tester.pump();
+    final old = tester.widget<TerminalView>(find.byType(TerminalView)).terminal;
+    expect(old.buffer.getText(), contains('old'));
+    (tester.state(find.byType(TerminalPane)) as PtyView).reset();
+    expect(old.buffer.getText(), isNot(contains('old')));
+    expect(old.buffer.lines.length, old.viewHeight);
+  });
+
+  testWidgets('숨은 칸이 구독을 뗄 때(stale) 들고 있던 터미널의 줄을 놓는다', (tester) async {
+    final hub = PtyHub()..connected((_) => true);
+    Widget app(bool hidden) => MaterialApp(
+      theme: ThemeData(extensions: const [Palette.dark]),
+      home: Scaffold(body: TerminalPane(hub: hub, tag: 't1', readOnly: true, hidden: hidden)),
+    );
+    await tester.pumpWidget(app(false));
+    hub.handleOutput('t1', base64Encode(utf8.encode('old\r\n' * 50)));
+    await tester.pump();
+    final old = tester.widget<TerminalView>(find.byType(TerminalView)).terminal;
+    await tester.pumpWidget(app(true));
+    expect(old.buffer.getText(), contains('old'), reason: '숨기만 해서는 그대로 둔다(warm)');
+    hub.handleOutput('t1', base64Encode(utf8.encode('new')), reset: true);
+    expect(old.buffer.getText(), isNot(contains('old')));
+    await tester.pumpWidget(app(false));
+    await tester.pump();
+    expect(screen(tester), isNot(contains('old')));
+  });
+
   group('크기 기록 (DESIGN.md 4.5): 다시 그릴 때 그때 크기로 그린다', () {
     // ConPTY처럼: 3줄 터미널에 a~e를 찍어 a·b가 스크롤백으로 넘어간 뒤, 6줄로 커지면 맨 위부터 다시 그린다.
     final before = utf8.encode('a\r\nb\r\nc\r\nd\r\ne');
@@ -921,7 +951,8 @@ void main() {
         final begin = l.firstWhere((e) => e['k'] == 'begin');
         expect(begin['sent'], [begin['cols'], begin['rows']]);
         final out = l.firstWhere((e) => e['k'] == 'out');
-        expect(utf8.decode(base64Decode(out['d'] as String)), 'a\x08\x1b[K');
+        // 출력 글자는 가려서 남긴다(이스케이프·제어 문자는 그대로).
+        expect(utf8.decode(base64Decode(out['d'] as String)), 'x\x08\x1b[K');
         expect(l.where((e) => e['k'] == 'text').single['n'], 5);
         expect(l.where((e) => e['k'] == 'key').single['name'], 'backspace');
         // 친 글자 내용은 남기지 않는다.
@@ -955,7 +986,7 @@ void main() {
         expect(begins.first.containsKey('again'), isFalse);
         expect(begins.last['again'], 'focus');
         expect(begins.last['p'], begins.first['p']);
-        expect((begins.last['screen'] as List).first, startsWith('ab'));
+        expect((begins.last['screen'] as List).first, startsWith('xx'), reason: '화면 글자도 가려서 남긴다');
       });
     });
 

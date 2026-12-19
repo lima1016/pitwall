@@ -280,11 +280,18 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     _terminal.onOutput = (data) => hub.reply(tag, data);
     _relay?.hide(_decoder, () {
       _stale = true;
+      _release(_terminal); // 보일 때 새로 받는다. 숨은 동안 스크롤백을 들고 있지 않는다.
       _relay?.target = null;
       _unsubscribe?.call();
       _unsubscribe = null;
       _relay = null;
     });
+  }
+
+  /// 버릴 터미널의 줄(스크롤백 포함)을 비워 메모리를 놓는다. 그리기 객체가 아직 물고 있어도 된다.
+  static void _release(Terminal t) {
+    t.mainBuffer.reset();
+    t.altBuffer.reset();
   }
 
   void _show() {
@@ -519,6 +526,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     if (!_blank) {
       _terminal.removeListener(_imeChanged);
       _terminal.cancelResize();
+      // 창이 숨으면 프레임이 없어 다시 빌드할 때까지 옛 터미널이 남는다. 스크롤백은 지금 놓는다.
+      _release(_terminal);
       setState(_newTerminal);
     }
     // 새 터미널도 지금 크기를 서버에 알린다 (첫 레이아웃 뒤).

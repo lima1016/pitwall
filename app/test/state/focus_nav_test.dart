@@ -9,12 +9,11 @@ Session s(String id, {String? project = 'p1', Status status = Status.working}) =
   projectId: project,
   workspace: r'C:\git\app',
   branch: null,
-  origin: const ObservedOrigin(),
+  origin: OwnedOrigin(id),
   status: status,
   currentActivity: null,
   lastPrompt: null,
   pending: null,
-  stale: false,
   startedAt: null,
   updatedAt: null,
 );
