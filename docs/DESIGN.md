@@ -176,7 +176,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | `logs/server.log` | 5MB, `server.log.1` 하나. 기본 `info`, `RUST_LOG`. 세션 시작 단계별 시간과 claude 첫 `SessionStart` hook까지 시간(숫자·위치 종류만)은 앱 개발자 칸에서 켤 때만, 서버를 다시 켜면 꺼진다 |
 
 - `config.toml`·`session-hooks.json`은 `<이름>.<pid>-<n>.tmp` → fsync → `rename`으로 쓴다(1분 넘은 남은 임시 파일은 다음 쓰기가 지움). `config.toml`이 깨졌으면 `.bak`(`.bak.N`, 최근 3개)로 옮기고 기본값.
-- 서버는 먼저 `server.lock`을 독점으로 연다(Windows: 쓰기로 열고 읽기만 공유, 공유 위반은 50ms × 5 다시). 못 열거나 기존 서버가 health 200이면 "이미 실행 중"(exit 1). `runtime.json`은 시작 때 덮어쓰고(`port`는 실제 포트) 종료 때 `pid`가 자기 것일 때만 지운다. 끝날 때는 `server stopped reason=ctrl_c|ctrl_break|console_close|logoff|shutdown|error`를 먼저 로그에 쓰고 그다음 지우고 세션 프로세스를 끝낸다(4.5, Windows 콘솔 닫기·로그오프·종료도 같은 길, 약 5초 안). 남은 파일은 읽는 쪽이 지우지 않는다(hook은 pid, 앱은 health로 판정).
+- 서버는 먼저 `server.lock`을 독점으로 연다(Windows: 쓰기로 열고 읽기만 공유, 공유 위반은 50ms × 5 다시). 못 열거나 기존 서버가 health 200이면 "이미 실행 중"(exit 1). `runtime.json`은 시작 때 덮어쓰고(`port`는 실제 포트) 종료 때 `pid`가 자기 것일 때만 지운다. 끝날 때는 `server stopped reason=ctrl_c|ctrl_break|console_close|logoff|shutdown|request|error`를 먼저 로그에 쓰고 그다음 지우고 세션 프로세스를 끝낸다(4.5, Windows 콘솔 닫기·로그오프·종료도 같은 길, 약 5초 안). 남은 파일은 읽는 쪽이 지우지 않는다(hook은 pid, 앱은 health로 판정).
 - **`sessions.json`** (서버만): `{ "version": 1, "sessions": [{ tag, session_id, project_id, workspace, location, branch, started_at, last_at, last_status, resumed_from, prompted, name }] }`.
   - `session_id`는 묶이기 전 `null`. `location` = `main_folder`|`worktree`. 시각 RFC 3339. `resumed_from` = 이어서 띄운 원래 id. `prompted` = 지시를 받았는가. 그룹은 두지 않는다(옛 `group` 키는 무시).
   - 제목·지시·프롬프트·활동·대기 요청·출력은 **남기지 않는다**.
@@ -267,6 +267,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | | 경로 | 요청 → 응답 |
 |---|---|---|
 | GET | `/api/health` | `{ pid, version }` |
+| POST | `/api/shutdown` | 202. 종료 신호와 같은 길로 끝낸다(5장 `reason=request`) |
 | GET | `/api/status` | `{ pid, uptime_secs, sessions_live, sessions_ended, ptys_live, ptys_exited, ring_bytes }` |
 | GET | `/api/diag/counters` | 서버 시작 이후 Codex hook·PTY 입력 처리 누적 건수와 시간(숫자만). 카운터 초기화나 서버 교체 시 차이를 버린다. |
 | GET·PUT | `/api/diag/launch-timing` | `{ on }`. 세션 시작 시간 로그 켜기(기본 꺼짐, 메모리만) |
@@ -352,7 +353,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - **살아 있음**: `GET /api/health`(그 토큰, 1.5초) 200이고 `pid`가 `runtime.json`과 같을 때만. 앱은 파일을 지우지 않는다.
 - **실행 파일**: 앱 exe 폴더의 `pitwall.exe` → `app_settings.json`의 `server_exe` → `PATH`의 `pitwall.exe`. 절대 경로, 이름 정확히 `pitwall.exe`, 일반 파일. `PATH` 상대 항목은 건너뛴다. macOS는 이름 `pitwall`, 앱 옆 = `pitwall.app/Contents/MacOS/`.
 - **실행**: `"<pitwall.exe>" serve --no-open`, detached(`DETACHED_PROCESS`), `runInShell: false`, 작업 폴더 exe 폴더, 환경 상속. 200ms마다 확인, 최대 15초. 연결 뒤 앱이 띄운 서버가 죽으면(재연결 3번 연속 실패) 1·2·5초 뒤 다시 띄우고, 5분 안에 3번을 넘으면 멈춘다("서버가 실행 중이 아닙니다"). 앱이 띄우지 않은 서버는 다시 띄우지 않는다. 다시 붙으면 끊긴 세션은 [기록] 탭 맨 위에 나온다.
-- **끄기**: 이번 실행에서 자기가 띄운 서버만. health `pid`가 띄운 pid이고 런너 `processImageName {pid}`가 `pitwall.exe`일 때만 `Process.killPid`. 어긋나면 아무것도 죽이지 않는다.
+- **끄기**: 이번 실행에서 자기가 띄운 서버만(업데이트는 `runtime.json`의 서버도). health `pid`가 띄운 pid이고 런너 `processImageName {pid}`가 `pitwall.exe`일 때만. 먼저 `POST /api/shutdown`으로 세션의 창 없는 손자까지 정리하게 하고, 5초 안에 끝나지 않으면 `Process.killPid`. 어긋나면 아무것도 죽이지 않는다.
 - **세션 보호**: 살아 있는 owned 세션이 있거나 0개임을 확인할 수 없으면 사용자 확인 없이 끄지 않는다. 대기 중인 권한 요청은 결정 없이 터미널로 넘어간다.
 - **자식 프로세스 창**: 서버·CLI는 자식 프로세스를 `pitwall_core::process::command`로만 만든다(Windows `CREATE_NO_WINDOW`). 앱은 콘솔 프로그램을 실행하지 않는다.
 
@@ -486,6 +487,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-15 | 버린 입력은 `pty.input_failed`로 앱에 알린다 | 쓰기가 실패한 Codex 세션에 친 글자가 17초 동안 말없이 버려졌다(회사 PC 기록) |
 | 2026-12-08 | PTY 크기는 1000×500까지로 자름 | 큰 크기가 화면 할당 실패로 서버를 죽였다 |
 | 2026-12-08 | 중지는 Job 안의 창 없는 프로세스만 끝냄(창 있는 것·그 자식은 남김, `KILL_ON_JOB_CLOSE` 안 씀) | 자기 콘솔로 뜬 손자(MCP·배경 셸)가 고아로 남았고, 세션에서 연 브라우저·편집기는 지켜야 함(사용자 결정) |
+| 2026-12-19 | 앱은 서버를 `POST /api/shutdown`으로 끄고 5초 뒤에만 강제 종료 | `killPid`는 정리 없이 끝나 업데이트마다 세션의 MCP·dev 서버가 남았다 |
 | 2026-12-08 | 세션 Job에 `BREAKAWAY_OK` | 없으면 `CREATE_BREAKAWAY_FROM_JOB`을 쓰는 런타임·자식의 `CreateProcess`가 ACCESS_DENIED로 실패 |
 | 2026-12-01 | 오래 켜 두기 상한(PTY 16, 5초 detach, 로그 1개 회전) | 끝없이 쌓임 |
 | 2026-12-05 | IME가 보낸 글자를 바꾸며 더하면 바뀐 만큼 DEL 뒤 보냄 | 조합 밖 Backspace는 버퍼를 안 줄임(측정) |

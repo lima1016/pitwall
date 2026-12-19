@@ -148,7 +148,12 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   Future<List<Session>> sessions() async => parseSessions(await _getJson('/api/sessions'));
 
   /// 본문 없는 성공(204 등)을 기대하는 쓰기 요청. 실패면 [ApiException].
-  Future<void> _write(String method, String path, [Map<String, Object?>? body]) => _send(method, path, body);
+  Future<void> _write(
+    String method,
+    String path, [
+    Map<String, Object?>? body,
+    Duration timeout = const Duration(seconds: 15),
+  ]) => _send(method, path, body, timeout);
 
   /// 쓰기 요청. 성공이면 응답 JSON(없거나 깨졌으면 null), 실패면 [ApiException].
   /// 새 worktree 만들기는 git을 돌려 오래 걸릴 수 있어 [timeout]을 따로 받는다.
@@ -210,6 +215,9 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
         'decision': decision.wire,
         if (decision == Decision.deny && message != null && message.isNotEmpty) 'message': message,
       });
+
+  /// 서버를 끈다(202, DESIGN.md 7.2). 이 API가 없는 옛 서버는 404.
+  Future<void> shutdown() => _write('POST', '/api/shutdown', null, const Duration(seconds: 2));
 
   /// owned 세션 중지. 끝난 세션은 400.
   Future<void> stopSession(String id) => _write('POST', '/api/sessions/${_seg(id)}/stop');

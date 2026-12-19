@@ -19,6 +19,8 @@ pub(crate) enum StopReason {
     ConsoleClose,
     Logoff,
     Shutdown,
+    /// 앱이 `POST /api/shutdown`으로 끄라고 했다 (DESIGN.md 7.2).
+    Request,
     Error,
 }
 
@@ -30,6 +32,7 @@ impl StopReason {
             Self::ConsoleClose => "console_close",
             Self::Logoff => "logoff",
             Self::Shutdown => "shutdown",
+            Self::Request => "request",
             Self::Error => "error",
         }
     }
@@ -127,6 +130,7 @@ mod tests {
             ),
             (StopReason::Logoff, "server stopped reason=logoff"),
             (StopReason::Shutdown, "server stopped reason=shutdown"),
+            (StopReason::Request, "server stopped reason=request"),
             (StopReason::Error, "server stopped reason=error"),
         ];
         for (reason, line) in cases {
