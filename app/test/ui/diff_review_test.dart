@@ -294,6 +294,14 @@ void main() {
     expect(c.reviewOf('taga1111'), isNull);
   });
 
+  testWidgets('[터미널로]와 [세션에 보내기]는 오른쪽 끝에 붙는다', (tester) async {
+    await pump(tester);
+    final right = tester.getTopRight(find.byType(DiffReview)).dx;
+    // 머리 줄 오른쪽 여백(S.s2)과 아래 줄 여백(S.s3) 안쪽에 붙는다.
+    expect(right - tester.getTopRight(find.byKey(const ValueKey('review-close'))).dx, lessThanOrEqualTo(16));
+    expect(right - tester.getTopRight(send).dx, lessThanOrEqualTo(16));
+  });
+
   testWidgets('close returns to terminal', (tester) async {
     await pump(tester);
     await tester.tap(find.byKey(const ValueKey('review-close')));
