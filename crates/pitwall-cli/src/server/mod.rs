@@ -484,6 +484,28 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
         }
     }
 
+    // 지난 서버가 죽으며 남긴 세션 프로세스(DESIGN.md 4.5, Windows만). `server.lock`을 잡은 뒤라 살아 있는
+    // 다른 서버의 것이 아니다. 파일만 먼저 읽고 지우고, 끝내기는 시작을 기다리게 하지 않는다.
+    #[cfg(windows)]
+    let job_ledger = runtime_path
+        .parent()
+        .map(|home| home.join(pitwall_core::job_ledger::FILE));
+    #[cfg(windows)]
+    if let Some(path) = job_ledger.clone() {
+        let left =
+            tokio::task::spawn_blocking(move || pitwall_core::job_ledger::take(&path)).await?;
+        if !left.is_empty() {
+            tokio::task::spawn_blocking(move || {
+                let ended = pitwall_core::job_ledger::end_leftovers(&left);
+                tracing::info!(
+                    listed = left.len(),
+                    ended,
+                    "ended session processes left by a server that did not stop cleanly"
+                );
+            });
+        }
+    }
+
     let listener = bind_loopback(opts.port.unwrap_or_else(|| board.port())).await?;
     let port = listener.local_addr()?.port();
     let addr = bind_addr(port);
@@ -514,12 +536,13 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
         }
         (exe, _) => exe,
     };
-    let launcher = session_hooked(
-        Launcher::new(board.clone()),
-        home.as_deref(),
-        hook_exe.as_deref(),
-        port,
-    );
+    let launcher = Launcher::new(board.clone());
+    #[cfg(windows)]
+    let launcher = match job_ledger {
+        Some(path) => launcher.with_job_ledger(path),
+        None => launcher,
+    };
+    let launcher = session_hooked(launcher, home.as_deref(), hook_exe.as_deref(), port);
     let mut state = AppState::new(board.clone(), launcher, token, port);
     state.hook_exe = hook_exe;
     tokio::spawn(state.teams.clone().follow());
