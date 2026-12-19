@@ -38,6 +38,9 @@ void main() {
       expect(shipStage(gh, picked: 0, pr: open), ShipStage.open);
       const merged = PrChip(number: 1, title: 't', url: 'https://github.com/o/r/pull/1', state: PrState.merged);
       expect(shipStage(gh, picked: 0, pr: merged), ShipStage.done);
+      const onBase = ShipState(branch: 'main', remote: 'origin', pushed: true, github: true);
+      expect(shipStage(onBase, picked: 0, base: 'main'), ShipStage.done, reason: '기준 브랜치에서 올렸으면 PR을 만들 수 없다');
+      expect(shipStage(onBase, picked: 0, base: 'develop'), ShipStage.pr);
     });
   });
 
