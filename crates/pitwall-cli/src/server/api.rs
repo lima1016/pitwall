@@ -455,6 +455,12 @@ pub struct WorktreeTarget {
     /// 안의 링크·정션(링크 자체만)을 지워도 된다고 사용자가 확인했다.
     #[serde(default)]
     links_ok: bool,
+    /// 커밋 안 된 변경도 지워도 된다고 사용자가 확인했다.
+    #[serde(default)]
+    force: bool,
+    /// 기준에 합치지 않은 브랜치도 지운다고 사용자가 골랐다.
+    #[serde(default)]
+    delete_branch: bool,
 }
 
 fn worktree_error(e: git::WorktreeOpError) -> Response {
@@ -466,6 +472,11 @@ fn worktree_error(e: git::WorktreeOpError) -> Response {
         E::Ignored(files) => (
             StatusCode::CONFLICT,
             Json(json!({ "error": E::Ignored(files.clone()).to_string(), "ignored": files })),
+        )
+            .into_response(),
+        E::Changes(lines) => (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": E::Changes(lines.clone()).to_string(), "changes": lines })),
         )
             .into_response(),
         E::Links(links) => (
@@ -480,7 +491,7 @@ fn worktree_error(e: git::WorktreeOpError) -> Response {
     }
 }
 
-/// worktree를 지우고, 합쳐진 브랜치면 브랜치도 지운다. 그 경로 안에 끝나지 않은 세션이 있으면 409.
+/// worktree를 지우고, 합쳐졌거나 `delete_branch`면 브랜치도 지운다. 그 경로 안에 끝나지 않은 세션이 있으면 409.
 pub async fn remove_worktree(
     State(st): State<AppState>,
     Path(id): Path<String>,
@@ -498,8 +509,12 @@ pub async fn remove_worktree(
             &project.path,
             &body.path,
             live,
-            body.ignored_ok,
-            body.links_ok,
+            git::RemoveOptions {
+                ignored_ok: body.ignored_ok,
+                links_ok: body.links_ok,
+                force: body.force,
+                delete_branch: body.delete_branch,
+            },
         );
         // 실패했어도 일부 지웠을 수 있다. 보드의 worktree 목록(cwd 매칭)도 그 프로젝트만 다시 읽는다.
         board.refresh_project(&project.id);

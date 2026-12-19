@@ -3507,6 +3507,24 @@ trusted_hash = \"sha256:x\"
         assert_eq!(s, StatusCode::OK, "{body}");
         assert!(!env.exists());
 
+        // 커밋 안 된 변경은 409와 줄, `force`를 보내면 지운다. 안 합친 브랜치는 `delete_branch`일 때만 지운다.
+        let wip = worktree_with_commit(&repo, "wip", "w.txt", "w");
+        std::fs::write(wip.join("w.txt"), "edited").unwrap();
+        let (s, _, body) = send(&st, worktree_req(&id, "remove", &wip)).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{body}");
+        assert_eq!(parse(&body)["changes"], json!([" M w.txt"]));
+        assert!(wip.join("w.txt").exists());
+        let r = authed("POST", &format!("/api/projects/{id}/worktrees/remove"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(json_body(
+                json!({ "path": wip, "force": true, "delete_branch": true }),
+            ))
+            .unwrap();
+        let (s, _, body) = send(&st, r).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body)["branch_deleted"], json!(true));
+        assert!(!wip.exists());
+
         // 안에 링크·정션이 있으면 409와 경로, `links_ok`를 보내면 링크만 지우고 정리한다 (#198).
         let outside = dir.path().join("outside");
         std::fs::create_dir_all(&outside).unwrap();
