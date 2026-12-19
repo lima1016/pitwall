@@ -357,8 +357,8 @@ impl Board {
         Some(id)
     }
 
-    /// Codex는 hook에 tag 환경 변수를 넘기지 않는다(DESIGN.md 4.8). 보드에 없는 Codex `session_id`면
-    /// 같은 폴더의 아직 안 묶인 owned Codex 세션이 하나뿐일 때 그 tag로 본다. 둘 이상이면 None.
+    /// Codex는 hook에 tag 환경 변수를 넘기지 않는다(DESIGN.md 4.8).
+    /// 같은 폴더에서 그 id를 복원 중인 탭을 우선한다. 그 밖에는 새 탭이 하나일 때만 추정한다.
     fn guess_codex_tag(&self, payload: &HookPayload, agent: Agent) -> Option<Uuid> {
         if agent != Agent::Codex {
             return None;
@@ -366,23 +366,34 @@ impl Board {
         let id = payload.session_id.as_str();
         let key = crate::paths::compare_key(payload.cwd.as_deref()?);
         let inner = self.lock();
-        if inner.sessions.contains_key(id) {
+        // 이전 카드 삭제보다 첫 resume hook이 빠를 수 있다. 그때는 정확한 복원 대상만 찾는다.
+        let existing = inner.sessions.get(id);
+        if existing
+            .is_some_and(|s| !s.status.is_terminal() || payload.source.as_deref() != Some("resume"))
+        {
             return None;
         }
-        let mut found = inner.sessions.values().filter_map(|s| {
+        let mut fresh = None;
+        let mut ambiguous = false;
+        for (tag, session) in inner.sessions.values().filter_map(|s| {
             let tag = s.origin.tag()?;
             (s.agent == Agent::Codex
                 && !s.status.is_terminal()
                 && s.id == tag.to_string()
                 && crate::paths::compare_key(&s.workspace) == key)
-                .then_some(tag)
-        });
-        let first = found.next()?;
-        found.next().is_none().then_some(first)
+                .then_some((tag, s))
+        }) {
+            match session.resuming.as_deref() {
+                Some(expected) if expected == id => return Some(tag),
+                Some(_) => continue,
+                None => ambiguous |= fresh.replace(tag).is_some(),
+            }
+        }
+        fresh.filter(|_| existing.is_none() && !ambiguous)
     }
 
     /// observed 세션이면 에이전트를 붙인다. Claude(기본)면 아무것도 안 한다.
-    pub fn set_observed_agent(&self, id: &str, agent: Agent) {
+    fn set_observed_agent(&self, id: &str, agent: Agent) {
         if agent == Agent::Claude {
             return;
         }
@@ -423,6 +434,18 @@ impl Board {
         tag: Option<Uuid>,
         now: Timestamp,
     ) -> Option<PermissionWait> {
+        self.request_permission_for_agent(payload, tag, Agent::Claude, now)
+    }
+
+    /// 일반 hook과 같은 규칙으로 탭을 찾고, 받아들인 요청에만 에이전트를 붙인다.
+    pub fn request_permission_for_agent(
+        self: &Arc<Self>,
+        payload: &HookPayload,
+        tag: Option<Uuid>,
+        agent: Agent,
+        now: Timestamp,
+    ) -> Option<PermissionWait> {
+        let tag = tag.or_else(|| self.guess_codex_tag(payload, agent));
         let request_id = Uuid::new_v4();
         let (tx, rx) = oneshot::channel();
         let mut event = payload.to_event(HookKind::PermissionRequest);
@@ -436,7 +459,7 @@ impl Board {
         {
             *id = Some(request_id);
         }
-        self.ingest(
+        let id = self.ingest(
             HookKind::PermissionRequest,
             payload,
             tag,
@@ -445,6 +468,7 @@ impl Board {
             false,
             now,
         )?;
+        self.set_observed_agent(&id, agent);
         (!terminal).then(|| PermissionWait::new(self.clone(), request_id, rx))
     }
 
@@ -684,7 +708,8 @@ impl Board {
                 }
             }
             let creates = !inner.sessions.contains_key(&id)
-                && tag.is_none_or(|tag| Self::rebind_source(&inner, tag, rebind_when).is_none());
+                && tag
+                    .is_none_or(|tag| Self::rebind_source(&inner, tag, rebind_when, &id).is_none());
             // 보드에 없는 대화의 끝: 보여 줄 것이 없다. 카드를 만들면 지운 세션이 끝난 채로 다시 생긴다
             // (지운 뒤 늦게 온 hook, Codex가 쉰 지 30분 뒤 보내는 SessionEnd).
             if creates && kind == HookKind::SessionEnd {
@@ -692,8 +717,12 @@ impl Board {
             }
             // 이미 대화에 묶인 Codex 탭에서 다른 id로 온 hook은 별도 터미널이 아니다.
             // 다시 묶을 수 있는 경우는 위에서 제외했다. 권한 대기도 등록하지 않는다.
-            if creates
-                && let Some(tag) = tag
+            if let Some(tag) = tag
+                && (creates
+                    || inner
+                        .sessions
+                        .get(&id)
+                        .is_some_and(|s| s.origin == Origin::Observed))
                 && inner
                     .sessions
                     .values()
@@ -838,13 +867,16 @@ impl Board {
     }
 
     /// 프로세스가 살아 있고 새 대화로 옮길 수 있는 세션의 id.
-    fn rebind_source(inner: &Inner, tag: Uuid, when: Rebind) -> Option<SessionId> {
+    fn rebind_source(inner: &Inner, tag: Uuid, when: Rebind, new_id: &str) -> Option<SessionId> {
         let unbound = tag.to_string();
         inner
             .sessions
             .values()
             .find(|s| s.origin.tag() == Some(tag))
             .filter(|s| !Self::dead_terminal(s))
+            .filter(|s| {
+                s.agent != Agent::Codex || s.resuming.as_deref().is_none_or(|id| id == new_id)
+            })
             .filter(|s| {
                 when.clearing
                     || when.terminal
@@ -875,7 +907,7 @@ impl Board {
             return false;
         }
         let other_tag = existing.origin.tag();
-        if Self::rebind_source(inner, tag, when).is_none() {
+        if Self::rebind_source(inner, tag, when, id).is_none() {
             return false;
         }
         if let Some(t) = other_tag {
@@ -899,7 +931,7 @@ impl Board {
 
     /// tag의 owned 세션을 `new_id`로 옮긴다. 옮겼으면 옛 id.
     fn rebind(inner: &mut Inner, tag: Uuid, new_id: &str, when: Rebind) -> Option<SessionId> {
-        let old = Self::rebind_source(inner, tag, when)?;
+        let old = Self::rebind_source(inner, tag, when, new_id)?;
         let mut session = inner.sessions.remove(&old)?;
         if old == tag.to_string() && crate::launch::timing_log() {
             // 띄운 세션의 첫 hook(보통 SessionStart): 등록부터 Claude Code가 hook을 부를 때까지 (세션 시작 시간, 숫자만).
@@ -2587,6 +2619,38 @@ mod tests {
     }
 
     #[test]
+    fn mismatched_codex_tag_leaves_observed_card_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = Arc::new(board(dir.path()));
+        let tag = Uuid::new_v4();
+        let mut outside = payload("outside", dir.path());
+        outside.tool_name = Some("Bash".into());
+        b.handle_hook_agent(
+            HookKind::SessionStart,
+            &outside,
+            None,
+            Agent::Claude,
+            Timestamp::now(),
+        );
+        b.register_owned_as(
+            tag,
+            dir.path().to_owned(),
+            None,
+            Agent::Codex,
+            Timestamp::now(),
+        );
+        tagged_start(&b, "inside", dir.path(), tag, "startup");
+        tagged(&b, HookKind::UserPromptSubmit, "inside", dir.path(), tag);
+        let before = session(&b, "outside");
+        let wait =
+            b.request_permission_for_agent(&outside, Some(tag), Agent::Codex, Timestamp::now());
+        let after = session(&b, "outside");
+        assert!(wait.is_none());
+        assert_eq!((after.status, after.agent), (before.status, before.agent));
+        assert_eq!(session(&b, "inside").status, Status::Working);
+    }
+
+    #[test]
     fn mismatched_codex_tag_cannot_create_a_permission_request_on_another_tab() {
         let dir = tempfile::tempdir().unwrap();
         let b = Arc::new(board(dir.path()));
@@ -2842,6 +2906,50 @@ mod tests {
             Timestamp::now(),
         );
         assert_eq!(b.sessions(None).len(), 2);
+    }
+
+    #[test]
+    fn codex_resume_takes_priority_over_unbound_tab_even_before_old_card_is_removed() {
+        for old_card in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let b = board(dir.path());
+            let cwd = dir.path().to_owned();
+            if old_card {
+                let old = Uuid::new_v4();
+                b.register_owned_as(old, cwd.clone(), None, Agent::Codex, Timestamp::now());
+                tagged_start(&b, "wanted", &cwd, old, "startup");
+                b.process_exited(old, false, Timestamp::now());
+            }
+            let tag = Uuid::new_v4();
+            let other = Uuid::new_v4();
+            b.register_owned_with(
+                None,
+                tag,
+                cwd.clone(),
+                None,
+                None,
+                Agent::Codex,
+                Timestamp::now(),
+                Some("wanted"),
+            )
+            .unwrap();
+            b.register_owned_as(other, cwd.clone(), None, Agent::Codex, Timestamp::now());
+            let mut p = payload("wanted", &cwd);
+            p.source = Some("resume".into());
+            b.handle_hook_agent(
+                HookKind::SessionStart,
+                &p,
+                None,
+                Agent::Codex,
+                Timestamp::now(),
+            );
+            assert_eq!(
+                b.session_id_for_tag(tag).as_deref(),
+                Some("wanted"),
+                "old_card={old_card}"
+            );
+            assert_eq!(b.session_id_for_tag(other), Some(other.to_string()));
+        }
     }
 
     /// 후보가 둘이면 어느 쪽인지 모르니 붙이지 않는다. Claude hook도 붙이지 않는다.

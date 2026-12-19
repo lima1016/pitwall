@@ -1190,9 +1190,7 @@ async fn wait_for_permission(
         };
     }
     let wait = match blocking(move || {
-        let wait = board.request_permission(&payload, tag, jiff::Timestamp::now());
-        board.set_observed_agent(&payload.session_id, agent);
-        wait
+        board.request_permission_for_agent(&payload, tag, agent, jiff::Timestamp::now())
     })
     .await
     {

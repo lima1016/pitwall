@@ -530,11 +530,13 @@ impl Restore {
         let resumed_from = old.and_then(|r| r.resumed_from.clone());
         let prompted = old.is_some_and(|r| r.prompted) || session.last_prompt.is_some();
         let mut record = record_of(session, tag, location, resumed_from, prompted);
+        let first_binding =
+            record.session_id.is_some() && old.and_then(|r| r.session_id.as_ref()).is_none();
         // 대화 고르기로 연 지난 대화는 지시 전에도 이어 열 수 있다. 새 id를 얻는 순간 한 번만 본다
         // (DESIGN.md 5장 `prompted`, CLAUDE.md 예외 2: 파일이 있는지만).
         if !record.prompted
             && let Some(sid) = record.session_id.as_deref()
-            && old.and_then(|r| r.session_id.as_deref()) != Some(sid)
+            && first_binding
             && is_safe_session_id(sid)
             && let Some(dir) = self.transcripts.as_deref()
             && transcript::has_transcript(dir, sid) == Some(true)
@@ -556,9 +558,9 @@ impl Restore {
             }
             return Ok(removed);
         }
-        // 사용자가 끝낸 세션은 목록에서 빼고, 이번 실행에서 크래시로 끝난 세션은 바로 넣는다
+        // 기록에서 직접 복원한 대화도 처음 연결되면 이전 실패를 지운다. 다시 실패하면 새 기록을 넣는다
         // (DESIGN.md 2026-12-02).
-        if session.status.is_terminal()
+        if (first_binding || session.status.is_terminal())
             && let Some(sid) = record.session_id.clone()
         {
             inner
