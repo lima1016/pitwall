@@ -778,7 +778,7 @@ impl TeamHub {
             if found.status != TaskStatus::Running {
                 return Err(TeamError::TaskNotRunning);
             }
-            plan.finish(task, ok, text.map(str::to_owned))
+            plan.finish(task, ok, text.map(one_line))
                 .map_err(|_| TeamError::TaskNotRunning)?;
             let result = plan
                 .tasks
@@ -1785,6 +1785,15 @@ fn action_for(tag: Uuid, s: &Session, typing: bool) -> Action {
 /// 새로 띄운 팀원은 첫 지시 전까지 `starting`이다.
 fn free_for_task(tag: Uuid, s: &Session) -> bool {
     s.status == Status::Idle || s.status == Status::Starting && s.id != tag.to_string()
+}
+
+/// 보고 글을 한 줄로: 줄바꿈·탭 묶음은 공백 하나, 앞뒤 공백은 뺀다.
+fn one_line(text: &str) -> String {
+    let parts: Vec<&str> = text
+        .split(['\n', '\r', '\t'])
+        .filter(|p| !p.is_empty())
+        .collect();
+    parts.join(" ").trim().to_owned()
 }
 
 /// 받는 세션을 고른다. 하나라도 팀 밖이면 전부 거절한다.
@@ -3521,6 +3530,37 @@ mod tests {
         let note = e.said().into_iter().last().unwrap();
         assert_eq!(note.text, "api 끝남 · 작업 1 실패");
         assert_eq!(note.from_name.as_deref(), Some("pitwall"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn member_end_fails_ready_and_pending_tasks_too() {
+        let e = Env::new();
+        let lead = e.leader();
+        let api = e.member("sa", "api");
+        e.status("sa", api, Status::Working);
+        e.run_plan(lead, &[("서버", "api", &[]), ("화면", "api", &[1])]);
+        assert_eq!(e.task_status(1), super::super::TaskStatus::Ready);
+        assert_eq!(e.task_status(2), super::super::TaskStatus::Pending);
+        e.hub.remove_member(&e.team, "sa").unwrap();
+        assert_eq!(e.task_status(1), super::super::TaskStatus::Failed);
+        assert_eq!(e.task_status(2), super::super::TaskStatus::Failed);
+        assert_eq!(e.wrote("sl", "[팀 · pitwall] api 끝남 · 작업 1, 2 실패"), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn report_text_is_one_line() {
+        let e = Env::new();
+        let lead = e.leader();
+        let api = e.member("sa", "api");
+        e.run_plan(lead, &[("서버", "api", &[])]);
+        let m = e.hub.report(api, 1, true, Some("가\n나\r\n\t다 ")).unwrap();
+        assert_eq!(m.text, "작업 1 끝: 가 나 다");
+        let team = e.hub.snapshot().into_iter().next().unwrap();
+        assert_eq!(
+            team.plan.unwrap().tasks[0].result.as_deref(),
+            Some("가 나 다")
+        );
+        assert_eq!(e.wrote("sl", "[팀 · api에게서] 작업 1 끝: 가 나 다"), 1);
     }
 
     #[tokio::test(start_paused = true)]

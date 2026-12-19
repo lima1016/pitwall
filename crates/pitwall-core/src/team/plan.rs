@@ -298,13 +298,13 @@ impl Plan {
         }
     }
 
-    /// 담당이 끝나거나 빠졌다. `Running`·`Asking` 작업을 `Failed`로 하고 그 번호를 돌려준다.
+    /// 담당이 끝나거나 빠졌다. 끝나지 않은 작업(`Pending`·`Ready`·`Running`·`Asking`)을 모두 `Failed`로 하고
+    /// 그 번호를 돌려준다(담당 없는 작업이 남지 않게).
     pub fn fail_assignee(&mut self, assignee: &str, result: &str) -> Vec<u32> {
         let result = clip_result(result);
         let mut ids = Vec::new();
         for t in &mut self.tasks {
-            if t.assignee == assignee
-                && matches!(t.status, TaskStatus::Running | TaskStatus::Asking)
+            if t.assignee == assignee && !matches!(t.status, TaskStatus::Done | TaskStatus::Failed)
             {
                 t.status = TaskStatus::Failed;
                 t.result = Some(result.clone()).filter(|r| !r.is_empty());
@@ -554,21 +554,27 @@ mod tests {
     }
 
     #[test]
-    fn fail_assignee_marks_running_and_asking() {
+    fn fail_assignee_marks_every_open_task() {
         use TaskStatus::*;
         let mut p = started(vec![
             ts("api", &[]),
             ts("api", &[]),
             ts("ui", &[]),
             ts("api", &[1]),
+            ts("api", &[]),
+            ts("api", &[]),
         ]);
         p.run(1);
         p.ask(2);
         p.run(3);
+        p.run(6);
+        p.finish(6, true, None).unwrap();
+        assert_eq!(status(&p), [Running, Asking, Running, Pending, Ready, Done]);
         let ids = p.fail_assignee("api", "팀원이 끝남");
-        assert_eq!(ids, [1, 2]);
-        assert_eq!(status(&p), [Failed, Failed, Running, Pending]);
-        assert_eq!(p.tasks[0].result.as_deref(), Some("팀원이 끝남"));
+        // 끝난 작업만 남기고 진행·질문·대기·준비 모두 실패.
+        assert_eq!(ids, [1, 2, 4, 5]);
+        assert_eq!(status(&p), [Failed, Failed, Running, Failed, Failed, Done]);
+        assert_eq!(p.tasks[3].result.as_deref(), Some("팀원이 끝남"));
         assert!(p.fail_assignee("api", "x").is_empty());
     }
 
