@@ -7,11 +7,11 @@ pitwall은 Claude Code 세션 여러 개를 한 화면에서 관리하는 로컬
 ---
 
 ## 1. 배경과 목표
-- 하지 않는 것: 코드 편집·머지, Claude Code·Codex CLI 밖의 에이전트, 원격·클라우드, 팀장·역할·작업 분배, Claude Code 내부 파일(`~/.claude/projects/**/*.jsonl`) 형식 의존(예외는 CLAUDE.md에 적은 것뿐, 내용은 세션 기록만 읽는다). `--dangerously-skip-permissions`를 기본으로 켜지 않는다.
+- 하지 않는 것: 코드 편집·머지, Claude Code·Codex CLI 밖의 에이전트, pitwall이 띄우지 않은 세션 보기, 원격·클라우드, 팀장·역할·작업 분배, Claude Code 내부 파일(`~/.claude/projects/**/*.jsonl`) 형식 의존(예외는 CLAUDE.md에 적은 것뿐, 내용은 세션 기록만 읽는다). `--dangerously-skip-permissions`를 기본으로 켜지 않는다.
 
 ## 2. 핵심 개념
 - Project = 등록한 폴더(git 저장소가 아니어도 됨: 파일은 폴더를 훑고, git 칸은 비움). Workspace = 세션이 도는 폴더(메인 폴더 또는 그 worktree). Session = Claude Code 프로세스 하나(`session_id`).
-- Observed 세션: 사용자가 직접 띄운 세션, hook으로만 상태를 받는다. Owned 세션: pitwall이 PTY로 띄운 세션, 입출력을 pitwall이 가진다.
+- 보드의 세션은 모두 pitwall이 PTY로 띄운 owned 세션이다. 입출력을 pitwall이 갖고 상태는 hook으로 받는다. pitwall 밖에서 띄운 세션의 hook은 버린다(권한 요청은 결정 없이 바로 터미널로).
 - Team = 한 프로젝트의 owned 세션 묶음, 서버 중계로 메시지를 주고받는다(4.8). 그룹(목록 분류)과 별개, 메모리만.
 - 상태: `starting`, `working`, `needs_permission`, `needs_input`, `idle`, `ended`, `failed`, `stopped`(4.3).
 
@@ -20,7 +20,7 @@ pitwall은 Claude Code 세션 여러 개를 한 화면에서 관리하는 로컬
 ## 3. 전체 구조
 
 ```
-IDE 터미널의 claude ──hook──▶ pitwall hook <event> ──HTTP(token)──▶ pitwall 서버 (127.0.0.1, axum+tokio)
+pitwall이 띄운 claude ──hook──▶ pitwall hook <event> ──HTTP(token)──▶ pitwall 서버 (127.0.0.1, axum+tokio)
 pitwall이 띄운 claude ◀──── PTY ────▶ 서버 ──REST + WebSocket──▶ Flutter 앱 (app/)
 ```
 
@@ -72,10 +72,10 @@ M6.3·M6.9가 쓰는 위치:
 - 공통 필드 `agent_id`?: 하위 에이전트 안에서 난 이벤트에만 있다(메인은 없음, [hooks](https://code.claude.com/docs/en/hooks)). 권한 대기를 누가 걸었는지 가리는 데만 쓴다(4.4).
 - `transcript_path`는 읽지 않는다. 모르는 필드는 허용. `cwd`가 프로젝트나 그 worktree 아래면 그 프로젝트, 아니면 미분류(정규화 후 비교).
 - owned exit 0 → `ended`, 그 밖 → `failed`, 중지 API → `stopped`. 전환은 `session/state.rs` 한 곳, 전환표는 테스트로 고정.
-- observed에 hook이 30분 없으면 `stale` 표시(상태 그대로). 보드에서 지우기는 상태 전환이 아니다(끝난 세션·`stale` observed만). 끝난 observed는 최근 30개만. 끝나지 않은 observed는 hook이 6시간 없으면 빼고 100개까지(오래 조용한 것부터 뺌, 다음 hook이 다시 잡음).
+- 보드에서 지우기는 상태 전환이 아니다(끝난 세션만).
 
 ### 4.4 권한 승인 흐름
-- observed·owned 모두 `POST /hooks/PermissionRequest`가 기다리고, 앱이 `POST /api/sessions/:id/permission`으로 답한다. 요청마다 `oneshot`.
+- owned 세션의 `POST /hooks/PermissionRequest`가 기다리고, 앱이 `POST /api/sessions/:id/permission`으로 답한다. 요청마다 `oneshot`.
 - `tool_name`이 `AskUserQuestion`이면 질문이지 권한이 아니다: 대기·카드 없이 바로 204, 답은 터미널에서.
 - hook 결정을 무시하고 터미널이 다시 묻는 요청이 있다(MCP 도구의 `requiresUserInteraction`, hook 입력에는 표시가 없다). 보드에서 답한 뒤 같은 에이전트의 다른 이벤트보다 `permission_prompt`가 먼저 오면 그 요청을 `request_id` 없이 다시 대기로 둔다(터미널에서 답함). 그 도구가 `mcp__`이면 서버가 메모리에만 기억해(재시작하면 잊음) 다음 요청부터 대기 없이 바로 204.
 - 출력: `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}`. 거부는 `"deny"` + `"message"`(기본 `"Denied by the user in pitwall."`). `interrupt`, `updatedInput`, `updatedPermissions`는 쓰지 않는다.
@@ -94,7 +94,7 @@ M6.3·M6.9가 쓰는 위치:
 - ConPTY 시작 질의(Windows): 출력 맨 앞의 확인된 질의만 서버가 떼고 답한다(`ESC[6n` → `ESC[1;1R`). 그 뒤 출력은 건드리지 않는다. Windows 릴리스는 Microsoft `Microsoft.Windows.Console.ConPTY`(1.25)의 `conpty.dll`·`OpenConsole.exe`를 `pitwall.exe` 옆에 두고 portable-pty가 먼저 쓴다(없으면 내장). 쓰인 ConPTY를 `server.log`에 한 줄 남긴다. 상태는 owned도 hook으로만.
 - **출력**: 바이트 그대로 `pty.output`. 서버가 화면을 그려 두고(`term_screen`, 밀려난 줄 1 MiB) attach 때 `reset`으로 보낸다. **입력**: PTY마다 큐 256조각·16 MiB, 차면 버린다. 쓰기가 한 번 실패하면 그 PTY 입력은 닫힌다. 큐에 넣지 못한 입력은 보낸 연결에 `pty.input_failed`로 알린다.
 - **종료**: 중지는 `stopped`로 바꾼 뒤 직접 자식과, Windows는 띄울 때 넣은 Job Object(`BREAKAWAY_OK`만, 빠져나간 프로세스는 안 끝냄) 안의 창 없는 프로세스를 끝낸다. unix는 직접 자식에 SIGHUP, 2초 뒤에도 살아 있으면 SIGKILL. 보이는 최상위 창이 있는 프로세스와 그 자식은 남긴다. 서버 정상 종료는 세션마다 같은 종료(`Launcher::end_all`, 상태도 종료도 보드에 안 알려 다음 실행 [이어서 하기]는 그냥 죽었을 때와 같음), 크래시면 창 없는 손자도 남는다. 스스로 끝나면 아무것도 더 끝내지 않는다. 끝난 PTY는 최근 16개. 세션을 지우면 PTY도 지운다.
-- **묶기**: `pitwall hook`은 tag를 헤더 `X-Pitwall-Session-Tag`로 보낸다(uuid 아님·모르는 tag는 observed). 첫 hook 전 id는 tag 문자열, 첫 hook에서 `session.removed`(옛 id) + `session.upserted`(새 id). 클라이언트는 `origin.tag`로 잇는다.
+- **묶기**: `pitwall hook`은 tag를 헤더 `X-Pitwall-Session-Tag`로 보낸다(uuid 아님·모르는 tag는 버림). 첫 hook 전 id는 tag 문자열, 첫 hook에서 `session.removed`(옛 id) + `session.upserted`(새 id). 클라이언트는 `origin.tag`로 잇는다.
   - 세션의 기준은 터미널이다: 세션 hook의 새 id `SessionStart`는 늘 다시 묶는다. 다시 묶는 조건과 버리는 hook은 `session` 모듈 테스트가 기준이다.
 - **세션 hook**: `--session` hook은 `X-Pitwall-Hook-Source: session`을 붙이고, owned tag가 있는데 이 헤더가 없는 hook은 204로 버린다. `PITWALL_SESSION_HOOKS=1` + tag면 `--session` 없는 `pitwall hook`은 접속 없이 exit 0. 파일을 못 쓰면 세션 hook을 끄고 전역 hook에 기댄다. 세션 hook의 `PreToolUse`·`PostToolUse`는 `"async": true`(Claude Code가 끝나기를 기다리지 않는다, 출력도 없다).
 - **컨텍스트**: `pitwall statusline`이 stdin(최대 1 MB)에서 `session_id`, `context_window.used_percentage`만 꺼내 `POST /statusline`(300 ms, 실패 무시). 사용자 원래 statusLine을 같은 stdin으로 이어 실행한다(5초). 서버 `Session.context_percent`(0~100, owned만, 모르면 `null`), 바뀔 때만 upsert, 상태 전환 아님.
@@ -103,7 +103,7 @@ M6.3·M6.9가 쓰는 위치:
 - Pitwall 앱에서 새 Codex 세션을 만들 때(팀원·대화 선택 포함) `POST /api/sessions`의 선택 필드 `codex_reviewer`는 `user`(직접 승인) 또는 `auto_review`(Codex 자동 검토)다. 생략하면 기존 실행 옵션을 유지한다. 서버는 Codex에만 `--ask-for-approval on-request -c approvals_reviewer=<값>`을 첫 지시나 resume 앞에 전달한다. 샌드박스·hook 신뢰·Codex 설정 파일과 실행 중인 세션, 기록에서 id로 복원하는 세션은 바꾸지 않는다.
 - 앱은 `codex_reviewer` 기본값을 앱 설정에 둔다(지정 없으면 `auto_review`).
 - 세션·`POST /api/sessions`·`sessions.json` 기록에 `agent`: `"claude"`(기본, 키 없음) | `"codex"`.
-- owned Codex: `PATH`의 `codex`를 `codex [-- "<첫 지시>"]`, 이전 대화 열기 `codex resume`, [이어서] `codex resume <id>`. Windows npm 심 `codex.cmd`는 옆 `node_modules/@openai/codex/bin/codex.js`를 node로 바로 띄운다. 세션 hook(`--settings`, `PITWALL_SESSION_HOOKS`)은 없고 전역 hook으로 묶는다. Codex는 hook에 `PITWALL_SESSION_TAG`를 넘기지 않아서, tag 없는 Codex hook은 hook 프로세스의 조상 중 pitwall이 띄운 owned Codex 프로세스가 있고 hook `cwd`가 그 세션 폴더 안이면 그 세션에 붙인다(부모가 자식보다 늦게 만들어졌거나 만든 시각을 모르면 거기서 멈춘다: Windows는 끝난 부모의 pid를 남긴다). 실행 중인 탭에 이미 묶인 `session_id`면 목록을 읽지 않는다. 못 찾으면 같은 폴더에 안 묶인 owned Codex 세션이 하나뿐일 때만 그 세션에 붙인다(둘 이상이면 observed). Codex [이어서]는 대화 파일을 보지 않는다. 기록 읽기는 예외 4(`rollout-*.jsonl` 첫 줄 `session_meta`와 첫 `user_message`, 하위 에이전트 제외).
+- owned Codex: `PATH`의 `codex`를 `codex [-- "<첫 지시>"]`, 이전 대화 열기 `codex resume`, [이어서] `codex resume <id>`. Windows npm 심 `codex.cmd`는 옆 `node_modules/@openai/codex/bin/codex.js`를 node로 바로 띄운다. 세션 hook(`--settings`, `PITWALL_SESSION_HOOKS`)은 없고 전역 hook으로 묶는다. Codex는 hook에 `PITWALL_SESSION_TAG`를 넘기지 않아서, tag 없는 Codex hook은 hook 프로세스의 조상 중 pitwall이 띄운 owned Codex 프로세스가 있고 hook `cwd`가 그 세션 폴더 안이면 그 세션에 붙인다(부모가 자식보다 늦게 만들어졌거나 만든 시각을 모르면 거기서 멈춘다: Windows는 끝난 부모의 pid를 남긴다). 실행 중인 탭에 이미 묶인 `session_id`면 목록을 읽지 않는다. 못 찾으면 같은 폴더에 안 묶인 owned Codex 세션이 하나뿐일 때만 그 세션에 붙인다(둘 이상이면 버림). Codex [이어서]는 대화 파일을 보지 않는다. 기록 읽기는 예외 4(`rollout-*.jsonl` 첫 줄 `session_meta`와 첫 `user_message`, 하위 에이전트 제외).
 - hook: `--agent codex`면 헤더 `X-Pitwall-Agent: codex`와 hook 자신의 pid `X-Pitwall-Pid`(서버가 부모를 따라 최대 16단계 올라간다, 숫자가 아니면 무시). 서버는 이 헤더나 본문 `turn_id`가 있으면 Codex로 보고, 세션 hook 헤더 없는 owned 이벤트도 버리지 않는다. 본문이 비었는데 tag가 있으면 그 owned 세션에 이벤트만 반영한다(한글 프롬프트에서 Codex가 빈 본문을 보낸 적이 있다). `SessionStart`는 첫 입력 때 오고, `source: fork`는 `resume`처럼 묶는다.
 - owned Codex 탭으로 식별된 hook이 다른 대화 id를 보내면: `SessionEnd` 직후 새 `SessionStart`만 다시 묶고, 그 밖에는 카드를 만들거나 탭 상태를 바꾸지 않는다(권한 요청은 결정 없이 204). 끝나거나 중지한 탭은 되살리지 않는다.
 - 컨텍스트: owned Codex를 `-c 'tui.terminal_title=["context-used"]'`로 띄우고, 서버 화면 해석기가 받은 터미널 제목 `Context N% used`를 `context_percent`로 넣는다(값이 바뀔 때만). 서버가 켜진 뒤 첫 Codex 세션에서 `codex -c … --version`으로 옵션을 받는지 보고, 안 받거나 `.cmd` 심 그대로 띄우면 옵션 없이 띄운다. 바깥에서 띄운 Codex는 값이 없다.
@@ -195,21 +195,20 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 |---|---|---|
 | GET | `/api/projects` | 목록, 세션 수, 대기 수, `groups: [{ id, name }]` |
 | POST | `/api/projects` | `{ path }` |
-| DELETE | `/api/projects/:id` | 해제(파일 그대로). 그 프로젝트의 owned 세션은 중지하고 보드에서 지운다(끝난 것 포함). observed 세션은 끌 수 없어 미분류로. 그룹과 세션 `group`도 지움 |
+| DELETE | `/api/projects/:id` | 해제(파일 그대로). 그 프로젝트의 owned 세션은 중지하고 보드에서 지운다(끝난 것 포함). 그룹과 세션 `group`도 지움 |
 | GET | `/api/discover` | `[{ path, name }]`. 서버가 정한 홈 아래 루트에서 깊이 2, `.git` 디렉터리, 등록된 것 제외, 최대 100 |
 | POST | `/api/projects/:id/groups` | `{ name }` 1~40자 → 201 `{ id, name }`(16진 8자). 제어 문자·중복·20개 초과 400, 404 |
 | PATCH | `/api/projects/:id/groups/:group_id` | `{ name?, position? }`(둘 다 없으면 400) → 200 `{ id, name }`, 404 |
 | DELETE | `/api/projects/:id/groups/:group_id` | 그룹 풀기(세션 `group: null`). 204 / 404 |
 | GET | `/api/sessions` | `?project=` |
 | POST | `/api/sessions` | `{ project_id, location, branch?, base?, worktree?, prompt?, resume?, team?, member? }`(4.6, `team`은 4.9). `location` = `new_worktree`\|`existing_worktree`\|`main_folder`. 성공 응답에만 선택 필드 `launch_ms` `{ path, git, worktree?, include?, spawn, total }`(밀리초), `include_skipped?`(4.6, 0이면 없음) |
-| POST | `/api/sessions/:id/stop` | owned만, observed 400 |
-| DELETE | `/api/sessions/:id` | 끝난 세션·`stale` observed만(그 밖 400), 404, 204 + `session.removed` |
+| POST | `/api/sessions/:id/stop` | 끝난 세션 400 |
+| DELETE | `/api/sessions/:id` | 끝난 세션만(그 밖 400), 404, 204 + `session.removed` |
 | PATCH | `/api/sessions/:id` | `{ name?: string\|null, group?: string\|null }`. 키 없음 = 그대로, `null` = 지움. 이름 40자·제어 문자 400, 그 프로젝트 그룹만. 전부 아니면 무. 팀원 이름은 비우기·쉼표·`all` 400 `invalid_name`, 팀 안에서 겹치면 409 `duplicate_name`. 200 + `Session`, `updated_at` 그대로. id 또는 tag |
 | POST | `/api/sessions/:id/permission` | `{ request_id, decision: "allow"\|"deny", message? }`. 없거나 끝난 요청 404 |
 | GET | `/api/sessions/resumable` | `[{ session_id, tag, project_id, workspace, location, branch, started_at, last_at, last_status, name }]`. `tag`은 끊긴 owned 세션의 tag(앱 분할 배치의 탭 key) |
 | POST | `/api/sessions/resumable/:session_id/resume` | 201 + 세션. 형식·폴더 400, 없음 404, 실행 중 409, 500 |
 | DELETE | `/api/sessions/resumable/:session_id` | 그 id 기록 모두 지움. 형식 400, 404, 204 |
-| POST | `/api/sessions/:id/adopt` | 끝난 observed → owned(`--resume`), 201. 400·404·409·500은 resume과 같음 |
 | GET | `/api/history?project_id=&path=` | `[{ session_id, project_id, cwd, branch, title, first_prompt, last_at, resumable, agent }]`. 404 |
 | POST | `/api/history/:session_id/resume` | `{ cwd }` → 201 + 세션. 보드에 같은 id의 세션이 있으면 그 이름을 이어 받는다. 오류는 resume과 같음 |
 
@@ -221,7 +220,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | POST | `/api/projects/:id/teams` | `{ name, agent? }` → 201 Team. Codex 팀 생성 및 새 팀원 실행은 준비 미완료 시 409 `codex_<state>`. 400 `invalid_name`, 409 `duplicate_name`·`too_many` |
 | PATCH | `/api/teams/:id` | `{ name }` → 200 Team. `invalid_name`·`duplicate_name` |
 | DELETE | `/api/teams/:id` | 204. 팀에서 띄운 팀원(`profiles.spawned`)은 중지하고 보드에서 지운다(worktree·대화 기록은 그대로). 끌어다 넣은 세션은 팀에서만 빠진다 |
-| PUT | `/api/teams/:id/members/:session` | 기존 owned 세션(id 또는 tag) 넣기 → 200 `Session`. 409 `in_other_team`, 400 `not_owned`(observed)·`ended`·`not_in_team`(다른 프로젝트) |
+| PUT | `/api/teams/:id/members/:session` | 기존 owned 세션(id 또는 tag) 넣기 → 200 `Session`. 409 `in_other_team`, 400 `ended`·`not_in_team`(다른 프로젝트) |
 | PATCH | `/api/teams/:id/members/:session` | `{ face }` 또는 `{ duty: 문자열 }`(빈 문자열로 해제, 최대 500자, 다음 지시에 변경 안내) → 200 Team |
 | DELETE | `/api/teams/:id/members/:session` | 빼기 → 204 |
 | GET | `/api/teams/:id/messages` | 200 `[TeamMessage]`(최근 300개) |
@@ -310,7 +309,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 
 클라이언트 → 서버: `pty.input` `{ session_id, data }`, `pty.resize` `{ session_id, cols, rows }`(1000×500까지로 자름. 같은 PTY를 여러 연결이 보고 있으면 첫 크기를 적용한 뒤 마지막 입력 연결의 크기를 우선한다. 다른 연결의 크기는 기억했다가 그 연결의 입력 직전에 적용한다. 우선 연결이 떨어지면 다음 크기 요청을 받는다), `pty.attach` `{ session_id }`, `pty.detach` `{ session_id }`(그 연결 출력 멈춤). 메시지 최대 8 MiB, 넘으면 연결을 닫는다. 서버는 15초마다 Ping을 보내고, Ping 뒤 30초 동안 아무것도(Pong 포함) 안 오거나(절전 등으로 틱이 크게 벌어지면 다시 잰다) 보내기 하나가 10초를 넘으면 연결을 닫는다.
 
-세션 객체(`Session`): `id`, `project_id`(null = 미분류), `workspace`, `branch`, `origin`(observed | owned `{ tag }`), `status`, `current_activity`, `last_prompt`, `pending`(Permission `{ request_id?, tool_name, summary }` | Input `{ message }`), `name`, `group`, `team`(팀 id|null), `context_percent`, `agent`("claude"\|"codex"), `started_at`, `updated_at`, `status_since`(지금 `status`가 된 시각), `last_reply`(마지막 `Stop`의 `last_assistant_message` 첫 줄 120자, 새 지시·시작에 지움, 메모리만·알림·로그에 안 씀), `turn`?(차례 요약, 4.10). 모르는 필드·상태값에 크래시하지 않는다.
+세션 객체(`Session`): `id`, `project_id`(null = 미분류), `workspace`, `branch`, `origin`(owned `{ tag }`), `status`, `current_activity`, `last_prompt`, `pending`(Permission `{ request_id?, tool_name, summary }` | Input `{ message }`), `name`, `group`, `team`(팀 id|null), `context_percent`, `agent`("claude"\|"codex"), `started_at`, `updated_at`, `status_since`(지금 `status`가 된 시각), `last_reply`(마지막 `Stop`의 `last_assistant_message` 첫 줄 120자, 새 지시·시작에 지움, 메모리만·알림·로그에 안 씀), `turn`?(차례 요약, 4.10). 모르는 필드·상태값에 크래시하지 않는다.
 
 ---
 
@@ -423,7 +422,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-07 | npm `claude.cmd`는 안의 exe를 바로 띄운다 | cmd를 거치면 첫 지시에 흔한 문자(괄호·따옴표·줄바꿈)를 못 쓴다 |
 | 2026-12-08 | 새 worktree 준비 명령은 두지 않는다(#306 되돌림) | claude를 바로 띄우려면 따로 돌릴 칸이 필요하고, 없어도 Claude가 스스로 설치한다(사용자 결정) |
 | 2026-12-19 | 새 worktree에 프로젝트의 `.worktreeinclude` 무시 파일을 복사한다(목록은 저장소 파일, 준비 명령은 여전히 안 함) | `.env` 같은 비밀 값은 Claude가 만들 수 없고, Claude Code·orca와 같은 파일을 쓴다(사용자 결정) |
-| 2026-11-14 | 살아 있는 tag에 다른 id면 observed, 단 세션 hook의 `SessionStart`는 늘 다시 묶음(2026-12-18) | 하위 claude는 세션 hook이 없고, 터미널 안 `/resume`이 observed가 되면 터미널을 못 봄(herdr처럼 터미널이 기준) |
+| 2026-11-14 | 살아 있는 tag에 다른 id면 버림, 단 세션 hook의 `SessionStart`는 늘 다시 묶음(2026-12-18) | 하위 claude는 세션 hook이 없고, 터미널 안 `/resume`을 버리면 터미널을 못 봄(herdr처럼 터미널이 기준) |
 | 2026-11-14 | 배치 `claude`에 cmd 특수 문자 인자 거부 | 명령 주입(BatBadBut) |
 | 2026-11-14 | 겹친 권한 요청은 앞 것을 결정 없이 터미널로 | 허용 경로를 만들지 않음 |
 | 2026-11-14 | hook 타임아웃 = 서버 대기 50초 + 5초 | 마지막 순간 경합 방지 |
@@ -456,7 +455,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-18 | 차례 기록은 hook의 도구 입력으로 서버 메모리에만, 실패는 `PostToolUseFailure`로, 확인 명령 버튼·자세한 기록 창은 두지 않음 | 에이전트 요약 대신 근거를 보려고(오케스트레이션 불만 1위 "검토 병목"). 버튼은 누를 때마다 피로, 창은 안 본다(사용자 결정) |
 | 2026-12-16 | Claude Code `PreToolUse`·`PostToolUse`는 세션·전역 hook 모두 async, 늦게 온 도구 이벤트는 권한 1초·`idle`에서 무시 | 도구마다 hook을 기다렸다(owned에서 바로 끝나는 전역 hook도 회사 PC에서는 PreToolUse 3개에 약 1초). 순서가 바뀌어도 권한 카드·끝남이 지워지지 않게 |
 | 2026-12-09 | `Stop`의 `background_tasks`가 있어도 `idle`(개수만 표시) | 계속 도는 작업(개발 서버 등)이 있으면 차례가 끝나도 `working`에 남았다 |
-| 2026-12-01 | 지운 tag 64개 기억, `source = clear`면 다시 묶음 | 유령 observed, hook 순서 비보장 |
+| 2026-12-01 | 지운 tag 64개 기억, `source = clear`면 다시 묶음 | 지운 세션이 다시 생김, hook 순서 비보장 |
 | 2026-12-01 | `last_prompt` 300자, 툴팁에만 | upsert 크기 |
 | 2026-12-01 | PTY 입력 큐 256, 차면 버림 | 막힌 쓰기가 연결 전체를 멈춤 |
 | 2026-12-05 | PTY 입력 큐에 바이트 상한 16 MiB | 256조각 × 8 MiB = 2 GiB까지 쌓였다 |
@@ -464,8 +463,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-08 | PTY 크기는 1000×500까지로 자름 | 큰 크기가 화면 할당 실패로 서버를 죽였다 |
 | 2026-12-08 | 중지는 Job 안의 창 없는 프로세스만 끝냄(창 있는 것·그 자식은 남김, `KILL_ON_JOB_CLOSE` 안 씀) | 자기 콘솔로 뜬 손자(MCP·배경 셸)가 고아로 남았고, 세션에서 연 브라우저·편집기는 지켜야 함(사용자 결정) |
 | 2026-12-08 | 세션 Job에 `BREAKAWAY_OK` | 없으면 `CREATE_BREAKAWAY_FROM_JOB`을 쓰는 런타임·자식의 `CreateProcess`가 ACCESS_DENIED로 실패 |
-| 2026-12-01 | 오래 켜 두기 상한(PTY 16, observed 30, 5초 detach, 로그 1개 회전) | 끝없이 쌓임 |
-| 2026-12-05 | SessionEnd 없는 observed는 6시간 뒤 빼고 100개까지, 상태는 안 바꿈 | 창을 닫으면 끝없이 남았다. `ended`로 바꾸면 살아 있던 세션의 다음 hook을 못 받음 |
+| 2026-12-01 | 오래 켜 두기 상한(PTY 16, 5초 detach, 로그 1개 회전) | 끝없이 쌓임 |
 | 2026-12-05 | IME가 보낸 글자를 바꾸며 더하면 바뀐 만큼 DEL 뒤 보냄 | 조합 밖 Backspace는 버퍼를 안 줄임(측정) |
 | 2026-12-05 | 서버 경량화(#199): 메모리 감시 `.claude/worktrees` 제외, 대기열 4096, 스레드 2~4 | 이벤트 폭주, 스레드 38개 |
 | 2026-12-05 | 세션 변경 보내기는 변경이 생길 때만 깨어 250ms 모음 | 쉴 때도 250ms마다 깼다 |
@@ -494,7 +492,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-02 | 사용량 API·플랜 사용량 표시 삭제 | 내부 형식 읽기 축소, 다른 곳에서 쓴 양이 늦게 반영(사용자 결정) |
 | 2026-12-02 | `web/` 삭제, 서버는 API·hook·`/ws`만, Host·Origin·토큰 검사 유지 | 클라이언트 하나 |
 | 2026-12-02 | [이어서 하기]는 `.jsonl` 존재만 확인(못 찾으면 빼지 않음), 목록은 끊긴 세션과 `failed`만 | 사용자 결정(CLAUDE.md 예외 2), 끝내지 않은 일만 |
-| 2026-12-02 | 끝난 observed만 [가져오기] | 한 대화를 두 프로세스가 쓰지 않게 |
+| 2026-12-19 | pitwall이 띄우지 않은 세션은 보드에 올리지 않는다(observed·[가져오기] 없앰) | orca·herdr처럼 pitwall 안의 세션만 다룬다(사용자 결정) |
 | 2026-12-05 | 세션 기록: `.jsonl` 내용 읽음, 메시지 수 안 셈(전체 읽기), 하위 폴더도 이어서 | 사용자 결정(orca) |
 | 2026-12-02 | Jira 알림만 주기 접속(`/ws` 있을 때만), 쓰기는 상태·댓글·담당자를 누를 때 한 번, 로고 안 씀 | webhook이 닿지 않음, 중복 댓글, 상표 지침 |
 | 2026-12-02 | worktree [main에 합치기] 없앰, "정리 가능"은 잃을 게 없는 것만(날짜 안 봄) | PR과 git으로, 커밋 보호 |
