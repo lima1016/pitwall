@@ -932,7 +932,33 @@ class PtyHub {
         if (_detached.length > maxPending) _detached.remove(_detached.first);
       }
     }
+    _pruneTags();
   }
+
+  /// 지난 정리에서 주인이 없던 tag. 이번에도 없으면 입력 기록을 지운다.
+  var _orphanTags = <String>{};
+
+  /// 세션이 사라진 tag의 입력 기록([_lines]·[_inputs]·[_asking]·[_typedAt])을 잊는다. 주인 = 그 tag에 묶인
+  /// 세션 id, 열린 터미널, 보내는 중인 리뷰. owned id 교체(옛 id 지움 → 새 id) 틈에 지우지 않게 정리 두 번
+  /// 연속 주인이 없을 때만 지운다.
+  void _pruneTags() {
+    if (_lines.isEmpty && _inputs.isEmpty && _typedAt.isEmpty && _orphanTags.isEmpty) return;
+    final owners = {..._idToTag.values, ..._entries.keys, ..._suspended.keys, ..._reviewInputs.keys};
+    final orphans = {
+      for (final tag in [..._lines.keys, ..._inputs.keys, ..._typedAt.keys])
+        if (!owners.contains(tag)) tag,
+    };
+    for (final tag in orphans.intersection(_orphanTags)) {
+      _lines.remove(tag);
+      _inputs.remove(tag);
+      _asking.remove(tag);
+      _typedAt.remove(tag);
+    }
+    _orphanTags = orphans.difference(_orphanTags);
+  }
+
+  @visibleForTesting
+  int get tagStateCount => _lines.length + _inputs.length + _typedAt.length;
 
   void _attach(String tag, _Entry entry) {
     final send = _send;
