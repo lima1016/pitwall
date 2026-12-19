@@ -45,6 +45,32 @@ pub struct ShipState {
     pub conflicts: Vec<String>,
     /// `origin`이 github.com.
     pub github: bool,
+    /// 커밋 안 된 변경이 있는 경로(지움·옛 이름 포함, 정렬). 앱이 커밋할 파일을 고르는 목록이다.
+    pub changed: Vec<String>,
+    /// 올릴 커밋(새 것부터 [`MAX_COMMITS`]개).
+    pub commits: Vec<ShipCommit>,
+    /// HEAD 커밋 제목(PR 제목 기본값). 커밋이 없으면 None.
+    pub subject: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ShipCommit {
+    pub short_hash: String,
+    pub subject: String,
+}
+
+/// 상태에 싣는 올릴 커밋 수.
+const MAX_COMMITS: usize = 20;
+const SEP: char = '\u{1f}';
+
+fn parse_commits(out: &str) -> Vec<ShipCommit> {
+    out.lines()
+        .filter_map(|l| l.split_once(SEP))
+        .map(|(h, s)| ShipCommit {
+            short_hash: h.to_owned(),
+            subject: s.to_owned(),
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -287,12 +313,19 @@ pub fn state(root: &Path) -> Result<ShipState, GitError> {
         operation: op?,
         conflicts: st.conflicts,
         github,
+        changed: st.changed.into_iter().collect(),
+        commits: Vec::new(),
+        subject: count(root, &["log", "-1", "--format=%s"])
+            .map(|s| s.trim_end_matches(['\r', '\n']).to_owned())
+            .filter(|s| !s.is_empty()),
     };
     let Some(branch) = st.head else {
         return Ok(state);
     };
     let up = upstream(root, &branch);
     state.remote = push_remote(&branch, up.as_ref(), &remotes);
+    let format = format!("--format=%h{SEP}%s");
+    let max = format!("-n{MAX_COMMITS}");
     if let Some(remote) = &state.remote
         && let Some(out) = count(
             root,
@@ -310,11 +343,22 @@ pub fn state(root: &Path) -> Result<ShipState, GitError> {
         state.behind = n.next().unwrap_or(0);
         state.ahead = n.next().unwrap_or(0);
         state.pushed = true;
+        if state.ahead > 0 {
+            let range = format!("refs/remotes/{remote}/{branch}..HEAD");
+            state.commits = count(root, &["log", &max, &format, &range])
+                .map(|o| parse_commits(&o))
+                .unwrap_or_default();
+        }
     } else {
         // 아직 안 올렸다: 어느 원격에도 없는 커밋 수. 커밋이 없는 저장소면 0.
         state.ahead = count(root, &["rev-list", "--count", "HEAD", "--not", "--remotes"])
             .and_then(|o| o.trim().parse().ok())
             .unwrap_or(0);
+        if state.ahead > 0 {
+            state.commits = count(root, &["log", &max, &format, "HEAD", "--not", "--remotes"])
+                .map(|o| parse_commits(&o))
+                .unwrap_or_default();
+        }
     }
     Ok(state)
 }
@@ -745,6 +789,7 @@ mod tests {
         let s = state(&app).unwrap();
         assert_eq!(s.operation, Some(Operation::Merge));
         assert_eq!(s.conflicts, vec!["a.txt"]);
+        assert_eq!(s.changed, vec!["a.txt"]);
         assert_eq!(
             commit(&app, &["a.txt".into()], "m"),
             Err(ShipError::InProgress)
@@ -768,10 +813,14 @@ mod tests {
             (Some("feat"), Some("origin"), false, 1)
         );
         assert!(!s.github);
+        let subjects: Vec<_> = s.commits.iter().map(|c| c.subject.as_str()).collect();
+        assert_eq!(subjects, ["feat: b"]);
+        assert_eq!(s.subject.as_deref(), Some("feat: b"));
         let p = push(&app).unwrap();
         assert_eq!((p.remote.as_str(), p.branch.as_str()), ("origin", "feat"));
         let s = state(&app).unwrap();
         assert_eq!((s.pushed, s.ahead, s.behind), (true, 0, 0));
+        assert!(s.commits.is_empty());
         // 다른 이름 upstream은 건드리지 않는다.
         assert_eq!(
             run(&app, &["rev-parse", "--abbrev-ref", "feat@{u}"]).trim(),
