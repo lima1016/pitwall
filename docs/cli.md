@@ -37,10 +37,10 @@ echo '{"tasks":[{"title":"api","spec":"add /health","assignee":"circuit-a","deps
 pitwall team tasks                      # number, status, assignee, title (tab separated)
 pitwall team done 1 "merged locally"    # or: team failed 1 "why"; same as: team task 1 done "..."
 pitwall team ask "Ship it?" --option yes --option no --task 2   # leader; --option repeats, --task optional
-pitwall team approve 1a2b3c4d "read-only command"   # leader; id is in the [팀 · 권한 …] notice, reason required
-pitwall team deny 1a2b3c4d "touches files outside the task"
+pitwall team approve 1a2b3c4d k7pq "read-only command"   # leader; id and code are in the [팀 · 권한 …] notice, reason required
+pitwall team deny 1a2b3c4d k7pq "touches files outside the task"
 ```
 
 - `done`/`failed` text is optional; a member closes only their own task, the leader (key set) any task.
-- Server errors print one short line, e.g. `a task can only depend on earlier tasks`. Exit 4 not leader, 5 unknown task or request, 6 refused (bad plan, task not running, team paused, leader approvals turned off in Settings).
+- Server errors print one short line, e.g. `a task can only depend on earlier tasks`. Exit 4 not leader, 5 unknown task or request, 6 refused (bad plan, task not running, team paused, leader approvals turned off in Settings, wrong approval code; the request stays open).
 - `team send` exits 6 with `team is paused; the user must resume it` when the team hit the loop limit.
