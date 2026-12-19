@@ -675,7 +675,12 @@ fn team_message_reaches_shell_intact() {
         std::thread::sleep(Duration::from_millis(500));
         ok(ctx, &["stop", &b]);
         let seen = plain_text(&follower.join().unwrap());
-        assert_eq!(seen.matches(&body.replace('\n', "")).count(), 1, "{seen:?}");
+        // 팀원 글은 둘째 줄부터 `│ `가 붙는다(DESIGN.md 4.9).
+        assert_eq!(
+            seen.matches(&body.replace('\n', "│ ")).count(),
+            1,
+            "{seen:?}"
+        );
         for line in [first, middle.as_str(), last] {
             assert_eq!(
                 seen.matches(line).count(),
@@ -953,11 +958,14 @@ fn leader_commands_send_key_header() {
         "{log:?}"
     );
     // 승인은 키가 맞아야 요청 조회까지 간다: 없는 요청은 404(exit 5), 키가 틀리면 4.
-    let (r, _) = run(&leader, &["team", "approve", "deadbeef", "안전하다"]);
+    let (r, _) = run(
+        &leader,
+        &["team", "approve", "deadbeef", "k7pq", "안전하다"],
+    );
     assert_eq!(r.unwrap_err().exit, Exit::NotFound);
     let mut wrong = as_member(&server, leader.session_tag.as_deref().unwrap());
     wrong.leader_key = Some("cd".repeat(32));
-    let (r, _) = run(&wrong, &["team", "deny", "deadbeef", "안 된다"]);
+    let (r, _) = run(&wrong, &["team", "deny", "deadbeef", "k7pq", "안 된다"]);
     let e = r.unwrap_err();
     assert_eq!(
         (e.exit, e.message.as_str()),
@@ -977,8 +985,8 @@ fn leader_commands_without_key_exit_4_without_calling_the_server() {
     for args in [
         &["team", "plan", "-"][..],
         &["team", "ask", "q"][..],
-        &["team", "approve", "deadbeef", "ok"][..],
-        &["team", "deny", "deadbeef", "no"][..],
+        &["team", "approve", "deadbeef", "k7pq", "ok"][..],
+        &["team", "deny", "deadbeef", "k7pq", "no"][..],
     ] {
         let (result, out) = run(&ctx, args);
         let e = result.unwrap_err();
@@ -989,9 +997,11 @@ fn leader_commands_without_key_exit_4_without_calling_the_server() {
         );
         assert!(out.is_empty());
     }
-    // 이유는 필수: 요청 전에 사용법 오류.
+    // 코드·이유는 필수: 요청 전에 사용법 오류.
     assert!(parse(&["team", "approve", "deadbeef"]).is_err());
     assert!(parse(&["team", "deny", "deadbeef"]).is_err());
+    assert!(parse(&["team", "approve", "deadbeef", "k7pq"]).is_err());
+    assert!(parse(&["team", "deny", "deadbeef", "k7pq"]).is_err());
 }
 
 #[test]
@@ -1116,6 +1126,7 @@ fn error_codes_map_to_short_lines() {
         "leader_taken",
         "invalid_body",
         "not_found",
+        "bad_code",
     ] {
         let line = team_error_line(code);
         assert!(
@@ -1123,6 +1134,8 @@ fn error_codes_map_to_short_lines() {
             "{code}: {line}"
         );
     }
+    // 틀린 확인 코드는 409(exit 6)이고 어디서 코드를 찾는지 알려 준다.
+    assert!(team_error_line("bad_code").starts_with("wrong approval code"));
     assert_eq!(
         team_error_line("weird_new_code"),
         "request failed: weird_new_code"
@@ -1143,7 +1156,7 @@ fn key_is_never_printed() {
     wrong.leader_key = Some("cd".repeat(32));
     for (ctx, args) in [
         (&wrong, &["team", "ask", "q"][..]),
-        (&leader, &["team", "approve", "deadbeef", "r"][..]),
+        (&leader, &["team", "approve", "deadbeef", "k7pq", "r"][..]),
         (&members[0].0, &["team", "tasks"][..]),
     ] {
         let (r, out) = run(ctx, args);

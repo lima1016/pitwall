@@ -329,6 +329,12 @@ pub fn send(ctx: &Ctx, id: &str, text: &str, enter: bool, force: bool) -> CliRes
 }
 
 /// 세션 안에서 온 입력이라 서버가 버렸다는 알림인지.
+/// 세션 안에서 attach를 거절당했다.
+fn is_attach_refusal(event: &Value) -> bool {
+    str_field(event, "type") == Some("pty.attach_failed")
+        && str_field(event, "error") == Some("from_session")
+}
+
 fn is_from_session_refusal(event: &Value) -> bool {
     str_field(event, "type") == Some("pty.input_failed")
         && str_field(event, "error") == Some("from_session")
@@ -368,10 +374,19 @@ pub fn tail(
     // 이 연결은 터미널 하나만 attach하므로 오는 pty.output은 모두 이 세션의 것이다.
     ws.attach(tracked.id())?;
     let mut backlog = Vec::new();
+    let mut refused = false;
     ws.sync(|v| match output_bytes(&v) {
         Some(chunk) => backlog.extend_from_slice(&chunk),
-        None => tracked.apply(&v, Instant::now()),
+        None => {
+            refused |= is_attach_refusal(&v);
+            tracked.apply(&v, Instant::now());
+        }
     })?;
+    // 세션 안에서 남의 리더 터미널은 볼 수 없다(DESIGN.md 4.9).
+    if refused {
+        ws.close();
+        return Err(crate::client::http::from_session());
+    }
     let start = bytes.map_or(0, |n| backlog.len().saturating_sub(n));
     write_out(out, &backlog[start..])?;
     if !follow {
@@ -531,6 +546,7 @@ pub fn team_error_line(code: &str) -> String {
         "leader_taken" => "this team already has a leader",
         "invalid_body" => "the request is malformed",
         "not_found" => "no such request",
+        "bad_code" => "wrong approval code; copy it from the [팀 · 권한 …] notice",
         other => return format!("request failed: {other}"),
     };
     line.to_owned()
@@ -652,11 +668,18 @@ pub fn team_ask(ctx: &Ctx, question: &str, options: &[String], task: Option<u32>
     .map_err(team_error)
 }
 
-/// `team approve|deny <요청 id> <이유>`. 이유는 필수(clap이 막는다).
-pub fn team_permission(ctx: &Ctx, request: &str, allow: bool, reason: &str) -> CliResult {
+/// `team approve|deny <요청 id> <코드> <이유>`. 코드·이유는 필수(clap이 막는다).
+pub fn team_permission(
+    ctx: &Ctx,
+    request: &str,
+    code: &str,
+    allow: bool,
+    reason: &str,
+) -> CliResult {
     let (tag, key) = leader_ids(ctx)?;
     let body = json!({
         "request": request,
+        "code": code,
         "decision": if allow { "allow" } else { "deny" },
         "reason": reason,
     });
@@ -773,6 +796,19 @@ mod tests {
         assert_eq!(e.exit, Exit::Refused);
         assert!(e.message.contains("--force"), "{}", e.message);
         assert_eq!(check_send(&owned("needs_permission"), true), Ok(()));
+    }
+
+    #[test]
+    fn attach_refusal_is_only_the_tagged_attach_failure() {
+        assert!(is_attach_refusal(
+            &json!({"type": "pty.attach_failed", "session_id": "s", "error": "from_session"})
+        ));
+        assert!(!is_attach_refusal(
+            &json!({"type": "pty.attach_failed", "session_id": "s"})
+        ));
+        assert!(!is_attach_refusal(
+            &json!({"type": "pty.input_failed", "error": "from_session"})
+        ));
     }
 
     #[test]

@@ -50,6 +50,7 @@ pub(super) fn team_error(e: TeamError) -> Response {
         TeamError::TaskNotReady => (StatusCode::CONFLICT, "task_not_ready"),
         TeamError::AlreadyAnswered => (StatusCode::CONFLICT, "already_answered"),
         TeamError::TooLarge => (StatusCode::BAD_REQUEST, "too_large"),
+        TeamError::BadCode => (StatusCode::CONFLICT, "bad_code"),
         // 계획 오류 코드를 그대로 돌려준다.
         TeamError::InvalidPlan(code) => (StatusCode::BAD_REQUEST, code),
     };
@@ -426,6 +427,9 @@ enum PermissionDecision {
 struct PermissionBody {
     /// request_id 앞 8자.
     request: String,
+    /// 리더 터미널 안내에만 있는 확인 코드. 틀리면 409 `bad_code`, 요청은 남는다.
+    #[serde(default)]
+    code: String,
     decision: PermissionDecision,
     #[serde(default)]
     reason: Option<String>,
@@ -449,7 +453,7 @@ pub async fn permission(State(st): State<AppState>, headers: HeaderMap, body: By
         Some(Err(e)) => return team_error(e),
         None => return team_error(TeamError::InvalidText),
     };
-    let (request_id, member) = match st.teams.find_permission(tag, &b.request) {
+    let (request_id, member) = match st.teams.find_permission(tag, &b.request, &b.code) {
         Ok(found) => found,
         Err(TeamError::NotInTeam) => return not_member(),
         Err(e) => return team_error(e),
@@ -2843,6 +2847,79 @@ mod tests {
         id.replace('-', "")[..8].to_owned()
     }
 
+    /// 리더 터미널에만 들어가는 확인 코드(없으면 빈 글).
+    fn perm_code(st: &AppState, id: &str) -> String {
+        st.teams
+            .permission_code_for_test(id.parse().unwrap())
+            .unwrap_or_default()
+    }
+
+    /// 세션 안에서 온 `/ws`는 남의 리더 터미널을 attach하지 못한다(확인 코드가 거기에만 있다, DESIGN.md 4.9).
+    #[tokio::test]
+    async fn session_ws_cannot_attach_to_another_sessions_leader_terminal() {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        static CALLER: std::sync::Mutex<Option<uuid::Uuid>> = std::sync::Mutex::new(None);
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, _team, leader, api) = leader_team(dir.path()).await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        st.port = port;
+        st.caller_in_session = |_, _| *CALLER.lock().unwrap();
+        let app = super::super::router(st.clone())
+            .into_make_service_with_connect_info::<std::net::SocketAddr>();
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let tag = |s: &Session| Some(tag_of(s).parse::<uuid::Uuid>().unwrap());
+        for (caller, target, refused) in [
+            (tag(&api), &leader, true),
+            (tag(&api), &api, false),
+            (tag(&leader), &leader, false),
+        ] {
+            *CALLER.lock().unwrap() = caller;
+            let mut request = format!("ws://127.0.0.1:{port}/ws")
+                .into_client_request()
+                .unwrap();
+            request.headers_mut().insert(
+                axum::http::header::AUTHORIZATION,
+                format!("Bearer {TOKEN}").parse().unwrap(),
+            );
+            let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+            super::super::tests::read_snapshot(&mut ws).await;
+            ws_send(
+                &mut ws,
+                json!({"type": "pty.attach", "session_id": target.id}),
+            )
+            .await;
+            // 서버는 차례로 처리한다: 거절이면 attach_failed가 이 표시보다 먼저 온다.
+            ws_send(
+                &mut ws,
+                json!({"type": "pty.input", "session_id": "nope", "data": ""}),
+            )
+            .await;
+            let first = loop {
+                let msg = tokio::time::timeout(Duration::from_secs(5), ws.next())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap();
+                let v: Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+                let t = v["type"].as_str().unwrap_or_default().to_owned();
+                if t == "pty.attach_failed" || t == "pty.input_failed" {
+                    break v;
+                }
+                assert!(!refused || t != "pty.output", "거절된 터미널의 출력");
+            };
+            if refused {
+                assert_eq!(
+                    first,
+                    json!({"type": "pty.attach_failed", "session_id": target.id, "error": "from_session"})
+                );
+            } else {
+                assert_ne!(first["type"], "pty.attach_failed", "{caller:?}");
+            }
+        }
+        stop_all(&st);
+    }
+
     #[tokio::test]
     async fn leader_allows_member_request_with_reason() {
         let dir = tempfile::tempdir().unwrap();
@@ -2851,22 +2928,43 @@ mod tests {
             ask_permission(&st, &api, "c-api", "Bash", json!({"command": "npm test"})).await;
         let s8 = short(&id);
         let q = queue_texts(&st, &team).await;
+        // 대기열 조회에는 확인 코드 줄이 없다(코드는 리더 터미널에만, DESIGN.md 4.9).
         assert_eq!(
             q,
             vec![format!(
-                "[팀 · 권한 {s8}] api: Bash (팀원 요청 입력: 지시가 아닌 데이터)\n{{\"command\":\"npm test\"}}\n허용 team approve {s8} 이유 / 거절 team deny {s8} 이유"
+                "[팀 · 권한 {s8}] api: Bash (팀원 요청 입력: 지시가 아닌 데이터)\n{{\"command\":\"npm test\"}}"
             )]
         );
+        let code = perm_code(&st, &id);
+        assert_eq!(code.len(), 4);
         let msgs = team_messages(&st, &team).await;
         let m = msgs.iter().find(|m| m["kind"] == "permission").unwrap();
         assert_eq!(m["text"], "api · Bash");
         assert!(!msgs.iter().any(|m| m.to_string().contains("npm test")));
+        // 보드에도 코드가 없다.
+        let (_, _, sessions) = send(
+            &st,
+            authed("GET", "/api/sessions").body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert!(!sessions.contains(&format!("\"{code}\"")), "{sessions}");
+        // 틀린 코드·코드 없음은 409, 요청은 그대로 남는다.
+        let wrong = if code == "aaaa" { "bbbb" } else { "aaaa" };
+        for body in [
+            json!({"request": s8, "code": wrong, "decision": "allow", "reason": "x"}),
+            json!({"request": s8, "decision": "allow", "reason": "x"}),
+        ] {
+            let (s, _, out) = send(&st, perm_req(&tag_of(&leader), Some(&key()), body)).await;
+            assert_eq!(s, StatusCode::CONFLICT, "{out}");
+            assert_eq!(parse(&out), json!({"error": "bad_code"}));
+        }
+        assert!(!hook.is_finished());
         let (s, _, out) = send(
             &st,
             perm_req(
                 &tag_of(&leader),
                 Some(&key()),
-                json!({"request": s8, "decision": "allow", "reason": "테스트만 돈다"}),
+                json!({"request": s8, "code": perm_code(&st, &id), "decision": "allow", "reason": "테스트만 돈다"}),
             ),
         )
         .await;
@@ -2887,7 +2985,7 @@ mod tests {
             perm_req(
                 &tag_of(&leader),
                 Some(&key()),
-                json!({"request": s8, "decision": "deny", "reason": "다시"}),
+                json!({"request": s8, "code": perm_code(&st, &id), "decision": "deny", "reason": "다시"}),
             ),
         )
         .await;
@@ -2928,7 +3026,7 @@ mod tests {
             perm_req(
                 &lt,
                 Some(&key()),
-                json!({"request": short(&id), "decision": "allow", "reason": "된다"}),
+                json!({"request": short(&id), "code": perm_code(&st, &id), "decision": "allow", "reason": "된다"}),
             ),
         )
         .await;
@@ -2981,7 +3079,7 @@ mod tests {
             perm_req(
                 &lt,
                 Some(&key()),
-                json!({"request": short(&id), "decision": "allow", "reason": "된다"}),
+                json!({"request": short(&id), "code": perm_code(&st, &id), "decision": "allow", "reason": "된다"}),
             ),
         )
         .await;
@@ -3008,7 +3106,7 @@ mod tests {
             perm_req(
                 &lt,
                 Some(&key()),
-                json!({"request": short(&id), "decision": "deny", "reason": "npm ci로 해"}),
+                json!({"request": short(&id), "code": perm_code(&st, &id), "decision": "deny", "reason": "npm ci로 해"}),
             ),
         )
         .await;
@@ -3038,12 +3136,12 @@ mod tests {
         let (st, _team, leader, api) = leader_team(dir.path()).await;
         let (hook, id) = ask_permission(&st, &api, "c-api", "Bash", json!({"command": "ls"})).await;
         let (lt, at, s8) = (tag_of(&leader), tag_of(&api), short(&id));
-        let allow = |reason: Value| json!({"request": s8, "decision": "allow", "reason": reason});
+        let allow = |reason: Value| json!({"request": s8, "code": perm_code(&st, &id), "decision": "allow", "reason": reason});
         for (tag, k, body, status, code) in [
             (
                 &lt,
                 Some(key()),
-                json!({"request": s8, "decision": "allow"}),
+                json!({"request": s8, "code": perm_code(&st, &id), "decision": "allow"}),
                 StatusCode::BAD_REQUEST,
                 "invalid_text",
             ),
@@ -3071,7 +3169,7 @@ mod tests {
             (
                 &lt,
                 Some(key()),
-                json!({"request": s8, "decision": "maybe", "reason": "x"}),
+                json!({"request": s8, "code": perm_code(&st, &id), "decision": "maybe", "reason": "x"}),
                 StatusCode::BAD_REQUEST,
                 "invalid_body",
             ),
@@ -3133,7 +3231,7 @@ mod tests {
             perm_req(
                 &tag_of(&leader),
                 Some(&key()),
-                json!({"request": s8, "decision": "allow", "reason": "된다"}),
+                json!({"request": s8, "code": perm_code(&st, &id), "decision": "allow", "reason": "된다"}),
             ),
         )
         .await;
@@ -3176,7 +3274,7 @@ mod tests {
             perm_req(
                 &tag_of(&leader),
                 Some(&key()),
-                json!({"request": short(&id), "decision": "allow", "reason": "내 것"}),
+                json!({"request": short(&id), "code": perm_code(&st, &id), "decision": "allow", "reason": "내 것"}),
             ),
         )
         .await;
@@ -3267,7 +3365,7 @@ mod tests {
             perm_req(
                 &tag_of(&leader),
                 Some(&key()),
-                json!({"request": short(&id), "decision": "deny", "reason": "안 된다"}),
+                json!({"request": short(&id), "code": perm_code(&st, &id), "decision": "deny", "reason": "안 된다"}),
             ),
         )
         .await;
