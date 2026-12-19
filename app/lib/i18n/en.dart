@@ -373,6 +373,10 @@ class EnStrings extends Strings {
   @override
   String get teamSeparate => 'New worktree for each member';
   @override
+  String get teamLeaderSwitch => 'Add a leader';
+  @override
+  String get teamLeaderName => 'Leader';
+  @override
   String get teamPausedReason => 'Message limit exceeded';
   @override
   String get routeAll => 'Everyone';

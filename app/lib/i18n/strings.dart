@@ -161,6 +161,8 @@ abstract class Strings {
   String get teamMe;
   String get teamSend;
   String get teamSeparate;
+  String get teamLeaderSwitch;
+  String get teamLeaderName;
   String get teamPausedReason;
   String get routeAll;
   String get routeNote;

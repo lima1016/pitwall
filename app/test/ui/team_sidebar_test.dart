@@ -26,6 +26,7 @@ class TeamController extends BoardController {
   final created = <(String, String)>[];
   final requests = <CreateSessionRequest>[];
   Object? createTeamError;
+  Object? createError;
   String readiness = 'ready';
 
   @override
@@ -50,6 +51,7 @@ class TeamController extends BoardController {
   @override
   Future<Session> createSession(CreateSessionRequest req, {int? intoPane}) async {
     requests.add(req);
+    if (createError case final e?) throw e;
     return session('n1');
   }
 }

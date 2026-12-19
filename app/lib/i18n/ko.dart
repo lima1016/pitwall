@@ -367,6 +367,10 @@ class KoStrings extends Strings {
   @override
   String get teamSeparate => '팀원마다 별도 worktree 만들기';
   @override
+  String get teamLeaderSwitch => '리더 두기';
+  @override
+  String get teamLeaderName => '리더';
+  @override
   String get teamPausedReason => '연속 20건 또는 60초 30건 초과';
   @override
   String get routeAll => '전체';

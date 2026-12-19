@@ -442,7 +442,7 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
                 gap,
               ],
               FieldLabel(L.newLocation),
-              _LocationSegments(value: _location, onChanged: _chooseLocation),
+              LocationSegments(value: _location, onChanged: _chooseLocation),
               gap,
               ..._locationFields(context),
               // 팀원에게 할 말은 채널에서 보낸다.
@@ -583,7 +583,7 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
               ),
             ],
             _TreesOk(:final list) when list.isNotEmpty => [
-              _WorktreeList(
+              WorktreeList(
                 list: list,
                 selected: _pickedWorktree,
                 onSelect: (path) => setState(() {
@@ -661,8 +661,8 @@ Widget _path(ProjectSummary pr, Palette p) =>
     Text(pr.path, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.code(size: 12, color: p.muted));
 
 /// [새 worktree] [기존 worktree] [메인 폴더] 세그먼트 (공용 `Segmented`와 같은 모양).
-class _LocationSegments extends StatelessWidget {
-  const _LocationSegments({required this.value, required this.onChanged});
+class LocationSegments extends StatelessWidget {
+  const LocationSegments({super.key, required this.value, required this.onChanged});
   final LaunchLocation value;
   final ValueChanged<LaunchLocation> onChanged;
 
@@ -769,8 +769,8 @@ class AgentSegments extends StatelessWidget {
 }
 
 /// 기존 worktree 목록. 하나를 고른다 (라디오처럼).
-class _WorktreeList extends StatelessWidget {
-  const _WorktreeList({required this.list, required this.selected, required this.onSelect});
+class WorktreeList extends StatelessWidget {
+  const WorktreeList({super.key, required this.list, required this.selected, required this.onSelect});
   final List<WorktreeEntry> list;
   final String? selected;
   final ValueChanged<String> onSelect;
