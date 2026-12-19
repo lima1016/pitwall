@@ -614,6 +614,15 @@ impl Launcher {
         Ok(self.ptys.write(tag, data)?)
     }
 
+    /// 리뷰 입력은 선택한 터미널과 대화를 모두 확인하고 큐에 들어갔을 때만 성공한다.
+    pub fn review_input(&self, tag: &str, conversation: &str, data: &[u8]) -> bool {
+        let Ok(tag) = Uuid::parse_str(tag) else {
+            return false;
+        };
+        self.board
+            .with_review_target(conversation, tag, || self.ptys.write(tag, data).is_ok())
+    }
+
     pub fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<(), PtyAccessError> {
         let tag = self.tag(id)?;
         Ok(self.ptys.resize(tag, cols, rows)?)

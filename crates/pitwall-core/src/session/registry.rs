@@ -623,12 +623,13 @@ impl Board {
             if tag.is_some() && kind != HookKind::SessionStart && inner.released.contains(&id) {
                 return None;
             }
-            // 끝난 프로세스의 늦은 시작은 같은 탭을 되살리거나 다른 대화로 옮길 수 없다.
+            // /clear 때의 SessionEnd와 실제 프로세스 종료를 구분한다.
             if kind == HookKind::SessionStart
                 && let Some(tag) = tag
-                && inner.sessions.values().any(|s| {
-                    s.origin.tag() == Some(tag) && s.agent == Agent::Codex && s.status.is_terminal()
-                })
+                && inner
+                    .sessions
+                    .values()
+                    .any(|s| s.origin.tag() == Some(tag) && Self::dead_terminal(s))
             {
                 return None;
             }
@@ -639,7 +640,15 @@ impl Board {
                     {
                         if !s.status.is_terminal() && tag.is_none_or(|t| t == owner) {
                             s.codex_conversation_ended = true;
+                            let gone = Self::apply_event(
+                                &mut inner,
+                                &id,
+                                &SessionEvent::ConversationEnded,
+                                now,
+                            );
                             inner.dirty.insert(id.clone());
+                            drop(inner);
+                            self.publish_cleared(id, gone);
                         }
                         return None;
                     }
@@ -655,16 +664,24 @@ impl Board {
             }
             if (resuming || terminal)
                 && let Some(tag) = tag
-                && Self::take_ended_for_resume(&mut inner, tag, &id, rebind_when)
+                && Self::take_ended_for_resume(&mut inner, tag, &id, rebind_when, &mut events)
             {
                 replaced = Some(id.clone());
             }
-            if kind == HookKind::SessionStart
-                && inner.sessions.get(&id).is_some_and(|s| {
-                    s.agent == Agent::Codex && s.origin.tag().is_some() && s.status.is_terminal()
-                })
-            {
-                return None;
+            if let Some(s) = inner.sessions.get(&id) {
+                // 다른 탭의 대화 id로 온 요청은 어느 쪽에도 반영하지 않는다.
+                if let Some(owner) = s.origin.tag()
+                    && (tag.is_some_and(|t| t != owner)
+                        || (kind == HookKind::SessionStart && Self::dead_terminal(s)))
+                {
+                    return None;
+                }
+                // 이전 대화의 늦은 도구 완료 등은 새 대화로 넘어갈 수 있는 상태를 유지한다.
+                if s.codex_conversation_ended
+                    && !matches!(kind, HookKind::SessionStart | HookKind::UserPromptSubmit)
+                {
+                    return None;
+                }
             }
             let creates = !inner.sessions.contains_key(&id)
                 && tag.is_none_or(|tag| Self::rebind_source(&inner, tag, rebind_when).is_none());
@@ -814,15 +831,20 @@ impl Board {
             .collect()
     }
 
-    /// tag의 owned 세션 중 새 `session_id`로 옮길 수 있는 것의 id.
-    /// 아직 안 묶였거나 끝났으면 옮긴다. `/clear`의 SessionStart면 살아 있어도 옮기고,
-    /// `resume` SessionStart면 아직 지시를 받지 않은 세션(대화 고르기)만 살아 있어도 옮긴다.
+    fn dead_terminal(s: &Session) -> bool {
+        s.exit_code.is_some()
+            || matches!(s.status, state::Status::Stopped | state::Status::Failed)
+            || (s.agent == Agent::Codex && s.status.is_terminal())
+    }
+
+    /// 프로세스가 살아 있고 새 대화로 옮길 수 있는 세션의 id.
     fn rebind_source(inner: &Inner, tag: Uuid, when: Rebind) -> Option<SessionId> {
         let unbound = tag.to_string();
         inner
             .sessions
             .values()
             .find(|s| s.origin.tag() == Some(tag))
+            .filter(|s| !Self::dead_terminal(s))
             .filter(|s| {
                 when.clearing
                     || when.terminal
@@ -837,7 +859,13 @@ impl Board {
     /// 대화 고르기로 고른 id가 보드에 다른 **끝난** 세션으로 있고 tag의 세션이 그 id로 옮겨 갈 수 있으면
     /// 그 세션을 보드에서 뺀다(owned면 [지우기]처럼 tag 은퇴). 뺐으면 true. removed는 부른 쪽이 보낸다.
     /// 터미널의 시작([`Rebind::terminal`])이면 살아 있는 observed 카드도 뺀다: 그 대화는 이제 이 터미널에 있다.
-    fn take_ended_for_resume(inner: &mut Inner, tag: Uuid, id: &str, when: Rebind) -> bool {
+    fn take_ended_for_resume(
+        inner: &mut Inner,
+        tag: Uuid,
+        id: &str,
+        when: Rebind,
+        events: &mut Vec<BoardEvent>,
+    ) -> bool {
         let Some(existing) = inner.sessions.get(id) else {
             return false;
         };
@@ -856,6 +884,14 @@ impl Board {
             }
             inner.retired.push_back(t);
         }
+        if let Some(request_id) = state::pending_request_id(existing) {
+            inner.waiters.remove(&request_id);
+            events.push(BoardEvent::RequestResolved {
+                session_id: id.to_owned(),
+                request_id,
+                resolution: Resolution::Cleared,
+            });
+        }
         inner.sessions.remove(id);
         inner.dirty.remove(id);
         true
@@ -870,6 +906,12 @@ impl Board {
             let ms = (Timestamp::now() - session.started_at).as_millis().max(0);
             tracing::info!(%tag, ms, "owned session first hook");
         }
+        if old != tag.to_string() {
+            session.last_prompt = None;
+            session.context_percent = None;
+            session.late_guard_at = None;
+        }
+        session.resuming = None;
         session.id = new_id.to_owned();
         inner.dirty.remove(&old);
         inner.sessions.insert(new_id.to_owned(), session);
@@ -975,6 +1017,9 @@ impl Board {
     /// (목록 순서가 사용률 때문에 흔들리지 않게).
     pub fn set_context(&self, session_id: &str, tag: Option<Uuid>, percent: Option<f64>) -> bool {
         let mut inner = self.lock();
+        if inner.released.iter().any(|id| id == session_id) {
+            return false;
+        }
         let key = if inner.sessions.contains_key(session_id) {
             Some(session_id.to_owned())
         } else {
@@ -992,7 +1037,7 @@ impl Board {
         let Some(session) = inner.sessions.get_mut(&key) else {
             return false;
         };
-        if session.origin.tag().is_none() {
+        if session.origin.tag().is_none() || tag.is_some_and(|t| session.origin.tag() != Some(t)) {
             return false;
         }
         let value = percent
@@ -1034,6 +1079,25 @@ impl Board {
             return None;
         }
         session.origin.tag()
+    }
+
+    /// 선택한 대화가 그대로이고 메뉴가 없을 때만 입력을 넣는다.
+    /// 검사와 큐 등록 사이에 다른 대화나 권한 대기로 바뀌지 않도록 잠금을 유지한다.
+    pub(crate) fn with_review_target(
+        &self,
+        id: &str,
+        tag: Uuid,
+        enqueue: impl FnOnce() -> bool,
+    ) -> bool {
+        let inner = self.lock();
+        inner.sessions.get(id).is_some_and(|s| {
+            s.origin.tag() == Some(tag)
+                && !s.codex_conversation_ended
+                && !s.status.is_terminal()
+                && !s.status.is_waiting()
+                && (s.status != state::Status::Starting || id != tag.to_string())
+                && enqueue()
+        })
     }
 
     /// tag가 지금 묶인 세션 id.
@@ -1218,7 +1282,7 @@ impl Board {
 
     /// owned 프로세스가 끝났다.
     pub fn process_exited(&self, tag: Uuid, success: bool, now: Timestamp) {
-        self.process_exited_with_code(tag, success, None, now);
+        self.process_exited_with_code(tag, success, Some(if success { 0 } else { -1 }), now);
     }
 
     pub(crate) fn process_exited_with_code(
@@ -2413,6 +2477,132 @@ mod tests {
             tagged_start(&b, "other", dir.path(), tag, "startup");
             assert_eq!(b.session_id_for_tag(tag).as_deref(), Some("second"));
         }
+    }
+
+    #[test]
+    fn late_start_cannot_revive_exited_claude_without_exit_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
+        terminal_start(&b, "first", dir.path(), tag, "startup");
+        b.process_exited(tag, true, Timestamp::now());
+        terminal_start(&b, "second", dir.path(), tag, "clear");
+        assert_eq!(b.session_id_for_tag(tag).as_deref(), Some("first"));
+        assert_eq!(session(&b, "first").status, Status::Ended);
+    }
+
+    #[test]
+    fn review_target_is_ready_after_first_hook_until_a_menu_or_switch() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
+        assert!(!b.with_review_target(&tag.to_string(), tag, || true));
+        terminal_start(&b, "first", dir.path(), tag, "startup");
+        assert!(b.with_review_target("first", tag, || true));
+        assert!(!b.with_review_target("first", tag, || false));
+        terminal_start(&b, "second", dir.path(), tag, "clear");
+        assert!(!b.with_review_target("first", tag, || true));
+        tagged(&b, HookKind::PermissionRequest, "second", dir.path(), tag);
+        assert!(!b.with_review_target("second", tag, || true));
+    }
+
+    #[test]
+    fn late_start_cannot_revive_failed_claude() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
+        terminal_start(&b, "first", dir.path(), tag, "startup");
+        b.process_exited_with_code(tag, false, Some(1), Timestamp::now());
+        terminal_start(&b, "first", dir.path(), tag, "startup");
+        let s = session(&b, "first");
+        assert_eq!((s.status, s.exit_code), (Status::Failed, Some(1)));
+    }
+
+    #[tokio::test]
+    async fn codex_end_clears_permission_without_a_decision() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = Arc::new(board(dir.path()));
+        let tag = Uuid::new_v4();
+        b.register_owned_as(
+            tag,
+            dir.path().to_owned(),
+            None,
+            Agent::Codex,
+            Timestamp::now(),
+        );
+        tagged_start(&b, "first", dir.path(), tag, "startup");
+        let mut p = payload("first", dir.path());
+        p.tool_name = Some("Bash".into());
+        let wait = b
+            .request_permission(&p, Some(tag), Timestamp::now())
+            .unwrap();
+        tagged(&b, HookKind::SessionEnd, "first", dir.path(), tag);
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(2), wait.wait(LONG))
+                .await
+                .unwrap(),
+            None
+        );
+        let s = session(&b, "first");
+        assert_eq!(s.status, Status::Idle);
+        assert_eq!(
+            (
+                s.codex_conversation_ended,
+                state::pending_request_id(&s).is_some()
+            ),
+            (true, false)
+        );
+    }
+
+    #[test]
+    fn mismatched_codex_tag_cannot_create_a_permission_request_on_another_tab() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = Arc::new(board(dir.path()));
+        let a = Uuid::new_v4();
+        let z = Uuid::new_v4();
+        for (tag, id) in [(a, "a"), (z, "z")] {
+            b.register_owned_as(
+                tag,
+                dir.path().to_owned(),
+                None,
+                Agent::Codex,
+                Timestamp::now(),
+            );
+            tagged_start(&b, id, dir.path(), tag, "startup");
+            tagged(&b, HookKind::UserPromptSubmit, id, dir.path(), tag);
+        }
+        let mut p = payload("a", dir.path());
+        p.tool_name = Some("Bash".into());
+        let wait = b.request_permission(&p, Some(z), Timestamp::now());
+        let s = session(&b, "a");
+        assert_eq!((wait.is_some(), s.status), (false, Status::Working));
+        assert_eq!(session(&b, "z").status, Status::Working);
+    }
+
+    #[tokio::test]
+    async fn transfer_from_observed_ends_permission_wait_without_a_decision() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = Arc::new(board(dir.path()));
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
+        terminal_start(&b, "first", dir.path(), tag, "startup");
+        let mut other = payload("second", dir.path());
+        other.tool_name = Some("Bash".into());
+        let wait = b
+            .request_permission(&other, None, Timestamp::now())
+            .unwrap();
+        assert!(state::pending_request_id(&session(&b, "second")).is_some());
+        terminal_start(&b, "second", dir.path(), tag, "resume");
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(2), wait.wait(LONG))
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(b.expire_waiting_permissions(Timestamp::now()), 0);
     }
 
     #[test]

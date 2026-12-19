@@ -522,7 +522,11 @@ impl Restore {
         };
         let location = location_of(session.project_id.as_deref(), &session.workspace, board);
         let mut inner = self.lock();
-        let old = inner.store.find_tag(tag);
+        // 같은 터미널에서 /clear 등으로 대화가 바뀌면 이전 지시·복원 여부를 물려받지 않는다.
+        let old = inner
+            .store
+            .find_tag(tag)
+            .filter(|r| r.session_id.as_deref().is_none_or(|id| id == session.id));
         let resumed_from = old.and_then(|r| r.resumed_from.clone());
         let prompted = old.is_some_and(|r| r.prompted) || session.last_prompt.is_some();
         let mut record = record_of(session, tag, location, resumed_from, prompted);
@@ -1018,7 +1022,7 @@ fn live_ids(board: &Board) -> HashSet<String> {
         .sessions(None)
         .into_iter()
         .filter(|s| !s.status.is_terminal())
-        .map(|s| s.id)
+        .flat_map(|s| std::iter::once(s.id).chain(s.resuming))
         .collect()
 }
 

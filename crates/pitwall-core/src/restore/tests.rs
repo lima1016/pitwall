@@ -754,7 +754,8 @@ fn resume_runs_claude_with_resume_flag_in_same_folder() {
         Some("로그인 고치기"),
         "목록에도 이름이 보인다"
     );
-    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
+    let launcher =
+        Launcher::with_program(f.board.clone(), lasting_claude(&f.root).to_string_lossy());
 
     let s = r.resume(&launcher, SID).unwrap();
     assert_eq!(
@@ -791,6 +792,7 @@ fn resume_runs_claude_with_resume_flag_in_same_folder() {
     assert_eq!(store.records().len(), 1);
     assert_eq!(store.records()[0].tag, tag);
     assert_eq!(store.records()[0].session_id.as_deref(), Some(SID));
+    launcher.end_all();
 }
 
 #[test]
@@ -1395,15 +1397,15 @@ fn resume_history_errors() {
 
 // ---- 서버 정상 종료(kill_all) ----
 
-/// 끝나지 않는(서버가 끝낼 때까지 도는) 가짜 claude. 인자는 무시한다.
+/// 인자를 출력하고 서버가 끝낼 때까지 살아 있는 가짜 claude.
 fn lasting_claude(dir: &Path) -> PathBuf {
     if cfg!(windows) {
         let p = dir.join("lasting-claude.cmd");
-        std::fs::write(&p, "@ping -n 120 127.0.0.1 > nul\r\n").unwrap();
+        std::fs::write(&p, "@echo ARGS=%*\r\n@ping -n 120 127.0.0.1 > nul\r\n").unwrap();
         p
     } else {
         let p = dir.join("lasting-claude");
-        std::fs::write(&p, "#!/bin/sh\nexec sleep 120\n").unwrap();
+        std::fs::write(&p, "#!/bin/sh\necho \"ARGS=$*\"\nexec sleep 120\n").unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
