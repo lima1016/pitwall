@@ -229,7 +229,7 @@ pub fn find_mr(
         account,
         secret,
         &format!(
-            "{base}?source_branch={}&order_by=updated_at&per_page=1",
+            "{base}?source_branch={}&state=all&order_by=updated_at&per_page=1",
             encode(branch)
         ),
         left().ok_or(CheckError::Unreachable)?,
@@ -479,7 +479,7 @@ mod tests {
         let gets = http.gets.lock().unwrap();
         assert_eq!(
             gets[0],
-            "/api/v4/projects/g%2Fapp/merge_requests?source_branch=feat%2Fx&order_by=updated_at&per_page=1"
+            "/api/v4/projects/g%2Fapp/merge_requests?source_branch=feat%2Fx&state=all&order_by=updated_at&per_page=1"
         );
         assert_eq!(gets[1], "/api/v4/projects/g%2Fapp/merge_requests/7");
     }
