@@ -52,11 +52,35 @@ pub enum TaskStatus {
 pub struct Task {
     pub id: u32,
     pub title: String,
+    /// 팀 JSON(`team.upserted`·팀 목록)에는 넣지 않는다. 리더·팀원은 [`Task::detail`]로 본다.
+    #[serde(skip_serializing)]
     pub spec: String,
     pub assignee: String,
     pub deps: Vec<u32>,
     pub status: TaskStatus,
     pub result: Option<String>,
+}
+
+/// `GET /api/team/tasks` 한 줄: [`Task`]에 `spec`을 더한다(팀 JSON에는 spec이 없다).
+#[derive(Debug, Serialize)]
+pub struct TaskDetail<'a> {
+    #[serde(flatten)]
+    pub task: &'a Task,
+    pub spec: &'a str,
+}
+
+impl Task {
+    pub fn detail(&self) -> TaskDetail<'_> {
+        TaskDetail {
+            task: self,
+            spec: &self.spec,
+        }
+    }
+
+    /// 끝나지 않은 작업(`Pending`·`Ready`·`Running`·`Asking`).
+    fn open(&self) -> bool {
+        !matches!(self.status, TaskStatus::Done | TaskStatus::Failed)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -143,10 +167,12 @@ fn check_new_members(list: &[NewMember], members: &[&str]) -> Result<Vec<NewMemb
 }
 
 /// 작업 목록 검사. 번호는 목록 순서(1부터), deps는 자기보다 작은 번호만.
+/// `kept`에 있는 번호는 입력을 보지 않고 그 작업을 그대로 넣는다(상태·결과 포함).
 fn check_tasks(
     input: &[TaskSpec],
     members: &[&str],
     new_members: &[NewMember],
+    kept: &[Task],
 ) -> Result<Vec<Task>, PlanError> {
     if input.len() > MAX_TASKS {
         return invalid("too_many_tasks");
@@ -157,6 +183,10 @@ fn check_tasks(
     let mut tasks = Vec::with_capacity(input.len());
     for (i, t) in input.iter().enumerate() {
         let id = i as u32 + 1;
+        if let Some(old) = kept.iter().find(|k| k.id == id) {
+            tasks.push(old.clone());
+            continue;
+        }
         check_task_text(t)?;
         if t.deps.iter().any(|&d| d == 0 || d >= id) {
             return invalid("bad_dep");
@@ -193,7 +223,7 @@ fn clip_result(text: &str) -> String {
 /// 리더가 낸 계획을 검사해 `Proposed` 계획으로 만든다. `members`는 팀의 지금 팀원 이름.
 pub fn propose(input: PlanInput, members: &[&str]) -> Result<Plan, PlanError> {
     let new_members = check_new_members(&input.new_members, members)?;
-    let tasks = check_tasks(&input.tasks, members, &new_members)?;
+    let tasks = check_tasks(&input.tasks, members, &new_members, &[])?;
     Ok(Plan {
         state: PlanState::Proposed,
         tasks,
@@ -327,14 +357,37 @@ impl Plan {
         ids
     }
 
-    /// 사용자가 취소했다. `Pending`·`Ready` 작업과 새 팀원 목록을 지우고, 남긴 작업(진행 중·질문 중·끝남·실패)이
-    /// 있으면 `Started`로 두고 `true`. 없으면 `false`(부르는 쪽이 계획을 지운다).
+    /// 사용자가 취소했다. 아직 넣지 않은 작업(`Pending`·`Ready`·`Asking`)과 새 팀원 목록을 지우고 `Started`로 둔다.
+    /// 진행 중 작업이 남았으면 `true`. 없으면 `false`(부르는 쪽이 계획을 지운다).
     pub fn drop_open(&mut self) -> bool {
-        self.tasks
-            .retain(|t| !matches!(t.status, TaskStatus::Pending | TaskStatus::Ready));
+        self.tasks.retain(|t| {
+            !matches!(
+                t.status,
+                TaskStatus::Pending | TaskStatus::Ready | TaskStatus::Asking
+            )
+        });
         self.new_members.clear();
         self.state = PlanState::Started;
-        !self.tasks.is_empty()
+        self.tasks.iter().any(|t| t.status == TaskStatus::Running)
+    }
+
+    /// 팀원 이름이 바뀌었다: 작업 담당과 새 팀원 이름을 바꾼다. 바뀐 것이 있으면 `true`.
+    pub fn rename(&mut self, old: &str, new: &str) -> bool {
+        let mut changed = false;
+        for t in self.tasks.iter_mut().filter(|t| t.assignee == old) {
+            t.assignee = new.to_owned();
+            changed = true;
+        }
+        for m in self.new_members.iter_mut().filter(|m| m.name == old) {
+            m.name = new.to_owned();
+            changed = true;
+        }
+        changed
+    }
+
+    /// 끝나지 않은 작업이 있는지. 없으면 다음 계획은 1번부터 새로 시작한다.
+    pub fn has_open(&self) -> bool {
+        self.tasks.iter().any(Task::open)
     }
 
     pub fn all_done(&self) -> bool {
@@ -342,40 +395,25 @@ impl Plan {
     }
 
     /// 새 계획으로 바꾼다. 입력은 전체 목록이다(번호 = 순서).
-    /// `Running`·`Asking`·`Done`·`Failed` 작업은 상태와 상관없이(`Proposed`로 돌아간 계획도) 같은 번호에
-    /// 같은 내용(제목·spec·담당·deps)으로 있어야 하고(아니면 `running_task_changed`) 상태·결과를 그대로 둔다.
-    /// 나머지(`Pending`·`Ready`)는 새 작업으로 바뀐다(남긴 작업이 없으면 통째 교체).
+    /// `Running`·`Asking`·`Done`·`Failed` 작업은 번호로만 지킨다: 입력에 그 번호가 있어야 하고(아니면
+    /// `running_task_changed`) 그 자리의 입력(제목·spec·담당·deps)은 보지 않고 옛 작업을 그대로 둔다(담당이 떠났어도 된다).
+    /// 나머지(`Pending`·`Ready`)는 새 작업으로 바뀐다.
     /// 확인 전(`Proposed`)이었거나 새 팀원이 있으면 `Proposed`가 되고 `true`(사용자 확인 필요)를 돌려준다.
+    /// 끝나지 않은 작업이 하나도 없으면 부르는 쪽이 [`propose`]로 새 계획을 만든다.
     ///
     /// 실패하면 장부는 그대로다.
     pub fn replace(&mut self, input: PlanInput, members: &[&str]) -> Result<bool, PlanError> {
         let new_members = check_new_members(&input.new_members, members)?;
-        let mut tasks = check_tasks(&input.tasks, members, &new_members)?;
-        {
-            for old in &self.tasks {
-                if !matches!(
-                    old.status,
-                    TaskStatus::Running
-                        | TaskStatus::Asking
-                        | TaskStatus::Done
-                        | TaskStatus::Failed
-                ) {
-                    continue;
-                }
-                let same = tasks.get(old.id as usize - 1).is_some_and(|n| {
-                    n.title == old.title
-                        && n.spec == old.spec
-                        && n.assignee == old.assignee
-                        && n.deps == old.deps
-                });
-                if !same {
-                    return invalid("running_task_changed");
-                }
-                let n = &mut tasks[old.id as usize - 1];
-                n.status = old.status;
-                n.result = old.result.clone();
-            }
+        let kept: Vec<Task> = self
+            .tasks
+            .iter()
+            .filter(|t| !matches!(t.status, TaskStatus::Pending | TaskStatus::Ready))
+            .cloned()
+            .collect();
+        if kept.iter().any(|t| t.id as usize > input.tasks.len()) {
+            return invalid("running_task_changed");
         }
+        let tasks = check_tasks(&input.tasks, members, &new_members, &kept)?;
         let again = self.state == PlanState::Proposed || !new_members.is_empty();
         self.tasks = tasks;
         self.new_members = new_members;
@@ -611,13 +649,10 @@ mod tests {
         p.run(1);
         p.finish(1, true, Some("끝".into())).unwrap();
         p.run(2);
-        // 돌고 있는 2번을 바꾸면 거절, 장부는 그대로.
+        // 돌고 있는 2번이 빠지면 거절, 장부는 그대로.
         let before = p.clone();
-        let changed = input(
-            vec![ts("api", &[]), ts("api", &[1]), ts("api", &[2])],
-            vec![],
-        );
-        assert_eq!(code(p.replace(changed, &m)), "running_task_changed");
+        let short = input(vec![ts("api", &[])], vec![]);
+        assert_eq!(code(p.replace(short, &m)), "running_task_changed");
         assert_eq!(p, before);
         // 남은 3번만 바꾸고 4번을 더한다. 새 팀원 없음 → Started 그대로.
         let mut t3 = ts("ui", &[1, 2]);
@@ -661,7 +696,7 @@ mod tests {
         let m = ["api"];
         let mut p = started(vec![ts("api", &[]), ts("api", &[])]);
         p.ask(1);
-        let changed = input(vec![ts("ui", &[]), ts("api", &[])], vec![]);
+        let changed = input(vec![], vec![]);
         assert_eq!(
             code(p.replace(changed, &["api", "ui"])),
             "running_task_changed"
@@ -696,10 +731,7 @@ mod tests {
         assert_eq!(status(&p), [Done, Running, Pending, Pending]);
         // 확인 전: 두 번째 replace도 진행 중 작업을 지킨다.
         let before = p.clone();
-        let bad = input(
-            vec![ts("api", &[]), ts("api", &[]), ts("api", &[1])],
-            vec![],
-        );
+        let bad = input(vec![ts("api", &[])], vec![]);
         assert_eq!(code(p.replace(bad, &m)), "running_task_changed");
         assert_eq!(p, before);
         assert!(p.replace(with_db(), &m).unwrap());
@@ -775,8 +807,9 @@ mod tests {
         p.ask(4);
         let kept = p.drop_open();
         assert!(kept);
+        // 질문 중(아직 넣지 않은) 4번도 지운다.
         let ids: Vec<u32> = p.tasks.iter().map(|t| t.id).collect();
-        assert_eq!(ids, [1, 2, 4]);
+        assert_eq!(ids, [1, 2]);
         assert_eq!(p.state, PlanState::Started);
         assert!(p.new_members.is_empty());
 
@@ -793,20 +826,58 @@ mod tests {
         assert_eq!(p.state, PlanState::Started);
         assert_eq!(status(&p), [TaskStatus::Running]);
 
-        // 남은 것이 없으면 false.
+        // 진행 중이 없으면 false(끝난 작업만 남아도).
         let mut p = propose(input(vec![ts("api", &[])], vec![]), &["api"]).unwrap();
         assert!(!p.drop_open());
         assert!(p.tasks.is_empty());
+        let mut p = started(vec![ts("api", &[]), ts("ui", &[])]);
+        p.run(1);
+        p.finish(1, true, None).unwrap();
+        assert!(!p.drop_open());
     }
 
     #[test]
-    fn serializes_snake_case_with_spec() {
+    fn serializes_snake_case_without_spec_and_detail_has_it() {
         let p = started(vec![ts("api", &[])]);
         let v = serde_json::to_value(&p).unwrap();
         assert_eq!(v["state"], "started");
         assert_eq!(v["tasks"][0]["status"], "ready");
-        assert_eq!(v["tasks"][0]["spec"], "s");
+        assert!(v["tasks"][0].get("spec").is_none(), "{v}");
         assert_eq!(v["tasks"][0]["assignee"], "api");
         assert!(v["tasks"][0]["result"].is_null());
+        let d = serde_json::to_value(p.tasks[0].detail()).unwrap();
+        assert_eq!(d["spec"], "s");
+        assert_eq!(d["id"], 1);
+        assert_eq!(d["status"], "ready");
+    }
+
+    #[test]
+    fn replace_keeps_closed_tasks_by_number_and_ignores_their_input() {
+        use TaskStatus::*;
+        let mut p = started(vec![ts("api", &[]), ts("ui", &[]), ts("ui", &[1])]);
+        p.run(1);
+        p.finish(1, true, Some("끝".into())).unwrap();
+        p.run(2);
+        // api가 팀을 떠났다: 1번 담당이 지금 팀원이 아니어도, 내용을 바꿔도 받는다(옛 내용 그대로).
+        let mut gone = ts("api", &[]);
+        gone.title = "바뀐 제목".into();
+        let mut run2 = ts("nobody", &[]);
+        run2.spec = "다른 spec".into();
+        let again = p
+            .replace(input(vec![gone, run2, ts("ui", &[1])], vec![]), &["ui"])
+            .unwrap();
+        assert!(!again);
+        assert_eq!(status(&p), [Done, Running, Ready]);
+        assert_eq!(p.tasks[0].title, "t");
+        assert_eq!(p.tasks[0].assignee, "api");
+        assert_eq!(p.tasks[0].result.as_deref(), Some("끝"));
+        assert_eq!(p.tasks[1].spec, "s");
+        assert_eq!(p.tasks[1].assignee, "ui");
+        // 열린 작업이 있는지.
+        assert!(p.has_open());
+        p.finish(2, true, None).unwrap();
+        p.run(3);
+        p.finish(3, false, None).unwrap();
+        assert!(!p.has_open());
     }
 }

@@ -140,7 +140,7 @@ pub enum TeamCmd {
     },
     /// List the members of your team. A `*` marks you
     Members,
-    /// Leader: submit the plan (JSON on stdin; `-` is the only source)
+    /// Leader: submit the plan as JSON on stdin: {tasks: [{title, spec, assignee, deps}], new_members: [{name, duty}]} (up to 6 new members, started in your folder after the user's Start)
     Plan {
         /// `-` reads the plan JSON from stdin (up to 64 KiB)
         json: String,

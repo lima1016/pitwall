@@ -43,7 +43,9 @@ const INTRO_FROM: &str = "pitwall";
 const MEMBER_GONE: &str = "팀원이 끝남";
 /// 큐에서 취소·버려져 넣지 못한 배정의 결과.
 const DISPATCH_CANCELLED: &str = "배정 취소";
-/// 리더에게 보이는 도구 입력(compact JSON)의 최대 바이트. 넘으면 사용자만 답한다(DESIGN.md 7장 11).
+/// 계획의 새 팀원을 띄우지 못해 실패한 작업의 결과.
+const SPAWN_FAILED: &str = "팀원을 띄우지 못함";
+/// 리더에게 보이는 도구 입력(compact JSON)의 최대 바이트. 넘으면 사용자만 답한다(DESIGN.md 4.9).
 const PERMISSION_INPUT_MAX: usize = 8192;
 
 /// 붙여넣을 글에서 제어 문자(C1 포함)와 방향·보이지 않는 글자(U+061C·200B·200E·200F·2028·2029·202A~202E·2060·2066~2069·FEFF)를 `\u{0085}` 꼴로 바꾼다.
@@ -481,6 +483,15 @@ impl TeamHub {
         let spawned = {
             let mut st = self.lock();
             let team = st.book.delete(team_id)?;
+            let gone: Vec<Uuid> = st
+                .perms
+                .iter()
+                .filter(|(_, p)| p.team == team_id)
+                .map(|(id, _)| *id)
+                .collect();
+            for id in gone {
+                st.drop_perm(&self.bus, id);
+            }
             for m in &team.members {
                 st.leader_keys.remove(m);
                 if let Some(slot) = st.slots.remove(m)
@@ -700,8 +711,8 @@ impl TeamHub {
 
     // ---- 리더 계획 (DESIGN.md 4.9) ----
 
-    /// 리더가 계획을 낸다(비밀값 확인은 부르는 쪽). 계획이 없으면 새 제안, 있으면 [`Plan::replace`](super::Plan::replace)
-    /// (진행 중·끝난 작업은 두고 나머지를 바꾼다). 채널에 `plan` 카드(요약 한 줄, 전달 없음)를 남기고 반복 방지에 센다.
+    /// 리더가 계획을 낸다(비밀값 확인은 부르는 쪽). 끝나지 않은 작업이 있으면 [`Plan::replace`](super::Plan::replace)
+    /// (진행 중·끝난 작업은 번호로 두고 나머지를 바꾼다), 없으면 1번부터 새 제안. 채널에 `plan` 카드(요약 한 줄, 전달 없음)를 남기고 반복 방지에 센다.
     /// 틀린 계획이면 장부·채널·반복 방지 수가 그대로다.
     /// 시작한 계획에 새 팀원 없이 작업만 바꾸면 그대로 시작 상태라 쉬는 담당에게 바로 넣는다.
     pub fn submit_plan(
@@ -741,12 +752,13 @@ impl TeamHub {
         if t.paused {
             return Err(TeamError::Paused);
         }
+        // 끝나지 않은 작업이 없으면 1번부터 새 계획(작업 한도도 새로).
         let plan = match t.plan.clone() {
-            Some(mut p) => {
+            Some(mut p) if p.has_open() => {
                 p.replace(input, &names).map_err(plan_err)?;
                 p
             }
-            None => propose(input, &names).map_err(plan_err)?,
+            _ => propose(input, &names).map_err(plan_err)?,
         };
         let text = format!(
             "작업 {}개 · 새 팀원 {}명",
@@ -827,12 +839,13 @@ impl TeamHub {
         Ok((generation, specs))
     }
 
-    /// 사용자가 취소했다. 진행 중·질문 중·끝난·실패한 작업만 남기고, 남은 것이 없으면 계획을 지운다.
+    /// 사용자가 취소했다. 아직 넣지 않은 작업과 새 팀원을 지운다. 진행 중 작업이 없거나 리더가 없으면 계획을 지운다
+    /// (리더 없는 팀에 새 리더가 들어올 수 있게).
     pub fn cancel_plan(&self, team_id: &str) -> Result<(), TeamError> {
         let mut st = self.lock();
         let t = st.book.get_mut(team_id).ok_or(TeamError::NotFound)?;
         let plan = t.plan.as_mut().ok_or(TeamError::NoPlan)?;
-        if !plan.drop_open() {
+        if !plan.drop_open() || t.leader.is_none() {
             t.plan = None;
         }
         let t = t.clone();
@@ -1258,7 +1271,7 @@ impl TeamHub {
             self.publish_team(&t);
             let word = if ok { "끝" } else { "실패" };
             let body = match result {
-                Some(r) => format!("작업 {task} {word}: {r}"),
+                Some(r) => format!("작업 {task} {word}: {}", escape_invisible(&r)),
                 None => format!("작업 {task} {word}"),
             };
             let message = st.enqueue_with(
@@ -1408,6 +1421,48 @@ impl TeamHub {
             && t.plan.as_ref().is_some_and(|p| {
                 p.state == PlanState::Started && p.new_members.iter().any(|m| m.name == name)
             })
+    }
+
+    /// 그 시작 차례의 새 팀원 `name`을 띄우지 못했다(실행 실패·멈춤 등). 지금 차례의 시작한 계획에 그 이름이 새 팀원으로
+    /// 남아 있고 아직 팀원이 아니면, 그 이름의 끝나지 않은 작업을 `failed`("팀원을 띄우지 못함")로 하고 리더에게 한 줄
+    /// 알린 뒤 `true`. 다시 시작했거나 계획이 바뀌어 이름이 빠졌으면 아무것도 하지 않는다.
+    pub fn spawn_failed(self: &Arc<Self>, team_id: &str, generation: u64, name: &str) -> bool {
+        if self.member_names(team_id).iter().any(|n| n == name) {
+            return false;
+        }
+        let (leader, ids) = {
+            let mut st = self.lock();
+            let st = &mut *st;
+            if st.starts.get(team_id) != Some(&generation) {
+                return false;
+            }
+            let Some(t) = st.book.get_mut(team_id) else {
+                return false;
+            };
+            let Some(plan) = t.plan.as_mut().filter(|p| {
+                p.state == PlanState::Started && p.new_members.iter().any(|m| m.name == name)
+            }) else {
+                return false;
+            };
+            let ids = plan.fail_assignee(name, SPAWN_FAILED);
+            if !ids.is_empty() {
+                st.all_told.remove(team_id);
+                let t = t.clone();
+                self.publish_team(&t);
+            }
+            (t.leader, ids)
+        };
+        tracing::info!(team = %team_id, tasks = ids.len(), "plan member not spawned");
+        if let Some(leader) = leader {
+            let text = if ids.is_empty() {
+                format!("{name} 못 띄움")
+            } else {
+                let ids: Vec<String> = ids.iter().map(u32::to_string).collect();
+                format!("{name} 못 띄움 · 작업 {} 실패", ids.join(", "))
+            };
+            self.tell_leader(team_id, leader, &text);
+        }
+        true
     }
 
     fn join(
@@ -1606,6 +1661,16 @@ impl TeamHub {
                 slot.renames.push((tag, old.to_owned(), new.to_owned()));
             }
             slot.renames.retain(|r| r.1 != r.2);
+        }
+        if let Some(slot) = st.slots.get_mut(&tag) {
+            slot.name = Some(new.to_owned());
+        }
+        // 작업 담당과 아직 띄우지 않은 새 팀원 이름도 따라 바꾼다.
+        if let Some(t) = st.book.get_mut(&team.id)
+            && t.plan.as_mut().is_some_and(|p| p.rename(old, new))
+        {
+            let t = t.clone();
+            self.publish_team(&t);
         }
     }
 
@@ -2257,7 +2322,7 @@ impl TeamHub {
 }
 
 /// [`decide`]와 같되, 첫 hook 전(`id`가 아직 tag)의 `starting`은 큐에 둔다. 그때 화면은 폴더 신뢰 같은 시작
-/// 대화상자일 수 있고, hook이 없는 세션은 권한 질문을 보드가 모른다(DESIGN.md 4.9, 7장 11).
+/// 대화상자일 수 있고, hook이 없는 세션은 권한 질문을 보드가 모른다(DESIGN.md 4.9).
 fn action_for(tag: Uuid, s: &Session, typing: bool) -> Action {
     if s.status == Status::Starting && s.id == tag.to_string() {
         return Action::Queue;
@@ -4091,20 +4156,23 @@ mod tests {
         let e = Env::new();
         let lead = e.leader();
         let api = e.member("sa", "api");
-        e.run_plan(lead, &[("서버", "api", &[])]);
+        let ui = e.member("sb", "ui");
+        e.status("sb", ui, Status::Working);
+        e.run_plan(lead, &[("서버", "api", &[]), ("검토", "ui", &[])]);
         after_enter().await;
         e.status("sa", api, Status::Working);
         e.hub.report(api, 1, true, None).unwrap();
         e.status("sa", api, Status::Idle);
         after_enter().await;
-        // 시작한 계획에 새 팀원 없이 작업만 더한다: 다시 [시작] 없이 바로 넣는다.
+        // 열린 작업(2번)이 있는 시작한 계획에 새 팀원 없이 작업만 더한다: 다시 [시작] 없이 바로 넣는다.
         let tasks = serde_json::json!({"tasks": [
             {"title": "서버", "spec": "서버 내용", "assignee": "api"},
+            {"title": "검토", "spec": "검토 내용", "assignee": "ui"},
             {"title": "화면", "spec": "화면 내용", "assignee": "api"}
         ]});
         e.hub.submit_plan(lead, plan_input(tasks)).unwrap();
-        assert_eq!(e.wrote("sa", "작업 2:"), 1);
-        assert_eq!(e.task_status(2), super::super::TaskStatus::Running);
+        assert_eq!(e.wrote("sa", "작업 3:"), 1);
+        assert_eq!(e.task_status(3), super::super::TaskStatus::Running);
     }
 
     #[tokio::test(start_paused = true)]
@@ -4610,5 +4678,166 @@ mod tests {
             e.hub.find_permission(lead, &a.simple().to_string()[..8]),
             Err(TeamError::NotFound)
         );
+    }
+
+    // ---- 마지막 점검 고침 (C1·R20·R21·M3·M4) ----
+
+    fn plan_of(e: &Env) -> Option<super::super::Plan> {
+        e.hub.snapshot().into_iter().next().unwrap().plan
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn plan_after_everything_closed_starts_fresh_from_one() {
+        use super::super::{PlanState, TaskStatus};
+        let e = Env::new();
+        let lead = e.leader();
+        let api = e.member("sa", "api");
+        e.run_plan(lead, &[("서버", "api", &[])]);
+        after_enter().await;
+        e.status("sa", api, Status::Working);
+        e.hub.report(api, 1, true, None).unwrap();
+        assert!(e.hub.lock().all_told.contains(&e.team));
+        // 열린 작업이 없다: 옛 1번과 상관없이 1번부터 새 계획, 20개 한도도 새로.
+        let tasks: Vec<_> = (0..20)
+            .map(|i| serde_json::json!({"title": format!("t{i}"), "spec": "s", "assignee": "api"}))
+            .collect();
+        e.hub
+            .submit_plan(lead, plan_input(serde_json::json!({ "tasks": tasks })))
+            .unwrap();
+        let plan = plan_of(&e).unwrap();
+        assert_eq!(plan.state, PlanState::Proposed);
+        assert_eq!(plan.tasks.len(), 20);
+        assert_eq!(plan.tasks[0].title, "t0");
+        assert!(plan.tasks.iter().all(|t| t.status == TaskStatus::Pending));
+        assert!(!e.hub.lock().all_told.contains(&e.team));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancel_clears_plan_without_running_task_or_leader() {
+        use super::super::TaskStatus;
+        // 끝난 작업만 남으면 계획을 지운다.
+        let e = Env::new();
+        let lead = e.leader();
+        let api = e.member("sa", "api");
+        let ui = e.member("sb", "ui");
+        e.status("sb", ui, Status::Working);
+        e.run_plan(lead, &[("서버", "api", &[]), ("화면", "ui", &[])]);
+        after_enter().await;
+        e.status("sa", api, Status::Working);
+        e.hub.report(api, 1, true, None).unwrap();
+        assert_eq!(e.task_status(2), TaskStatus::Ready);
+        e.hub.cancel_plan(&e.team).unwrap();
+        assert!(plan_of(&e).is_none());
+
+        // 진행 중이 있으면 남기지만, 리더가 없으면 지운다(새 리더가 들어올 수 있게).
+        let e = Env::new();
+        let lead = e.leader();
+        e.member("sa", "api");
+        e.run_plan(lead, &[("서버", "api", &[])]);
+        assert_eq!(e.task_status(1), TaskStatus::Running);
+        e.hub.cancel_plan(&e.team).unwrap();
+        assert_eq!(e.task_status(1), TaskStatus::Running);
+        e.hub.remove_member(&e.team, "sl").unwrap();
+        e.hub.cancel_plan(&e.team).unwrap();
+        assert!(plan_of(&e).is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn rename_rewrites_task_assignee_and_new_member_name() {
+        let e = Env::new();
+        let lead = e.leader();
+        let api = e.member("sa", "api");
+        e.status("sa", api, Status::Working);
+        e.hub
+            .submit_plan(
+                lead,
+                plan_input(serde_json::json!({
+                    "tasks": [
+                        {"title": "t", "spec": "s", "assignee": "api"},
+                        {"title": "u", "spec": "s", "assignee": "ui"}
+                    ],
+                    "new_members": [{"name": "ui"}]
+                })),
+            )
+            .unwrap();
+        // 띄운 새 팀원이 들어왔다.
+        let ui = e.member("sb", "ui");
+        let mut rx = e.board.subscribe();
+        e.board.rename("sa", Some("server")).unwrap();
+        e.hub.renamed(api, "api", "server");
+        e.board.rename("sb", Some("front")).unwrap();
+        e.hub.renamed(ui, "ui", "front");
+        let plan = plan_of(&e).unwrap();
+        let who: Vec<&str> = plan.tasks.iter().map(|t| t.assignee.as_str()).collect();
+        assert_eq!(who, ["server", "front"]);
+        assert_eq!(plan.new_members[0].name, "front");
+        let upserts = drain(&mut rx)
+            .into_iter()
+            .filter(|ev| matches!(ev, BoardEvent::TeamUpserted { .. }))
+            .count();
+        assert!(upserts >= 2, "{upserts}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn spawn_failure_fails_that_name_and_tells_leader_once() {
+        use super::super::TaskStatus;
+        let e = Env::new();
+        let lead = e.leader();
+        e.hub
+            .submit_plan(
+                lead,
+                plan_input(serde_json::json!({
+                    "tasks": [
+                        {"title": "a", "spec": "s", "assignee": "ui"},
+                        {"title": "b", "spec": "s", "assignee": "db"},
+                        {"title": "c", "spec": "s", "assignee": "ui", "deps": [1]}
+                    ],
+                    "new_members": [{"name": "ui"}, {"name": "db"}]
+                })),
+            )
+            .unwrap();
+        let (generation, _) = e.hub.start_plan(&e.team).unwrap();
+        // 다른 차례(다시 시작)면 아무것도 안 한다.
+        assert!(!e.hub.spawn_failed(&e.team, generation + 1, "ui"));
+        assert!(e.hub.spawn_failed(&e.team, generation, "ui"));
+        assert_eq!(e.task_status(1), TaskStatus::Failed);
+        assert_eq!(e.task_status(3), TaskStatus::Failed);
+        assert_eq!(e.task_status(2), TaskStatus::Ready);
+        let plan = plan_of(&e).unwrap();
+        assert_eq!(plan.tasks[0].result.as_deref(), Some("팀원을 띄우지 못함"));
+        assert_eq!(
+            e.wrote("sl", "[팀 · pitwall] ui 못 띄움 · 작업 1, 3 실패"),
+            1
+        );
+        // 계획에서 빠진 이름(취소)은 아무것도 안 한다.
+        e.hub.cancel_plan(&e.team).unwrap();
+        assert!(!e.hub.spawn_failed(&e.team, generation, "db"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn report_text_to_leader_escapes_invisible_chars() {
+        let e = Env::new();
+        let lead = e.leader();
+        let api = e.member("sa", "api");
+        e.run_plan(lead, &[("서버", "api", &[])]);
+        let m = e.hub.report(api, 1, true, Some("끝\u{202E}남")).unwrap();
+        assert_eq!(m.text, "작업 1 끝: 끝\\u{202E}남");
+        assert_eq!(
+            e.wrote("sl", "[팀 · api에게서] 작업 1 끝: 끝\\u{202E}남"),
+            1
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn deleting_team_forgets_its_permission_requests() {
+        let e = Env::new();
+        let _lead = e.leader();
+        let api = e.member("sa", "api");
+        e.hub.on_user_input("sl", b"x");
+        e.hub
+            .permission_requested(api, Uuid::from_u128(7 << 100), "Bash", &bash_input());
+        assert_eq!(e.hub.lock().perms.len(), 1);
+        e.hub.delete(&e.team).unwrap();
+        assert!(e.hub.lock().perms.is_empty());
     }
 }

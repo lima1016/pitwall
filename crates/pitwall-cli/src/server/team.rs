@@ -14,7 +14,7 @@ use pitwall_core::launch::{ClaudePermission, LaunchRequest, Launched, Location, 
 use pitwall_core::permission::Decision;
 use pitwall_core::session::registry::Board;
 use pitwall_core::session::{Session, Status};
-use pitwall_core::team::{MemberSpec, PlanInput, Sender, TeamError, To, leader_reason};
+use pitwall_core::team::{MemberSpec, PlanInput, Sender, Task, TeamError, To, leader_reason};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -378,7 +378,7 @@ struct PermissionBody {
     reason: Option<String>,
 }
 
-/// 리더 CLI(`team approve|deny`)가 팀원 권한 요청에 한 번 답한다 → 204 (DESIGN.md 4.4, 4.9, 7장 11).
+/// 리더 CLI(`team approve|deny`)가 팀원 권한 요청에 한 번 답한다 → 204 (DESIGN.md 4.4, 4.9).
 /// 사용자와 먼저 답한 쪽이 이긴다(`Board::respond`가 한 번만 받는다). 이유·도구 입력·비밀값은 로그에 남기지 않는다.
 pub async fn permission(State(st): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
     let tag = match leader_tag(&st, &headers) {
@@ -451,14 +451,14 @@ pub async fn answer_ask(
     }
 }
 
-/// 세션 CLI(`team tasks`): 자기 팀의 작업 목록.
+/// 세션 CLI(`team tasks`): 자기 팀의 작업 목록. 팀 JSON과 달리 `spec`도 담는다.
 pub async fn tasks(State(st): State<AppState>, headers: HeaderMap) -> Response {
     let tag = match member_tag(&st, &headers) {
         Ok(tag) => tag,
         Err(d) => return d.into_response(),
     };
     match st.teams.tasks(tag) {
-        Ok(list) => Json(list).into_response(),
+        Ok(list) => Json(list.iter().map(Task::detail).collect::<Vec<_>>()).into_response(),
         Err(_) => not_member(),
     }
 }
@@ -560,6 +560,8 @@ pub async fn cancel_plan(State(st): State<AppState>, Path(team_id): Path<String>
 /// 새 팀원을 하나씩 띄운다. 다음 팀원은 앞 세션의 첫 hook 뒤(최대 [`FIRST_HOOK_WAIT`])에 띄운다.
 /// 띄우기 전과 합류 전에 허브에 묻는다([`TeamHub::spawn_ok`](pitwall_core::team::TeamHub::spawn_ok)):
 /// 멈춤·취소·다시 시작·계획에서 빠진 이름이면 띄우지 않는다. 리더가 없으면 멈춘다.
+/// 못 띄운 이름은 [`TeamHub::spawn_failed`](pitwall_core::team::TeamHub::spawn_failed)에 넘긴다
+/// (그 차례의 계획에 남은 이름이면 작업을 실패로 하고 리더에게 알린다, 다시 시작·취소면 아무것도 안 한다).
 async fn spawn_members(
     st: AppState,
     team_id: String,
@@ -570,8 +572,10 @@ async fn spawn_members(
     for spec in specs {
         let name = spec.name.clone().unwrap_or_default();
         let ok = || st.teams.spawn_ok(&team_id, generation, &name);
+        let failed = || st.teams.spawn_failed(&team_id, generation, &name);
         if !ok() {
-            tracing::info!(team = %team_id, "plan member not spawned: plan or start changed");
+            tracing::info!(team = %team_id, "plan member not spawned: paused, plan or start changed");
+            failed();
             continue;
         }
         let Some(req) = member_request(&st, &team_id, spec, permission) else {
@@ -580,6 +584,7 @@ async fn spawn_members(
         };
         let Ok(Some(tl)) = team_for_launch(&st, &req) else {
             tracing::warn!(team = %team_id, "plan member skipped: name or team no longer fits");
+            failed();
             continue;
         };
         let launcher = st.launcher.clone();
@@ -590,13 +595,18 @@ async fn spawn_members(
             Ok(Ok(l)) => l,
             Ok(Err(e)) => {
                 tracing::warn!(team = %team_id, "plan member could not start: {e}");
+                failed();
                 continue;
             }
-            Err(_) => continue,
+            Err(_) => {
+                failed();
+                continue;
+            }
         };
         if !ok() {
-            // 띄우는 사이 계획이 바뀌었다: 팀 밖에 남기지 않는다.
+            // 띄우는 사이 멈췄거나 계획이 바뀌었다: 팀 밖에 남기지 않는다.
             st.launcher.end_and_dismiss(&[launched.session.id]);
+            failed();
             continue;
         }
         let tag = launched.session.origin.tag();
@@ -2072,6 +2082,10 @@ mod tests {
         assert_eq!(list[0]["id"], 1);
         assert_eq!(list[0]["assignee"], "api");
         assert_eq!(list[0]["status"], "pending");
+        // spec은 작업 목록에만 있고 팀 JSON에는 없다.
+        assert_eq!(list[0]["spec"], "할 일");
+        let t = team_json(&st, &project, &team).await;
+        assert!(t["plan"]["tasks"][0].get("spec").is_none(), "{t}");
         let (s, _, out) = send(&st, tasks(&ot)).await;
         assert_eq!(s, StatusCode::FORBIDDEN);
         assert_eq!(parse(&out), json!({"error": "not_in_team"}));
@@ -2296,6 +2310,8 @@ mod tests {
         )
         .await;
         assert_eq!(s, StatusCode::OK, "{out}");
+        // 첫 팀원이 팀에 든 뒤에 취소한다(합류 전 취소는 그 세션도 끝내 결과가 갈린다).
+        wait_members(&st, &team, 2).await;
         let all = wait_sessions(&st, 2).await;
         let first = all
             .iter()
@@ -2311,6 +2327,54 @@ mod tests {
         bind(&st, &first, "c-ui");
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert_eq!(st.board.sessions(None).len(), 2);
+        stop_all(&st);
+    }
+
+    #[tokio::test]
+    async fn member_that_fails_to_launch_fails_its_tasks_and_tells_leader() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = holding_state(dir.path());
+        let (_, project) = repo_project(&st, dir.path());
+        let team = new_team(&st, &project, "리뷰").await;
+        let leader = bind(&st, &launch_leader(&st, &project, &team).await, "c-lead");
+        let (s, _) = submit(
+            &st,
+            &leader,
+            json!({"tasks": [task("화면", "ui", &[]), task("저장", "db", &[])],
+                "new_members": [{"name": "ui"}, {"name": "db"}]}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED);
+        let (generation, specs) = st.teams.start_plan(&team).unwrap();
+        // 띄우기가 실패하는 실행 파일.
+        let mut bad = st.clone();
+        let missing = dir.path().join("missing-claude.exe");
+        bad.launcher = Arc::new(Launcher::with_program(
+            st.board.clone(),
+            missing.to_string_lossy(),
+        ));
+        super::spawn_members(bad, team.clone(), generation, specs, None).await;
+        let t = team_json(&st, &project, &team).await;
+        for i in 0..2 {
+            assert_eq!(t["plan"]["tasks"][i]["status"], "failed", "{t}");
+            assert_eq!(t["plan"]["tasks"][i]["result"], "팀원을 띄우지 못함");
+        }
+        assert_eq!(st.board.sessions(None).len(), 1);
+        let texts: Vec<String> = st
+            .teams
+            .messages(&team)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.text)
+            .collect();
+        assert!(
+            texts.contains(&"ui 못 띄움 · 작업 1 실패".to_owned()),
+            "{texts:?}"
+        );
+        assert!(
+            texts.contains(&"db 못 띄움 · 작업 2 실패".to_owned()),
+            "{texts:?}"
+        );
         stop_all(&st);
     }
 
