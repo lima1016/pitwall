@@ -285,7 +285,8 @@ pub fn parent_map() -> std::collections::HashMap<u32, u32> {
 }
 
 /// 이 서버(`127.0.0.1:<server_port>`)로 붙은 루프백 연결 중 상대 포트가 `peer_port`인 것을 연 프로세스 id
-/// (DESIGN.md 7장 12). TCP 표를 못 읽거나 없으면 None.
+/// (DESIGN.md 7장 12). TCP 표를 못 읽거나 없으면 None. Windows만 본다(그 밖은 늘 None = 세션 밖).
+#[cfg(windows)]
 pub fn loopback_peer_pid(peer_port: u16, server_port: u16) -> Option<u32> {
     use netstat_esr::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo};
     let sockets =
@@ -301,6 +302,12 @@ pub fn loopback_peer_pid(peer_port: u16, server_port: u16) -> Option<u32> {
         }
         _ => None,
     })
+}
+
+/// Windows 밖은 아직 판정하지 않는다(macOS에서 netstat-esr가 연결을 찾지 못함, Linux는 빌드 안 됨).
+#[cfg(not(windows))]
+pub fn loopback_peer_pid(_peer_port: u16, _server_port: u16) -> Option<u32> {
+    None
 }
 
 /// 프로세스를 만든 시각(비교용 값). Windows는 `GetProcessTimes`의 만든 시각, 열 수 없으면 None.
@@ -337,6 +344,7 @@ mod tests {
     use super::*;
 
     /// 같은 프로세스가 연 루프백 연결의 주인은 이 프로세스다. 없는 연결은 None.
+    #[cfg(windows)]
     #[test]
     fn loopback_peer_pid_finds_this_process() {
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
