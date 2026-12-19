@@ -1278,6 +1278,14 @@ void main() {
       expect(c.rightPanelTab, RightPanelTab.worktrees);
       expect(c.gitCalls, ['p1']);
       expect(card('C:/git/app-api'), findsOneWidget);
+      // 탭에 worktree 수를 붙이지 않는다(메인 폴더만 있으면 0이라 헷갈림, 2026-12-19).
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('right-panel-tab-worktrees')),
+          matching: find.byWidgetPredicate((w) => w is Text && RegExp(r'^\d+$').hasMatch(w.data ?? '')),
+        ),
+        findsNothing,
+      );
       await tester.tap(find.byKey(const ValueKey('right-panel-tab-files')));
       await settle(tester);
       expect(c.fileCalls, hasLength(1), reason: '같은 root는 다시 읽지 않는다');
