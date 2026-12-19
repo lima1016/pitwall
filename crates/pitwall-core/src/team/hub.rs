@@ -203,7 +203,12 @@ struct Perm {
     msg: u64,
     /// 리더 터미널에만 넣은 확인 코드(`large`면 빈 글). 메모리만, 로그·응답에 내지 않는다.
     code: String,
+    /// 리더가 코드를 틀린 횟수. [`MAX_CODE_MISSES`]에 닿으면 사용자만 답한다.
+    misses: u8,
 }
+
+/// 리더가 한 요청의 확인 코드를 틀려도 되는 횟수.
+const MAX_CODE_MISSES: u8 = 3;
 
 impl State {
     /// 전달 상태를 바꾸고, 실제로 바뀌었을 때만 알린다.
@@ -410,13 +415,21 @@ impl State {
 /// 리더 권한 안내의 확인 코드 글자: 소문자·숫자에서 헷갈리는 `0 o 1 l i`를 뺐다.
 const APPROVAL_CODE_CHARS: &str = "abcdefghjkmnpqrstuvwxyz23456789";
 
-/// 요청마다 새 확인 코드 4자(uuid v4의 무작위 바이트로 고른다).
+/// 요청마다 새 확인 코드 4자(uuid v4의 무작위 바이트로 고른다). 글자 수의 배수를 넘는 바이트는 버려 치우침이 없다.
 fn new_approval_code() -> String {
     let chars = APPROVAL_CODE_CHARS.as_bytes();
-    Uuid::new_v4().as_bytes()[..4]
-        .iter()
-        .map(|b| chars[usize::from(*b) % chars.len()] as char)
-        .collect()
+    let limit = 256 - 256 % chars.len();
+    let mut code = String::with_capacity(4);
+    while code.len() < 4 {
+        // 버전·변형 비트가 있는 6·8번째 바이트는 쓰지 않는다.
+        let bytes = *Uuid::new_v4().as_bytes();
+        for (i, b) in bytes.iter().enumerate() {
+            if i != 6 && i != 8 && usize::from(*b) < limit && code.len() < 4 {
+                code.push(chars[usize::from(*b) % chars.len()] as char);
+            }
+        }
+    }
+    code
 }
 
 /// 리더 비밀값: 무작위 128비트 두 개(simple 16진 32자씩)를 이어 64자.
@@ -1187,6 +1200,7 @@ impl TeamHub {
                     large,
                     msg: id,
                     code,
+                    misses: 0,
                 },
             );
         }
@@ -1211,7 +1225,7 @@ impl TeamHub {
     ) -> Result<(Uuid, Uuid), TeamError> {
         let short = short.trim().to_ascii_lowercase();
         let code = code.trim().to_ascii_lowercase();
-        let st = self.lock();
+        let mut st = self.lock();
         let team = st.book.team_of(leader).ok_or(TeamError::NotInTeam)?;
         if team.leader != Some(leader) {
             return Err(TeamError::NotLeader);
@@ -1222,10 +1236,11 @@ impl TeamHub {
         if short.len() != 8 {
             return Err(TeamError::NotFound);
         }
+        let team_id = team.id.clone();
         let mut hits = st
             .perms
-            .iter()
-            .filter(|(id, p)| p.team == team.id && short_id(**id) == short);
+            .iter_mut()
+            .filter(|(id, p)| p.team == team_id && short_id(**id) == short);
         let (id, p) = hits.next().ok_or(TeamError::NotFound)?;
         if hits.next().is_some() {
             return Err(TeamError::NotFound);
@@ -1233,7 +1248,12 @@ impl TeamHub {
         if p.large {
             return Err(TeamError::TooLarge);
         }
+        // 코드를 여러 번 틀린 요청은 사용자만 답한다(맞는 코드도 받지 않는다).
+        if p.misses >= MAX_CODE_MISSES {
+            return Err(TeamError::BadCode);
+        }
         if p.code.is_empty() || !same_bytes(p.code.as_bytes(), code.as_bytes()) {
+            p.misses += 1;
             return Err(TeamError::BadCode);
         }
         Ok((*id, p.member))
@@ -4711,6 +4731,28 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn three_wrong_codes_leave_the_request_to_the_user() {
+        let e = Env::new();
+        let lead = e.leader();
+        let api = e.member("sa", "api");
+        let rid = Uuid::from_u128(0x6666_6666 << 96);
+        assert!(e.hub.permission_requested(api, rid, "Bash", &bash_input()));
+        let code = e.code_of(rid);
+        let wrong = if code == "aaaa" { "bbbb" } else { "aaaa" };
+        for _ in 0..3 {
+            assert_eq!(
+                e.hub.find_permission(lead, "66666666", wrong),
+                Err(TeamError::BadCode)
+            );
+        }
+        // 이제 맞는 코드도 받지 않는다. 요청은 보드에 남아 사용자가 답한다.
+        assert_eq!(
+            e.hub.find_permission(lead, "66666666", &code),
+            Err(TeamError::BadCode)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn wrong_or_missing_code_keeps_the_request() {
         let e = Env::new();
         let lead = e.leader();
@@ -4720,7 +4762,7 @@ mod tests {
         assert!(e.hub.permission_requested(api, rid, "Bash", &bash_input()));
         let code = e.code_of(rid);
         let wrong = if code == "aaaa" { "bbbb" } else { "aaaa" };
-        for bad in [wrong, "", "  "] {
+        for bad in [wrong, "  "] {
             assert_eq!(
                 e.hub.find_permission(lead, "55555555", bad),
                 Err(TeamError::BadCode),

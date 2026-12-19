@@ -119,7 +119,11 @@ pub fn render_input(
     let (body, notes) = (clean(text), clean(notes));
     match from_name {
         Some(n) => {
-            let body = body.replace('\n', "\n│ ");
+            // 줄을 바꿀 수 있는 다른 글자(CR, 유니코드 줄·문단 구분자)도 들인 새 줄로 바꾼다.
+            let body = body
+                .replace("\r\n", "\n")
+                .replace(['\r', '\u{2028}', '\u{2029}'], "\n")
+                .replace('\n', "\n│ ");
             format!("\x1b[200~[팀 · {n}에게서] {body}{notes}\x1b[201~")
         }
         None => format!("\x1b[200~{body}{notes}\x1b[201~"),
@@ -284,6 +288,11 @@ mod tests {
         assert_eq!(
             render_input(Some("api"), "a\nb", "\n\n(pitwall 알림: x)", &[]),
             "\x1b[200~[팀 · api에게서] a\n│ b\n\n(pitwall 알림: x)\x1b[201~"
+        );
+        // 다른 줄 바꿈 글자도 새 줄로 들인다.
+        assert_eq!(
+            render_input(Some("api"), "a\u{2028}b\u{2029}c\r\nd\re", "", &[]),
+            "\x1b[200~[팀 · api에게서] a\n│ b\n│ c\n│ d\n│ e\x1b[201~"
         );
         // 사용자 글은 그대로다.
         assert_eq!(
