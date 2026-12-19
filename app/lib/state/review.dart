@@ -192,9 +192,13 @@ Future<bool> sendReviewText(
 }) async {
   final clean = body.replaceAll('\x1b[201~', '').replaceAll('\x1b[200~', '');
   final epoch = hub.connectionEpoch;
+  final failures = hub.inputFailureVersion(tag);
   final id = conversationId ?? tag;
   bool ready() =>
-      hub.connectionEpoch == epoch && !hub.asking(tag) && !hub.inputLost(tag) && (stillReady?.call() ?? true);
+      hub.connectionEpoch == epoch &&
+      !hub.asking(tag) &&
+      hub.inputFailureVersion(tag) == failures &&
+      (stillReady?.call() ?? true);
   if (!ready() || hub.lineDirty(tag)) return false;
   final pasted = hub.inputCount(tag) + 1;
   if (!await hub.reviewInput(tag, id, '\x1b[200~$clean\x1b[201~')) return false;

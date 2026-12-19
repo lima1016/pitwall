@@ -61,7 +61,11 @@ enum ClientMessage {
     #[serde(rename = "pty.detach")]
     Detach { session_id: String },
     #[serde(rename = "pty.input")]
-    Input { session_id: String, data: String },
+    Input {
+        session_id: String,
+        data: String,
+        input_id: Option<u64>,
+    },
     #[serde(rename = "pty.review_input")]
     ReviewInput {
         session_id: String,
@@ -771,7 +775,11 @@ async fn handle_client(
                 attached.tasks.remove(&tag);
             }
         }
-        ClientMessage::Input { session_id, data } => {
+        ClientMessage::Input {
+            session_id,
+            data,
+            input_id,
+        } => {
             if let Some(window) = attached.window(st, &session_id) {
                 window
                     .apply(None, |size| resize_pty(st, &session_id, size))
@@ -798,8 +806,11 @@ async fn handle_client(
             }
             // owned 세션에 친 글을 버렸으면 보낸 연결에 알린다 (DESIGN.md 6.2). 보드에 없는 id는 지금처럼 무시한다.
             if matches!(sent, Err(PtyAccessError::Pty(_))) {
-                let text =
+                let mut text =
                     serde_json::json!({"type": "pty.input_failed", "session_id": session_id});
+                if let Some(id) = input_id {
+                    text["input_id"] = id.into();
+                }
                 return send_text(socket, text.to_string()).await;
             }
         }

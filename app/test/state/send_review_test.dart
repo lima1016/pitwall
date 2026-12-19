@@ -46,6 +46,37 @@ void main() {
     expect(state(owned(Status.starting)), ReviewSend.starting);
   });
 
+  test('이전 누락 경고가 남아도 줄을 비운 뒤에는 리뷰를 보낼 수 있다', () async {
+    final s = owned(Status.working);
+    hub.input(s.key, 'x');
+    hub.handleInputFailed(s.key);
+    hub.input(s.key, '\x03');
+    expect(hub.inputLost(s.key), isTrue);
+    expect(state(s), ReviewSend.ready);
+    sent.clear();
+    expect(await sendReviewText(hub, s.key, '리뷰', wait: (_) async {}), isTrue);
+    expect(sent, ['\x1b[200~리뷰\x1b[201~', '\r']);
+  });
+
+  test('이전 누락 경고가 있어도 전송 중 다시 누락되면 Enter를 막는다', () async {
+    final s = owned(Status.working);
+    hub.handleInputFailed(s.key);
+    final ok = await sendReviewText(hub, s.key, '리뷰', wait: (_) async => hub.handleInputFailed(s.key));
+    expect(ok, isFalse);
+    expect(sent, ['\x1b[200~리뷰\x1b[201~']);
+  });
+
+  test('큐가 거절한 단일 입력이 재연결 뒤 작성 중으로 남지 않는다', () {
+    final s = owned(Status.working);
+    hub.input(s.key, 'x');
+    hub.handleInputFailed(s.key);
+    hub.disconnected();
+    hub.connected((_) => true);
+    expect(hub.inputLost(s.key), isFalse);
+    expect(hub.lineDirty(s.key), isFalse);
+    expect(state(s), ReviewSend.ready);
+  });
+
   test('typing blocks send', () {
     hub.input('taga1111', 'a');
     expect(hub.lineDirty('taga1111'), isTrue);

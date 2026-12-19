@@ -696,7 +696,15 @@ void main() {
     expect(c.pty.input('tag-1', '한글\r'), isTrue);
     await until(() => server.wsReceived.any((m) => m['type'] == 'pty.input'), what: 'input');
     expect(server.wsReceived.firstWhere((m) => m['type'] == 'pty.input'),
-        {'type': 'pty.input', 'session_id': 'tag-1', 'data': '한글\r'});
+        {'type': 'pty.input', 'session_id': 'tag-1', 'input_id': 1, 'data': '한글\r'});
+
+    c.pty.input('tag-1', '가');
+    c.pty.input('tag-1', '나');
+    server.push({'type': 'pty.input_failed', 'session_id': 'tag-1', 'input_id': 2});
+    await until(() => c.pty.inputLost('tag-1'));
+    expect(c.pty.lineDirty('tag-1'), isTrue);
+    server.push({'type': 'pty.input_failed', 'session_id': 'tag-1', 'input_id': 3});
+    await until(() => !c.pty.lineDirty('tag-1'));
 
     await server.dropSockets();
     await until(() => view.resets == 1, what: 'reset on reconnect');

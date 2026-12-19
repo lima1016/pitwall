@@ -997,8 +997,8 @@ class BoardController extends ChangeNotifier {
           case PtyOutputEvent(:final sessionId, :final reset, :final sizes):
             if (decoded.bytes case final bytes?) pty.handleOutputBytes(sessionId, bytes, reset: reset, sizes: sizes);
             return;
-          case PtyInputFailed(:final sessionId):
-            pty.handleInputFailed(sessionId);
+          case PtyInputFailed(:final sessionId, :final inputId):
+            pty.handleInputFailed(sessionId, inputId: inputId);
             return;
           case ReviewInputResult():
             pty.handleReviewResult(e);

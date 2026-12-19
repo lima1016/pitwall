@@ -88,6 +88,48 @@ List<Object>? _replayItems(Iterable<Uint8List> chunks) {
 /// 열린 소켓으로 메시지 하나를 보낸다. 보냈으면 true.
 typedef PtySend = bool Function(Map<String, Object?> msg);
 
+typedef _KeyEffect = ({int id, bool? effect, DateTime? esc});
+typedef _LineState = ({bool dirty, DateTime? esc});
+
+/// 실패 통지가 늦게 와도 그 키만 제외하고 뒤의 키를 다시 반영한다.
+/// 입력 내용은 남기지 않고 최근 키의 효과와 Esc 시각만 보관한다.
+class _InputLine {
+  final _recent = ListQueue<_KeyEffect>();
+  _LineState _base = (dirty: false, esc: null);
+  _LineState _current = (dirty: false, esc: null);
+  bool get dirty => _current.dirty;
+
+  static _LineState _apply(_LineState state, _KeyEffect key) {
+    final last = state.esc;
+    final esc = key.esc;
+    if (last != null && esc != null && esc.difference(last) < PtyHub.doubleEsc) {
+      return (dirty: false, esc: null);
+    }
+    return (dirty: key.effect ?? state.dirty, esc: esc);
+  }
+
+  void add(int? id, bool? effect, DateTime? esc) {
+    final key = (id: id ?? 0, effect: effect, esc: esc);
+    _current = _apply(_current, key);
+    // 리뷰 입력은 이미 서버가 확인했다.
+    if (id == null) return commit();
+    if (_recent.length == 64) _base = _apply(_base, _recent.removeFirst());
+    _recent.add(key);
+  }
+
+  void reject(int? id) {
+    // 옛 서버는 번호가 없어 한 건만 보냈을 때만 구분할 수 있다.
+    if (id == null && _recent.length != 1) return;
+    _recent.removeWhere((key) => id == null || key.id == id);
+    _current = _recent.fold(_base, _apply);
+  }
+
+  void commit() {
+    _recent.clear();
+    _base = _current = (dirty: dirty, esc: null);
+  }
+}
+
 /// 화면 하나로 가는 출력 줄. 큰 조각은 잘라서 이벤트 루프를 돌려 가며 넘기고, 그동안 온 출력은 뒤에 붙인다.
 /// 평소 출력은 바로 넘기지 않고 모아 두었다가 허브의 박자([PtyHub.outputInterval])에 한꺼번에 넘긴다:
 /// 출력 조각마다 화면을 그리면 작업 중 터미널 하나가 창 전체를 초당 수십 번 다시 그린다(2026-12-05 측정 앱 30%).
@@ -306,19 +348,27 @@ class PtyHub {
   final VoidCallback? onInputLost;
 
   /// 서버가 친 글을 버린 터미널(tag). 화면을 새로 받을 때(`reset`)나 다시 연결할 때까지 남는다.
-  final _inputLost = <String>{};
+  final _inputLost = <String, int>{};
+  int _failureVersion = 0;
 
   /// 서버가 이 터미널에 친 글을 버렸다(`pty.input_failed`, DESIGN.md 6.2).
-  bool inputLost(String tag) => _inputLost.contains(tag);
+  bool inputLost(String tag) => _inputLost.containsKey(tag);
+
+  /// 이전 경고와 리뷰를 보내는 도중에 생긴 새 누락을 구분한다.
+  int inputFailureVersion(String tag) => _inputLost[tag] ?? 0;
 
   /// `pty.input_failed`. [sessionId]는 보낸 값(tag)이지만 id로 와도 찾는다.
-  void handleInputFailed(String sessionId) {
+  void handleInputFailed(String sessionId, {int? inputId}) {
     final tag = _entries.containsKey(sessionId) ? sessionId : _idToTag[sessionId] ?? sessionId;
-    if (_inputLost.add(tag)) onInputLost?.call();
+    final hadWarning = inputLost(tag);
+    final before = lineDirty(tag);
+    _lines[tag]?.reject(inputId);
+    _inputLost[tag] = ++_failureVersion;
+    if (!hadWarning || before != lineDirty(tag)) onInputLost?.call();
   }
 
   void _forgetInputLost(String tag) {
-    if (_inputLost.remove(tag)) onInputLost?.call();
+    if (_inputLost.remove(tag) != null) onInputLost?.call();
   }
   int _queuedBytes = 0;
   bool _pressured = false;
@@ -447,6 +497,9 @@ class PtyHub {
   /// 연결이 (다시) 열렸다. 이전 출력은 버리고 보고 있는 터미널만 다시 attach한다.
   void connected(PtySend send) {
     _cancelReviewInputs();
+    for (final line in _lines.values) {
+      line.commit();
+    }
     _send = send;
     _pending.clear();
     _pendingReset.clear();
@@ -606,19 +659,25 @@ class PtyHub {
     };
   }
 
+  int _wireId = 0;
+
+  bool _sendInput(String tag, String data, int id) =>
+      _send?.call({'type': 'pty.input', 'session_id': tag, 'input_id': id, 'data': data}) ?? false;
+
   /// 터미널이 출력 해석 중 보내는 응답. 입력 우선 처리와 응답 시간 측정에서 제외한다.
-  bool reply(String tag, String data) => _send?.call({'type': 'pty.input', 'session_id': tag, 'data': data}) ?? false;
+  bool reply(String tag, String data) => _sendInput(tag, data, ++_wireId);
 
   /// 키 입력. 연결이 없으면 보내지 못하고 false.
   bool input(String tag, String data) {
     _typedAt[tag] = _clock();
     _inputs[tag] = (_inputs[tag] ?? 0) + 1;
-    _trackLine(tag, data);
     // 모아 둔 출력이 있으면 바로 넘긴다(입력에 대한 답이 그 뒤에 이어진다).
     for (final f in [...?_entries[tag]?.views.values]) {
       if (_heldFeeds.remove(f)) f.release();
     }
-    final sent = reply(tag, data);
+    final id = ++_wireId;
+    final sent = _sendInput(tag, data, id);
+    if (sent) _trackLine(tag, data, id);
     _entries[tag]?.waitingForOutput = sent;
     if (diag.active) {
       if (sent) {
@@ -675,16 +734,15 @@ class PtyHub {
     }
   }
 
-  final _dirty = <String, bool>{};
+  final _lines = <String, _InputLine>{};
   final _inputs = <String, int>{};
   final _asking = <String>{};
-  final _escAt = <String, DateTime>{};
 
   /// Esc 두 번이 입력 줄을 비우는 간격(서버 팀 허브 `DOUBLE_ESC`와 같은 값).
   static const doubleEsc = Duration(milliseconds: 800);
 
   /// 입력칸에 사용자가 쓰다 만 글이 있는지(M6.2 [세션에 보내기]). 모르면 false.
-  bool lineDirty(String tag) => _dirty[tag] ?? false;
+  bool lineDirty(String tag) => _lines[tag]?.dirty ?? false;
 
   /// 세션이 권한·질문 메뉴를 띄우고 있는지. 그동안 고르는 키(숫자·화살표)는 글로 치지 않는다.
   void setAsking(String tag, bool asking) => asking ? _asking.add(tag) : _asking.remove(tag);
@@ -703,17 +761,10 @@ class PtyHub {
   /// 그 세션에 보낸 입력 수. 두 시점 사이에 다른 입력이 있었는지 볼 때 쓴다.
   int inputCount(String tag) => _inputs[tag] ?? 0;
 
-  void _trackLine(String tag, String data) {
-    final prev = _dirty[tag] ?? false;
-    final esc = data == '\x1b';
-    final last = _escAt.remove(tag);
-    final twice = esc && last != null && _clock().difference(last) < doubleEsc;
-    if (esc && !twice) _escAt[tag] = _clock();
-    _dirty[tag] = twice
-        ? false
-        : (_asking.contains(tag) && isDialogKey(data))
-        ? prev
-        : typingAfter(prev, data);
+  void _trackLine(String tag, String data, [int? id]) {
+    final line = _lines.putIfAbsent(tag, _InputLine.new);
+    final effect = asking(tag) && isDialogKey(data) ? null : lineEffect(data);
+    line.add(id, effect, data == '\x1b' ? _clock() : null);
   }
 
   /// 화면에 아무것도 오지 않을 수 있는 입력: 글자 없는 제어 키(백스페이스, Tab, Ctrl+…)와 ESC로 시작하는 키
@@ -784,6 +835,7 @@ class PtyHub {
       if (idle == null || now.difference(idle) < detachAfter) continue;
       _entries.remove(tag);
       _typedAt.remove(tag);
+      _lines[tag]?.commit();
       _forgetInputLost(tag);
       if (entry.attached && (_send?.call({'type': 'pty.detach', 'session_id': tag}) ?? false)) {
         _detached.add(tag);

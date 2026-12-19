@@ -2,12 +2,15 @@
 // `typing_after`·`is_dialog_key`·`is_terminal_report`와 같은 규칙이다. 한쪽을 고치면 다른 쪽도 고친다.
 
 /// 이 입력 뒤 입력칸에 글이 남아 있는지. [prev]는 앞의 값.
-bool typingAfter(bool prev, String data) {
-  if (data.isEmpty || isTerminalReport(data)) return prev;
+bool typingAfter(bool prev, String data) => lineEffect(data) ?? prev;
+
+/// 입력 하나가 줄에 주는 변화. 기존 상태를 유지하는 키는 null이다.
+bool? lineEffect(String data) {
+  if (data.isEmpty || isTerminalReport(data)) return null;
   // 붙여넣기는 안에 줄 끝이 있어도 제출하지 않는다.
   if (data.startsWith('\x1b[200~')) return true;
   // Esc 한 번은 쓰던 글을 지우지 않는다. 두 번이 지운다.
-  if (data == '\x1b' || _isSilentKey(data)) return prev;
+  if (data == '\x1b' || _isSilentKey(data)) return null;
   if (data == '\x1b\x1b' || data.contains('\r') || data.contains('\x03')) return false;
   return true;
 }

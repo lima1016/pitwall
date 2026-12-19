@@ -2067,7 +2067,7 @@ mod tests {
         'outer: loop {
             ws_send(
                 &mut ws,
-                json!({"type": "pty.input", "session_id": id, "data": "x"}),
+                json!({"type": "pty.input", "session_id": id, "data": "x", "input_id": 17}),
             )
             .await;
             let tick = tokio::time::Instant::now() + Duration::from_millis(200);
@@ -2086,6 +2086,7 @@ mod tests {
                 };
                 if v["type"] == "pty.input_failed" {
                     assert_eq!(v["session_id"], id.as_str());
+                    assert_eq!(v["input_id"], 17);
                     break 'outer;
                 }
             }

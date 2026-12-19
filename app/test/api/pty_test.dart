@@ -531,9 +531,32 @@ void main() {
     expect(hub.input('t1', '안녕\r'), isTrue);
     expect(hub.resize('t1', 80, 24), isTrue);
     expect(wire.sent.skip(1), [
-      {'type': 'pty.input', 'session_id': 't1', 'data': '안녕\r'},
+      {'type': 'pty.input', 'session_id': 't1', 'input_id': 1, 'data': '안녕\r'},
       {'type': 'pty.resize', 'session_id': 't1', 'cols': 80, 'rows': 24},
     ]);
+  });
+
+  test('거절된 Enter와 Esc는 이전에 작성 중이던 글을 지우지 않는다', () {
+    final hub = PtyHub()..connected((_) => true);
+    hub.input('t', '본문');
+    hub.input('t', '\r');
+    hub.handleInputFailed('t', inputId: 2);
+    expect(hub.lineDirty('t'), isTrue);
+    hub.input('t', '\x1b');
+    hub.input('t', '\x1b');
+    hub.handleInputFailed('t', inputId: 3);
+    expect(hub.lineDirty('t'), isTrue);
+  });
+
+  test('연결이 닫혀 보내지 못한 키는 작성 중인 글을 바꾸지 않는다', () {
+    final hub = PtyHub();
+    expect(hub.input('t', 'x'), isFalse);
+    expect(hub.lineDirty('t'), isFalse);
+    hub.connected((_) => true);
+    hub.input('t', 'y');
+    hub.connected((_) => false);
+    expect(hub.input('t', '\r'), isFalse);
+    expect(hub.lineDirty('t'), isTrue);
   });
 
   test('attach를 못 보냈으면(소켓 닫힘) 다음 연결에서 다시 시도한다', () {

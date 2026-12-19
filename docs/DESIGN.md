@@ -305,11 +305,11 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - `jira.unread` `{ count }`
 - `team.upserted`(팀 전체), `team.removed` `{ team_id }`, `team.message`(메시지 전체, 새 것 또는 전달 상태 변경), `team.paused` `{ team_id }`.
 - `pty.output` `{ session_id, data(base64), reset?, sizes? }`. `sizes`는 attach·`reset` 때만. `reset: true`면 화면과 보관 출력을 지우고 `data`부터 그린다.
-- `pty.input_failed` `{ session_id }`: 그 연결이 보낸 `pty.input`을 버렸다(입력이 닫힘·프로세스 끝남·큐가 참). `session_id`는 보낸 값 그대로. 실패한 입력마다 온다.
+- `pty.input_failed` `{ session_id, input_id? }`: 그 연결이 보낸 `pty.input`을 버렸다(입력이 닫힘·프로세스 끝남·큐가 참). `session_id`와 선택 항목 `input_id`는 보낸 값 그대로 돌려준다. `input_id`는 연결 안에서 터미널별로 증가하는 양의 정수다. 실패한 입력마다 온다.
 - 리뷰 전송은 `pty.review_input` `{ session_id, conversation_id, input_id, data }`로 붙여넣기와 Enter를 따로 보낸다. `session_id`는 터미널 태그, `conversation_id`는 선택한 대화 id, `input_id`는 연결 안에서 겹치지 않는 양의 정수다. 서버는 보낸 연결에만 `pty.review_result` `{ session_id, input_id, accepted }`로 PTY 입력 큐에 넣었는지 답한다. 태그와 대화가 일치해야 하며 `starting`이면 첫 hook으로 대화 id가 연결된 뒤에만 받는다. 권한·질문 메뉴가 뜨거나 대화가 끝나면 거절한다. 붙여넣기가 거절되거나 응답이 없으면 Enter를 보내지 않는다. 두 입력의 성공을 모두 확인해야 댓글을 지운다. 응답이 없어도 자동 재전송하지 않는다.
 - 출력 모아 보내기: 서버는 연결·터미널마다 출력을 모아 보낸다. 못 보낸 출력이 256KB를 넘으면 버리고 자리가 날 때 `reset` 화면을 한 번 보낸다.
 
-클라이언트 → 서버: `pty.input` `{ session_id, data }`, `pty.resize` `{ session_id, cols, rows }`(1000×500까지로 자름. 같은 PTY를 여러 연결이 보고 있으면 첫 크기를 적용한 뒤 마지막 입력 연결의 크기를 우선한다. 다른 연결의 크기는 기억했다가 그 연결의 입력 직전에 적용한다. 우선 연결이 떨어지면 다음 크기 요청을 받는다), `pty.attach` `{ session_id }`, `pty.detach` `{ session_id }`(그 연결 출력 멈춤). 메시지 최대 8 MiB, 넘으면 연결을 닫는다. 서버는 15초마다 Ping을 보내고, Ping 뒤 30초 동안 아무것도(Pong 포함) 안 오거나(절전 등으로 틱이 크게 벌어지면 다시 잰다) 보내기 하나가 10초를 넘으면 연결을 닫는다.
+클라이언트 → 서버: `pty.input` `{ session_id, data, input_id? }`, `pty.resize` `{ session_id, cols, rows }`(1000×500까지로 자름. 같은 PTY를 여러 연결이 보고 있으면 첫 크기를 적용한 뒤 마지막 입력 연결의 크기를 우선한다. 다른 연결의 크기는 기억했다가 그 연결의 입력 직전에 적용한다. 우선 연결이 떨어지면 다음 크기 요청을 받는다), `pty.attach` `{ session_id }`, `pty.detach` `{ session_id }`(그 연결 출력 멈춤). 메시지 최대 8 MiB, 넘으면 연결을 닫는다. 서버는 15초마다 Ping을 보내고, Ping 뒤 30초 동안 아무것도(Pong 포함) 안 오거나(절전 등으로 틱이 크게 벌어지면 다시 잰다) 보내기 하나가 10초를 넘으면 연결을 닫는다.
 
 세션 객체(`Session`): `id`, `project_id`(null = 미분류), `workspace`, `branch`, `origin`(observed | owned `{ tag }`), `status`, `current_activity`, `last_prompt`, `pending`(Permission `{ request_id?, tool_name, summary }` | Input `{ message }`), `name`, `group`, `team`(팀 id|null), `context_percent`, `agent`("claude"\|"codex"), `started_at`, `updated_at`, `status_since`(지금 `status`가 된 시각), `last_reply`(마지막 `Stop`의 `last_assistant_message` 첫 줄 120자, 새 지시·시작에 지움, 메모리만·알림·로그에 안 씀), `turn`?(차례 요약, 4.10). 모르는 필드·상태값에 크래시하지 않는다.
 

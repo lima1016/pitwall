@@ -349,7 +349,7 @@ sealed class BoardEvent {
             : PtyOutputEvent(id, data, reset: reset, sizes: SizeMark.parseList(m['sizes']));
       case 'pty.input_failed':
         final id = _as<String>(m['session_id']);
-        return id == null ? null : PtyInputFailed(id);
+        return id == null ? null : PtyInputFailed(id, _as<int>(m['input_id']));
       case 'pty.review_result':
         final tag = _as<String>(m['session_id']);
         final inputId = _as<int>(m['input_id']);
@@ -423,8 +423,9 @@ class JiraUnreadEvent extends BoardEvent {
 
 /// 서버가 이 연결이 보낸 `pty.input`을 버렸다 (DESIGN.md 6.2). `sessionId`는 보낸 값 그대로(tag).
 class PtyInputFailed extends BoardEvent {
-  const PtyInputFailed(this.sessionId);
+  const PtyInputFailed(this.sessionId, [this.inputId]);
   final String sessionId;
+  final int? inputId;
 }
 
 /// 리뷰 입력 한 건이 해당 터미널의 입력 큐에 들어갔는지 확인한다.
