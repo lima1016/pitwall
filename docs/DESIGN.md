@@ -94,7 +94,7 @@ M6.3·M6.9가 쓰는 위치:
 - **Claude Code 권한 모드**: 앱이 새 Claude 세션(팀원·`resume: true` 포함)을 만들 때 `POST /api/sessions`의 선택 필드 `claude_permission` = `accept_edits`|`auto`|`bypass`를 `--permission-mode acceptEdits|auto|bypassPermissions`로 `--settings` 바로 뒤에 넘긴다. 생략하면 Claude 설정 그대로. id로 이어 여는 세션(복원·기록)은 Claude Code가 이전 모드를 되살리므로 넘기지 않는다(`bypass`는 되살리지 않는다). auto를 못 쓰는 계정이면 Claude Code가 직접 답하는 모드로 시작한다. 앱 기본값은 `auto`이고 프로젝트별로 바꿀 수 있다.
 - ConPTY 시작 질의(Windows): 출력 맨 앞의 확인된 커서 질의는 서버가 떼고 답한다(`ESC[6n` → `ESC[1;1R`). Codex는 4.8의 시작 질의도 처리한다. 그 밖의 출력은 그대로 넘긴다. Windows 릴리스는 Microsoft `Microsoft.Windows.Console.ConPTY`(1.25)의 `conpty.dll`·`OpenConsole.exe`를 `pitwall.exe` 옆에 두고 portable-pty가 먼저 쓴다(없으면 내장). 쓰인 ConPTY를 `server.log`에 한 줄 남긴다. 상태는 owned도 hook으로만.
 - **출력**: 바이트 그대로 `pty.output`. 서버가 화면을 그려 두고(`term_screen`, 밀려난 줄 1 MiB) attach 때 `reset`으로 보낸다. **입력**: PTY마다 큐 256조각·16 MiB, 차면 버린다. 쓰기가 한 번 실패하면 그 PTY 입력은 닫힌다. 큐에 넣지 못한 입력은 보낸 연결에 `pty.input_failed`로 알린다.
-- **종료**: 중지는 `stopped`로 바꾼 뒤 직접 자식과, Windows는 띄울 때 넣은 Job Object(`BREAKAWAY_OK`만, 빠져나간 프로세스는 안 끝냄) 안의 창 없는 프로세스를 끝낸다. unix는 직접 자식에 SIGHUP, 2초 뒤에도 살아 있으면 SIGKILL. 보이는 최상위 창이 있는 프로세스와 그 자식은 남긴다. 서버 정상 종료는 세션마다 같은 종료(`Launcher::end_all`, 상태도 종료도 보드에 안 알려 다음 실행 [이어서 하기]는 그냥 죽었을 때와 같음), 크래시면 창 없는 손자도 남는다. 스스로 끝나면 아무것도 더 끝내지 않는다. 끝난 PTY는 최근 16개. 세션을 지우면 PTY도 지운다.
+- **종료**: 중지는 `stopped`로 바꾼 뒤 직접 자식과, Windows는 띄울 때 넣은 Job Object(`BREAKAWAY_OK`만, 빠져나간 프로세스는 안 끝냄) 안의 창 없는 프로세스를 끝낸다. unix는 직접 자식에 SIGHUP, 2초 뒤에도 살아 있으면 SIGKILL. 보이는 최상위 창이 있는 프로세스와 그 자식은 남긴다. 서버 정상 종료는 세션마다 같은 종료(`Launcher::end_all`, 상태도 종료도 보드에 안 알려 다음 실행 [이어서 하기]는 그냥 죽었을 때와 같음). 서버가 죽으면 다음 시작 때 `jobs.json`에 남은 프로세스 중 창 없는 것을 끝낸다(Windows만, macOS는 아직). 스스로 끝나면 아무것도 더 끝내지 않는다. 끝난 PTY는 최근 16개. 세션을 지우면 PTY도 지운다.
 - **묶기**: `pitwall hook`은 tag를 헤더 `X-Pitwall-Session-Tag`로 보낸다(uuid 아님·모르는 tag는 버림). 첫 hook 전 id는 tag 문자열, 첫 hook에서 `session.removed`(옛 id) + `session.upserted`(새 id). 클라이언트는 `origin.tag`로 잇는다.
   - 세션의 기준은 터미널이다. 살아 있는 터미널에서 새 대화 id로 바뀌면 이전 지시와 컨텍스트 사용률을 비운다. 프로세스 종료가 확인된 탭은 늦은 시작 hook으로 되살리지 않는다. 다시 묶는 조건과 버리는 hook은 `session` 모듈 테스트가 기준이다.
 - **세션 hook**: `--session` hook은 `X-Pitwall-Hook-Source: session`을 붙이고, owned tag가 있는데 이 헤더가 없는 hook은 204로 버린다. `PITWALL_SESSION_HOOKS=1` + tag면 `--session` 없는 `pitwall hook`은 접속 없이 exit 0. 파일을 못 쓰면 세션 hook을 끄고 전역 hook에 기댄다. 세션 hook은 `SessionStart`만 command(`pitwall hook`, http를 받지 않는 이벤트)이고 나머지 9개는 프로세스를 띄우지 않는 `"type": "http"`로 `POST http://127.0.0.1:<port>/hooks/<이벤트>`, 헤더 `Authorization: Bearer $PITWALL_HOOK_KEY`·`X-Pitwall-Session-Tag: $PITWALL_SESSION_TAG`·`X-Pitwall-Hook-Source: session`(`allowedEnvVars`는 그 둘). http hook은 async가 없어 Claude Code가 응답을 기다린다: 서버는 처리 뒤 바로 답하고(순서가 지켜진다) `timeout`은 2초, `PermissionRequest`는 310초. 서버가 없거나 응답이 없으면 Claude Code는 막지 않는다.
@@ -169,6 +169,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | `server.lock` | 서버 한 개 잠금, 내용 없음 |
 | `sessions.json` | owned 세션 기록(아래) |
 | `session-hooks.json` | 세션 hook 설정(아래) |
+| `jobs.json` | Windows만. 살아 있는 세션 Job 안에서 20초 넘게 산 프로세스의 `[[pid, 시작 시각], …]`(경로·명령 없음). 20초마다 바뀌었을 때만 쓰고 세션이 끝나면 빼며, 비면 지운다. 서버는 `server.lock`을 잡은 뒤 읽고 지우고, 시작 시각이 같은 프로세스 중 창 없는 것(창 있는 것과 그 자손은 남김)을 끝낸다 |
 | `bin/pitwall-hook.exe` | hook 사본(4.1) |
 | `accounts.json` | 연결된 계정의 비밀 아닌 정보. 계정이 없으면 파일도 없다. 토큰은 Windows 자격 증명 관리자·macOS 로그인 키체인(서비스) `pitwall:account:<id>` |
 | `jira_seen.json` | 사이트별 마지막 확인 시각, 알린 키 최근 500개. 키가 바뀌었거나 시각이 1시간 넘게 지났을 때만 쓴다. Jira 계정을 지우면 그 사이트 항목을 빼고, 사이트가 없으면 파일도 없다 |
@@ -493,6 +494,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-15 | 버린 입력은 `pty.input_failed`로 앱에 알린다 | 쓰기가 실패한 Codex 세션에 친 글자가 17초 동안 말없이 버려졌다(회사 PC 기록) |
 | 2026-12-08 | PTY 크기는 1000×500까지로 자름 | 큰 크기가 화면 할당 실패로 서버를 죽였다 |
 | 2026-12-08 | 중지는 Job 안의 창 없는 프로세스만 끝냄(창 있는 것·그 자식은 남김, `KILL_ON_JOB_CLOSE` 안 씀) | 자기 콘솔로 뜬 손자(MCP·배경 셸)가 고아로 남았고, 세션에서 연 브라우저·편집기는 지켜야 함(사용자 결정) |
+| 2026-12-19 | 서버가 죽은 뒤 다음 시작 때 `jobs.json`의 pid·시작 시각이 맞는 창 없는 프로세스를 끝냄 | 크래시 뒤 MCP·dev 서버가 남아 PC를 잡았다(사용자 결정). 이름 붙인 Job은 unsafe 없이 못 만든다 |
 | 2026-12-19 | 앱은 서버를 `POST /api/shutdown`으로 끄고 5초 뒤에만 강제 종료 | `killPid`는 정리 없이 끝나 업데이트마다 세션의 MCP·dev 서버가 남았다 |
 | 2026-12-08 | 세션 Job에 `BREAKAWAY_OK` | 없으면 `CREATE_BREAKAWAY_FROM_JOB`을 쓰는 런타임·자식의 `CreateProcess`가 ACCESS_DENIED로 실패 |
 | 2026-12-01 | 오래 켜 두기 상한(PTY 16, 5초 detach, 로그 1개 회전) | 끝없이 쌓임 |
