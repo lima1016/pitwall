@@ -351,6 +351,26 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
     return rows;
   }
 
+  Widget _planCard(TeamPlan plan) => TeamPlanCard(
+    plan: plan,
+    faceOf: (name) => _faceOf('', name),
+    busy: _planBusy,
+    onStart: _startPlan,
+    onCancel: () => _plan(() => c.cancelTeamPlan(widget.teamId)),
+  );
+
+  /// 제안 중인 계획의 메시지가 읽은 300개 밖으로 밀렸을 때: 피드 맨 아래에 리더 말로 카드를 둔다.
+  Widget _pinnedPlan(Team team, TeamPlan plan) {
+    final leader = team.leader == null ? null : c.board.byKey(team.leader!);
+    return TeamSpeaker(
+      key: const ValueKey('team-plan-pinned'),
+      avatar: leader == null ? const _PitwallFace() : TeamFace(_faceOf(leader.id)),
+      name: leader?.name ?? L.teamLeaderName,
+      onAvatarTap: leader == null ? null : () => _pickFace(leader),
+      child: _planCard(plan),
+    );
+  }
+
   Widget _message(List<TeamMessage> messages, int at, List<String> memberNames, int? latestPlan) {
     final m = messages[at];
     final from = m.from;
@@ -383,13 +403,7 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
         );
       } else if (m.id == latestPlan && plan != null) {
         // 카드는 팀의 지금 계획을 그린다. 옛 계획 메시지는 같은 계획을 되풀이하지 않게 한 줄.
-        card = TeamPlanCard(
-          plan: plan,
-          faceOf: (name) => _faceOf('', name),
-          busy: _planBusy,
-          onStart: _startPlan,
-          onCancel: () => _plan(() => c.cancelTeamPlan(widget.teamId)),
-        );
+        card = _planCard(plan);
       } else {
         card = Text(
           m.text,
@@ -440,12 +454,23 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
         ? all
         : all.where((m) => m.text.toLowerCase().contains(_query) || _from(m).toLowerCase().contains(_query)).toList();
     final live = _live(p, members);
-    // 버튼은 마지막 계획 메시지에만.
-    final latestPlan = all.where((m) => m.kind == TeamMessageKind.plan).lastOrNull?.id;
+    // 버튼은 마지막 계획 메시지에만. 뒤에서부터 찾는다.
+    int? latestPlan;
+    for (var i = all.length - 1; i >= 0; i--) {
+      if (all[i].kind == TeamMessageKind.plan) {
+        latestPlan = all[i].id;
+        break;
+      }
+    }
     final asks = members.where((s) => s.status == Status.needsPermission || s.status == Status.needsInput).length;
 
     final paused = teams.paused(widget.teamId);
     final team = teams.team(widget.teamId);
+    final proposed = team?.plan;
+    final pinned = team != null && proposed != null && !proposed.started && latestPlan == null
+        ? _pinnedPlan(team, proposed)
+        : null;
+    final leaderHere = team?.leader != null && members.any((s) => s.key == team!.leader);
     final name = team?.name ?? '';
     return LayoutBuilder(
       builder: (context, bounds) {
@@ -591,6 +616,7 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
                                   ? Column(
                                       crossAxisAlignment: CrossAxisAlignment.stretch,
                                       children: [
+                                        ?pinned,
                                         if (members.isEmpty)
                                           Center(
                                             child: PwButton(
@@ -626,14 +652,14 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
                               children: [
                                 if (_error case final e?) ...[InlineError(e, maxLines: 1), const SizedBox(height: 6)],
                                 TeamComposer(
-                                  // 리더가 생기거나 끝나면 기본 받는 사람이 바뀐다.
-                                  key: ValueKey('team-composer-${widget.teamId}-${team?.leader}'),
+                                  // 리더가 팀원으로 들어오거나 빠지면 기본 받는 사람이 바뀐다.
+                                  key: ValueKey('team-composer-${widget.teamId}-$leaderHere'),
                                   members: members,
                                   sending: _sending,
                                   onSend: _send,
                                   draft: teams.draft(widget.teamId),
-                                  // 고른 적이 없으면 리더 팀은 리더에게.
-                                  target: teams.hasTarget(widget.teamId) ? teams.target(widget.teamId) : team?.leader,
+                                  // 고른 적이 없으면 리더 팀은 리더에게 (리더가 팀원에 있을 때만).
+                                  target: teams.composerTarget(widget.teamId),
                                   onTarget: (v) => teams.setTarget(widget.teamId, v),
                                   onDraft: (text) => teams.setDraft(widget.teamId, text),
                                 ),

@@ -1080,6 +1080,39 @@ void main() {
       await pressEnter(tester);
       expect(c.sends.last.$2, ['s1']);
     });
+
+    testWidgets('leader_not_in_members_does_not_block_send', (tester) async {
+      final c = await pumpChat(tester, initial: [member('s2'), member('s3')]);
+      lead(c);
+      c.openTeamChannel('t2');
+      await tester.pumpAndSettle();
+      c.openTeamChannel('t1');
+      await tester.pumpAndSettle();
+      expect(find.text(ko.routeInvalid), findsNothing);
+      await tester.enterText(input, '나눠줘');
+      await pressEnter(tester);
+      expect(c.sends.last.$2, isNull);
+    });
+
+    testWidgets('proposed_plan_without_message_still_shows_card', (tester) async {
+      final c = await pumpChat(tester);
+      // 시작한 계획은 메시지가 없으면 따로 보이지 않는다.
+      lead(c, plan: TeamPlan(started: true, tasks: plan.tasks));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('team-plan-pinned')), findsNothing);
+      // 제안 중인 계획의 메시지가 300개 밖으로 밀려도 [시작]·[취소]는 남는다.
+      lead(c);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('team-plan-pinned')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('team-plan-start')));
+      await tester.pumpAndSettle();
+      expect(c.planStarts, hasLength(1));
+      // 계획 메시지가 있으면 그 자리에 하나만.
+      c.teams.apply(TeamMessageEvent(special(3, TeamMessageKind.plan, '작업 2개')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('team-plan-start')), findsOneWidget);
+      expect(find.byKey(const ValueKey('team-plan-pinned')), findsNothing);
+    });
   });
 
   group('카드 테마', () {

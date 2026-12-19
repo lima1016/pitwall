@@ -26,6 +26,13 @@ class TeamState extends ChangeNotifier {
   final _targets = <String, String?>{};
   String? target(String id) => _targets[id];
   bool hasTarget(String id) => _targets.containsKey(id);
+
+  /// 입력칸의 받는 사람: 고른 값, 고른 적이 없으면 리더(팀원에 있을 때만), 아니면 자동(null).
+  String? composerTarget(String id) {
+    if (_targets.containsKey(id)) return _targets[id];
+    final leader = team(id)?.leader;
+    return leader != null && members(id).any((s) => s.key == leader) ? leader : null;
+  }
   void setTarget(String id, String? value) => _targets[id] = value;
 
   /// 메시지를 서버에서 다시 읽는다 (이미 답한 질문 등, 화면이 놓친 변경).
