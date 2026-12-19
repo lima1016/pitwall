@@ -23,6 +23,7 @@ import '../ui/beat.dart';
 import '../ui/frame_cost.dart';
 import 'crew_painter.dart';
 import 'mong_motion.dart';
+import 'mong_player.dart';
 import 'pet_affine.dart';
 import 'pet_anim.dart';
 import 'pet_mood.dart';
@@ -40,7 +41,7 @@ Widget crewPicture(
   final motion = pet == BuiltinPet.mong && clock != null ? mongMotion : null;
   final name = motion?.row == null ? pet.name : 'mong-actions';
   final asset = 'assets/pets/$name-${mood.name}.png';
-  return Image.asset(
+  final original = Image.asset(
     asset,
     width: size,
     height: size,
@@ -57,6 +58,8 @@ Widget crewPicture(
     },
     errorBuilder: (_, _, _) => SizedBox.square(dimension: size),
   );
+  if (motion == null || clock == null) return original;
+  return MongPlayer(motion: motion, size: size, clock: clock, start: start, fallback: original);
 }
 
 /// 가져온 그림이 없거나 읽히지 않을 때 기본 펫(쉬는 몽이)을 보여 준다.
@@ -522,7 +525,10 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
   }
 
   bool get _smooth =>
-      widget.crew != null && widget.mood != PetMood.idle && _life0 == AppLifecycleState.resumed && !FrameCost.heavy;
+      widget.crew != null &&
+      (widget.mood != PetMood.idle || (widget.crew == BuiltinPet.mong && _mongMotion != MongMotion.nap)) &&
+      _life0 == AppLifecycleState.resumed &&
+      !FrameCost.heavy;
 
   /// 이 펫이 있는 화면의 갱신 빈도. 모르면 0([PetPacer]는 건너뛰지 않는다).
   double get _hz => mounted ? View.maybeOf(context)?.display.refreshRate ?? 0 : 0;

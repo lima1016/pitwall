@@ -3,21 +3,20 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
-import 'package:path_parsing/path_parsing.dart';
 
 import 'mong_motion.dart';
+import 'mong_sheet.dart';
 import 'pet_mood.dart';
 import 'pet_settings.dart';
 
-part 'crew_parts.dart';
 part 'mong_painter.dart';
 part 'mong_actions.dart';
-part 'mong_joints.dart';
+part 'mong_props.dart';
 part 'somi_painter.dart';
 
 double _pulse(double t, double width) => t.abs() >= width ? 0 : .5 + .5 * cos(pi * t / width);
 
-/// 원화는 Image 위젯이 소유한다. 공용 시계가 바뀌면 그림만 다시 그린다.
+/// 원화는 Image 위젯, 동작 시트는 MongPlayer가 소유한다. 시계가 바뀌면 그림만 다시 그린다.
 class CrewPainter extends CustomPainter {
   CrewPainter({
     required this.pet,
@@ -26,8 +25,10 @@ class CrewPainter extends CustomPainter {
     required this.clock,
     required this.start,
     this.mongMotion,
+    this.sheet,
   }) : super(repaint: clock);
   final MongMotion? mongMotion;
+  final MongSheet? sheet;
   final BuiltinPet pet;
   final PetMood mood;
   final ui.Image image;
@@ -37,6 +38,7 @@ class CrewPainter extends CustomPainter {
   @override
   bool shouldRepaint(CrewPainter old) =>
       old.image != image ||
+      old.sheet != sheet ||
       old.pet != pet ||
       old.mood != mood ||
       old.clock != clock ||
@@ -44,6 +46,12 @@ class CrewPainter extends CustomPainter {
       old.mongMotion != mongMotion;
   @override
   void paint(Canvas canvas, Size size) {
+    final frames = sheet;
+    if (frames != null) {
+      final src = frames.source(frames.index(seconds), image.width ~/ frames.columns);
+      canvas.drawImageRect(image, src, Offset.zero & size, _ink);
+      return;
+    }
     canvas.save();
     if (pet == BuiltinPet.somi) {
       canvas.scale(size.width / 400, size.height / 400);
@@ -61,4 +69,6 @@ class CrewPainter extends CustomPainter {
     }
     canvas.restore();
   }
+
+  static final _ink = Paint()..filterQuality = FilterQuality.low;
 }
