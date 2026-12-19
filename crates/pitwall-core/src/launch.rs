@@ -130,8 +130,8 @@ pub enum LaunchError {
 
 #[derive(Debug, thiserror::Error)]
 pub enum PtyAccessError {
-    #[error("session not found or not started by pitwall")]
-    NotOwned,
+    #[error("session not found")]
+    NotFound,
     #[error(transparent)]
     Pty(#[from] PtyError),
 }
@@ -600,7 +600,7 @@ impl Launcher {
     }
 
     fn tag(&self, id: &str) -> Result<Uuid, PtyAccessError> {
-        self.board.owned_tag(id).ok_or(PtyAccessError::NotOwned)
+        self.board.owned_tag(id).ok_or(PtyAccessError::NotFound)
     }
 
     pub fn attach(&self, id: &str) -> Result<(Uuid, Attachment), PtyAccessError> {
@@ -1004,7 +1004,7 @@ impl crate::team::Input for Launcher {
     fn input(&self, session_id: &str, data: &[u8]) -> Result<(), String> {
         Launcher::input(self, session_id, data).map_err(|e| {
             match e {
-                PtyAccessError::NotOwned => "not_owned",
+                PtyAccessError::NotFound => "not_found",
                 PtyAccessError::Pty(PtyError::InputBusy) => "input_busy",
                 PtyAccessError::Pty(PtyError::Exited | PtyError::NotFound) => "exited",
                 PtyAccessError::Pty(_) => "pty_error",
@@ -1071,7 +1071,7 @@ mod tests {
                 .board()
                 .sessions(None)
                 .into_iter()
-                .find(|s| s.origin.tag() == Some(tag))
+                .find(|s| s.origin.tag() == tag)
                 .unwrap();
             if s.status == want {
                 return;
@@ -1155,7 +1155,7 @@ mod tests {
         let mut r = req(&f, Location::MainFolder);
         r.agent = crate::agent::Agent::Codex;
         let s = f.launcher.launch(&r).unwrap();
-        let tag = s.origin.tag().unwrap();
+        let tag = s.origin.tag();
         let board = f.launcher.board();
         board.handle_tag_only(crate::hooks::HookKind::SessionEnd, tag, Timestamp::now());
         assert!(!board.sessions(None)[0].status.is_terminal());
@@ -1172,13 +1172,13 @@ mod tests {
         r.agent = crate::agent::Agent::Codex;
         let s = f.launcher.launch(&r).unwrap();
         assert_eq!(s.agent, crate::agent::Agent::Codex);
-        let tag = s.origin.tag().unwrap();
+        let tag = s.origin.tag();
         let on_board = f
             .launcher
             .board()
             .sessions(None)
             .into_iter()
-            .find(|x| x.origin.tag() == Some(tag))
+            .find(|x| x.origin.tag() == tag)
             .unwrap();
         assert_eq!(on_board.agent, crate::agent::Agent::Codex);
         f.launcher.end_all();
@@ -1307,9 +1307,7 @@ mod tests {
         assert_eq!(s.branch.as_deref(), Some("feat/login"));
         assert_eq!(s.project_id.as_deref(), Some(f.project.id.as_str()));
         assert_eq!(s.status, Status::Starting);
-        let Origin::Owned { tag } = s.origin else {
-            panic!("owned여야 한다")
-        };
+        let Origin::Owned { tag } = s.origin;
         assert_eq!(s.id, tag.to_string());
 
         // 입력이 셸에 닿는다: exit을 보내면 정상 종료 → ended.
@@ -1678,7 +1676,7 @@ mod tests {
             paths::compare_key(&s.workspace),
             paths::compare_key(&f.repo)
         );
-        let tag = s.origin.tag().unwrap();
+        let tag = s.origin.tag();
         f.launcher.resize(&s.id, 100, 40).unwrap();
         f.launcher.stop(&s.id).unwrap();
         wait_status(&f, tag, Status::Stopped);
@@ -1702,7 +1700,7 @@ mod tests {
         assert!(!f.launcher.ptys.contains(tag));
         assert!(matches!(
             f.launcher.attach(&s.id),
-            Err(PtyAccessError::NotOwned)
+            Err(PtyAccessError::NotFound)
         ));
         assert_eq!(f.launcher.dismiss(&s.id), Err(DismissError::NotFound));
     }
@@ -1789,11 +1787,11 @@ mod tests {
         let f = fixture(shell());
         assert!(matches!(
             f.launcher.input("nope", b"x"),
-            Err(PtyAccessError::NotOwned)
+            Err(PtyAccessError::NotFound)
         ));
         assert!(matches!(
             f.launcher.attach("nope"),
-            Err(PtyAccessError::NotOwned)
+            Err(PtyAccessError::NotFound)
         ));
         assert_eq!(f.launcher.stop("nope"), Err(StopError::NotFound));
     }
@@ -1807,7 +1805,7 @@ mod tests {
         assert_eq!(Input::input(&f.launcher, &s.id, b"x"), Ok(()));
         assert_eq!(
             Input::input(&f.launcher, "C:\\secret\\path", b"secret text"),
-            Err("not_owned".to_owned())
+            Err("not_found".to_owned())
         );
         f.launcher.stop(&s.id).unwrap();
     }
@@ -2111,6 +2109,7 @@ mod tests {
                 vec!["--".to_owned(), p.to_owned()],
                 "{p:?}"
             );
+            // 받은 인자를 찍고 바로 끝나는 프로그램이라 이미 끝났을 수 있다.
             f.launcher.stop(&s.id).unwrap();
         }
 

@@ -32,7 +32,6 @@ use crate::runtime::{self, Runtime, RuntimeFile};
 
 /// 첫 변경 뒤 모아서 UI로 보내기까지 기다리는 시간 (PreToolUse 디바운스).
 const FLUSH_EVERY: Duration = Duration::from_millis(250);
-const STALE_CHECK_EVERY: Duration = Duration::from_secs(60);
 
 /// `pitwall hook`이 보내는 헤더: owned 세션 tag, 세션 hook 표시 (DESIGN.md 4.5). 값은 hook과 같은 것 하나.
 pub use pitwall_hook::{AGENT_HEADER, PID_HEADER, SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
@@ -350,7 +349,6 @@ pub fn router(state: AppState) -> Router {
             "/api/sessions/resumable/{session_id}/resume",
             post(restore::resume),
         )
-        .route("/api/sessions/{id}/adopt", post(restore::adopt))
         .route("/api/history", get(restore::history))
         .route(
             "/api/history/{session_id}/resume",
@@ -524,8 +522,7 @@ fn remove_runtime_if_ours(path: &std::path::Path, pid: u32) -> bool {
     }
 }
 
-fn spawn_background(board: Arc<Board>) {
-    let b = board.clone();
+fn spawn_background(b: Arc<Board>) {
     tokio::spawn(async move {
         // 보낼 변경이 생길 때만 깨고, [`FLUSH_EVERY`] 모았다가 한 번에 보낸다(쉴 때는 돌지 않는다).
         let changes = b.changes();
@@ -533,13 +530,6 @@ fn spawn_background(board: Arc<Board>) {
             changes.notified().await;
             tokio::time::sleep(FLUSH_EVERY).await;
             b.flush();
-        }
-    });
-    tokio::spawn(async move {
-        let mut t = tokio::time::interval(STALE_CHECK_EVERY);
-        loop {
-            t.tick().await;
-            board.tick_stale(jiff::Timestamp::now());
         }
     });
 }
@@ -573,6 +563,45 @@ mod tests {
 
     pub(super) fn authed(method: &str, path: &str) -> axum::http::request::Builder {
         req(method, path).header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+    }
+
+    /// pitwall이 띄운 세션의 hook. 보드에 없는 `id`면 그 폴더에 owned 세션을 먼저 등록하고 그 tag로 보낸다
+    /// (첫 hook이 id를 묶는다). 보드에 없는 대화의 `SessionEnd`는 등록하지 않는다. tag를 돌려준다.
+    pub(super) fn owned_hook(
+        board: &Board,
+        kind: pitwall_core::hooks::HookKind,
+        id: &str,
+        cwd: &std::path::Path,
+        now: jiff::Timestamp,
+    ) -> Option<uuid::Uuid> {
+        let payload = pitwall_core::hooks::HookPayload {
+            session_id: id.into(),
+            cwd: Some(cwd.to_owned()),
+            ..Default::default()
+        };
+        let tag = match board.owned_tag(id) {
+            Some(tag) => tag,
+            None if kind == pitwall_core::hooks::HookKind::SessionEnd => return None,
+            None => {
+                let tag = uuid::Uuid::new_v4();
+                board.register_owned(tag, cwd.to_owned(), None, now);
+                tag
+            }
+        };
+        board.handle_hook_tagged(kind, &payload, Some(tag), now);
+        Some(tag)
+    }
+
+    /// 테스트의 tag 없는 hook이 닿을 세션: pitwall이 띄워 `id`로 묶인 owned 세션을 만든다.
+    pub(super) fn owned_as(st: &AppState, id: &str, cwd: &std::path::Path) -> uuid::Uuid {
+        owned_hook(
+            &st.board,
+            pitwall_core::hooks::HookKind::SessionStart,
+            id,
+            cwd,
+            jiff::Timestamp::now(),
+        )
+        .expect("SessionStart는 세션을 만든다")
     }
 
     pub(super) async fn send(st: &AppState, r: Request<Body>) -> (StatusCode, String, String) {
@@ -704,6 +733,7 @@ mod tests {
     async fn hook_then_sessions_api_shows_session() {
         let dir = tempfile::tempdir().unwrap();
         let st = state(dir.path());
+        owned_as(&st, "s1", dir.path());
         let hook = json!({"session_id": "s1", "cwd": dir.path(), "prompt": "hi"});
         let r = authed("POST", "/hooks/UserPromptSubmit")
             .body(json_body(hook))
@@ -757,7 +787,7 @@ mod tests {
     }
 
     /// 세션 hook을 켜면 owned 세션 이벤트는 세션 hook(헤더 있음)으로만 받고, 전역 hook에서 온 같은 이벤트는 버린다.
-    /// tag 없는 바깥 세션 이벤트는 그대로 받는다 (DESIGN.md 4.5 "세션 hook").
+    /// tag 없는 바깥 세션 이벤트는 버린다 (DESIGN.md 2장, 4.5 "세션 hook").
     #[tokio::test]
     async fn session_hooks_drop_duplicate_global_events_for_owned_sessions() {
         let dir = tempfile::tempdir().unwrap();
@@ -812,19 +842,19 @@ mod tests {
         assert_eq!(v[0]["id"], "c1");
         assert_eq!(v[0]["status"], "working");
 
-        // 바깥 세션(tag 없음)은 헤더가 없어도 받는다.
+        // pitwall이 띄우지 않은 세션(tag 없음)은 버린다.
         let other = authed("POST", "/hooks/UserPromptSubmit")
             .body(json_body(
                 json!({"session_id": "outside", "cwd": dir.path(), "prompt": "x"}),
             ))
             .unwrap();
-        send(&st, other).await;
+        assert_eq!(send(&st, other).await.0, StatusCode::NO_CONTENT);
         let v = status_of(st).await;
-        assert_eq!(v.as_array().unwrap().len(), 2);
+        assert_eq!(v.as_array().unwrap().len(), 1);
     }
 
     /// 지시를 받은 owned 탭에서 `/resume`으로 다른 대화를 고르면(세션 hook) 탭이 새 id를 따라간다.
-    /// observed 카드를 새로 만들지 않는다 (DESIGN.md 4.5).
+    /// 카드를 새로 만들지 않는다 (DESIGN.md 4.5).
     #[tokio::test]
     async fn session_hook_resume_after_prompt_keeps_the_owned_tab() {
         let dir = tempfile::tempdir().unwrap();
@@ -916,6 +946,8 @@ mod tests {
         use futures_util::FutureExt;
         let dir = tempfile::tempdir().unwrap();
         let st = state(dir.path());
+        owned_as(&st, "small", dir.path());
+        owned_as(&st, "big", dir.path());
         let big = "x".repeat(1024 * 1024);
         for (id, body) in [
             ("small", json!({"session_id": "small", "cwd": dir.path()})),
@@ -931,7 +963,10 @@ mod tests {
             // 한 번만 돌리고 버린다: 클라이언트가 끊긴 것과 같다.
             assert!(router(st.clone()).oneshot(r).now_or_never().is_none());
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            while !st.board.sessions(None).iter().any(|s| s.id == id) {
+            let working = |s: &pitwall_core::session::Session| {
+                s.id == id && s.status == pitwall_core::session::Status::Working
+            };
+            while !st.board.sessions(None).iter().any(working) {
                 assert!(std::time::Instant::now() < deadline, "{id} 처리 안 됨");
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
@@ -957,11 +992,13 @@ mod tests {
             send(&st, hook("claude-1", &tag.to_string())).await.0,
             StatusCode::NO_CONTENT
         );
-        // uuid가 아닌 tag는 무시하고 observed로 처리한다.
-        assert_eq!(
-            send(&st, hook("other", "not-a-uuid")).await.0,
-            StatusCode::NO_CONTENT
-        );
+        // uuid가 아닌 tag·모르는 tag는 버린다.
+        for bad in ["not-a-uuid".to_owned(), uuid::Uuid::new_v4().to_string()] {
+            assert_eq!(
+                send(&st, hook("other", &bad)).await.0,
+                StatusCode::NO_CONTENT
+            );
+        }
 
         let (_, _, body) = send(
             &st,
@@ -977,10 +1014,9 @@ mod tests {
                 .cloned()
                 .unwrap()
         };
-        assert_eq!(v.as_array().unwrap().len(), 2);
+        assert_eq!(v.as_array().unwrap().len(), 1);
         assert_eq!(find("claude-1")["origin"]["kind"], "owned");
         assert_eq!(find("claude-1")["origin"]["tag"], tag.to_string());
-        assert_eq!(find("other")["origin"]["kind"], "observed");
     }
 
     /// 커밋 하나가 있는 git 저장소 `<dir>/app`을 만들고 프로젝트로 등록한다.
@@ -1129,17 +1165,8 @@ mod tests {
         .await;
         assert_eq!(parse(&body)[0]["status"], "stopped");
 
-        // observed 세션은 400, 없는 세션은 404.
-        st.board.handle_hook(
-            pitwall_core::hooks::HookKind::SessionStart,
-            &pitwall_core::hooks::HookPayload {
-                session_id: "obs".into(),
-                cwd: Some(dir.path().to_owned()),
-                ..Default::default()
-            },
-            jiff::Timestamp::now(),
-        );
-        assert_eq!(send(&st, stop("obs")).await.0, StatusCode::BAD_REQUEST);
+        // 이미 끝난 세션은 그대로 204(누르는 사이 끝날 수 있다), 없는 세션은 404.
+        assert_eq!(send(&st, stop(&id)).await.0, StatusCode::NO_CONTENT);
         assert_eq!(send(&st, stop("nope")).await.0, StatusCode::NOT_FOUND);
     }
 
@@ -1198,13 +1225,11 @@ mod tests {
     }
 
     fn session_hook(st: &AppState, kind: pitwall_core::hooks::HookKind, id: &str) {
-        st.board.handle_hook(
+        owned_hook(
+            &st.board,
             kind,
-            &pitwall_core::hooks::HookPayload {
-                session_id: id.into(),
-                cwd: Some(std::env::temp_dir()),
-                ..Default::default()
-            },
+            id,
+            &std::env::temp_dir(),
             jiff::Timestamp::now(),
         );
     }
@@ -1309,13 +1334,11 @@ mod tests {
         std::fs::create_dir_all(&proj).unwrap();
         let st = state(dir.path());
         let id = st.board.add_project(&proj).unwrap().id;
-        st.board.handle_hook(
+        owned_hook(
+            &st.board,
             pitwall_core::hooks::HookKind::SessionStart,
-            &pitwall_core::hooks::HookPayload {
-                session_id: "live".into(),
-                cwd: Some(proj.clone()),
-                ..Default::default()
-            },
+            "live",
+            &proj,
             jiff::Timestamp::now(),
         );
         st.board.rename("live", Some("로그인")).unwrap();
@@ -1577,7 +1600,7 @@ mod tests {
         assert_eq!(send(&st, del()).await.0, StatusCode::NOT_FOUND);
     }
 
-    /// 프로젝트 해제: owned 세션은 중지하고 보드에서 지운다, observed는 미분류로 남는다 (DESIGN.md 6.1).
+    /// 프로젝트 해제: 그 프로젝트의 세션은 중지하고 보드에서 지운다(끝난 것 포함, DESIGN.md 6.1).
     #[tokio::test]
     async fn removing_project_ends_its_owned_sessions() {
         let dir = tempfile::tempdir().unwrap();
@@ -1605,32 +1628,20 @@ mod tests {
             now,
         );
         st.launcher.stop(&done.id).unwrap();
-        st.board.handle_hook(
-            pitwall_core::hooks::HookKind::SessionStart,
-            &pitwall_core::hooks::HookPayload {
-                session_id: "obs".into(),
-                cwd: Some(proj.clone()),
-                ..Default::default()
-            },
-            now,
-        );
-        assert_eq!(st.board.sessions(Some(&p.id)).len(), 3);
+        assert_eq!(st.board.sessions(Some(&p.id)).len(), 2);
 
         let del = authed("DELETE", &format!("/api/projects/{}", p.id))
             .body(Body::empty())
             .unwrap();
         assert_eq!(send(&st, del).await.0, StatusCode::NO_CONTENT);
         let left = st.board.sessions(None);
-        assert_eq!(left.len(), 1, "{left:?}");
-        assert_eq!(left[0].id, "obs");
-        assert_eq!(left[0].project_id, None);
+        assert!(left.is_empty(), "{left:?}");
         assert!(st.board.owned_tag(&live.id).is_none());
     }
 
     /// 실제 소켓으로 WebSocket 연결: 토큰 프로토콜, 스냅샷, 실시간 upsert.
     #[tokio::test]
     async fn websocket_streams_session_upserts() {
-        use futures_util::StreamExt;
         use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
         let dir = tempfile::tempdir().unwrap();
@@ -1666,19 +1677,16 @@ mod tests {
             cwd: Some(dir.path().to_owned()),
             ..Default::default()
         };
-        board.handle_hook(
+        owned_hook(
+            &board,
             pitwall_core::hooks::HookKind::Stop,
-            &payload,
+            &payload.session_id,
+            dir.path(),
             jiff::Timestamp::now(),
         );
         board.flush();
 
-        let msg = tokio::time::timeout(Duration::from_secs(5), ws.next())
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
-        let v: serde_json::Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+        let v = next_skipping_removed(&mut ws).await;
         assert_eq!(v["type"], "session.upserted");
         assert_eq!(v["session"]["id"], "s1");
         assert_eq!(v["session"]["status"], "idle");
@@ -1687,6 +1695,22 @@ mod tests {
     pub(super) type Ws = tokio_tungstenite::WebSocketStream<
         tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
     >;
+
+    /// 다음 메시지. 새로 묶인 owned 세션의 옛 id(tag) `session.removed`는 건너뛴다.
+    async fn next_skipping_removed(ws: &mut Ws) -> serde_json::Value {
+        use futures_util::StreamExt;
+        loop {
+            let msg = tokio::time::timeout(Duration::from_secs(5), ws.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let v: serde_json::Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+            if v["type"] != "session.removed" {
+                return v;
+            }
+        }
+    }
 
     pub(super) async fn serve_on_random_port(dir: &std::path::Path) -> (AppState, u16) {
         let listener = tokio::net::TcpListener::bind(bind_addr(0)).await.unwrap();
@@ -1752,22 +1776,15 @@ mod tests {
             json!({"type": "pty.input", "session_id": "nope", "data": paste}),
         )
         .await;
-        st.board.handle_hook(
+        owned_hook(
+            &st.board,
             pitwall_core::hooks::HookKind::Stop,
-            &pitwall_core::hooks::HookPayload {
-                session_id: "s1".into(),
-                cwd: Some(dir.path().to_owned()),
-                ..Default::default()
-            },
+            "s1",
+            dir.path(),
             jiff::Timestamp::now(),
         );
         st.board.flush();
-        let msg = tokio::time::timeout(Duration::from_secs(5), ws.next())
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
-        let v: serde_json::Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+        let v = next_skipping_removed(&mut ws).await;
         assert_eq!(
             v["type"], "session.upserted",
             "2 MiB 붙여넣기 뒤에도 연결은 살아 있다"
@@ -1798,13 +1815,11 @@ mod tests {
     async fn websocket_sends_framed_snapshot_on_connect() {
         let dir = tempfile::tempdir().unwrap();
         let (st, port) = serve_on_random_port(dir.path()).await;
-        st.board.handle_hook(
+        owned_hook(
+            &st.board,
             pitwall_core::hooks::HookKind::Stop,
-            &pitwall_core::hooks::HookPayload {
-                session_id: "s1".into(),
-                cwd: Some(dir.path().to_owned()),
-                ..Default::default()
-            },
+            "s1",
+            dir.path(),
             jiff::Timestamp::now(),
         );
         let mut ws = connect_ws(port).await;
@@ -1935,7 +1950,7 @@ mod tests {
         assert!(String::from_utf8_lossy(&data).contains("7234"));
 
         // 첫 hook으로 id가 바뀌어도 같은 터미널이 이어진다. 출력에는 새 id를 쓴다.
-        let tag = session.origin.tag().unwrap();
+        let tag = session.origin.tag();
         st.board.handle_hook_tagged(
             pitwall_core::hooks::HookKind::SessionStart,
             &pitwall_core::hooks::HookPayload {
@@ -2028,13 +2043,11 @@ mod tests {
             json!({"type": "pty.input", "session_id": "nope", "data": "x"}),
         )
         .await;
-        st.board.handle_hook(
+        owned_hook(
+            &st.board,
             pitwall_core::hooks::HookKind::Stop,
-            &pitwall_core::hooks::HookPayload {
-                session_id: "s-other".into(),
-                cwd: Some(dir.path().to_owned()),
-                ..Default::default()
-            },
+            "s-other",
+            dir.path(),
             jiff::Timestamp::now(),
         );
         st.board.flush();
@@ -2151,10 +2164,9 @@ mod tests {
         st.launcher.stop(&id).unwrap();
     }
 
-    /// 잘못된 메시지나 observed 세션 attach는 연결을 끊지 않고 무시한다.
+    /// 잘못된 메시지나 없는 세션 attach는 연결을 끊지 않고 무시한다.
     #[tokio::test]
     async fn websocket_ignores_bad_pty_messages() {
-        use futures_util::StreamExt;
         let dir = tempfile::tempdir().unwrap();
         let (st, port) = serve_on_random_port(dir.path()).await;
         let mut ws = connect_ws(port).await;
@@ -2173,22 +2185,15 @@ mod tests {
         .await;
 
         // 연결은 살아 있다: 이후 이벤트를 계속 받는다.
-        st.board.handle_hook(
+        owned_hook(
+            &st.board,
             pitwall_core::hooks::HookKind::Stop,
-            &pitwall_core::hooks::HookPayload {
-                session_id: "s1".into(),
-                cwd: Some(dir.path().to_owned()),
-                ..Default::default()
-            },
+            "s1",
+            dir.path(),
             jiff::Timestamp::now(),
         );
         st.board.flush();
-        let msg = tokio::time::timeout(Duration::from_secs(5), ws.next())
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
-        let v: serde_json::Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+        let v = next_skipping_removed(&mut ws).await;
         assert_eq!(v["type"], "session.upserted");
     }
 
@@ -2248,6 +2253,7 @@ mod tests {
     async fn permission_timeout_returns_204_without_any_decision() {
         let dir = tempfile::tempdir().unwrap();
         let mut st = with_app(state(dir.path()));
+        owned_as(&st, "s1", dir.path());
         st.permission_timeout = Duration::from_millis(50);
 
         let (s, _, body) = send(&st, permission_hook("s1", dir.path())).await;
@@ -2273,6 +2279,7 @@ mod tests {
     async fn ask_user_question_is_not_a_permission_card() {
         let dir = tempfile::tempdir().unwrap();
         let st = with_app(state(dir.path()));
+        owned_as(&st, "s1", dir.path());
         let hook = authed("POST", "/hooks/PermissionRequest")
             .body(json_body(json!({
                 "session_id": "s1",
@@ -2300,6 +2307,7 @@ mod tests {
     async fn permission_without_any_ui_returns_204_at_once() {
         let dir = tempfile::tempdir().unwrap();
         let st = state(dir.path());
+        owned_as(&st, "s1", dir.path());
         assert_eq!(st.ws_clients.load(std::sync::atomic::Ordering::SeqCst), 0);
         let (s, _, body) = tokio::time::timeout(
             Duration::from_secs(5),
@@ -2321,11 +2329,33 @@ mod tests {
         ));
     }
 
+    /// pitwall이 띄우지 않은 세션(tag 없음, 모르는 tag)의 권한 요청은 앱이 있어도 기다리지 않고 바로 204.
+    /// 카드도 세션도 만들지 않는다. Claude Code가 터미널에서 묻는다 (DESIGN.md 2장, 4.4).
+    #[tokio::test]
+    async fn permission_from_outside_session_returns_204_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = with_app(state(dir.path()));
+        let unknown = uuid::Uuid::new_v4().to_string();
+        for tag in [None, Some(unknown.as_str()), Some("not-a-uuid")] {
+            let mut r = permission_hook("outside", dir.path());
+            if let Some(tag) = tag {
+                r.headers_mut().insert(TAG_HEADER, tag.parse().unwrap());
+            }
+            let (s, _, body) = tokio::time::timeout(Duration::from_secs(5), send(&st, r))
+                .await
+                .expect("50초를 기다리지 않는다");
+            assert_eq!(s, StatusCode::NO_CONTENT, "{tag:?}");
+            assert!(body.is_empty(), "{tag:?}: {body}");
+        }
+        assert!(st.board.sessions(None).is_empty());
+    }
+
     /// 마지막 `/ws` 연결이 끊기면 기다리던 hook은 결정 없이 바로 끝난다.
     #[tokio::test]
     async fn last_ws_disconnect_ends_waiting_permission_without_decision() {
         let dir = tempfile::tempdir().unwrap();
         let (mut st, port) = serve_on_random_port(dir.path()).await;
+        owned_as(&st, "s1", dir.path());
         let ws = connect_ws(port).await;
         wait_for_ws_clients(&st, 1).await;
         st.port = 7311;
@@ -2365,6 +2395,7 @@ mod tests {
     async fn permission_with_only_a_cli_connection_returns_204_at_once() {
         let dir = tempfile::tempdir().unwrap();
         let (mut st, port) = serve_on_random_port(dir.path()).await;
+        owned_as(&st, "s1", dir.path());
         let mut cli = connect_ws_as_cli(port).await;
         // 스냅샷을 받았으면 서버는 이미 연결을 셌다(셌다면).
         read_snapshot(&mut cli).await;
@@ -2385,6 +2416,7 @@ mod tests {
     async fn last_app_disconnect_ends_waiting_permission_even_with_cli_connected() {
         let dir = tempfile::tempdir().unwrap();
         let (mut st, port) = serve_on_random_port(dir.path()).await;
+        owned_as(&st, "s1", dir.path());
         let mut cli = connect_ws_as_cli(port).await;
         read_snapshot(&mut cli).await;
         let app = connect_ws(port).await;
@@ -2421,6 +2453,7 @@ mod tests {
     async fn allow_from_board_is_returned_to_the_hook() {
         let dir = tempfile::tempdir().unwrap();
         let st = with_app(state(dir.path()));
+        owned_as(&st, "s1", dir.path());
         let hook = tokio::spawn({
             let st = st.clone();
             let r = permission_hook("s1", dir.path());
@@ -2456,6 +2489,7 @@ mod tests {
     async fn deny_with_message_is_returned_to_the_hook() {
         let dir = tempfile::tempdir().unwrap();
         let st = with_app(state(dir.path()));
+        owned_as(&st, "s1", dir.path());
         let hook = tokio::spawn({
             let st = st.clone();
             let r = permission_hook("s1", dir.path());
@@ -2483,6 +2517,7 @@ mod tests {
     async fn terminal_answer_ends_waiting_hook_without_decision() {
         let dir = tempfile::tempdir().unwrap();
         let st = with_app(state(dir.path()));
+        owned_as(&st, "s1", dir.path());
         let hook = tokio::spawn({
             let st = st.clone();
             let r = permission_hook("s1", dir.path());
@@ -2514,6 +2549,7 @@ mod tests {
     async fn permission_answer_errors() {
         let dir = tempfile::tempdir().unwrap();
         let st = with_app(state(dir.path()));
+        owned_as(&st, "s1", dir.path());
         let _hook = tokio::spawn({
             let st = st.clone();
             let r = permission_hook("s1", dir.path());
@@ -2567,6 +2603,7 @@ mod tests {
         use futures_util::StreamExt;
         let dir = tempfile::tempdir().unwrap();
         let (mut st, port) = serve_on_random_port(dir.path()).await;
+        owned_as(&st, "s1", dir.path());
         let mut ws = connect_ws(port).await;
         wait_for_ws_clients(&st, 1).await;
         // 같은 보드에 프로세스 안에서 보낼 요청은 테스트 HOST(7311)에 맞춘다.
@@ -2641,6 +2678,7 @@ mod tests {
     async fn end_to_end_hook_prints_board_decision() {
         let dir = tempfile::tempdir().unwrap();
         let (st, port) = serve_on_random_port(dir.path()).await;
+        owned_as(&st, "s1", dir.path());
         let st = with_app(st);
         let hook = tokio::spawn({
             let cwd = dir.path().to_owned();
@@ -2668,6 +2706,7 @@ mod tests {
         let listener = tokio::net::TcpListener::bind(bind_addr(0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let mut st = state(dir.path());
+        owned_as(&st, "s1", dir.path());
         st.port = port;
         st.permission_timeout = Duration::from_millis(100);
         let app = router(st);
@@ -2755,7 +2794,7 @@ mod tests {
             .as_str()
             .unwrap()
             .to_owned();
-        // 폴더가 탭과 다르면 묶지 않는다(끝난 부모의 pid가 다시 쓰인 경우 대비).
+        // 폴더가 탭과 다르면 묶지 않고 버린다(끝난 부모의 pid가 다시 쓰인 경우 대비).
         let r = authed("POST", "/hooks/SessionStart")
             .header(AGENT_HEADER, "codex")
             .header(PID_HEADER, pid.to_string())
@@ -2765,11 +2804,9 @@ mod tests {
             .unwrap();
         assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
         let v = sessions_json(&st).await;
+        assert_eq!(v.as_array().unwrap().len(), 2, "{v}");
         assert!(
-            v.as_array()
-                .unwrap()
-                .iter()
-                .any(|r| r["id"] == "elsewhere" && r["origin"]["kind"] == "observed"),
+            v.as_array().unwrap().iter().all(|r| r["id"] != "elsewhere"),
             "{v}"
         );
         let r = authed("POST", "/hooks/SessionStart")
@@ -2781,13 +2818,8 @@ mod tests {
             .unwrap();
         assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
         let v = sessions_json(&st).await;
-        let rows: Vec<_> = v
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|r| r["id"] != "elsewhere")
-            .collect();
-        assert_eq!(rows.len(), 2, "observed 세션이 새로 생기지 않는다: {v}");
+        let rows: Vec<_> = v.as_array().unwrap().iter().collect();
+        assert_eq!(rows.len(), 2, "세션이 새로 생기지 않는다: {v}");
         assert!(rows.iter().any(|r| r["id"] == "cx2"), "{v}");
         assert!(
             rows.iter().any(|r| r["id"] == ids[0].as_str()),
@@ -2809,54 +2841,44 @@ mod tests {
                 .unwrap();
             assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
             let after = sessions_json(&st).await;
-            assert_eq!(after.as_array().unwrap().len(), 3);
+            assert_eq!(after.as_array().unwrap().len(), 2);
             assert!(after.as_array().unwrap().iter().all(|row| row["id"] != id));
         }
         st.launcher.end_all();
     }
 
-    #[tokio::test]
-    async fn observed_codex_hook_creates_codex_session() {
-        let dir = tempfile::tempdir().unwrap();
-        let st = state(dir.path());
-        let r = authed("POST", "/hooks/SessionStart")
-            .header(AGENT_HEADER, "codex")
-            .body(json_body(
-                json!({"session_id": "o1", "cwd": dir.path(), "source": "startup"}),
-            ))
-            .unwrap();
-        assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
-        assert_eq!(sessions_json(&st).await[0]["agent"], "codex");
-    }
-
-    /// 표시 없이 복사된 옛 hook으로 와도 `turn_id`가 있으면 Codex다.
+    /// 표시 없이 복사된 옛 hook으로 와도 `turn_id`가 있으면 Codex로 보고 같은 폴더의 안 묶인 Codex 탭에 붙인다.
+    /// `turn_id`가 없으면 Claude hook이라 짐작하지 않고 버린다.
     #[tokio::test]
     async fn turn_id_without_header_is_codex() {
         let dir = tempfile::tempdir().unwrap();
         let st = state(dir.path());
+        let tag = uuid::Uuid::new_v4();
+        st.board.register_owned_as(
+            tag,
+            dir.path().to_owned(),
+            None,
+            pitwall_core::agent::Agent::Codex,
+            jiff::Timestamp::now(),
+        );
+        let r = authed("POST", "/hooks/UserPromptSubmit")
+            .body(json_body(
+                json!({"session_id": "c9", "cwd": dir.path(), "prompt": "x"}),
+            ))
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(st.board.session_id_for_tag(tag), Some(tag.to_string()));
         let r = authed("POST", "/hooks/UserPromptSubmit")
             .body(json_body(
                 json!({"session_id": "o2", "turn_id": "t", "cwd": dir.path(), "prompt": "x"}),
             ))
             .unwrap();
         assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
-        let r = authed("POST", "/hooks/UserPromptSubmit")
-            .body(json_body(
-                json!({"session_id": "c9", "cwd": dir.path(), "prompt": "x"}),
-            ))
-            .unwrap();
-        send(&st, r).await;
         let v = sessions_json(&st).await;
-        let agent_of = |id: &str| {
-            v.as_array()
-                .unwrap()
-                .iter()
-                .find(|s| s["id"] == id)
-                .unwrap()["agent"]
-                .clone()
-        };
-        assert_eq!(agent_of("o2"), "codex");
-        assert_eq!(agent_of("c9"), "claude");
+        assert_eq!(v.as_array().unwrap().len(), 1, "{v}");
+        assert_eq!(v[0]["id"], "o2");
+        assert_eq!(v[0]["agent"], "codex");
+        assert_eq!(v[0]["status"], "working");
     }
 
     #[tokio::test]
@@ -2913,6 +2935,24 @@ mod tests {
         let (st, port) = serve_on_random_port(dir.path()).await;
         let st = with_app(st);
         let cwd = dir.path().to_owned();
+        let tag = uuid::Uuid::new_v4();
+        st.board.register_owned_as(
+            tag,
+            cwd.clone(),
+            None,
+            pitwall_core::agent::Agent::Codex,
+            jiff::Timestamp::now(),
+        );
+        st.board.handle_hook_tagged(
+            pitwall_core::hooks::HookKind::SessionStart,
+            &pitwall_core::hooks::HookPayload {
+                session_id: "cx".into(),
+                cwd: Some(cwd.clone()),
+                ..Default::default()
+            },
+            Some(tag),
+            jiff::Timestamp::now(),
+        );
         let hook = tokio::task::spawn_blocking(move || {
             let rt = crate::runtime::Runtime {
                 port,
@@ -4007,13 +4047,11 @@ trusted_hash = \"sha256:x\"
         let (_, _, body) = send(&st, get("/api/discover")).await;
         assert!(names_under_work(&body).is_empty(), "{body}");
 
-        st.board.handle_hook(
+        owned_hook(
+            &st.board,
             pitwall_core::hooks::HookKind::SessionStart,
-            &pitwall_core::hooks::HookPayload {
-                session_id: "s1".into(),
-                cwd: Some(work.join("seen")),
-                ..Default::default()
-            },
+            "s1",
+            &work.join("seen"),
             jiff::Timestamp::now(),
         );
         let (s, _, body) = send(&st, get("/api/discover")).await;

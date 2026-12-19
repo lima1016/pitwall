@@ -84,19 +84,6 @@ pub fn pick_project<'a>(projects: &'a [Value], wanted: &str, cwd: &Path) -> CliR
         })
 }
 
-fn require_owned(session: &Value, what: &str) -> CliResult {
-    if tag_of(session).is_some() {
-        return Ok(());
-    }
-    Err(CliError::new(
-        Exit::Refused,
-        format!(
-            "cannot {what} session {}: pitwall did not start it, so it has no terminal for it",
-            str_field(session, "id").unwrap_or_default()
-        ),
-    ))
-}
-
 pub fn sessions(ctx: &Ctx, project: Option<&str>, json: bool, out: &mut dyn Write) -> CliResult {
     let conn = Conn::load(&ctx.runtime_path)?;
     let projects = as_list(conn.get("/api/projects")?)?;
@@ -209,11 +196,7 @@ fn follow(
     check: impl Fn(&Tracked) -> Verdict,
 ) -> CliResult {
     loop {
-        // observed 세션은 id가 바뀌지 않으니 지워지면 곧 사라진 것이다.
-        let gone_at = t.removed_at.map(|at| match t.tag() {
-            Some(_) => at + REMOVED_GRACE,
-            None => at,
-        });
+        let gone_at = t.removed_at.map(|at| at + REMOVED_GRACE);
         if gone_at.is_none() {
             match check(t) {
                 Verdict::Done => return Ok(()),
@@ -293,7 +276,6 @@ pub fn wait(
 
 /// `send`를 보내도 되는 세션인지 (DESIGN.md 4.7). 권한 프롬프트에 글자를 넣는 것은 `--force`만.
 pub fn check_send(session: &Value, force: bool) -> CliResult {
-    require_owned(session, "send to")?;
     let id = str_field(session, "id").unwrap_or_default();
     let status = str_field(session, "status").unwrap_or_default();
     if is_terminal(status) {
@@ -344,7 +326,6 @@ pub fn send(ctx: &Ctx, id: &str, text: &str, enter: bool, force: bool) -> CliRes
 pub fn stop(ctx: &Ctx, id: &str) -> CliResult {
     let conn = Conn::load(&ctx.runtime_path)?;
     let session = find_session(&conn, id)?;
-    require_owned(&session, "stop")?;
     let path = format!(
         "/api/sessions/{}/stop",
         encode(str_field(&session, "id").unwrap_or_default())
@@ -372,7 +353,6 @@ pub fn tail(
     let conn = Conn::load(&ctx.runtime_path)?;
     let mut ws = Ws::connect(&conn)?;
     let session = find_session(&conn, id)?;
-    require_owned(&session, "tail")?;
     let mut tracked = Tracked::new(session);
     // 이 연결은 터미널 하나만 attach하므로 오는 pty.output은 모두 이 세션의 것이다.
     ws.attach(tracked.id())?;
@@ -596,13 +576,11 @@ mod tests {
     }
 
     #[test]
-    fn send_is_refused_for_observed_ended_and_permission_prompts() {
+    fn send_is_refused_for_ended_and_permission_prompts() {
         let owned = |status: &str| {
             json!({"id": "s1", "status": status,
                    "origin": {"kind": "owned", "tag": "3f0c1c4e-0000-4000-8000-000000000001"}})
         };
-        let observed = json!({"id": "s2", "status": "working", "origin": {"kind": "observed"}});
-        assert_eq!(check_send(&observed, true).unwrap_err().exit, Exit::Refused);
         for status in ["ended", "failed", "stopped"] {
             assert_eq!(
                 check_send(&owned(status), true).unwrap_err().exit,

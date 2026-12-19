@@ -202,7 +202,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | DELETE | `/api/projects/:id/groups/:group_id` | 그룹 풀기(세션 `group: null`). 204 / 404 |
 | GET | `/api/sessions` | `?project=` |
 | POST | `/api/sessions` | `{ project_id, location, branch?, base?, worktree?, prompt?, resume?, team?, member? }`(4.6, `team`은 4.9). `location` = `new_worktree`\|`existing_worktree`\|`main_folder`. 성공 응답에만 선택 필드 `launch_ms` `{ path, git, worktree?, include?, spawn, total }`(밀리초), `include_skipped?`(4.6, 0이면 없음) |
-| POST | `/api/sessions/:id/stop` | 끝난 세션 400 |
+| POST | `/api/sessions/:id/stop` | 세션 중지(끝난 세션이면 그대로 204) |
 | DELETE | `/api/sessions/:id` | 끝난 세션만(그 밖 400), 404, 204 + `session.removed` |
 | PATCH | `/api/sessions/:id` | `{ name?: string\|null, group?: string\|null }`. 키 없음 = 그대로, `null` = 지움. 이름 40자·제어 문자 400, 그 프로젝트 그룹만. 전부 아니면 무. 팀원 이름은 비우기·쉼표·`all` 400 `invalid_name`, 팀 안에서 겹치면 409 `duplicate_name`. 200 + `Session`, `updated_at` 그대로. id 또는 tag |
 | POST | `/api/sessions/:id/permission` | `{ request_id, decision: "allow"\|"deny", message? }`. 없거나 끝난 요청 404 |

@@ -508,34 +508,6 @@ fn send_and_tail_through_the_terminal() {
 }
 
 #[test]
-fn observed_sessions_have_no_terminal_to_send_stop_or_tail() {
-    let server = Server::start();
-    let ctx = &server.ctx;
-    server.hook(HookKind::UserPromptSubmit, "obs-1", None);
-    let table = ok(ctx, &["sessions"]);
-    assert!(
-        table.contains("obs-1") && table.contains("observed"),
-        "{table}"
-    );
-    for args in [
-        &["send", "obs-1", "hi"][..],
-        &["stop", "obs-1"][..],
-        &["tail", "obs-1"][..],
-    ] {
-        assert_eq!(exit_of(ctx, args), Exit::Refused, "{args:?}");
-    }
-    // 기다리기는 observed 세션도 된다.
-    server.hook(HookKind::Stop, "obs-1", None);
-    assert_eq!(
-        ok(
-            ctx,
-            &["wait", "obs-1", "--until", "idle", "--timeout", "10s"]
-        ),
-        "obs-1 idle\n"
-    );
-}
-
-#[test]
 fn send_refuses_a_session_waiting_for_a_permission_answer_without_force() {
     let server = Server::start();
     let ctx = &server.ctx;

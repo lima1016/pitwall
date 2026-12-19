@@ -408,7 +408,7 @@ impl Attached {
     fn note_event(&self, event: &BoardEvent) {
         match event {
             BoardEvent::SessionUpserted { session } => {
-                if let Some(f) = session.origin.tag().and_then(|tag| self.tasks.get(&tag)) {
+                if let Some(f) = self.tasks.get(&session.origin.tag()) {
                     set_id(&f.id, &session.id);
                 }
             }
@@ -1249,13 +1249,11 @@ mod tests {
         assert_eq!(SNAPSHOT_END, r#"{"type":"board.snapshot_end"}"#);
 
         for id in ["s1", "s2"] {
-            b.handle_hook(
+            crate::server::tests::owned_hook(
+                &b,
                 pitwall_core::hooks::HookKind::Stop,
-                &pitwall_core::hooks::HookPayload {
-                    session_id: id.into(),
-                    cwd: Some(dir.path().to_owned()),
-                    ..Default::default()
-                },
+                id,
+                dir.path(),
                 jiff::Timestamp::now(),
             );
         }
@@ -1344,7 +1342,7 @@ mod tests {
     fn only_full_input_queue_counts_as_dropped_input() {
         assert!(input_dropped(&PtyAccessError::Pty(PtyError::InputBusy)));
         assert!(!input_dropped(&PtyAccessError::Pty(PtyError::Exited)));
-        assert!(!input_dropped(&PtyAccessError::NotOwned));
+        assert!(!input_dropped(&PtyAccessError::NotFound));
     }
 
     /// 출력의 현재 id는 보드 이벤트로 바뀐다 (출력 조각마다 보드를 뒤지지 않는다).
@@ -1370,7 +1368,9 @@ mod tests {
         // 다른 세션의 이벤트는 건드리지 않는다.
         let mut other = session.clone();
         other.id = "x".into();
-        other.origin = pitwall_core::session::Origin::Observed;
+        other.origin = pitwall_core::session::Origin::Owned {
+            tag: Uuid::new_v4(),
+        };
         attached.note_event(&BoardEvent::SessionUpserted {
             session: Box::new(other),
         });
