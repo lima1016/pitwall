@@ -128,9 +128,8 @@ class _PetSettingsPaneState extends State<PetSettingsPane> {
               for (final option in BuiltinPet.values) ...[
                 const SizedBox(height: S.s1 + 2),
                 _PetTile(
-                  key: ValueKey('pet-tile-${option.id ?? 'builtin'}'),
+                  key: ValueKey('pet-tile-${option.id}'),
                   name: switch (option) {
-                    BuiltinPet.pit => L.petBuiltinName,
                     BuiltinPet.mong => L.petMong,
                     BuiltinPet.somi => L.petSomi,
                   },

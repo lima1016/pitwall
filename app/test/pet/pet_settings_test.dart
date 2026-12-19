@@ -9,7 +9,15 @@ import 'package:pitwall_app/pet/pet_svg.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 
 void main() {
-  test('사라진 내장 펫은 기본 피트로 돌아가고 사용자 펫과 설정은 유지한다', () {
+  test('기본 선택(null)과 없앤 피트·코니는 몽이로 보인다', () {
+    for (final id in [null, '@bunny']) {
+      final settings = PetSettings.fromJson({'selected': id});
+      expect(settings.builtin, BuiltinPet.mong);
+      expect(settings.toJson()['selected'], isNull);
+    }
+  });
+
+  test('사라진 내장 펫은 기본 몽이로 돌아가고 사용자 펫과 설정은 유지한다', () {
     final settings = PetSettings.fromJson({
       'selected': '@retired',
       'size': 112,
@@ -17,7 +25,7 @@ void main() {
         {'id': 'cat1', 'name': '고양이', 'slots': ['base']},
       ],
     });
-    expect(settings.builtin, BuiltinPet.pit);
+    expect(settings.builtin, BuiltinPet.mong);
     expect(settings.toJson()['selected'], isNull);
     expect(settings.size, 112);
     expect(settings.pets.single.id, 'cat1');

@@ -724,7 +724,6 @@ abstract class Strings {
   String get petBubble;
   String get petBubbleHint;
   String get petList;
-  String get petBuiltinName;
   String get petMong;
   String get petSomi;
   String get petInUse;

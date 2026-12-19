@@ -65,71 +65,6 @@ void main() {
     expect(debugPetClocksRunning, 0);
   });
 
-  // 시안과 같은 24fps 시계에서 볼 아래, 꼬리, 깃발 뒤쪽을 확인한다.
-  for (final (pet, frame, x, y) in [(BuiltinPet.pit, 16, 310, 228)]) {
-    testWidgets('${pet.name} 작업 중 볼과 꼬리의 원화를 보존하고 깃발 잔상을 남기지 않는다', (tester) async {
-      await showPet(tester, pet, PetMood.working);
-      final clock = ValueNotifier(frame / 24);
-      addTearDown(clock.dispose);
-      final active = CrewPainter(pet: pet, mood: PetMood.working, image: painter(tester).image, clock: clock, start: 0);
-      final recorder = ui.PictureRecorder();
-      active.paint(Canvas(recorder)..translate(16, 16), const Size.square(416));
-      final picture = recorder.endRecording();
-      await tester.runAsync(() async {
-        final image = await picture.toImage(448, 448);
-        try {
-          final data = (await image.toByteData(format: ui.ImageByteFormat.rawStraightRgba))!;
-          final offset = (y * image.width + x) * 4;
-          expect(data.getUint8(offset + 3), greaterThan(220));
-        } finally {
-          image.dispose();
-          picture.dispose();
-        }
-      });
-    });
-  }
-
-  // 움직임과 무관하게 양쪽 눈 안에만 나타나는 집중 표시를 원화 좌표에서 확인한다.
-  for (final (pet, left, right, gleam) in [
-    (BuiltinPet.pit, const Offset(287, 255), const Offset(414, 221), const Color(0xff6bfaff)),
-  ]) {
-    testWidgets('피트는 작업 중에도 원래 눈빛을 유지한다', (tester) async {
-      await showPet(tester, pet, PetMood.working);
-      final active = painter(tester);
-      final source = active.image;
-      expect((source.width, source.height), (627, 627));
-      Future<List<int>> highlights() async {
-        final recorder = ui.PictureRecorder();
-        active.paint(Canvas(recorder), const Size.square(627));
-        final picture = recorder.endRecording();
-        return (await tester.runAsync(() async {
-          final image = await picture.toImage(627, 627);
-          try {
-            final data = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
-            int count(Offset eye) {
-              var n = 0;
-              for (var y = eye.dy.toInt() - 10; y < eye.dy + 54; y++) {
-                for (var x = eye.dx.toInt() - 48; x < eye.dx + 48; x++) {
-                  if (data.getUint32((627 * y + x) * 4) == ((gleam.toARGB32() << 8 | 255) & 0xffffffff)) n++;
-                }
-              }
-              return n;
-            }
-
-            return [count(left), count(right)];
-          } finally {
-            image.dispose();
-            picture.dispose();
-          }
-        }))!;
-      }
-
-      expect(await highlights(), everyElement(lessThan(10)));
-      await tester.pump(const Duration(milliseconds: 145));
-      expect(await highlights(), everyElement(lessThan(10)));
-    });
-  }
-
   test('몽이는 몸을 낮춘 뒤 입을 두 번 벌려 짖고 토끼 인형을 물어서 흔들다가 내려놓는다', () {
     expect(
       [
@@ -372,27 +307,6 @@ void main() {
     }
   });
   for (final pet in BuiltinPet.values) {
-    if (pet == BuiltinPet.pit) {
-      testWidgets('${pet.name} 작업 시작 효과는 한 번만 진행되고 동작 줄이기에서는 정지한다', (tester) async {
-        await showPet(tester, pet, PetMood.working);
-        expect(painter(tester).focus, 0);
-        await tester.pump(const Duration(milliseconds: 65));
-        expect(painter(tester).focus, inExclusiveRange(0, 1));
-        await tester.pump(const Duration(milliseconds: 80));
-        expect(painter(tester).focus, 1);
-        await tester.pump(const Duration(seconds: 7));
-        await showPet(tester, pet, PetMood.working);
-        expect(painter(tester).focus, 1);
-        await showPet(tester, pet, PetMood.waiting);
-        expect(painter(tester).focus, 0);
-        await showPet(tester, pet, PetMood.working, reduce: true);
-        expect(painter(tester).focus, 1);
-        expect(debugPetClocksRunning, 0);
-        final still = await pixels(tester);
-        await tester.pump(const Duration(seconds: 1));
-        expect(await pixels(tester), equals(still));
-      });
-    }
     testWidgets('${pet.name} 네 상태 모두 움직이고 완료 후에는 한 번만 뛴다', (tester) async {
       for (final mood in PetMood.values) {
         await showPet(tester, pet, mood);

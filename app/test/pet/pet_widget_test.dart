@@ -98,8 +98,8 @@ final figure = find.byKey(const ValueKey('pet-figure'));
 final bubble = find.byKey(const ValueKey('pet-bubble'));
 
 void main() {
-  test('내장 펫 세 마리의 상태별 원화만 앱에 포함한다', () {
-    expect(BuiltinPet.values, [BuiltinPet.pit, BuiltinPet.mong, BuiltinPet.somi]);
+  test('내장 펫 두 마리의 상태별 원화만 앱에 포함한다', () {
+    expect(BuiltinPet.values, [BuiltinPet.mong, BuiltinPet.somi]);
     final files = Directory('assets/pets').listSync().whereType<File>().map((file) => file.uri.pathSegments.last);
     expect(files.where((name) => name.endsWith('.png')), unorderedEquals([
       for (final pet in BuiltinPet.values)
@@ -108,7 +108,7 @@ void main() {
     ]));
   });
 
-  for (final (id, name) in [(null, 'pit'), ('@mong', 'mong'), ('@somi', 'somi')]) {
+  for (final (id, name) in [(null, 'mong'), ('@mong', 'mong'), ('@somi', 'somi')]) {
     testWidgets('$name 펫은 세션 상태에 따라 네 그림을 바꿔 보여준다', (tester) async {
       final h = await pumpLayer(
         tester,
@@ -504,8 +504,9 @@ void main() {
       expect(find.descendant(of: find.byKey(const ValueKey('pet-tile-@mong')), matching: find.text('몽이')), findsOneWidget);
       expect(find.byKey(const ValueKey('pet-tile-@classic')), findsNothing);
       expect(find.descendant(of: find.byKey(const ValueKey('pet-tile-@somi')), matching: find.text('솜이')), findsOneWidget);
-      for (final id in ['@mong', '@somi', null]) {
-        final tile = find.byKey(ValueKey('pet-tile-${id ?? 'builtin'}'));
+      expect(find.byKey(const ValueKey('pet-tile-builtin')), findsNothing);
+      for (final id in ['@somi', '@mong']) {
+        final tile = find.byKey(ValueKey('pet-tile-$id'));
         await tester.ensureVisible(tile);
         await tester.tap(tile);
         await tester.pumpAndSettle();
@@ -519,7 +520,7 @@ void main() {
     testWidgets('켜기·말풍선을 바꾸면 저장된다. 위치 선택은 없다(끌어서 놓는다)', (tester) async {
       final (pet, store) = await pumpMenu(tester);
       expect(find.text(ko.petEnabled), findsOneWidget);
-      expect(find.text(ko.petBuiltinName), findsOneWidget);
+      expect(find.text(ko.petMong), findsOneWidget);
       expect(find.byKey(const ValueKey('pet-seg-PetPosition.corner')), findsNothing);
       await tester.tap(find.descendant(of: find.byKey(const ValueKey('pet-bubble-toggle')), matching: find.byType(Switch)));
       await tester.pumpAndSettle();
