@@ -1235,6 +1235,38 @@ void main() {
     });
   });
 
+  test('지워진 세션의 입력 기록은 정리 두 번 뒤 잊는다 (id 교체 틈에는 남긴다)', () {
+    final clock = FakeClock();
+    final hub = PtyHub(clock: clock.call)..connected(Wire().send);
+    void sweep() {
+      clock.advance(const Duration(seconds: 2));
+      hub.handleOutput('other', b64('x'));
+    }
+
+    hub.noteSession(owned('t1', 't1'));
+    hub.input('t1', 'abc');
+    expect(hub.lineDirty('t1'), isTrue);
+    expect(hub.inputCount('t1'), 1);
+
+    // 첫 hook으로 id가 tag → claude id로 바뀌는 틈(옛 id 지움 → 새 id)에 정리가 돌아도 남긴다.
+    hub.forgetSession('t1');
+    sweep();
+    hub.noteSession(owned('claude-1', 't1'));
+    sweep();
+    sweep();
+    expect(hub.lineDirty('t1'), isTrue);
+    expect(hub.inputCount('t1'), 1);
+
+    // 세션이 정말 사라지면 두 번째 정리에서 잊는다.
+    hub.forgetSession('claude-1');
+    sweep();
+    expect(hub.inputCount('t1'), 1, reason: '한 번으로는 지우지 않는다');
+    sweep();
+    expect(hub.inputCount('t1'), 0);
+    expect(hub.lineDirty('t1'), isFalse);
+    expect(hub.tagStateCount, 0);
+  });
+
   test('지워진 세션의 id → tag는 잊는다 (오래 켜 두어도 쌓이지 않는다)', () {
     final hub = PtyHub()..connected(Wire().send);
     for (var i = 0; i < 100; i++) {
