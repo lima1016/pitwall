@@ -131,7 +131,7 @@ void main() {
       file.parent.createSync(recursive: true);
       for (final name in ['mugunghwa', 'pit', 'pi', 'coni']) {
         file.writeAsStringSync(jsonEncode({
-          'palette': name, 'last_pet_palette': name, 'theme': 'dark', 'pet': {'selected': '@bunny'},
+          'palette': name, 'last_pet_palette': name, 'theme': 'dark', 'pet': {'selected': '@somi'},
         }));
         final store = SettingsStore(file);
         expect(store.loadPalette(), PaletteChoice.sketchbook);
@@ -141,7 +141,7 @@ void main() {
         final saved = jsonDecode(file.readAsStringSync()) as Map;
         expect(saved.containsKey('last_pet_palette'), isFalse);
         expect(saved['theme'], 'dark');
-        expect(saved['pet']['selected'], '@bunny');
+        expect(saved['pet']['selected'], '@somi');
       }
     });
 

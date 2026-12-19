@@ -1460,13 +1460,10 @@ class KoStrings extends Strings {
   @override
   final petList = '펫';
   @override
-  final petBuiltinName = '피트 (기본)';
   @override
   final petMong = '몽이';
   @override
   final petSomi = '솜이';
-  @override
-  final petBunny = '코니';
   @override
   final petInUse = '사용 중';
   @override
