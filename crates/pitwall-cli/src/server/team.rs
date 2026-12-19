@@ -2854,6 +2854,72 @@ mod tests {
             .unwrap_or_default()
     }
 
+    /// 세션 안에서 온 `/ws`는 남의 리더 터미널을 attach하지 못한다(확인 코드가 거기에만 있다, DESIGN.md 4.9).
+    #[tokio::test]
+    async fn session_ws_cannot_attach_to_another_sessions_leader_terminal() {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        static CALLER: std::sync::Mutex<Option<uuid::Uuid>> = std::sync::Mutex::new(None);
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, _team, leader, api) = leader_team(dir.path()).await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        st.port = port;
+        st.caller_in_session = |_, _| *CALLER.lock().unwrap();
+        let app = super::super::router(st.clone())
+            .into_make_service_with_connect_info::<std::net::SocketAddr>();
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let tag = |s: &Session| Some(tag_of(s).parse::<uuid::Uuid>().unwrap());
+        for (caller, target, refused) in [
+            (tag(&api), &leader, true),
+            (tag(&api), &api, false),
+            (tag(&leader), &leader, false),
+        ] {
+            *CALLER.lock().unwrap() = caller;
+            let mut request = format!("ws://127.0.0.1:{port}/ws")
+                .into_client_request()
+                .unwrap();
+            request.headers_mut().insert(
+                axum::http::header::AUTHORIZATION,
+                format!("Bearer {TOKEN}").parse().unwrap(),
+            );
+            let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+            super::super::tests::read_snapshot(&mut ws).await;
+            ws_send(
+                &mut ws,
+                json!({"type": "pty.attach", "session_id": target.id}),
+            )
+            .await;
+            // 서버는 차례로 처리한다: 거절이면 attach_failed가 이 표시보다 먼저 온다.
+            ws_send(
+                &mut ws,
+                json!({"type": "pty.input", "session_id": "nope", "data": ""}),
+            )
+            .await;
+            let first = loop {
+                let msg = tokio::time::timeout(Duration::from_secs(5), ws.next())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap();
+                let v: Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+                let t = v["type"].as_str().unwrap_or_default().to_owned();
+                if t == "pty.attach_failed" || t == "pty.input_failed" {
+                    break v;
+                }
+                assert!(!refused || t != "pty.output", "거절된 터미널의 출력");
+            };
+            if refused {
+                assert_eq!(
+                    first,
+                    json!({"type": "pty.attach_failed", "session_id": target.id, "error": "from_session"})
+                );
+            } else {
+                assert_ne!(first["type"], "pty.attach_failed", "{caller:?}");
+            }
+        }
+        stop_all(&st);
+    }
+
     #[tokio::test]
     async fn leader_allows_member_request_with_reason() {
         let dir = tempfile::tempdir().unwrap();

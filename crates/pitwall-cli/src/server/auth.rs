@@ -20,9 +20,9 @@ pub const WS_PROTOCOL: &str = "pitwall";
 pub const CLIENT_HEADER: &str = "x-pitwall-client";
 pub const CLI_CLIENT: &str = "cli";
 
-/// 세션 안에서 온 `/ws` 연결 표시. ws가 보기 전용으로 다룬다 (DESIGN.md 7장 12).
+/// 세션 안에서 온 `/ws` 연결 표시와 그 세션의 tag. ws가 보기 전용으로 다룬다 (DESIGN.md 7장 12).
 #[derive(Clone, Copy, Debug)]
-pub struct FromSession;
+pub struct FromSession(pub Uuid);
 
 /// 세션 안에서 와도 받는 요청 (DESIGN.md 7장 12). hook·상태 줄·팀 명령과 CLI 조회.
 /// `/ws`는 받되 보기 전용이다([`FromSession`]). 팀 명령은 보낸 세션의 tag여야 한다([`guard`]).
@@ -144,7 +144,7 @@ pub async fn guard(State(st): State<AppState>, mut req: Request, next: Next) -> 
         };
         if let Some(tag) = session {
             if is_ws {
-                req.extensions_mut().insert(FromSession);
+                req.extensions_mut().insert(FromSession(tag));
             } else if is_team {
                 // 다른 세션의 tag를 흉내 내 그 팀에 글을 넣지 못하게 한다.
                 if claimed_tag(req.headers()) != Some(tag) {
