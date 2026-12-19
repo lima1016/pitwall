@@ -266,6 +266,12 @@ pub async fn health() -> Response {
     Json(json!({ "pid": std::process::id(), "version": pitwall_core::VERSION })).into_response()
 }
 
+/// 서버를 끈다 (DESIGN.md 6.1, 7.2). 응답을 보낸 뒤 종료 신호와 같은 길로 끝난다.
+pub async fn shutdown(State(st): State<AppState>) -> Response {
+    st.shutdown.notify_one();
+    StatusCode::ACCEPTED.into_response()
+}
+
 pub async fn list_projects(State(st): State<AppState>) -> Response {
     Json(st.board.projects()).into_response()
 }

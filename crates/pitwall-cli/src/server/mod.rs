@@ -126,6 +126,8 @@ pub struct AppState {
     pub pr_cache: Arc<pr_chip::PrCache>,
     /// GitLab MR·칩 (M6.2-2, M6.5-3). 테스트 빌드 기본값은 외부 요청 없음.
     pub gitlab: Arc<dyn pitwall_core::gitlab::GitlabHttp>,
+    /// `POST /api/shutdown`이 울린다. 서버는 종료 신호처럼 끝난다 (DESIGN.md 7.2).
+    pub shutdown: Arc<tokio::sync::Notify>,
 }
 
 impl AppState {
@@ -213,6 +215,7 @@ impl AppState {
             } else {
                 Arc::new(pitwall_core::gitlab::UreqGitlab)
             },
+            shutdown: Arc::default(),
         }
     }
 
@@ -296,6 +299,7 @@ fn jira_workspace_routes() -> Router<AppState> {
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/api/health", get(api::health))
+        .route("/api/shutdown", post(api::shutdown))
         .route(
             "/api/projects",
             get(api::list_projects).post(api::add_project),
@@ -539,8 +543,15 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
     // 신호가 오면 로그 → runtime.json 지우기 → 세션 프로세스 끝내기를 먼저 하고 연결 정리는 그 뒤
     // (콘솔 닫기는 약 5초만 준다).
     let launcher = state.launcher.clone();
+    let shutdown = state.shutdown.clone();
+    let signal = async move {
+        tokio::select! {
+            r = stop::signal() => r,
+            () = shutdown.notified() => stop::StopReason::Request,
+        }
+    };
     let stopped = stop::on_stop(
-        stop::signal(),
+        signal,
         runtime_path.clone(),
         std::process::id(),
         move || launcher.end_all(),
@@ -4700,6 +4711,23 @@ trusted_hash = \"sha256:x\"
             json!({"pid": std::process::id(), "version": pitwall_core::VERSION})
         );
         assert!(!body.contains(TOKEN));
+    }
+
+    /// 앱이 서버를 끌 때 쓴다(DESIGN.md 7.2). 토큰이 있어야 하고, 받으면 종료 알림을 울린다.
+    #[tokio::test]
+    async fn shutdown_requires_token_and_signals_stop() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let r = req("POST", "/api/shutdown").body(Body::empty()).unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::UNAUTHORIZED);
+        let r = authed("GET", "/api/shutdown").body(Body::empty()).unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::METHOD_NOT_ALLOWED);
+
+        let r = authed("POST", "/api/shutdown").body(Body::empty()).unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::ACCEPTED);
+        tokio::time::timeout(Duration::from_secs(1), st.shutdown.notified())
+            .await
+            .expect("종료 알림");
     }
 
     #[tokio::test]
