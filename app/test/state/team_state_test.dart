@@ -84,6 +84,19 @@ void main() {
       expect(n, 4, reason: '같은 내용은 알리지 않는다');
     });
 
+    test('team.upserted: leader와 plan이 통째로 바뀌고, 멈춤 갱신에도 남는다', () {
+      teams.apply(TeamUpserted(team('a')));
+      const plan = TeamPlan(started: true, tasks: [TeamTask(id: 1, title: 't', spec: 's', assignee: '철수')]);
+      teams.apply(
+        const TeamUpserted(Team(id: 'a', projectId: 'p1', name: '팀', leader: 'tag-1', plan: plan)),
+      );
+      var t = teams.teams('p1').single;
+      expect((t.leader, t.plan), ('tag-1', plan));
+      teams.apply(TeamUpserted(t.withPaused(true)));
+      t = teams.teams('p1').single;
+      expect((t.paused, t.leader, t.plan), (true, 'tag-1', plan));
+    });
+
     test('team.removed: 팀과 그 메시지·안 읽은 수를 지운다', () {
       teams.apply(TeamUpserted(team('t1')));
       teams.apply(TeamMessageEvent(msg(1)));

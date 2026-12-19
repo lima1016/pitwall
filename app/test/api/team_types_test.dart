@@ -345,6 +345,7 @@ void main() {
       reply = {...teamJson(), 'plan': {'state': 'started', 'tasks': [], 'new_members': []}};
       expect((await api.startPlan('t1')).plan!.started, isTrue);
       await api.startPlan('t1', permission: ClaudePermission.auto);
+      await api.startPlan('t1', permission: ClaudePermission.claude);
       status = HttpStatus.noContent;
       await api.cancelPlan('t1');
       status = HttpStatus.created;
@@ -353,11 +354,13 @@ void main() {
       expect([for (final r in seen) (r.$1, r.$2)], [
         ('POST', '/api/teams/t1/plan/start'),
         ('POST', '/api/teams/t1/plan/start'),
+        ('POST', '/api/teams/t1/plan/start'),
         ('POST', '/api/teams/t1/plan/cancel'),
         ('POST', '/api/teams/t1/asks/9'),
       ]);
       expect(seen[1].$3, {'claude_permission': ClaudePermission.auto.wire});
-      expect(seen[3].$3, {'text': '예'});
+      expect(seen[2].$3, anyOf(isNull, isEmpty));
+      expect(seen[4].$3, {'text': '예'});
       status = HttpStatus.conflict;
       reply = {'error': 'already_answered'};
       await expectLater(

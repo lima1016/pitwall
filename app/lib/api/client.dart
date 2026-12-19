@@ -325,7 +325,7 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   /// 계획 [시작]. 새 팀원은 서버가 뒤에서 띄운다. 응답은 Team. 오류: `no_plan`·`team_paused`.
   Future<Team> startPlan(String teamId, {ClaudePermission? permission}) async {
     final json = await _send('POST', '/api/teams/${_seg(teamId)}/plan/start', {
-      if (permission != null) 'claude_permission': permission.wire,
+      if (permission != null && permission != ClaudePermission.claude) 'claude_permission': permission.wire,
     });
     return Team.fromJson(json) ?? (throw const FormatException('team'));
   }
