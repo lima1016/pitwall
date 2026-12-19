@@ -314,6 +314,9 @@ struct Shared {
     /// 끝난 PTY의 tag. 끝난 순서.
     exited: Mutex<VecDeque<Uuid>>,
     keep_exited: usize,
+    /// 서버가 죽은 뒤 남은 프로세스를 다음 시작 때 끝내려고 적어 두는 목록 ([`crate::job_ledger`]).
+    #[cfg(windows)]
+    ledger: std::sync::OnceLock<crate::job_ledger::Ledger>,
 }
 
 impl Shared {
@@ -335,6 +338,42 @@ impl Shared {
         };
         drop(removed);
     }
+
+    /// 세션이 끝났다: 남은 프로세스 목록에서 뺀다.
+    #[cfg(windows)]
+    fn forget_job(&self, tag: Uuid) {
+        if let Some(ledger) = self.ledger.get() {
+            ledger.forget(tag);
+        }
+    }
+
+    /// 살아 있는 세션 Job 안 프로세스를 읽어 남은 프로세스 목록에 알린다.
+    /// 목록을 쓰지 않으면 아무것도 읽지 않는다.
+    #[cfg(windows)]
+    fn record_jobs(&self) {
+        let Some(ledger) = self.ledger.get() else {
+            return;
+        };
+        let live: Vec<(Uuid, Arc<Pty>)> = lock(&self.ptys)
+            .iter()
+            .filter(|(_, p)| !p.exited())
+            .map(|(t, p)| (*t, p.clone()))
+            .collect();
+        let mut now = HashMap::new();
+        for (tag, pty) in live {
+            let ids = lock(&pty.tree)
+                .as_ref()
+                .and_then(|job| job.query_process_id_list().ok());
+            let Some(ids) = ids else { continue };
+            let procs = ids
+                .into_iter()
+                .filter_map(|p| u32::try_from(p).ok())
+                .filter_map(|pid| Some((pid, crate::process::birth_time(pid)?)))
+                .collect();
+            now.insert(tag, procs);
+        }
+        ledger.observe(now);
+    }
 }
 
 impl Default for PtyManager {
@@ -351,8 +390,38 @@ impl PtyManager {
                 ptys: Mutex::new(HashMap::new()),
                 exited: Mutex::new(VecDeque::new()),
                 keep_exited: keep,
+                #[cfg(windows)]
+                ledger: std::sync::OnceLock::new(),
             }),
         }
+    }
+
+    /// 살아 있는 세션 Job 안 프로세스를 `path`(`<PITWALL_HOME>/jobs.json`)에 적어 둔다 (DESIGN.md 5장).
+    /// [`crate::job_ledger::TICK`]마다 읽는 스레드를 하나 띄운다. 관리자가 없어지면 끝난다. 두 번째 부르기는 무시한다.
+    #[cfg(windows)]
+    pub fn set_job_ledger(&self, path: PathBuf) {
+        if self
+            .shared
+            .ledger
+            .set(crate::job_ledger::Ledger::new(path))
+            .is_err()
+        {
+            return;
+        }
+        let weak = Arc::downgrade(&self.shared);
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(crate::job_ledger::TICK);
+                let Some(shared) = weak.upgrade() else { return };
+                shared.record_jobs();
+            }
+        });
+    }
+
+    /// 테스트용: 세션 Job 안 프로세스를 지금 한 번 읽는다.
+    #[cfg(all(windows, test))]
+    pub(crate) fn record_jobs(&self) {
+        self.shared.record_jobs();
     }
 
     /// 프로세스를 띄운다. `SESSION_TAG_ENV=<tag>`를 넣고 부모 Claude 세션 표시([`PARENT_SESSION_ENV`])는 뺀다.
@@ -427,6 +496,8 @@ impl PtyManager {
             };
             pty.close();
             drop(pty);
+            #[cfg(windows)]
+            shared.forget_job(tag);
             shared.note_exited(tag);
             on_exit(success, code);
         });
@@ -604,6 +675,7 @@ impl PtyManager {
         #[cfg(windows)]
         {
             kill_pty(&pty, &crate::job_tree::Desktop::now());
+            self.shared.forget_job(tag);
         }
         #[cfg(not(windows))]
         kill_pty(&pty);
@@ -625,6 +697,11 @@ impl PtyManager {
             kill_pty(pty, &desk);
             #[cfg(not(windows))]
             kill_pty(pty);
+        }
+        // 정상 종료: 남은 프로세스 목록 파일을 지운다(창 있는 것만 남았고 다음 시작 때 끝낼 것이 없다).
+        #[cfg(windows)]
+        if let Some(ledger) = self.shared.ledger.get() {
+            ledger.clear();
         }
     }
 
@@ -1632,6 +1709,74 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(200));
         }
+    }
+
+    /// 살아 있는 세션 Job 안 프로세스를 `jobs.json`에 적고, 중지하면 빼서 빈 파일을 지운다 (DESIGN.md 5장).
+    #[cfg(windows)]
+    #[test]
+    fn job_ledger_lists_session_processes_until_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(crate::job_ledger::FILE);
+        let m = PtyManager::default();
+        m.set_job_ledger(path.clone());
+        let (tag, exited) = spawn(&m, spec(interactive_shell(), vec![], dir.path()));
+        let shell = m.pid(tag).expect("pid");
+
+        m.record_jobs();
+        assert!(!path.exists(), "한 번 본 것은 적지 않는다");
+        m.record_jobs();
+        let listed: Vec<(u32, u64)> =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(listed.iter().any(|&(pid, _)| pid == shell), "{listed:?}");
+
+        m.kill(tag).unwrap();
+        assert!(!path.exists(), "중지하면 지운다");
+        exited.recv_timeout(WAIT).unwrap();
+    }
+
+    /// 스스로 끝난 세션과 정상 종료(`kill_all`)도 목록에서 빠진다.
+    #[cfg(windows)]
+    #[test]
+    fn job_ledger_drops_sessions_that_exit_or_shut_down() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(crate::job_ledger::FILE);
+        let m = PtyManager::default();
+        m.set_job_ledger(path.clone());
+        let (quits, quit) = spawn(&m, spec(interactive_shell(), vec![], dir.path()));
+        let (_stays, stayed) = spawn(&m, spec(interactive_shell(), vec![], dir.path()));
+        let quitter = m.pid(quits).expect("pid");
+        m.record_jobs();
+        m.record_jobs();
+
+        m.write(quits, b"exit\r\n").unwrap();
+        quit.recv_timeout(WAIT).unwrap();
+        let listed: Vec<(u32, u64)> =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(listed.iter().all(|&(pid, _)| pid != quitter), "{listed:?}");
+        assert!(!listed.is_empty());
+
+        m.kill_all();
+        assert!(!path.exists(), "정상 종료는 파일을 지운다");
+        stayed.recv_timeout(WAIT).unwrap();
+    }
+
+    /// 서버가 죽은 뒤(관리자가 정리하지 못함) 다음 시작은 적어 둔 세션 프로세스를 끝낸다.
+    #[cfg(windows)]
+    #[test]
+    fn leftovers_from_a_dead_server_are_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(crate::job_ledger::FILE);
+        let m = PtyManager::default();
+        m.set_job_ledger(path.clone());
+        let (tag, exited) = spawn(&m, spec(interactive_shell(), vec![], dir.path()));
+        let shell = m.pid(tag).expect("pid");
+        m.record_jobs();
+        m.record_jobs();
+
+        let left = crate::job_ledger::take(&path);
+        assert!(left.iter().any(|&(pid, _)| pid == shell), "{left:?}");
+        assert!(crate::job_ledger::end_leftovers(&left) >= 1);
+        exited.recv_timeout(WAIT).unwrap();
     }
 
     /// 명령줄에 `needle`이 든 PING.EXE의 프로세스 id (PowerShell CIM 조회).

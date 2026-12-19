@@ -13,6 +13,8 @@ pub mod gitlab;
 pub mod hooks;
 pub mod jira;
 #[cfg(windows)]
+pub mod job_ledger;
+#[cfg(windows)]
 mod job_tree;
 pub mod launch;
 pub mod maintenance;

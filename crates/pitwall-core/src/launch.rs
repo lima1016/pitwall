@@ -264,6 +264,14 @@ impl Launcher {
         self
     }
 
+    /// 살아 있는 세션 Job 안 프로세스를 `path`(`<PITWALL_HOME>/jobs.json`)에 적어 둔다.
+    /// 서버가 죽은 뒤 다음 시작이 [`crate::job_ledger::end_leftovers`]로 끝낸다 (DESIGN.md 4.5). Windows만.
+    #[cfg(windows)]
+    pub fn with_job_ledger(self, path: PathBuf) -> Self {
+        self.ptys.set_job_ledger(path);
+        self
+    }
+
     /// owned 세션을 세션 hook으로 띄우는지. 켜져 있으면 서버는 owned 세션의 전역 hook 이벤트를 버린다.
     pub fn uses_session_hooks(&self) -> bool {
         self.session_settings.is_some()
