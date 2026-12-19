@@ -5,6 +5,7 @@
 mod commands;
 mod format;
 mod http;
+mod mcp;
 mod track;
 mod ws;
 
@@ -110,6 +111,9 @@ pub enum Command {
         #[command(subcommand)]
         cmd: TeamCmd,
     },
+    /// Team tools as an MCP server on stdio (started by Claude Code in a pitwall team session)
+    #[command(hide = true)]
+    Mcp,
     /// Stop an owned session. Does not ask for confirmation
     Stop {
         /// Session id, or the tag `spawn` printed
@@ -272,6 +276,7 @@ pub fn execute(cmd: Command, ctx: &Ctx, out: &mut dyn Write) -> CliResult {
             TeamCmd::Done { id, text } => commands::team_task(ctx, id, true, &text.join(" ")),
             TeamCmd::Failed { id, text } => commands::team_task(ctx, id, false, &text.join(" ")),
         },
+        Command::Mcp => mcp::serve(ctx, std::io::stdin().lock(), out),
         Command::Stop { id } => commands::stop(ctx, &id),
         Command::Tail { id, follow, bytes } => commands::tail(ctx, &id, follow, bytes, out),
     }

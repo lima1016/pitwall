@@ -1158,3 +1158,90 @@ fn key_is_never_printed() {
         "{seen}"
     );
 }
+
+/// MCP 도구 하나를 부르고 (isError, 글).
+fn mcp_call(ctx: &Ctx, name: &str, args: Value) -> (bool, String) {
+    let msg = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": name, "arguments": args },
+    });
+    let mut out = Vec::new();
+    super::mcp::serve(ctx, format!("{msg}\n").as_bytes(), &mut out).unwrap();
+    let reply: Value = serde_json::from_slice(&out).unwrap();
+    let result = &reply["result"];
+    (
+        result["isError"].as_bool().unwrap(),
+        result["content"][0]["text"].as_str().unwrap().to_owned(),
+    )
+}
+
+#[test]
+fn mcp_team_tools_use_the_same_api_as_the_cli() {
+    let server = Server::start();
+    let (team, m) = team_with(&server, 3);
+    let ctx = as_member(&server, &m[0].0);
+    // 셸을 거치지 않으니 따옴표·줄바꿈·`-`·`;`도 글자 그대로 간다.
+    let text = "\"따옴표\"; rm -rf x\n- 둘째 줄";
+    let to = format!("{}, {}", m[1].1, m[2].1);
+    assert_eq!(
+        mcp_call(
+            &ctx,
+            "team_send",
+            serde_json::json!({"to": to, "text": text})
+        ),
+        (false, "ok".to_owned())
+    );
+    assert_eq!(
+        mcp_call(
+            &ctx,
+            "team_send",
+            serde_json::json!({"to": "all", "text": "-"})
+        ),
+        (false, "ok".to_owned()),
+        "`-`는 stdin이 아니라 글이다"
+    );
+    let log = server.st.teams.messages(&team).unwrap();
+    let sent: Vec<_> = log
+        .iter()
+        .filter(|x| x.from.is_some() && x.kind == pitwall_core::team::MessageKind::Message)
+        .collect();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].text, text);
+    assert_eq!(sent[0].to.len(), 2);
+    assert_eq!(sent[1].text, "-");
+
+    let (err, members) = mcp_call(&ctx, "team_members", serde_json::json!({}));
+    assert!(!err);
+    assert_eq!(members, ok(&ctx, &["team", "members"]));
+
+    // 실패는 CLI와 같은 한 줄로.
+    let (err, line) = mcp_call(
+        &ctx,
+        "team_send",
+        serde_json::json!({"to": "nobody", "text": "x"}),
+    );
+    assert!(err);
+    let (cli, _) = run(&ctx, &["team", "send", "nobody", "x"]);
+    assert_eq!(line, cli.unwrap_err().message);
+}
+
+#[test]
+fn mcp_leader_plan_and_member_done() {
+    let server = Server::start();
+    let (_team, leader, members) = leader_team(&server, 1);
+    let (ctx, name) = &members[0];
+    let plan: Value = serde_json::from_str(&plan_json(name)).unwrap();
+    assert_eq!(
+        mcp_call(&leader, "team_plan", plan),
+        (false, "ok".to_owned())
+    );
+    let (err, tasks) = mcp_call(ctx, "team_tasks", serde_json::json!({}));
+    assert!(!err);
+    assert_eq!(tasks, ok(ctx, &["team", "tasks"]));
+    assert_eq!(tasks.lines().count(), 2, "{tasks}");
+    // 팀원은 리더 도구를 못 부른다.
+    assert_eq!(
+        mcp_call(ctx, "team_plan", serde_json::json!({"tasks": []})),
+        (true, "unknown tool".to_owned())
+    );
+}
