@@ -1,4 +1,4 @@
-//! Jira 토큰 확인: "나" 조회 한 번 (DESIGN.md 7.3 표).
+//! Jira·GitLab 토큰 확인: "나" 조회 한 번 (DESIGN.md 7.3 표).
 //!
 //! 블로킹이다. 서버는 `spawn_blocking`에서 부른다. 등록된 주소로만, 리디렉트 없이, 10초 안에 끝난다.
 
@@ -126,9 +126,9 @@ pub(crate) fn transport(e: ureq::Error) -> CheckError {
 /// 확인된 사용자.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Identity {
-    /// 같은 사용자인지 가르는 값. 바뀌지 않는다: Jira Cloud `accountId`, Jira Server `name`.
+    /// 같은 사용자인지 가르는 값. 바뀌지 않는다: Jira Cloud `accountId`, Jira Server `name`, GitLab `username`.
     pub login: String,
-    /// 화면에 보일 이름: `displayName`(없으면 `login`).
+    /// 화면에 보일 이름: Jira `displayName`, GitLab `name`(없으면 `login`).
     pub display: String,
 }
 
@@ -140,6 +140,11 @@ pub fn verify(account: &Account, secret: &Secret) -> Result<Identity, CheckError
     let base = &account.base_url;
     let agent = agent();
     let (url, header, value) = match (account.provider, account.kind) {
+        (Provider::Gitlab, _) => (
+            format!("{base}/api/v4/user"),
+            "PRIVATE-TOKEN",
+            secret.expose().to_owned(),
+        ),
         (Provider::Jira, Some(JiraKind::Cloud)) => {
             let user = account.email.as_deref().unwrap_or_default();
             let pair = format!("{user}:{}", secret.expose());
@@ -185,14 +190,18 @@ pub fn verify(account: &Account, secret: &Secret) -> Result<Identity, CheckError
     let json: Value = serde_json::from_str(&text).map_err(|_| CheckError::Other(status))?;
     let field = |k: &str| json.get(k).and_then(Value::as_str).map(str::to_owned);
     let login = match (account.provider, account.kind) {
+        (Provider::Gitlab, _) => field("username"),
         (Provider::Jira, Some(JiraKind::Cloud)) => field("accountId"),
         (Provider::Jira, _) => field("name"),
     }
     .filter(|l| !l.is_empty())
     .ok_or(CheckError::Other(status))?;
-    let display = field("displayName")
-        .filter(|d| !d.is_empty())
-        .unwrap_or_else(|| login.clone());
+    let display = match account.provider {
+        Provider::Gitlab => field("name"),
+        Provider::Jira => field("displayName"),
+    }
+    .filter(|d| !d.is_empty())
+    .unwrap_or_else(|| login.clone());
     Ok(Identity { login, display })
 }
 
@@ -250,6 +259,23 @@ mod tests {
 
     fn token() -> Secret {
         Secret::new("tok-SECRET-123".into())
+    }
+
+    #[test]
+    fn gitlab_uses_private_token_and_username() {
+        let (base, rx) = fake(reply(
+            "200 OK",
+            r#"{"username":"kim","name":"Kim Y","id":1}"#,
+        ));
+        let a = insecure(account(Provider::Gitlab, &format!("{base}/gitlab"), None));
+        let id = verify(&a, &token()).unwrap();
+        assert_eq!((id.login.as_str(), id.display.as_str()), ("kim", "Kim Y"));
+        let req = rx.recv().unwrap();
+        assert!(req.starts_with("GET /gitlab/api/v4/user "), "{req}");
+        assert!(
+            req.to_ascii_lowercase()
+                .contains("private-token: tok-secret-123")
+        );
     }
 
     #[test]

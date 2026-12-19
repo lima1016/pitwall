@@ -8,9 +8,12 @@ use std::time::{Duration, Instant};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::response::{IntoResponse, Response};
+use pitwall_core::accounts::probe::CheckError;
+use pitwall_core::accounts::{Account, Secret, SecretStore};
+use pitwall_core::gitlab::{self, GitlabHttp};
 use pitwall_core::pr::{self, GhPr, PrChip};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::sync::OnceCell;
 
 use super::AppState;
@@ -24,6 +27,46 @@ impl GhPr for NoGh {
     fn pr_list(&self, _dir: &std::path::Path, _branch: &str) -> Option<String> {
         None
     }
+}
+
+/// 테스트 빌드 기본값: GitLab에 접속하지 않는다.
+pub(crate) struct NoGitlab;
+
+impl GitlabHttp for NoGitlab {
+    fn get(&self, _: &Account, _: &Secret, _: &str, _: Duration) -> Result<Value, CheckError> {
+        Err(CheckError::Unreachable)
+    }
+
+    fn post(
+        &self,
+        _: &Account,
+        _: &Secret,
+        _: &str,
+        _: &Value,
+    ) -> Result<(u16, Value), CheckError> {
+        Err(CheckError::Unreachable)
+    }
+}
+
+/// `origin`이 연결된 GitLab이면 그 MR, 아니면 `gh`. 블로킹이다.
+pub(crate) fn lookup(
+    gh: &dyn GhPr,
+    gitlab: &dyn GitlabHttp,
+    accounts: &[Account],
+    secrets: &dyn SecretStore,
+    dir: &std::path::Path,
+    branch: &str,
+) -> Option<PrChip> {
+    if let Some(remote) = pitwall_core::git::origin_url(dir)
+        && let Some((account, project)) = gitlab::match_account(&remote, accounts)
+    {
+        let secret = secrets.get(account.id).ok().flatten()?;
+        return gitlab::find_mr(gitlab, account, &secret, &project, branch)
+            .map_err(|e| tracing::info!(error = e.code(), "gitlab mr lookup failed"))
+            .ok()
+            .flatten();
+    }
+    pr::lookup(gh, dir, branch)
 }
 
 type Slot = Arc<OnceCell<(Instant, Option<PrChip>)>>;
@@ -105,12 +148,24 @@ pub async fn get_session_pr(
     let dir = session.workspace.clone();
     drop(sessions);
     let gh = st.gh_pr.clone();
+    let http = st.gitlab.clone();
+    let accounts = st.accounts.gitlab_accounts();
+    let secrets = st.accounts.secret_store();
     let (_, chip) = slot
         .get_or_init(|| async {
-            let chip = tokio::task::spawn_blocking(move || pr::lookup(gh.as_ref(), &dir, &branch))
-                .await
-                .ok()
-                .flatten();
+            let chip = tokio::task::spawn_blocking(move || {
+                lookup(
+                    gh.as_ref(),
+                    http.as_ref(),
+                    &accounts,
+                    secrets.as_ref(),
+                    &dir,
+                    &branch,
+                )
+            })
+            .await
+            .ok()
+            .flatten();
             (Instant::now(), chip)
         })
         .await;
@@ -130,6 +185,7 @@ mod tests {
             state: PrState::Open,
             ci: None,
             failed: 0,
+            gitlab: false,
         }
     }
 
