@@ -314,6 +314,16 @@ impl Plan {
         ids
     }
 
+    /// 사용자가 취소했다. `Pending`·`Ready` 작업과 새 팀원 목록을 지우고, 남긴 작업(진행 중·질문 중·끝남·실패)이
+    /// 있으면 `Started`로 두고 `true`. 없으면 `false`(부르는 쪽이 계획을 지운다).
+    pub fn drop_open(&mut self) -> bool {
+        self.tasks
+            .retain(|t| !matches!(t.status, TaskStatus::Pending | TaskStatus::Ready));
+        self.new_members.clear();
+        self.state = PlanState::Started;
+        !self.tasks.is_empty()
+    }
+
     pub fn all_done(&self) -> bool {
         !self.tasks.is_empty() && self.tasks.iter().all(|t| t.status == TaskStatus::Done)
     }
@@ -718,6 +728,44 @@ mod tests {
         assert!(again);
         assert_eq!(p.state, PlanState::Proposed);
         assert_eq!(p.tasks.len(), 2);
+    }
+
+    #[test]
+    fn drop_open_keeps_only_started_work() {
+        let mut p = started(vec![
+            ts("api", &[]),
+            ts("ui", &[]),
+            ts("api", &[1]),
+            ts("ui", &[]),
+        ]);
+        p.run(1);
+        p.run(2);
+        p.finish(2, true, None).unwrap();
+        p.ask(4);
+        let kept = p.drop_open();
+        assert!(kept);
+        let ids: Vec<u32> = p.tasks.iter().map(|t| t.id).collect();
+        assert_eq!(ids, [1, 2, 4]);
+        assert_eq!(p.state, PlanState::Started);
+        assert!(p.new_members.is_empty());
+
+        // 다시 제안된 계획도 진행 중 작업은 남기고 시작 상태로 돌아간다.
+        let mut p = started(vec![ts("api", &[])]);
+        p.run(1);
+        p.replace(
+            input(vec![ts("api", &[]), ts("qa", &[])], vec![nm("qa")]),
+            &["api", "ui"],
+        )
+        .unwrap();
+        assert_eq!(p.state, PlanState::Proposed);
+        assert!(p.drop_open());
+        assert_eq!(p.state, PlanState::Started);
+        assert_eq!(status(&p), [TaskStatus::Running]);
+
+        // 남은 것이 없으면 false.
+        let mut p = propose(input(vec![ts("api", &[])], vec![]), &["api"]).unwrap();
+        assert!(!p.drop_open());
+        assert!(p.tasks.is_empty());
     }
 
     #[test]

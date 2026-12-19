@@ -132,6 +132,8 @@ mod tests {
             team_id: "ab12cd34".into(),
             at: jiff::Timestamp::UNIX_EPOCH,
             kind: crate::team::MessageKind::Message,
+            options: None,
+            task: None,
             from: None,
             from_name: None,
             to: vec!["s1".into()],
