@@ -7,6 +7,7 @@ use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use uuid::Uuid;
 
 use super::AppState;
 
@@ -24,49 +25,80 @@ pub const CLI_CLIENT: &str = "cli";
 pub struct FromSession;
 
 /// 세션 안에서 와도 받는 요청 (DESIGN.md 7장 12). hook·상태 줄·팀 명령과 CLI 조회.
-/// `/ws`는 받되 보기 전용이다([`FromSession`]).
+/// `/ws`는 받되 보기 전용이다([`FromSession`]). 팀 명령은 보낸 세션의 tag여야 한다([`guard`]).
 fn allowed_from_session(method: &Method, path: &str) -> bool {
     path.starts_with("/hooks/")
         || path == "/statusline"
         || path.starts_with("/api/team/")
         || (method == Method::GET
-            && matches!(path, "/api/health" | "/api/sessions" | "/api/projects"))
+            && (matches!(path, "/api/health" | "/api/sessions" | "/api/projects")
+                || is_project_teams(path)))
+}
+
+/// `/api/projects/{id}/teams` (`pitwall team members`).
+fn is_project_teams(path: &str) -> bool {
+    path.strip_prefix("/api/projects/")
+        .and_then(|rest| rest.strip_suffix("/teams"))
+        .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+}
+
+/// 팀 명령이 밝힌 세션 tag (`X-Pitwall-Session-Tag`).
+fn claimed_tag(headers: &HeaderMap) -> Option<Uuid> {
+    headers
+        .get("x-pitwall-session-tag")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| Uuid::parse_str(v.trim()).ok())
 }
 
 /// 연결(상대 주소)별 판정을 잠깐 기억한다. 판정에 TCP 표·프로세스 목록 읽기(약 5 ms)가 들어서
 /// keep-alive로 이어지는 앱 요청마다 다시 하지 않는다.
 #[derive(Default)]
-pub struct CallerCache(std::sync::Mutex<std::collections::HashMap<SocketAddr, (Instant, bool)>>);
+pub struct CallerCache(
+    std::sync::Mutex<std::collections::HashMap<SocketAddr, (Instant, Option<Uuid>)>>,
+);
 
 const CALLER_CACHE_FOR: Duration = Duration::from_secs(10);
 
 impl CallerCache {
-    fn get(&self, addr: SocketAddr, now: Instant) -> Option<bool> {
+    fn get(&self, addr: SocketAddr, now: Instant) -> Option<Option<Uuid>> {
         let map = self.0.lock().unwrap_or_else(|e| e.into_inner());
         map.get(&addr)
             .filter(|(at, _)| now.duration_since(*at) < CALLER_CACHE_FOR)
-            .map(|(_, inside)| *inside)
+            .map(|(_, session)| *session)
     }
 
-    fn put(&self, addr: SocketAddr, inside: bool, now: Instant) {
+    fn put(&self, addr: SocketAddr, session: Option<Uuid>, now: Instant) {
         let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
         map.retain(|_, (at, _)| now.duration_since(*at) < CALLER_CACHE_FOR);
-        map.insert(addr, (now, inside));
+        map.insert(addr, (now, session));
     }
 }
 
-/// 연결한 프로세스(루프백 TCP 표의 주인)가 살아 있는 세션의 프로세스인지. 못 찾으면 세션 밖.
-pub fn session_caller(st: &AppState, addr: SocketAddr) -> bool {
+/// 연결한 프로세스(루프백 TCP 표의 주인)가 든 살아 있는 세션의 tag. 세션 밖이거나 주인을 못 찾으면 None.
+pub fn session_caller(st: &AppState, addr: SocketAddr) -> Option<Uuid> {
     if !addr.ip().is_loopback() {
-        return false;
+        return None;
     }
-    match pitwall_core::process::loopback_peer_pid(addr.port(), st.port) {
-        Some(pid) => st.launcher.is_session_process(pid),
+    // 연결이 막 열린 순간에는 표에 아직 없을 수 있어 한 번 더 본다.
+    let pid = pitwall_core::process::loopback_peer_pid(addr.port(), st.port).or_else(|| {
+        std::thread::sleep(Duration::from_millis(20));
+        pitwall_core::process::loopback_peer_pid(addr.port(), st.port)
+    });
+    match pid {
+        Some(pid) => st.launcher.session_of_process(pid),
         None => {
             tracing::debug!("caller process not found; treated as outside sessions");
-            false
+            None
         }
     }
+}
+
+fn refuse(error: &str) -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        axum::Json(serde_json::json!({ "error": error })),
+    )
+        .into_response()
 }
 
 pub async fn guard(State(st): State<AppState>, mut req: Request, next: Next) -> Response {
@@ -92,32 +124,35 @@ pub async fn guard(State(st): State<AppState>, mut req: Request, next: Next) -> 
         return (StatusCode::UNAUTHORIZED, "missing or invalid token").into_response();
     }
     let is_ws = path == "/ws";
+    let is_team = path.starts_with("/api/team/");
     if protected
-        && (is_ws || !allowed_from_session(req.method(), path))
+        && (is_ws || is_team || !allowed_from_session(req.method(), path))
         && let Some(ConnectInfo(addr)) = req.extensions().get::<ConnectInfo<SocketAddr>>().copied()
     {
-        let inside = match st.caller_cache.get(addr, Instant::now()) {
-            Some(inside) => inside,
+        let session = match st.caller_cache.get(addr, Instant::now()) {
+            Some(session) => session,
             None => {
                 // TCP 표·프로세스 목록 읽기는 blocking 스레드에서 한다.
                 let check = st.clone();
-                let inside =
+                let session =
                     tokio::task::spawn_blocking(move || (check.caller_in_session)(&check, addr))
                         .await
-                        .unwrap_or(false);
-                st.caller_cache.put(addr, inside, Instant::now());
-                inside
+                        .unwrap_or(None);
+                st.caller_cache.put(addr, session, Instant::now());
+                session
             }
         };
-        if inside {
-            if !is_ws {
-                return (
-                    StatusCode::FORBIDDEN,
-                    axum::Json(serde_json::json!({ "error": "from_session" })),
-                )
-                    .into_response();
+        if let Some(tag) = session {
+            if is_ws {
+                req.extensions_mut().insert(FromSession);
+            } else if is_team {
+                // 다른 세션의 tag를 흉내 내 그 팀에 글을 넣지 못하게 한다.
+                if claimed_tag(req.headers()) != Some(tag) {
+                    return refuse("tag_mismatch");
+                }
+            } else {
+                return refuse("from_session");
             }
-            req.extensions_mut().insert(FromSession);
         }
     }
     next.run(req).await
@@ -155,13 +190,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn project_teams_path_is_one_segment() {
+        assert!(is_project_teams("/api/projects/p1/teams"));
+        assert!(!is_project_teams("/api/projects//teams"));
+        assert!(!is_project_teams("/api/projects/p1/x/teams"));
+        assert!(!is_project_teams("/api/projects/p1/teams/x"));
+    }
+
+    #[test]
     fn caller_cache_forgets_after_a_while() {
         let cache = CallerCache::default();
         let a: SocketAddr = "127.0.0.1:50001".parse().unwrap();
         let t0 = Instant::now();
         assert_eq!(cache.get(a, t0), None);
-        cache.put(a, true, t0);
-        assert_eq!(cache.get(a, t0 + Duration::from_secs(9)), Some(true));
+        let tag = Uuid::new_v4();
+        cache.put(a, Some(tag), t0);
+        assert_eq!(cache.get(a, t0 + Duration::from_secs(9)), Some(Some(tag)));
         assert_eq!(cache.get(a, t0 + CALLER_CACHE_FOR), None);
     }
 

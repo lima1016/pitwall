@@ -553,40 +553,41 @@ impl PtyManager {
         )
     }
 
-    /// `pid`가 살아 있는 세션의 프로세스인지 (DESIGN.md 7장 12, 세션 안에서 온 요청).
-    /// 세션 프로세스나 그 자손이면 true, Windows는 세션 Job 안(부모가 끝난 프로세스 포함)이어도 true.
+    /// `pid`가 든 살아 있는 세션의 tag (DESIGN.md 7장 12, 세션 안에서 온 요청).
+    /// 세션 프로세스나 그 자손, Windows는 세션 Job 안(부모가 끝난 프로세스 포함)이면 그 세션.
     /// 살아 있는 세션이 없으면 프로세스 목록을 읽지 않는다.
-    pub fn is_session_process(&self, pid: u32) -> bool {
+    pub fn session_of_process(&self, pid: u32) -> Option<Uuid> {
         let live: Vec<(Uuid, Arc<Pty>)> = lock(&self.shared.ptys)
             .iter()
             .filter(|(_, p)| !p.exited())
             .map(|(t, p)| (*t, p.clone()))
             .collect();
         if live.is_empty() {
-            return false;
+            return None;
         }
         #[cfg(windows)]
-        for (_, p) in &live {
+        for (tag, p) in &live {
             let in_job = lock(&p.tree).as_ref().is_some_and(|job| {
                 job.query_process_id_list()
                     .is_ok_and(|ids| ids.contains(&(pid as usize)))
             });
             if in_job {
-                return true;
+                return Some(*tag);
             }
         }
         let owners: HashMap<u32, Uuid> = live
             .iter()
             .filter_map(|(t, p)| Some((p.pid?, *t)))
             .collect();
-        owners.contains_key(&pid)
-            || owner_in_ancestry(
-                pid,
-                &crate::process::parent_map(),
-                &owners,
-                &crate::process::birth_time,
-            )
-            .is_some()
+        if let Some(tag) = owners.get(&pid) {
+            return Some(*tag);
+        }
+        owner_in_ancestry(
+            pid,
+            &crate::process::parent_map(),
+            &owners,
+            &crate::process::birth_time,
+        )
     }
 
     /// 프로세스를 죽인다. Windows는 그 아래 창 없는 프로세스(MCP 서버, 셸, dev 서버)도 끝내고,
@@ -1546,10 +1547,10 @@ mod tests {
     /// 세션 셸 아래 손자(ping)는 세션 프로세스, 테스트 프로세스는 아니다. 세션이 끝나면 아무도 아니다.
     #[cfg(windows)]
     #[test]
-    fn is_session_process_sees_grandchild_not_outsider() {
+    fn session_of_process_sees_grandchild_not_outsider() {
         let dir = tempfile::tempdir().unwrap();
         let m = PtyManager::default();
-        assert!(!m.is_session_process(std::process::id()), "세션 없음");
+        assert_eq!(m.session_of_process(std::process::id()), None, "세션 없음");
         let (tag, exited) = spawn(&m, spec(interactive_shell(), vec![], dir.path()));
         let shell = m.pid(tag).expect("pid");
         m.write(tag, b"ping -n 120 127.0.0.1 > nul\r\n").unwrap();
@@ -1561,15 +1562,16 @@ mod tests {
             assert!(start.elapsed() < WAIT, "ping이 뜨지 않았다");
             std::thread::sleep(Duration::from_millis(200));
         };
-        assert!(m.is_session_process(shell));
-        assert!(m.is_session_process(grandchild));
-        assert!(
-            !m.is_session_process(std::process::id()),
+        assert_eq!(m.session_of_process(shell), Some(tag));
+        assert_eq!(m.session_of_process(grandchild), Some(tag));
+        assert_eq!(
+            m.session_of_process(std::process::id()),
+            None,
             "테스트 프로세스는 세션 밖"
         );
         m.kill(tag).unwrap();
         exited.recv_timeout(WAIT).unwrap();
-        assert!(!m.is_session_process(shell), "끝난 세션");
+        assert_eq!(m.session_of_process(shell), None, "끝난 세션");
     }
 
     /// 띄운 셸 아래 손자 프로세스(ping)의 pid로 그 세션 tag를 찾는다.

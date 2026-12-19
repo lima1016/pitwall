@@ -296,7 +296,8 @@ pub fn loopback_peer_pid(peer_port: u16, server_port: u16) -> Option<u32> {
                 && t.remote_port == server_port
                 && t.local_addr.is_loopback() =>
         {
-            s.associated_pids.first().copied()
+            // 닫히는 중(TIME_WAIT)인 연결은 주인이 0이다: 모름.
+            s.associated_pids.first().copied().filter(|pid| *pid != 0)
         }
         _ => None,
     })

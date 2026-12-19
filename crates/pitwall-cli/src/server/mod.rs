@@ -92,8 +92,8 @@ pub struct AppState {
     /// 테스트 빌드의 기본값은 None이라 실제 `~/.codex`를 건드릴 수 없다.
     pub codex_home: Option<PathBuf>,
     pub codex_check: fn(&AppState) -> &'static str,
-    /// 연결한 프로세스가 세션 안인지 (DESIGN.md 7장 12). 테스트에서만 바꾼다.
-    pub caller_in_session: fn(&AppState, std::net::SocketAddr) -> bool,
+    /// 연결한 프로세스가 든 세션의 tag (DESIGN.md 7장 12). 테스트에서만 바꾼다.
+    pub caller_in_session: fn(&AppState, std::net::SocketAddr) -> Option<uuid::Uuid>,
     pub(crate) caller_cache: Arc<auth::CallerCache>,
     /// hook 명령에 넣는 pitwall 실행 파일. 기본은 지금 서버 실행 파일. 테스트 빌드 기본값은 None.
     pub hook_exe: Option<PathBuf>,
@@ -607,9 +607,12 @@ mod tests {
     /// 세션 안에서 온 요청은 hook·상태 줄·팀 명령·조회만 받고 나머지는 403 `from_session` (DESIGN.md 7장 12).
     #[tokio::test]
     async fn requests_from_a_session_are_read_and_team_only() {
+        const OWN: &str = "6f9619ff-8b86-4d01-b42d-00cf4fc964ff";
+        const OTHER: &str = "00000000-0000-4000-8000-000000000001";
         let dir = tempfile::tempdir().unwrap();
         let mut st = state(dir.path());
-        st.caller_in_session = |_, _| true;
+        st.caller_in_session =
+            |_, _| Some(uuid::Uuid::parse_str("6f9619ff-8b86-4d01-b42d-00cf4fc964ff").unwrap());
         async fn call(
             st: &AppState,
             method: &str,
@@ -635,10 +638,9 @@ mod tests {
             assert_eq!(status, StatusCode::OK, "{method} {path}");
         }
         for (method, path) in [
-            ("POST", "/api/team/send"),
-            ("GET", "/api/team/tasks"),
             ("POST", "/hooks/Stop"),
             ("POST", "/statusline"),
+            ("GET", "/api/projects/p1/teams"),
         ] {
             // 팀 밖이라 핸들러가 거절할 수는 있지만 세션이라서 막지는 않는다.
             let (_, _, body) = call(&st, method, path, true).await;
@@ -656,11 +658,31 @@ mod tests {
             assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}");
             assert!(body.contains("from_session"), "{body}");
         }
+        // 팀 명령은 보낸 세션의 tag로만: 다른 tag를 흉내 내면 403 `tag_mismatch`.
+        for (claimed, refused) in [(Some(OWN), false), (Some(OTHER), true), (None, true)] {
+            for (method, path) in [("POST", "/api/team/send"), ("GET", "/api/team/tasks")] {
+                let mut b = authed(method, path).header(header::CONTENT_TYPE, "application/json");
+                if let Some(t) = claimed {
+                    b = b.header("X-Pitwall-Session-Tag", t);
+                }
+                let mut r = b.body(Body::from("{}")).unwrap();
+                r.extensions_mut().insert(axum::extract::ConnectInfo(
+                    "127.0.0.1:50000".parse::<std::net::SocketAddr>().unwrap(),
+                ));
+                let (status, _, body) = send(&st, r).await;
+                assert_eq!(
+                    body.contains("tag_mismatch"),
+                    refused,
+                    "{method} {path} {claimed:?}: {status} {body}"
+                );
+                assert!(!body.contains("from_session"), "{body}");
+            }
+        }
         // 상대를 모르면(연결 정보 없음) 세션 밖으로 본다.
         let (status, ..) = call(&st, "GET", "/api/accounts", false).await;
         assert_eq!(status, StatusCode::OK);
         // 세션 밖 프로세스는 그대로.
-        st.caller_in_session = |_, _| false;
+        st.caller_in_session = |_, _| None;
         st.caller_cache = Default::default(); // 같은 상대 주소의 앞 판정을 잊는다
         let (status, ..) = call(&st, "GET", "/api/accounts", true).await;
         assert_eq!(status, StatusCode::OK);
@@ -676,7 +698,11 @@ mod tests {
             let port = listener.local_addr().unwrap().port();
             let mut st = state(dir.path());
             st.port = port;
-            st.caller_in_session = if inside { |_, _| true } else { |_, _| false };
+            st.caller_in_session = if inside {
+                |_, _| Some(uuid::Uuid::new_v4())
+            } else {
+                |_, _| None
+            };
             let app =
                 router(st.clone()).into_make_service_with_connect_info::<std::net::SocketAddr>();
             tokio::spawn(async move { axum::serve(listener, app).await });
@@ -694,6 +720,17 @@ mod tests {
                 expected,
                 "inside={inside}"
             );
+            if inside {
+                // 입력은 버리고 보낸 연결에 알린다(`pitwall send`가 성공으로 보이지 않게).
+                ws_send(
+                    &mut ws,
+                    serde_json::json!({"type": "pty.input", "session_id": "x", "data": "ls\r"}),
+                )
+                .await;
+                let v = next_skipping_removed(&mut ws).await;
+                assert_eq!(v["type"], "pty.input_failed");
+                assert_eq!(v["error"], "from_session");
+            }
         }
     }
 

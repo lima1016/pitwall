@@ -173,6 +173,12 @@ pub fn status_error(status: u16, body: &str) -> CliError {
             return CliError::new(Exit::Auth, "not_leader");
         }
         403 if error_code(body).as_deref() == Some("from_session") => return from_session(),
+        403 if error_code(body).as_deref() == Some("tag_mismatch") => {
+            return CliError::new(
+                Exit::Auth,
+                "PITWALL_SESSION_TAG does not belong to the session running this command",
+            );
+        }
         401 | 403 => return auth_failed(),
         404 => Exit::NotFound,
         400 | 409 | 422 => Exit::Refused,
@@ -222,6 +228,10 @@ mod tests {
             status_error(403, r#"{"error":"from_session"}"#),
             from_session(),
             "세션 안에서 막힌 명령은 토큰 문제로 보이지 않는다"
+        );
+        assert_eq!(
+            status_error(403, r#"{"error":"tag_mismatch"}"#).exit,
+            Exit::Auth
         );
         let e = status_error(500, "<html>");
         assert_eq!(e.exit, Exit::Other);
