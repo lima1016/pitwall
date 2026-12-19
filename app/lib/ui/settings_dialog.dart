@@ -715,6 +715,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                 Padding(padding: const EdgeInsets.symmetric(horizontal: 14), child: CodexReadiness(controller: widget.controller)),
               HooksSettingsSection(controller: widget.controller, agent: agent),
               if (agent == Agent.codex) CodexReviewSettings(controller: widget.controller),
+              if (agent == Agent.claude) ClaudePermissionSettings(controller: widget.controller),
             ],
           ),
         ],

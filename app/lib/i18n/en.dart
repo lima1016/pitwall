@@ -2091,6 +2091,18 @@ class EnStrings extends Strings {
   @override
   final codexReviewScope = 'Applies to';
   @override
+  final claudePermTitle = 'Permission requests';
+  @override
+  final claudePermCli = 'Use Claude settings';
+  @override
+  final claudePermEdits = 'Auto-accept edits';
+  @override
+  final claudePermAuto = 'Auto';
+  @override
+  final claudePermBypass = 'Allow all';
+  @override
+  final claudePermHint = 'Applies to new Claude sessions. Auto lets Claude Code approve safe requests itself; Allow all never asks.';
+  @override
   final settingsClaudeDesc = 'Default agent, connection status and linked accounts';
   @override
   String settingsVersionFooter(String version) => 'pitwall v$version';

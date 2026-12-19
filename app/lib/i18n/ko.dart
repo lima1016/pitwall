@@ -2056,6 +2056,18 @@ class KoStrings extends Strings {
   @override
   final codexReviewScope = '적용 대상';
   @override
+  final claudePermTitle = '권한 요청';
+  @override
+  final claudePermCli = 'Claude 설정 따르기';
+  @override
+  final claudePermEdits = '수정 자동 허용';
+  @override
+  final claudePermAuto = '자동';
+  @override
+  final claudePermBypass = '전부 허용';
+  @override
+  final claudePermHint = '새 Claude 세션에 적용됩니다. 자동은 Claude Code가 위험하지 않은 요청을 스스로 허용하고, 전부 허용은 아무것도 묻지 않습니다.';
+  @override
   final settingsClaudeDesc = '기본 에이전트, 연결 상태 및 외부 계정';
   @override
   String settingsVersionFooter(String version) => 'pitwall v$version';
