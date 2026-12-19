@@ -17,11 +17,15 @@ void main() {
 
   setUp(() {
     sent = [];
-    hub = PtyHub()
-      ..connected((msg) {
-        if (msg['type'] == 'pty.input') sent.add(msg['data'] as String);
-        return true;
-      });
+    hub = PtyHub();
+    hub.connected((msg) {
+      if (msg['type'] == 'pty.input') sent.add(msg['data'] as String);
+      if (msg['type'] == 'pty.review_input') {
+        sent.add(msg['data'] as String);
+        hub.handleReviewResult(ReviewInputResult(msg['session_id'] as String, msg['input_id'] as int, true));
+      }
+      return true;
+    });
   });
 
   Session owned(Status status) => session('taga1111', tag: 'taga1111', status: status, workspace: root);
@@ -79,10 +83,15 @@ void main() {
   test('send writes paste then enter after delay', () async {
     final waited = <Duration>[];
     final gate = Completer<void>();
-    final done = sendReviewText(hub, 'taga1111', 'a\x1b[201~b\nc', wait: (d) {
-      waited.add(d);
-      return gate.future;
-    });
+    final done = sendReviewText(
+      hub,
+      'taga1111',
+      'a\x1b[201~b\nc',
+      wait: (d) {
+        waited.add(d);
+        return gate.future;
+      },
+    );
     await Future<void>.delayed(Duration.zero);
     expect(sent, ['\x1b[200~ab\nc\x1b[201~']);
     expect(waited, [const Duration(milliseconds: 200)]);
@@ -133,5 +142,55 @@ void main() {
     final ok = await sendReviewText(hub, 'taga1111', 'm', wait: (_) async => hub.input('taga1111', 'x'));
     expect(ok, isFalse);
     expect(sent, ['\x1b[200~m\x1b[201~', 'x']);
+  });
+
+  test('전송 도중 연결이 바뀌면 새 연결로 Enter를 보내지 않는다', () async {
+    final ok = await sendReviewText(
+      hub,
+      'taga1111',
+      'm',
+      wait: (_) async {
+        hub.disconnected();
+        hub.connected((msg) {
+          sent.add(msg['data'] as String);
+          return true;
+        });
+      },
+    );
+    expect(ok, isFalse);
+    expect(sent, hasLength(1));
+  });
+
+  test('전송하는 동안 수정하거나 추가한 댓글은 보존한다', () async {
+    ReviewComment note(String text) =>
+        ReviewComment(path: 'a', start: 1, end: 1, side: Side.added, text: text, quoted: 'q');
+    final edit = note('처음');
+    final r = ReviewState()
+      ..add(root, edit)
+      ..add(root, note('전송됨'));
+    final ok = await sendReview(
+      r,
+      hub,
+      'taga1111',
+      root,
+      'm',
+      wait: (_) async {
+        r.edit(root, edit, '수정');
+        r.add(root, note('추가'));
+      },
+    );
+    expect(ok, isTrue);
+    expect(r.comments(root).map((c) => c.text), ['수정', '추가']);
+  });
+
+  test('응답 없는 서버에 자동으로 Enter를 보내지 않는다', () async {
+    final h = PtyHub()
+      ..connected((msg) {
+        sent.add(msg['data'] as String);
+        return true;
+      });
+    final ok = await sendReviewText(h, 'taga1111', 'm', wait: (_) async {});
+    expect(ok, isFalse);
+    expect(sent, hasLength(1));
   });
 }

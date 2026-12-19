@@ -69,6 +69,14 @@ class ReviewState extends ChangeNotifier {
     if (_comments.remove(root) != null) notifyListeners();
   }
 
+  void _clearSent(String root, Map<ReviewComment, String> sent) {
+    final comments = _comments[root];
+    if (comments == null) return;
+    comments.removeWhere((c) => sent[c] == c.text);
+    if (comments.isEmpty) _comments.remove(root);
+    notifyListeners();
+  }
+
   /// 사용자가 고른 기준. null = 자동.
   String? baseOverride(String root) => _base[root];
 
@@ -178,29 +186,44 @@ Future<bool> sendReviewText(
   PtyHub hub,
   String tag,
   String body, {
+  String? conversationId,
   Future<void> Function(Duration)? wait,
   bool Function()? stillReady,
 }) async {
   final clean = body.replaceAll('\x1b[201~', '').replaceAll('\x1b[200~', '');
-  if (!hub.input(tag, '\x1b[200~$clean\x1b[201~')) return false;
-  final pasted = hub.inputCount(tag);
+  final epoch = hub.connectionEpoch;
+  final id = conversationId ?? tag;
+  bool ready() =>
+      hub.connectionEpoch == epoch && !hub.asking(tag) && !hub.inputLost(tag) && (stillReady?.call() ?? true);
+  if (!ready() || hub.lineDirty(tag)) return false;
+  final pasted = hub.inputCount(tag) + 1;
+  if (!await hub.reviewInput(tag, id, '\x1b[200~$clean\x1b[201~')) return false;
   await (wait ?? Future<void>.delayed)(reviewEnterDelay);
-  if (hub.asking(tag) || hub.inputCount(tag) != pasted || !(stillReady?.call() ?? true)) return false;
-  return hub.input(tag, '\r');
+  if (hub.inputCount(tag) != pasted || !ready()) return false;
+  return hub.reviewInput(tag, id, '\r');
 }
 
-/// [message]를 세션 [tag]에 보내고, 보냈으면 [root] 댓글을 비운다.
+/// 전송 중에 새로 쓰거나 고친 댓글은 남긴다.
 Future<bool> sendReview(
   ReviewState review,
   PtyHub hub,
   String tag,
   String root,
   String message, {
+  String? conversationId,
   Future<void> Function(Duration)? wait,
   bool Function()? stillReady,
 }) async {
-  final ok = await sendReviewText(hub, tag, message, wait: wait, stillReady: stillReady);
-  if (ok) review.clear(root);
+  final sent = {for (final c in review.comments(root)) c: c.text};
+  final ok = await sendReviewText(
+    hub,
+    tag,
+    message,
+    conversationId: conversationId,
+    wait: wait,
+    stillReady: stillReady,
+  );
+  if (ok) review._clearSent(root, sent);
   return ok;
 }
 

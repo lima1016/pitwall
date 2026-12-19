@@ -1,6 +1,6 @@
 //! WebSocket `/ws` (DESIGN.md 6.2).
 //! 서버 → 클라이언트: 보드 이벤트, `pty.output`.
-//! 클라이언트 → 서버: `pty.attach`, `pty.detach`, `pty.input`, `pty.resize`.
+//! 클라이언트 → 서버: `pty.attach`, `pty.detach`, `pty.input`, `pty.review_input`, `pty.resize`.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -62,6 +62,13 @@ enum ClientMessage {
     Detach { session_id: String },
     #[serde(rename = "pty.input")]
     Input { session_id: String, data: String },
+    #[serde(rename = "pty.review_input")]
+    ReviewInput {
+        session_id: String,
+        conversation_id: String,
+        input_id: u64,
+        data: String,
+    },
     #[serde(rename = "pty.resize")]
     Resize {
         session_id: String,
@@ -795,6 +802,29 @@ async fn handle_client(
                     serde_json::json!({"type": "pty.input_failed", "session_id": session_id});
                 return send_text(socket, text.to_string()).await;
             }
+        }
+        ClientMessage::ReviewInput {
+            session_id,
+            conversation_id,
+            input_id,
+            data,
+        } => {
+            if let Some(window) = attached.window(st, &session_id) {
+                window
+                    .apply(None, |size| resize_pty(st, &session_id, size))
+                    .await;
+            }
+            let accepted = input_id != 0
+                && st
+                    .launcher
+                    .review_input(&session_id, &conversation_id, data.as_bytes());
+            if accepted {
+                st.teams.on_user_input(&session_id, data.as_bytes());
+            }
+            let result = serde_json::json!({
+                "type": "pty.review_result", "session_id": session_id, "input_id": input_id, "accepted": accepted
+            });
+            return send_text(socket, result.to_string()).await;
         }
         ClientMessage::Resize {
             session_id,

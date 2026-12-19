@@ -738,16 +738,22 @@ class BoardController extends ChangeNotifier {
 
   /// [세션에 보내기] (M6.2): 묶음 붙여넣기 + Enter. 보냈으면 그 root 댓글을 비우고 터미널에 포커스.
   Future<bool> sendReview(Session s, String root, String message) async {
+    bool ready() {
+      final current = board.byKey(s.key);
+      if (current == null || current.id != s.id || current.conversationEnded) return false;
+      return switch (mentionState(current, root, '')) {
+        MentionState.ready || MentionState.space => true,
+        _ => false,
+      };
+    }
     final ok = await review_lib.sendReview(
       review,
       pty,
       s.key,
       root,
       message,
-      stillReady: () => switch (mentionState(board.byKey(s.key), root, '')) {
-        MentionState.ready || MentionState.space => true,
-        _ => false,
-      },
+      conversationId: s.id,
+      stillReady: ready,
     );
     if (ok) pty.focus(s.key);
     return ok;
@@ -995,6 +1001,9 @@ class BoardController extends ChangeNotifier {
             return;
           case PtyInputFailed(:final sessionId):
             pty.handleInputFailed(sessionId);
+            return;
+          case ReviewInputResult():
+            pty.handleReviewResult(e);
             return;
           case MemoryChanged(:final projectId):
             memory.bump(projectId);

@@ -446,6 +446,7 @@ class PtyHub {
 
   /// 연결이 (다시) 열렸다. 이전 출력은 버리고 보고 있는 터미널만 다시 attach한다.
   void connected(PtySend send) {
+    _cancelReviewInputs();
     _send = send;
     _pending.clear();
     _pendingReset.clear();
@@ -481,6 +482,7 @@ class PtyHub {
 
   void disconnected() {
     _send = null;
+    _cancelReviewInputs();
     for (final e in _entries.values) {
       e.attached = false;
     }
@@ -626,6 +628,51 @@ class PtyHub {
       }
     }
     return sent;
+  }
+
+  int _reviewId = 0;
+  int _connectionEpoch = 0;
+  int get connectionEpoch => _connectionEpoch;
+  final _reviewInputs = <String, ({int id, Completer<bool> result})>{};
+
+  void _cancelReviewInputs() {
+    _connectionEpoch++;
+    for (final pending in _reviewInputs.values) {
+      if (!pending.result.isCompleted) pending.result.complete(false);
+    }
+    _reviewInputs.clear();
+  }
+
+  void handleReviewResult(ReviewInputResult reply) {
+    final pending = _reviewInputs[reply.tag];
+    if (pending == null || pending.id != reply.inputId || pending.result.isCompleted) return;
+    pending.result.complete(reply.accepted);
+  }
+
+  /// 리뷰는 키 입력과 달리 서버가 큐에 넣은 것까지 확인한다. 응답이 없으면 다시 보내지 않는다.
+  Future<bool> reviewInput(String tag, String conversationId, String data) async {
+    final send = _send;
+    if (send == null || _reviewInputs.containsKey(tag) || asking(tag)) return false;
+    final id = ++_reviewId;
+    final result = Completer<bool>();
+    _reviewInputs[tag] = (id: id, result: result);
+    final count = _inputs[tag] = inputCount(tag) + 1;
+    try {
+      final sent = send({
+        'type': 'pty.review_input',
+        'session_id': tag,
+        'conversation_id': conversationId,
+        'input_id': id,
+        'data': data,
+      });
+      if (!sent) return false;
+      final ok = await result.future.timeout(const Duration(seconds: 3), onTimeout: () => false);
+      if (!ok || _reviewInputs[tag]?.id != id) return false;
+      if (inputCount(tag) == count) _trackLine(tag, data);
+      return true;
+    } finally {
+      if (_reviewInputs[tag]?.id == id) _reviewInputs.remove(tag);
+    }
   }
 
   final _dirty = <String, bool>{};

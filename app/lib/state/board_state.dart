@@ -167,6 +167,7 @@ class BoardState {
       case IgnoredEvent() ||
           PtyOutputEvent() ||
           PtyInputFailed() ||
+          ReviewInputResult() ||
           MemoryChanged() ||
           JiraNoticeEvent() ||
           JiraUnreadEvent() ||
