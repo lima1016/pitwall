@@ -14,7 +14,7 @@ import '../api/ship_types.dart';
 import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
-import '../state/review.dart' show ReviewSend, reviewSendState;
+import '../state/review.dart' show ReviewSend, reviewBytes, reviewSendState;
 import '../state/ship.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
@@ -199,18 +199,18 @@ class _ShipCardState extends State<ShipCard> {
   Future<void> _handOff(String text) => _run(() async {
     final ready = reviewSendState(widget.session, widget.root, hub: c.pty, count: 1, message: text);
     if (ready != ReviewSend.ready) {
-      setState(() => _error = _blocked(ready));
+      setState(() => _error = _blocked(ready, text));
       return;
     }
     final ok = await c.sendToSession(widget.session, widget.root, text);
     if (!ok && mounted) setState(() => _error = L.reviewTyping);
   });
 
-  String _blocked(ReviewSend s) => switch (s) {
+  String _blocked(ReviewSend s, String text) => switch (s) {
     ReviewSend.typing => L.reviewTyping,
     ReviewSend.waiting => L.reviewWaiting,
     ReviewSend.starting => L.reviewStarting,
-    ReviewSend.tooLong => L.reviewTooLong(4096),
+    ReviewSend.tooLong => L.reviewTooLong(reviewBytes(text)),
     _ => L.reviewNoSession,
   };
 

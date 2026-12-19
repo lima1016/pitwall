@@ -802,15 +802,15 @@ class BoardController extends ChangeNotifier {
 
   /// [세션에 맡기기] (M6.2-2): 상황 글을 [세션에 보내기]와 같은 길로 보낸다. 댓글은 지우지 않는다.
   Future<bool> sendToSession(Session s, String root, String message) async {
-    final ok = await review_lib.sendReviewText(
-      pty,
-      s.key,
-      message,
-      stillReady: () => switch (mentionState(board.byKey(s.key), root, '')) {
+    bool ready() {
+      final current = board.byKey(s.key);
+      if (current == null || current.id != s.id || current.conversationEnded) return false;
+      return switch (mentionState(current, root, '')) {
         MentionState.ready || MentionState.space => true,
         _ => false,
-      },
-    );
+      };
+    }
+    final ok = await review_lib.sendReviewText(pty, s.key, message, conversationId: s.id, stillReady: ready);
     if (ok) pty.focus(s.key);
     return ok;
   }
