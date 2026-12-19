@@ -319,6 +319,13 @@ abstract class Strings {
   String get rpSessionDelete;
   String get rpSessionDeleteObserved;
   String rpCleanupConfirm(String path);
+  String rpCleanupConfirmMerged(String path, String branch);
+  String rpCleanupConfirmFolder(String path);
+  String rpDeleteBranchToo(String branch);
+  /// 합치지 않은 커밋 수를 모르면 null.
+  String rpUnmergedLost(int? n);
+  String get rpForceDelete;
+  String rpCleanupChanges(List<String> lines);
   String rpCleanupIgnored(List<String> files);
   String rpCleanupLinks(List<String> links);
   String rpCleaned(String branch);

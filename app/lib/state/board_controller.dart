@@ -809,10 +809,24 @@ class BoardController extends ChangeNotifier {
     return api.restoreWorktree(projectId, branch);
   }
 
-  Future<WorktreeRemoved> removeWorktree(String projectId, String path, {bool ignoredOk = false, bool linksOk = false}) {
+  Future<WorktreeRemoved> removeWorktree(
+    String projectId,
+    String path, {
+    bool ignoredOk = false,
+    bool linksOk = false,
+    bool force = false,
+    bool deleteBranch = false,
+  }) {
     final api = _api;
     if (api == null) return Future.error(StateError('not connected'));
-    return api.removeWorktree(projectId, path, ignoredOk: ignoredOk, linksOk: linksOk);
+    return api.removeWorktree(
+      projectId,
+      path,
+      ignoredOk: ignoredOk,
+      linksOk: linksOk,
+      force: force,
+      deleteBranch: deleteBranch,
+    );
   }
 
   // ---- 세션이 끝날 때 정리 안내 ----

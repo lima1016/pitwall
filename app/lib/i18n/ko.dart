@@ -678,6 +678,18 @@ class KoStrings extends Strings {
   @override
   String rpCleanupConfirm(String path) => '$path 폴더를 지웁니다(git worktree remove). 합쳐진 브랜치면 브랜치도 지우고, 아니면 브랜치는 남깁니다.';
   @override
+  String rpCleanupConfirmMerged(String path, String branch) => '$path 폴더와 $branch 브랜치를 지웁니다.';
+  @override
+  String rpCleanupConfirmFolder(String path) => '$path 폴더를 지웁니다.';
+  @override
+  String rpDeleteBranchToo(String branch) => '$branch 브랜치도 지우기';
+  @override
+  String rpUnmergedLost(int? n) => n == null ? '합치지 않은 커밋이 사라집니다.' : '합치지 않은 커밋 $n개가 사라집니다.';
+  @override
+  final rpForceDelete = '강제로 지우기';
+  @override
+  String rpCleanupChanges(List<String> lines) => '커밋 안 된 변경이 사라집니다.\n\n${lines.join('\n')}';
+  @override
   String rpCleaned(String branch) => 'worktree와 $branch 브랜치를 지웠습니다.';
   @override
   String rpCleanedKeptBranch(String branch) => 'worktree를 지웠습니다. $branch는 아직 합쳐지지 않아 브랜치를 남겼습니다.';
