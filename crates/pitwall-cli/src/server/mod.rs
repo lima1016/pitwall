@@ -119,6 +119,8 @@ pub struct AppState {
     /// PR·CI 칩 (M6.5-3). 테스트 빌드 기본값은 `gh`를 부르지 않는다.
     pub gh_pr: Arc<dyn pitwall_core::pr::GhPr>,
     pub pr_cache: Arc<pr_chip::PrCache>,
+    /// GitLab MR·칩 (M6.2-2, M6.5-3). 테스트 빌드 기본값은 외부 요청 없음.
+    pub gitlab: Arc<dyn pitwall_core::gitlab::GitlabHttp>,
 }
 
 impl AppState {
@@ -192,6 +194,11 @@ impl AppState {
                 Arc::new(pitwall_core::pr::SystemGhPr)
             },
             pr_cache: Arc::default(),
+            gitlab: if cfg!(test) {
+                Arc::new(pr_chip::NoGitlab)
+            } else {
+                Arc::new(pitwall_core::gitlab::UreqGitlab)
+            },
         }
     }
 
@@ -1203,6 +1210,149 @@ mod tests {
             self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Some(r#"[{"number":7,"title":"t","state":"OPEN","isDraft":false,"url":"https://github.com/o/r/pull/7","statusCheckRollup":[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"FAILURE"}]}]"#.into())
         }
+    }
+
+    /// GitLab 가짜: 요청을 적고 MR 하나를 준다.
+    #[derive(Default)]
+    struct FakeGitlab {
+        calls: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl pitwall_core::gitlab::GitlabHttp for FakeGitlab {
+        fn get(
+            &self,
+            _: &pitwall_core::accounts::Account,
+            secret: &pitwall_core::accounts::Secret,
+            path: &str,
+            _: std::time::Duration,
+        ) -> Result<serde_json::Value, pitwall_core::accounts::probe::CheckError> {
+            assert_eq!(secret.expose(), "glpat-1");
+            self.calls.lock().unwrap().push(format!("GET {path}"));
+            Ok(if path.contains("source_branch=") {
+                json!([{ "iid": 5, "title": "mr", "state": "opened",
+                         "web_url": "https://gitlab.corp/g/app/-/merge_requests/5" }])
+            } else {
+                json!({ "head_pipeline": { "status": "success" } })
+            })
+        }
+
+        fn post(
+            &self,
+            _: &pitwall_core::accounts::Account,
+            _: &pitwall_core::accounts::Secret,
+            path: &str,
+            body: &serde_json::Value,
+        ) -> Result<(u16, serde_json::Value), pitwall_core::accounts::probe::CheckError> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("POST {path} {}", body["target_branch"]));
+            Ok((
+                201,
+                json!({ "web_url": "https://gitlab.corp/g/app/-/merge_requests/6" }),
+            ))
+        }
+    }
+
+    /// origin이 연결된 GitLab이면 내보내기 상태에 `gitlab`, PR 만들기는 MR, 칩은 MR과 파이프라인.
+    #[tokio::test]
+    async fn connected_gitlab_drives_ship_and_chip() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = state(dir.path());
+        let http = Arc::new(FakeGitlab::default());
+        st.gitlab = http.clone();
+        let mut account = pitwall_core::accounts::Account {
+            id: uuid::Uuid::new_v4(),
+            provider: pitwall_core::accounts::Provider::Gitlab,
+            kind: None,
+            base_url: "https://gitlab.corp".into(),
+            email: None,
+            label: None,
+            allow_insecure: false,
+            login: Some("kim".into()),
+            display_name: None,
+            verified_at: None,
+        };
+        st.accounts.insert_for_tests(
+            account.clone(),
+            pitwall_core::accounts::Secret::new("glpat-1".into()),
+        );
+        let (repo, id) = repo_project(&st, dir.path());
+        let ok = pitwall_core::process::command("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["remote", "add", "origin", "git@gitlab.corp:g/app.git"])
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+
+        let (s, _, body) = send(&st, get(&ship_url(&id, &repo))).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(
+            (
+                parse(&body)["gitlab"].clone(),
+                parse(&body)["github"].clone()
+            ),
+            (json!(true), json!(false))
+        );
+
+        let root = repo.to_string_lossy().to_string();
+        let pr = json!({ "root": root, "base": "origin/develop", "title": "t" });
+        let (s, _, body) = send(
+            &st,
+            json_req("POST", &format!("/api/projects/{id}/ship/pr"), pr),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{body}");
+        assert_eq!(
+            parse(&body)["url"],
+            "https://gitlab.corp/g/app/-/merge_requests/6"
+        );
+        assert_eq!(
+            http.calls.lock().unwrap().last().unwrap(),
+            "POST /api/v4/projects/g%2Fapp/merge_requests \"develop\""
+        );
+
+        let tag = uuid::Uuid::new_v4();
+        let sid = st
+            .board
+            .register_owned(
+                tag,
+                repo.clone(),
+                Some("feat/a".into()),
+                jiff::Timestamp::now(),
+            )
+            .id;
+        let (s, _, body) = send(&st, get(&format!("/api/sessions/{sid}/pr"))).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let v = parse(&body);
+        assert_eq!(
+            (
+                v["pr"]["number"].clone(),
+                v["pr"]["ci"].clone(),
+                v["pr"]["gitlab"].clone()
+            ),
+            (json!(5), json!("pass"), json!(true))
+        );
+
+        // 계정 주소가 다르면 GitLab으로 보지 않는다.
+        account.base_url = "https://other".into();
+        let dir2 = tempfile::tempdir().unwrap();
+        let mut st2 = state(dir2.path());
+        st2.gitlab = http.clone();
+        st2.accounts.insert_for_tests(
+            account,
+            pitwall_core::accounts::Secret::new("glpat-1".into()),
+        );
+        let (repo2, id2) = repo_project(&st2, dir2.path());
+        let _ = pitwall_core::process::command("git")
+            .arg("-C")
+            .arg(&repo2)
+            .args(["remote", "add", "origin", "git@gitlab.corp:g/app.git"])
+            .status();
+        let (_, _, body) = send(&st2, get(&ship_url(&id2, &repo2))).await;
+        assert_eq!(parse(&body)["gitlab"], json!(false));
     }
 
     /// PR 칩: github.com origin이면 `gh` 한 번, 1분 안엔 캐시, `refresh`면 다시. 없는 세션 404.

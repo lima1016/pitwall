@@ -1235,6 +1235,22 @@ class SplitPaneView extends StatelessWidget {
   }
 }
 
+/// 탭이 다른 칸으로 옮겨져도 터미널과 구독을 그대로 옮긴다.
+/// 새로 구독하면 보관 출력의 질의에 다시 답하고, 이전 칸도 숨은 채로 같은 질의에 답한다.
+class _WarmTabKey extends GlobalKey {
+  const _WarmTabKey(this.controller, this.tag) : super.constructor();
+
+  final BoardController controller;
+  final String tag;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _WarmTabKey && identical(controller, other.controller) && tag == other.tag;
+
+  @override
+  int get hashCode => Object.hash(identityHashCode(controller), tag);
+}
+
 /// 칸 본문: 활성 탭과, 최근에 본 탭 몇 개([TerminalKeep.capacity])의 터미널을 뒤에 붙여 둔다.
 /// 탭을 바꿀 때 터미널 그리기 객체를 새로 만들면 글자 모양을 모두 다시 계산해 회사 PC에서 100ms 넘게 걸렸다
 /// (2026-12-18 진단, orca와 같은 방식). 숨은 것은 그리지 않고 포커스·애니메이션도 막는다([TerminalPane.hidden]).
@@ -1316,7 +1332,7 @@ class _WarmTabsState extends State<_WarmTabs> {
     _parked.removeWhere((k, _) => !hidden.contains(k));
 
     Widget slot(String key, {required bool show, required Widget child}) => KeyedSubtree(
-      key: ValueKey('warm-$key'),
+      key: _WarmTabKey(c, key),
       child: Offstage(
         offstage: !show,
         child: TickerMode(

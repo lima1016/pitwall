@@ -34,8 +34,11 @@ pub struct PrChip {
     pub state: PrState,
     /// 체크가 없으면 None.
     pub ci: Option<Ci>,
-    /// 실패한 체크 수.
+    /// 실패한 체크 수. GitLab은 세지 않아 0.
     pub failed: u32,
+    /// GitLab MR(`!번호`, 파이프라인 주소가 다르다).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub gitlab: bool,
 }
 
 /// `gh pr list` 실행. 없거나 실패하면 None.
@@ -133,6 +136,7 @@ pub fn parse_pr_list(json: &str) -> Option<PrChip> {
         state,
         ci,
         failed,
+        gitlab: false,
     })
 }
 

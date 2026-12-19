@@ -73,7 +73,7 @@ class _ShipCardState extends State<ShipCard> {
 
   BoardController get c => widget.controller;
 
-  bool get _wantsPr => widget.state.pushed && widget.state.ahead == 0 && widget.state.github;
+  bool get _wantsPr => widget.state.pushed && widget.state.ahead == 0 && widget.state.canPr;
 
   @override
   void initState() {
@@ -433,7 +433,7 @@ class _ShipCardState extends State<ShipCard> {
             ),
           ),
           if (_busy) ...[RunSpinner(color: p.muted), const SizedBox(width: S.s2)],
-          PwButton(key: const ValueKey('ship-create-pr'), label: L.shipCreatePr, onPressed: ready ? () => unawaited(_createPr()) : null),
+          PwButton(key: const ValueKey('ship-create-pr'), label: widget.state.gitlab ? L.shipCreateMr : L.shipCreatePr, onPressed: ready ? () => unawaited(_createPr()) : null),
         ],
       ),
     ];
@@ -458,7 +458,7 @@ class _ShipCardState extends State<ShipCard> {
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
         child: Row(
           children: [
-            Text('#${pr.number}', style: F.text(size: 12.5, weight: 600, color: p.ok)),
+            Text('${pr.gitlab ? '!' : '#'}${pr.number}', style: F.text(size: 12.5, weight: 600, color: p.ok)),
             const SizedBox(width: S.s2),
             Expanded(
               child: Column(

@@ -32,6 +32,8 @@ void main() {
       const gh = ShipState(branch: 'feat', remote: 'origin', pushed: true, github: true);
       expect(shipStage(gh, picked: 0), ShipStage.pr);
       expect(shipStage(pushed, picked: 0), ShipStage.done);
+      const gl = ShipState(branch: 'feat', remote: 'origin', pushed: true, gitlab: true);
+      expect(shipStage(gl, picked: 0), ShipStage.pr, reason: '연결된 GitLab은 MR');
       const open = PrChip(number: 1, title: 't', url: 'https://github.com/o/r/pull/1', state: PrState.open);
       expect(shipStage(gh, picked: 0, pr: open), ShipStage.open);
       const merged = PrChip(number: 1, title: 't', url: 'https://github.com/o/r/pull/1', state: PrState.merged);

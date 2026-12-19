@@ -231,7 +231,7 @@ class EnStrings extends Strings {
   @override
   final prCiPass = 'CI passed';
   @override
-  String prCiFail(int n) => 'CI failed $n';
+  String prCiFail(int n) => n > 0 ? 'CI failed $n' : 'CI failed';
   @override
   final prMerged = 'merged';
   @override
@@ -672,11 +672,13 @@ class EnStrings extends Strings {
   @override
   final shipCreatePr = 'Create PR';
   @override
+  final shipCreateMr = 'Create MR';
+  @override
   final shipCiPending = 'Checks running';
   @override
   final shipCiPass = 'Checks passed';
   @override
-  String shipCiFail(int n) => '$n checks failed';
+  String shipCiFail(int n) => n > 0 ? '$n checks failed' : 'Checks failed';
   @override
   final shipHandOff = 'Hand to session';
   @override
@@ -1671,6 +1673,7 @@ class EnStrings extends Strings {
   @override
   final accGhHostError = 'Sign-in expired';
   @override
+  final accGitlabHint = 'Self-hosted GitLab works too. Connect with the address and a personal access token.';
   @override
   final accJiraHint = 'Connect Jira Cloud or your company Jira (Server/Data Center).';
   @override
@@ -1700,6 +1703,7 @@ class EnStrings extends Strings {
       ? 'The saved token is also removed from the keychain on this Mac.'
       : 'The saved token is also removed from Credential Manager on this PC.';
   @override
+  final accAddGitlab = 'Connect GitLab';
   @override
   final accAddJira = 'Connect Jira';
   @override
@@ -1721,6 +1725,7 @@ class EnStrings extends Strings {
   @override
   final accTokenWhere = 'Create a token at';
   @override
+  final accGitlabScope = 'Scope: api. LDAP accounts use a personal access token too.';
   @override
   final accJiraServerPat = 'Uses a personal access token (Jira 8.14 or later).';
   @override

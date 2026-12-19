@@ -3,7 +3,7 @@
 //! ConPTY는 시작할 때 커서 위치를 묻는다(`ESC[6n`). 내장 ConPTY는 답이 올 때까지 프로세스를 멈춘다.
 //! 서버가 답해야 클라이언트가 붙기 전에도 프로세스가 시작된다. 그 질의를 앱 터미널까지 보내면
 //! 앱이 한 번 더 답해 세션 입력에 글자가 들어갈 수 있으므로 떼어 낸다.
-//! 확인된 시퀀스만, 출력 맨 앞에서만 맞춘다. 그 뒤의 출력은 해석하지 않는다.
+//! Codex도 시작할 때 모드를 묻는다. 앱의 출력 묶음이 늦으면 응답이 첫 지시에 섞이므로 서버가 바로 답한다.
 
 use std::borrow::Cow;
 
@@ -39,7 +39,7 @@ pub(crate) struct StartupQueries {
 pub(crate) struct Fed<'a> {
     /// 화면과 클라이언트로 넘길 출력. 아직 맞추는 중이면 비어 있다.
     pub out: Cow<'a, [u8]>,
-    /// 지금 [`DSR_REPLY`]를 보내야 한다. 한 PTY에서 한 번만 true다.
+    /// 해당 시작 질의에 지금 답해야 한다. 질의 종류별로 한 PTY에서 한 번만 true다.
     pub reply: bool,
 }
 
@@ -105,6 +105,80 @@ impl StartupQueries {
     }
 }
 
+/// Codex가 묶음 붙여넣기를 켠 직후 보내는 두 질의. xterm2에서 2004는 켜져 있고 9001은 지원하지 않는다.
+const PASTE_ON: &[u8] = b"\x1b[?2004h";
+const FOCUS_OFF: &[u8] = b"\x1b[?1004l";
+const FOCUS_ON: &[u8] = b"\x1b[?1004h";
+const MODE_QUERIES: &[u8] = b"\x1b[?2004$p\x1b[?9001$p";
+pub(crate) const MODE_REPLY: &[u8] = b"\x1b[?2004;1$y\x1b[?9001;0$y";
+
+/// Windows Codex 시작 출력에서만 동작한다. 시작 안내가 먼저 올 수 있어 첫 8 KiB까지 찾는다.
+#[derive(Default)]
+pub(crate) struct CodexStartup {
+    remaining: usize,
+    paste: usize,
+    held: Vec<u8>,
+}
+
+impl CodexStartup {
+    pub(crate) fn new(active: bool) -> Self {
+        Self {
+            remaining: if active { 8192 } else { 0 },
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn feed<'a>(&mut self, chunk: &'a [u8]) -> Fed<'a> {
+        if self.remaining == 0 {
+            return Fed {
+                out: Cow::Borrowed(chunk),
+                reply: false,
+            };
+        }
+        let mut out = Vec::with_capacity(chunk.len());
+        let mut reply = false;
+        for (i, &byte) in chunk.iter().enumerate() {
+            self.remaining -= 1;
+            if self.paste < PASTE_ON.len() {
+                // 설정 자체는 앱에도 필요하다. ESC는 시퀀스 처음에만 나온다.
+                out.push(byte);
+                self.paste = if byte == PASTE_ON[self.paste] {
+                    self.paste + 1
+                } else {
+                    usize::from(byte == 0x1b)
+                };
+            } else {
+                self.held.push(byte);
+                if self.held == MODE_QUERIES {
+                    self.held.clear();
+                    self.remaining = 0;
+                    reply = true;
+                } else if self.held == FOCUS_OFF || self.held == FOCUS_ON {
+                    out.append(&mut self.held);
+                } else if ![FOCUS_OFF, FOCUS_ON, MODE_QUERIES]
+                    .iter()
+                    .any(|seq| seq.starts_with(&self.held))
+                {
+                    self.remaining = 0;
+                }
+            }
+            if self.remaining == 0 {
+                out.append(&mut self.held);
+                out.extend_from_slice(&chunk[i + 1..]);
+                break;
+            }
+        }
+        Fed {
+            out: Cow::Owned(out),
+            reply,
+        }
+    }
+
+    pub(crate) fn flush(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.held)
+    }
+}
+
 /// 처음 PTY를 띄운 뒤 한 번: 실제로 쓰인 ConPTY를 로그에 남긴다 (DESIGN.md 4.5).
 /// portable-pty는 실행 파일 옆 `conpty.dll`을 먼저 열고, 못 열면 내장(kernel32)을 쓴다.
 #[cfg(windows)]
@@ -135,6 +209,54 @@ mod tests {
     use super::*;
 
     const NEW: &[u8] = b"\x1b[1t\x1b[6n\x1b[c";
+
+    fn codex(chunks: &[&[u8]], active: bool) -> (Vec<u8>, usize) {
+        let mut modes = CodexStartup::new(active);
+        let mut out = Vec::new();
+        let mut replies = 0;
+        for chunk in chunks {
+            let fed = modes.feed(chunk);
+            out.extend_from_slice(&fed.out);
+            replies += usize::from(fed.reply);
+        }
+        out.extend(modes.flush());
+        (out, replies)
+    }
+
+    #[test]
+    fn codex_answers_only_the_first_pair_at_every_read_boundary() {
+        for focus in [&b""[..], b"\x1b[?1004l\x1b[?1004h"] {
+            let setup = [b"hello\x1b[?9001h".as_slice(), PASTE_ON, focus].concat();
+            let stream = [setup.as_slice(), MODE_QUERIES, b"ready", MODE_QUERIES].concat();
+            let expected = ([setup.as_slice(), b"ready", MODE_QUERIES].concat(), 1);
+            for i in 0..=stream.len() {
+                assert_eq!(
+                    codex(&[&stream[..i], &stream[i..]], true),
+                    expected,
+                    "경계 {i}"
+                );
+            }
+            assert_eq!(codex(&stream.chunks(1).collect::<Vec<_>>(), true), expected);
+            assert_eq!(codex(&[&stream], false), (stream, 0));
+        }
+    }
+
+    #[test]
+    fn codex_leaves_other_and_incomplete_queries_untouched() {
+        for stream in [
+            MODE_QUERIES.to_vec(),
+            [PASTE_ON, b"\x1b[?2004$p\x1b[?900"].concat(),
+            [PASTE_ON, b"\x1b[?2004$p\x1b[?9002$p"].concat(),
+            [PASTE_ON, b"\x1b[?2004l", MODE_QUERIES].concat(),
+            [PASTE_ON, b"ready", PASTE_ON, MODE_QUERIES].concat(),
+            [vec![b'x'; 8192].as_slice(), PASTE_ON, MODE_QUERIES].concat(),
+        ] {
+            assert_eq!(
+                codex(&stream.chunks(1).collect::<Vec<_>>(), true),
+                (stream, 0)
+            );
+        }
+    }
 
     /// 조각들을 차례로 넣고 (넘긴 출력 전부, 답한 횟수, 처음 답한 조각 번호).
     fn run(chunks: &[&[u8]]) -> (Vec<u8>, usize, Option<usize>) {

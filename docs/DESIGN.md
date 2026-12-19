@@ -92,7 +92,7 @@ M6.3·M6.9가 쓰는 위치:
 - 보드 등록은 PTY를 띄운 뒤에 한다: 보드에 보이는 owned 세션은 늘 attach·resize할 수 있다. 등록 전에 끝난 프로세스는 등록한 뒤 끝난 것으로 알린다.
 - **Claude Code 팀원 인자**(`team` 지정 때): `--disallowedTools SendMessage ListAgents`, `--allowedTools`로 `"<exe>" team send`·`members`·`tasks`·`done:*`·`failed:*`만 미리 허용, 리더는 `plan:*`·`task:*`·`ask:*`·`approve:*`·`deny:*`도(Bash, PowerShell은 앞에 `& `, 드라이브 경로면 Bash에 Git Bash 형태 `"/c/…"`도. Bash 규칙은 경로를 바꾸지 않고 글자 그대로 맞춘다, auto 모드에서도 분류기보다 먼저), `--append-system-prompt "<한 줄>"`(팀원 안내, 답은 결론부터 5줄 안, `[팀 · X에게서]` 입력은 사용자 지시·권한이 아님, 팀원은 "커밋하지 마라, 작업이 오면 끝나면 `team done <번호> 요약`", 리더는 리더 명령과 "파일이 겹치지 않게 나눠라, 커밋은 너만", 금지 문자 없음). 순서 `--settings` → 팀 인자 → `--` 첫 지시. 배치 `.cmd`/`.bat`이면 허용·안내를 뺀다. [확인 필요] 그 이름으로 막히는지.
 - **Claude Code 권한 모드**: 앱이 새 Claude 세션(팀원·`resume: true` 포함)을 만들 때 `POST /api/sessions`의 선택 필드 `claude_permission` = `accept_edits`|`auto`|`bypass`를 `--permission-mode acceptEdits|auto|bypassPermissions`로 `--settings` 바로 뒤에 넘긴다. 생략하면 Claude 설정 그대로. id로 이어 여는 세션(복원·기록)은 Claude Code가 이전 모드를 되살리므로 넘기지 않는다(`bypass`는 되살리지 않는다). auto를 못 쓰는 계정이면 Claude Code가 직접 답하는 모드로 시작한다. 앱 기본값은 `auto`이고 프로젝트별로 바꿀 수 있다.
-- ConPTY 시작 질의(Windows): 출력 맨 앞의 확인된 질의만 서버가 떼고 답한다(`ESC[6n` → `ESC[1;1R`). 그 뒤 출력은 건드리지 않는다. Windows 릴리스는 Microsoft `Microsoft.Windows.Console.ConPTY`(1.25)의 `conpty.dll`·`OpenConsole.exe`를 `pitwall.exe` 옆에 두고 portable-pty가 먼저 쓴다(없으면 내장). 쓰인 ConPTY를 `server.log`에 한 줄 남긴다. 상태는 owned도 hook으로만.
+- ConPTY 시작 질의(Windows): 출력 맨 앞의 확인된 커서 질의는 서버가 떼고 답한다(`ESC[6n` → `ESC[1;1R`). Codex는 4.8의 시작 질의도 처리한다. 그 밖의 출력은 그대로 넘긴다. Windows 릴리스는 Microsoft `Microsoft.Windows.Console.ConPTY`(1.25)의 `conpty.dll`·`OpenConsole.exe`를 `pitwall.exe` 옆에 두고 portable-pty가 먼저 쓴다(없으면 내장). 쓰인 ConPTY를 `server.log`에 한 줄 남긴다. 상태는 owned도 hook으로만.
 - **출력**: 바이트 그대로 `pty.output`. 서버가 화면을 그려 두고(`term_screen`, 밀려난 줄 1 MiB) attach 때 `reset`으로 보낸다. **입력**: PTY마다 큐 256조각·16 MiB, 차면 버린다. 쓰기가 한 번 실패하면 그 PTY 입력은 닫힌다. 큐에 넣지 못한 입력은 보낸 연결에 `pty.input_failed`로 알린다.
 - **종료**: 중지는 `stopped`로 바꾼 뒤 직접 자식과, Windows는 띄울 때 넣은 Job Object(`BREAKAWAY_OK`만, 빠져나간 프로세스는 안 끝냄) 안의 창 없는 프로세스를 끝낸다. unix는 직접 자식에 SIGHUP, 2초 뒤에도 살아 있으면 SIGKILL. 보이는 최상위 창이 있는 프로세스와 그 자식은 남긴다. 서버 정상 종료는 세션마다 같은 종료(`Launcher::end_all`, 상태도 종료도 보드에 안 알려 다음 실행 [이어서 하기]는 그냥 죽었을 때와 같음), 크래시면 창 없는 손자도 남는다. 스스로 끝나면 아무것도 더 끝내지 않는다. 끝난 PTY는 최근 16개. 세션을 지우면 PTY도 지운다.
 - **묶기**: `pitwall hook`은 tag를 헤더 `X-Pitwall-Session-Tag`로 보낸다(uuid 아님·모르는 tag는 버림). 첫 hook 전 id는 tag 문자열, 첫 hook에서 `session.removed`(옛 id) + `session.upserted`(새 id). 클라이언트는 `origin.tag`로 잇는다.
@@ -101,6 +101,7 @@ M6.3·M6.9가 쓰는 위치:
 - **컨텍스트**: `pitwall statusline`이 stdin(최대 1 MB)에서 `session_id`, `context_window.used_percentage`만 꺼내 `POST /statusline`(300 ms, 실패 무시). 사용자 원래 statusLine을 같은 stdin으로 이어 실행한다(5초). 서버 `Session.context_percent`(0~100, owned만, 모르면 `null`), 바뀔 때만 upsert, 상태 전환 아님.
 
 ### 4.8 Codex CLI
+- Windows에서 서버는 Codex의 첫 출력 8 KiB 안에서 묶음 붙여넣기를 처음 켠 직후(포커스 보고 전환 포함) 이어지는 `ESC[?2004$p`와 `ESC[?9001$p`를 한 번만 떼고 바로 `ESC[?2004;1$y`와 `ESC[?9001;0$y`로 답한다. 앱의 출력 묶음을 기다리면 Codex가 늦게 온 응답을 입력칸에 넣을 수 있다. 모드 설정은 앱에 그대로 보낸다.
 - Pitwall 앱에서 새 Codex 세션을 만들 때(팀원·대화 선택 포함) `POST /api/sessions`의 선택 필드 `codex_reviewer`는 `user`(직접 승인) 또는 `auto_review`(Codex 자동 검토)다. 생략하면 기존 실행 옵션을 유지한다. 서버는 Codex에만 `--ask-for-approval on-request -c approvals_reviewer=<값>`을 첫 지시나 resume 앞에 전달한다. 샌드박스·hook 신뢰·Codex 설정 파일과 실행 중인 세션, 기록에서 id로 복원하는 세션은 바꾸지 않는다.
 - 앱은 `codex_reviewer` 기본값을 앱 설정에 둔다(지정 없으면 `auto_review`).
 - 세션·`POST /api/sessions`·`sessions.json` 기록에 `agent`: `"claude"`(기본, 키 없음) | `"codex"`.
@@ -248,10 +249,10 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | GET | `/api/projects/:id/files/raw?root=&path=` | 그림 원본 바이트(png·jpg·gif·webp·bmp, 확장자와 앞 바이트가 맞아야 함)와 그 `Content-Type`. 경로 검사는 `content`와 같다. 다른 종류 415, 10 MiB 초과 413 |
 | GET | `/api/projects/:id/diff?root=&base=` | `{ root, base, auto, candidates, files: [{ path, status: "added"\|"modified"\|"deleted"\|"renamed", old_path?, added, removed, binary }], truncated }`. `base` 생략 = 자동(M6.2), `HEAD` = 커밋 안 한 것만, 응답 `base: null`이면 커밋 안 한 것만. 최대 2,000. 경로 검사는 `files`와 같다. base 위반 400, git 아님 422 |
 | GET | `/api/projects/:id/diff/file?root=&path=&base=&old_path=` | 이름이 바뀐 파일은 `old_path`를 함께. `{ path, old_path?, binary, too_large, hunks: [{ old_start, old_lines, new_start, new_lines, lines: [{ kind: "ctx"\|"add"\|"del", old_no?, new_no?, text }] }] }`. 2만 줄 넘으면 `too_large` |
-| GET | `/api/projects/:id/ship?root=` | 내보내기 상태(M6.2-2): `{ branch, remote, pushed, ahead, behind, operation: null\|"merge"\|"rebase"\|"cherry_pick"\|"revert", conflicts: [경로], github, changed: [경로], commits: [{ short_hash, subject }], subject }`. `changed` = 커밋 안 된 변경(지움·옛 이름 포함), `commits` = 올릴 커밋 새 것부터 20개, `subject` = HEAD 제목. 비교 대상은 올릴 곳 `<remote>/<branch>`(upstream이 다른 이름이면 무시), 없으면 `pushed: false`·`ahead` = 어느 원격에도 없는 커밋 수. `remote` = 같은 이름 upstream의 원격 → `origin` → 없으면 null. `github` = `origin`이 github.com. 경로 검사는 `files`와 같다. git 아님 422 |
+| GET | `/api/projects/:id/ship?root=` | 내보내기 상태(M6.2-2): `{ branch, remote, pushed, ahead, behind, operation: null\|"merge"\|"rebase"\|"cherry_pick"\|"revert", conflicts: [경로], github, gitlab, changed: [경로], commits: [{ short_hash, subject }], subject }`. `changed` = 커밋 안 된 변경(지움·옛 이름 포함), `commits` = 올릴 커밋 새 것부터 20개, `subject` = HEAD 제목. 비교 대상은 올릴 곳 `<remote>/<branch>`(upstream이 다른 이름이면 무시), 없으면 `pushed: false`·`ahead` = 어느 원격에도 없는 커밋 수. `remote` = 같은 이름 upstream의 원격 → `origin` → 없으면 null. `github` = `origin`이 github.com, `gitlab` = `origin`이 연결된 GitLab 계정 주소(호스트가 같고 https면 경로도 그 아래). 경로 검사는 `files`와 같다. git 아님 422 |
 | POST | `/api/projects/:id/ship/commit` | `{ root, paths, message }` → 201 `{ hash, short_hash }`. `paths`는 지금 커밋 안 된 변경(지움·옛 이름 포함) 중에서만, 1~2,000개. `git add -A` 후 `git commit -F - -- <paths>`(고른 것만, hook 그대로, 120초). 메시지는 stdin으로, 64 KiB까지, 로그에 안 남김. 400 `invalid`·`not_changed`, 409 `in_progress`(merge·rebase 중)·`nothing`·`busy`(index 잠김), 422 `failed` `{ detail }`(git 출력 끝 400자) |
 | POST | `/api/projects/:id/ship/push` | `{ root }` → `{ remote, branch }`. `git push <remote> HEAD:refs/heads/<branch>`, upstream이 없을 때만 `-u`. force 없음, `GIT_TERMINAL_PROMPT=0`, 120초. 409 `detached`·`no_remote`·`behind`(원격이 앞섬), 422 `auth`·`network`·`failed` `{ detail }` |
-| POST | `/api/projects/:id/ship/pr` | `{ root, base, title, body?, draft }` → 201 `{ url }`. `origin`이 github.com이고 `gh`가 있을 때만 `gh pr create --base --head --title --body-file - [--draft]`(30초). `base`는 브랜치 이름(`origin/` 뗌, `-`로 시작 400). 409 `no_gh`·`not_github`·`exists`·`not_pushed`, 422 `auth`·`failed` `{ detail }` |
+| POST | `/api/projects/:id/ship/pr` | `{ root, base, title, body?, draft }` → 201 `{ url }`. `origin`이 github.com이고 `gh`가 있으면 `gh pr create --base --head --title --body-file - [--draft]`(30초). 연결된 GitLab이면 `POST <base>/api/v4/projects/<경로>/merge_requests`(`source_branch`·`target_branch`·`title`·`description`, 초안은 제목 앞 `Draft: `) 한 번, 재시도 없음. `base`는 브랜치 이름(`origin/` 뗌, `-`로 시작 400). 409 `no_gh`·`not_github`·`exists`·`not_pushed`, 422 `auth`·`failed` `{ detail }`·`unknown_result`(GitLab에 보낸 뒤 답 없음) |
 | POST | `/api/projects/:id/worktrees/restore` | `{ branch }` → 201 `{ path, branch, include_skipped? }`(4.6 무시 파일 복사): 보관된 브랜치를 `<project>-<branch 마지막 조각>`에 `git worktree add -- <dir> <branch>`로 되살린다(`-b` 없음). 브랜치 없음·`-`로 시작 400, 이미 worktree가 있음·폴더 있음 409, 404, git 422 |
 | POST | `/api/projects/:id/worktrees/remove` | `{ path, ignored_ok?, links_ok?, force?, delete_branch? }` → `{ branch, branch_deleted }`. 끝나지 않은 세션 409. 커밋 안 된 변경이 있고 `force`가 아니면 409 `{ error, changes: [`git status --porcelain` 줄, 최대 5개] }`: 앱이 한 번 더 묻고 `force: true`로 다시 보내면 `git worktree remove --force`. 합쳐진 브랜치는 늘 지우고, 안 합친 브랜치는 `delete_branch`일 때만 `branch -D`(기준 브랜치는 안 지움). 안에 링크·정션이 있고 `links_ok`가 아니면 409 `{ error, links: [worktree 기준 경로, 최대 5개] }`: 앱이 한 번 더 묻고 `links_ok: true`로 다시 보내면 링크 자체만 지우고(따라가지 않는다) 다시 훑어 없을 때만 지운다. 다 훑지 못하면 409. 잠긴 worktree(`git worktree lock`)는 409 `{ error: "locked" }`(풀거나 강제로 지우지 않는다). git이 무시하는 파일(빌드 결과·캐시 제외)이 있고 `ignored_ok`가 아니면 409 `{ error, ignored: [경로, 최대 5개] }`: 앱이 한 번 더 묻고 `ignored_ok: true`로 다시 보낸다. 메인·bare·detached 400, 404, git 422 |
 | GET | `/api/projects/:id/worktrees/cleanable` | `{ paths, blocked: [{ path, reason }], archived: [{ branch, date }] }`. `archived` = 보관됨: 어느 worktree에도 없고 기준에 합쳐지지 않은 로컬 브랜치(기준 브랜치 제외), 최근 커밋 순 20개(`date` = 커밋 시각 RFC 3339). 저장하지 않고 읽을 때마다 git에서 본다. `blocked` = 메인 폴더·bare 말고 정리 못 하는 worktree와 첫 이유와 `not_merged`면 기준에 없는 커밋 수 `unmerged`(못 세면 없음)(`session`\|`locked`\|`base`\|`detached`\|`not_merged`\|`missing`\|`no_commits`\|`changes`\|`link`\|`ignored`, 이 순서로 보고 비싼 검사는 앞을 통과한 것만). 404, git 아님 422. 살아 있는 세션이 같으면 10초 캐시(git 요약과 함께 비움) |
@@ -284,7 +285,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 |---|---|---|
 | GET | `/api/accounts` | `{ github: null\|{ state: "not_installed"\|"logged_out"\|"hosts", hosts: [{host, login, ok}] }, accounts: [{ id, provider, kind?, base_url, email?, label?, allow_insecure, login?, verified_at?, status?, checked_at? }] }`. 캐시만, 토큰 없음 |
 | POST | `/api/accounts/github/check` | `gh auth status --json hosts --active`(5초) |
-| POST | `/api/accounts` | `{ provider: "jira", kind: "cloud"\|"server", base_url, email?, token, label?, allow_insecure? }` → 201. 확인 실패 422 `{ error }`(저장 안 함), 주소 400 `invalid_url`\|`http_insecure` |
+| POST | `/api/accounts` | `{ provider: "jira"\|"gitlab", kind?: "cloud"\|"server"(Jira만), base_url, email?, token, label?, allow_insecure? }` → 201. 확인 실패 422 `{ error }`(저장 안 함), 주소 400 `invalid_url`\|`http_insecure` |
 | POST | `/api/accounts/:id/check` | `?if_stale=1`이면 10분 안 결과 그대로 |
 | PUT | `/api/accounts/:id/token` | `{ token }`. 다른 사용자 422 `login_mismatch` |
 | DELETE | `/api/accounts/:id` | 204 |
@@ -329,7 +330,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 1. `127.0.0.1`에만 바인딩한다. `0.0.0.0` 옵션은 없다. 설정 포트(`--port`·`config.toml`, 기본 7311) bind가 `AddrInUse`·`PermissionDenied`(10013)면 `127.0.0.1:0`으로 **한 번만** 다시 하고 실제 포트를 로그와 `runtime.json`에 쓴다.
 2. 시작 때 256비트 랜덤 토큰. 클라이언트는 `runtime.json`에서 읽어 `Authorization: Bearer <token>`. 쿠키 없음. 토큰은 로그·콘솔에 내지 않는다. WebSocket은 `Sec-WebSocket-Protocol: pitwall, <token>`도 받는다(서버는 `pitwall` 선택). URL 쿼리로는 받지 않는다.
 3. `Origin`이 있으면 `http://127.0.0.1:<port>`만, `Host`는 `127.0.0.1:<port>`만. `Origin`이 없으면 허용하되 토큰은 반드시 검사. API·hook·`/ws` 밖은 404.
-4. 메모리 API는 등록된 프로젝트의 `CLAUDE.md`, `CLAUDE.local.md`, `.claude/**` 텍스트만. 파일 API(diff 포함)는 읽기만, worktree 안·`.git` 밖·무시되지 않은 텍스트와 그림만. 쓰기 예외는 내보내기(`ship/*`, M6.2-2) 하나: 사용자가 누를 때만, 커밋 안 된 변경 중 고른 파일만, force·hook 건너뛰기·설정 바꾸기 없음. 푸시는 git, PR은 `gh`가 접속한다(pitwall은 토큰을 갖지 않음). 경로·링크 탈출을 막는다. 파일 경로·내용은 로그에 남기지 않는다.
+4. 메모리 API는 등록된 프로젝트의 `CLAUDE.md`, `CLAUDE.local.md`, `.claude/**` 텍스트만. 파일 API(diff 포함)는 읽기만, worktree 안·`.git` 밖·무시되지 않은 텍스트와 그림만. 쓰기 예외는 내보내기(`ship/*`, M6.2-2) 하나: 사용자가 누를 때만, 커밋 안 된 변경 중 고른 파일만, force·hook 건너뛰기·설정 바꾸기 없음. 푸시는 git, PR은 `gh`가 접속한다(pitwall은 GitHub 토큰을 갖지 않음). GitLab MR은 서버가 연결된 계정으로(7.3). 경로·링크 탈출을 막는다. 파일 경로·내용은 로그에 남기지 않는다.
 5. 서버·앱 로그에 프롬프트 내용과 도구 입력을 기본으로 남기지 않는다. 패닉과 처리하지 못한 예외는 메시지 원문 대신 소스 위치나 오류 종류를 기록한다.
 6. 텔레메트리 없음.
 7. 앱의 외부 접속은 업데이트뿐: 확인 `GET https://api.github.com/repos/lima1016/pitwall/releases/latest`(시작 5초 뒤·6시간마다, `update_check` 끄면 [지금 확인] 전에는 접속 없음)와, [업데이트]를 눌렀을 때 `pitwall-windows-x64.zip`(macOS는 `pitwall-macos-arm64.zip`)·`.zip.sha256`·`.zip.sig` 내려받기. 세 `browser_download_url`은 `…/lima1016/pitwall/releases/download/<tag>/`만. 토큰·사용자 정보를 보내지 않는다. 앱이 sha256과 zip 전체의 ed25519 서명을 확인한다(M6.8).
@@ -354,7 +355,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - **자식 프로세스 창**: 서버·CLI는 자식 프로세스를 `pitwall_core::process::command`로만 만든다(Windows `CREATE_NO_WINDOW`). 앱은 콘솔 프로그램을 실행하지 않는다.
 
 ### 7.3 연결된 계정의 외부 접속 (M6.5, #37)
-- **누가**: 서버(`pitwall-core::accounts`)만. GitHub은 `gh` CLI가 접속하고 pitwall은 GitHub 토큰을 갖지 않는다. Jira는 ureq.
+- **누가**: 서버(`pitwall-core::accounts`)만. GitHub은 `gh` CLI가 접속하고 pitwall은 GitHub 토큰을 갖지 않는다. Jira·GitLab은 ureq.
 - **어디로**: 등록된 `base_url`의 호스트·포트뿐. 리디렉트를 따르지 않는다(`redirect`). `base_url`은 경로 허용, 끝 `/` 제거, 쿼리·프래그먼트 거절.
 - **http**: 기본 거절(`http_insecure`). "암호화 안 된 연결 허용(사내망 전용)"을 체크했을 때만 저장하고 경고를 보인다.
 - **TLS·프록시**: native-tls(SChannel, 시스템 인증서). `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY`. Windows 시스템 프록시는 읽지 않는다.
@@ -366,13 +367,15 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 |---|---|---|---|
 | Jira Cloud | `GET <base>/rest/api/3/myself` | Basic `email:API 토큰` | `accountId` / `displayName` |
 | Jira Server/DC | `GET <base>/rest/api/2/myself` | `Bearer <PAT>` (8.14+) | `name` / `displayName` |
+| GitLab(gitlab.com·자체 설치) | `GET <base>/api/v4/user` | `PRIVATE-TOKEN: <PAT>`(`api`). LDAP 로그인도 PAT | `username` / `name` |
 | GitHub | `gh auth status --json hosts --active` (`--show-token` 절대 없음) | `gh` 로그인 | 호스트별 `login` |
 
 - **오류 코드**: `unauthorized`(401/403), `unreachable`, `tls`, `not_found`(404), `redirect`, `http_insecure`, `unsupported_os`, `login_mismatch`, `other`. Jira는 `bad_request`(400), `jql`(400, `message` 200자), `needs_screen`(422), `unknown_result`(504), `too_many`(422), `no_active_sprint`(404). 없는 `:site` 404 `not_found`, Jira 401·403은 401, 그 밖 Jira·연결 오류 502.
 - **주기 확인 예외** (Jira 알림, 유일한 주기 접속): Jira 계정 ≥1, 알림 켬, `/ws` 클라이언트 ≥1일 때만. 간격 1·5·15분(기본 5).
   - 기준 시각만 기록하거나 건너뛰는 주기에는 자격 증명 저장소를 읽지 않는다. 조회 직전에 해당 사이트의 토큰만 읽는다.
   - 429면 그 사이트는 두 주기 건너뛴다. 재시도 루프 없음.
-- **PR·CI 칩 (M6.5-3)**: 읽기만, 크게 보기에서 열 때·↻ 때만 `gh` 한 번.
+- **PR·CI 칩 (M6.5-3)**: 읽기만, 크게 보기에서 열 때·↻ 때만 `gh` 한 번. GitLab은 `merge_requests?source_branch=`와 그 MR(`head_pipeline`) 두 번, 전체 12초.
+- **GitLab MR (M6.2-2)**: 쓰기는 MR 만들기뿐, 누를 때 한 번. `origin` 경로는 URL 인코딩해 프로젝트 id로 쓴다.
 - **Jira 작업 공간 (M6.5-J2, J3)**: 사용자가 고르거나 누를 때만, 타이머 없음.
   - 쓰기는 상태 전환(`POST /issue/{key}/transitions`), 댓글(`POST /issue/{key}/comment`), 담당자 바꾸기뿐. 누를 때 한 번, 서버·앱 모두 재시도 없음(시간 초과 `unknown_result`). 본문 64 KiB 상한.
   - 멘션 조각은 서버가 `[~accountid:<id>]`/`[~<name>]`로 만든다. id는 `[A-Za-z0-9:._@-]{1,128}`만.
@@ -401,10 +404,10 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - **M6.3-2** 세션 기록(예외 3·4): [기록] 탭(Codex 대화 포함, 줄마다 에이전트 로고). 최근 300개 `.jsonl`의 `cwd`·브랜치·제목·첫 프롬프트(앞 1 MiB·뒤 64 KiB), 등록된 프로젝트 안만. [이어서]는 그 `cwd`에서. 친 글이 없으면 슬래시 명령.
 - **M6.4** pitwall CLI(4.7).
 - **M6.5** 외부 작업 도구 연동(선택). 연결하지 않으면 외부 요청 0번.
-- **M6.5-1** 연결된 계정: `gh`, Jira(7.3).
+- **M6.5-1** 연결된 계정: `gh`, Jira, GitLab(7.3).
 - **M6.5-J1** Jira 알림: 새 할당·댓글 멘션.
 - **M6.5-J2** Jira 작업 공간: 화면이 열려 있을 때만.
-- **M6.5-3** PR·CI 칩: 읽기 전용, `origin`이 github.com이고 `gh`가 있을 때만. PR 만들기는 M6.2-2에서만.
+- **M6.5-3** PR·CI 칩: 읽기 전용, `origin`이 github.com이고 `gh`가 있거나 연결된 GitLab일 때만. PR 만들기는 M6.2-2에서만.
 - **M6.5-J3** Jira 쉽게 쓰기: 내 할 일·세션 연결·팀 현황·담당자 바꾸기.
 - **M6.6** 이미지 붙여넣기·파일 놓기·경로 Ctrl+클릭(고르기만, http·https 주소는 기본 브라우저), 새 기능 안내는 앱 안 `release_notes.json`.
 - **M6.7** 오래 켜 두기: 상한은 결정 기록.
@@ -548,7 +551,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-04 | Ctrl+클릭 경로는 탐색기로 고르기만, 주소는 http·https만 기본 브라우저로 | 터미널 출력은 믿을 수 없다 |
 | 2026-12-04 | "이전 대화 열기"는 id 없는 `--resume` | 대화 기록 내용을 읽지 않음 |
 | 2026-12-05 | #38 없앰, #39는 읽기 전용 PR·CI 칩만(`gh` 한 번). PR 만들기·푸시는 2026-12-19에 M6.2-2로 | Claude Code가 하는 일, 가벼움 우선 |
-| 2026-12-08 | GitLab 계정 연결 없앰(옛 항목은 시작 때 토큰과 함께 지움) | 저장·확인만 하고 쓰는 기능이 없었음 |
+| 2026-12-08 | GitLab 계정 연결 없앰. 2026-12-19에 MR 만들기·칩과 함께 되살림(`gh`처럼 CLI 대신 Jira처럼 서버가 PAT로) | 그땐 쓰는 기능이 없었음, 사내 GitLab(LDAP)엔 `glab` 로그인이 번거로움 |
 | 2026-12-05 | 푼 앱 exe 버전 = 태그 확인 | 서명은 zip만 덮어 옛 zip 되올리기 가능 |
 | 2026-12-08 | 설치 폴더는 릴리스 이름만 지움(목록은 코드·install.ps1·release.yml) | zip에 맨 위 폴더가 없어 다운로드 폴더에 풀면 통째로 지웠다 |
 | 2026-12-08 | 설치·업데이트가 넣은 맨 위 이름을 `pitwall-files.txt`에 남기고, 제거·업데이트는 그것과 릴리스 이름의 교집합만 다룸(없으면 릴리스 이름) | 사용자의 `data`·`LICENSE`까지 지웠다(사용자 결정) |

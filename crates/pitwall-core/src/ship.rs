@@ -45,6 +45,8 @@ pub struct ShipState {
     pub conflicts: Vec<String>,
     /// `origin`이 github.com.
     pub github: bool,
+    /// `origin`이 연결된 GitLab 계정 주소. 계정 목록을 아는 서버가 채운다.
+    pub gitlab: bool,
     /// 커밋 안 된 변경이 있는 경로(지움·옛 이름 포함, 정렬). 앱이 커밋할 파일을 고르는 목록이다.
     pub changed: Vec<String>,
     /// 올릴 커밋(새 것부터 [`MAX_COMMITS`]개).
@@ -115,6 +117,9 @@ pub enum ShipError {
     Exists,
     #[error("branch is not pushed")]
     NotPushed,
+    /// GitLab에 보낸 뒤 답을 못 받았다. 만들었는지 모른다. 다시 보내지 않는다.
+    #[error("no answer after the request was sent")]
+    UnknownResult,
     /// git·gh 출력 끝부분. 응답에만 싣고 로그에는 남기지 않는다.
     #[error("command failed")]
     Failed(String),
@@ -140,6 +145,7 @@ impl ShipError {
             ShipError::NotGithub => "not_github",
             ShipError::Exists => "exists",
             ShipError::NotPushed => "not_pushed",
+            ShipError::UnknownResult => "unknown_result",
             ShipError::Failed(_) => "failed",
             ShipError::Git(_) => "not_git",
         }
@@ -313,6 +319,7 @@ pub fn state(root: &Path) -> Result<ShipState, GitError> {
         operation: op?,
         conflicts: st.conflicts,
         github,
+        gitlab: false,
         changed: st.changed.into_iter().collect(),
         commits: Vec::new(),
         subject: count(root, &["log", "-1", "--format=%s"])
@@ -585,7 +592,8 @@ fn parse_pr_url(stdout: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-pub fn create_pr(root: &Path, req: &PrRequest) -> Result<String, ShipError> {
+/// 기준 브랜치 이름과 다듬은 제목. GitHub·GitLab이 같이 쓴다.
+pub fn check_pr<'a>(req: &PrRequest<'a>) -> Result<(&'a str, &'a str), ShipError> {
     let base = pr_base(req.base).ok_or(ShipError::Invalid)?;
     let title = req.title.trim();
     if title.is_empty()
@@ -595,6 +603,11 @@ pub fn create_pr(root: &Path, req: &PrRequest) -> Result<String, ShipError> {
     {
         return Err(ShipError::Invalid);
     }
+    Ok((base, title))
+}
+
+pub fn create_pr(root: &Path, req: &PrRequest) -> Result<String, ShipError> {
+    let (base, title) = check_pr(req)?;
     let remote = git::origin_url(root).ok_or(ShipError::NotGithub)?;
     if !crate::pr::is_github_com(&remote) {
         return Err(ShipError::NotGithub);

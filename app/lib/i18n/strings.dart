@@ -320,6 +320,7 @@ abstract class Strings {
   String shipPrBase(String base);
   String get shipDraft;
   String get shipCreatePr;
+  String get shipCreateMr;
   String get shipCiPending;
   String get shipCiPass;
   String shipCiFail(int n);
@@ -826,12 +827,14 @@ abstract class Strings {
   final settingsGithub = 'GitHub';
   String get settingsConnect;
   // 연결된 계정 (DESIGN.md M6.5)
+  final accGitlab = 'GitLab';
   final accJira = 'Jira';
   String get accGithubHint;
   String get accGhMissing;
   String get accGhLoggedOut;
   String get accGhEnterprise;
   String get accGhHostError;
+  String get accGitlabHint;
   String get accJiraHint;
   String get accAdd;
   String get accRecheck;
@@ -845,6 +848,7 @@ abstract class Strings {
   String get accLoadFailed;
   String accDisconnectTitle(String name);
   String get accDisconnectBody;
+  String get accAddGitlab;
   String get accAddJira;
   String accReplaceTitle(String name);
   String get accUrl;
@@ -855,6 +859,7 @@ abstract class Strings {
   String get accJiraServer;
   String get accAllowInsecure;
   String get accTokenWhere;
+  String get accGitlabScope;
   String get accJiraServerPat;
   String get accTokenStored;
   String accCheckMessage(AccountCheck c);

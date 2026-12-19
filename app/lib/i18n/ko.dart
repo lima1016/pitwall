@@ -226,7 +226,7 @@ class KoStrings extends Strings {
   @override
   final prCiPass = 'CI 통과';
   @override
-  String prCiFail(int n) => 'CI 실패 $n';
+  String prCiFail(int n) => n > 0 ? 'CI 실패 $n' : 'CI 실패';
   @override
   final prMerged = '합쳐짐';
   @override
@@ -665,11 +665,13 @@ class KoStrings extends Strings {
   @override
   final shipCreatePr = 'PR 만들기';
   @override
+  final shipCreateMr = 'MR 만들기';
+  @override
   final shipCiPending = '검사 중';
   @override
   final shipCiPass = '검사 통과';
   @override
-  String shipCiFail(int n) => '검사 실패 $n';
+  String shipCiFail(int n) => n > 0 ? '검사 실패 $n' : '검사 실패';
   @override
   final shipHandOff = '세션에 맡기기';
   @override
@@ -1636,6 +1638,7 @@ class KoStrings extends Strings {
   @override
   final accGhHostError = '로그인이 만료됐습니다';
   @override
+  final accGitlabHint = '회사 GitLab도 됩니다. 주소와 개인 액세스 토큰으로 연결합니다.';
   @override
   final accJiraHint = 'Jira Cloud와 회사 Jira(Server/Data Center)를 연결합니다.';
   @override
@@ -1663,6 +1666,7 @@ class KoStrings extends Strings {
   @override
   String get accDisconnectBody => isMac ? '저장된 토큰도 이 Mac의 키체인에서 지웁니다.' : '저장된 토큰도 이 PC의 자격 증명 관리자에서 지웁니다.';
   @override
+  final accAddGitlab = 'GitLab 연결';
   @override
   final accAddJira = 'Jira 연결';
   @override
@@ -1684,6 +1688,7 @@ class KoStrings extends Strings {
   @override
   final accTokenWhere = '토큰 만드는 곳';
   @override
+  final accGitlabScope = '권한 api. LDAP 계정도 개인 액세스 토큰으로.';
   @override
   final accJiraServerPat = 'Jira 8.14 이상의 개인 액세스 토큰(PAT)을 씁니다.';
   @override

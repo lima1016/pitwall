@@ -14,7 +14,8 @@ use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_s
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
-use crate::conpty::{DSR_REPLY, StartupQueries};
+use crate::agent::Agent;
+use crate::conpty::{CodexStartup, DSR_REPLY, MODE_REPLY, StartupQueries};
 use crate::term_screen::TermScreen;
 
 /// spawn한 프로세스에 심는 환경 변수. `pitwall hook`이 읽어서 서버로 보낸다.
@@ -172,6 +173,7 @@ impl Screen {
 /// 실행할 명령.
 #[derive(Clone)]
 pub struct SpawnSpec {
+    pub agent: Agent,
     pub program: PathBuf,
     pub args: Vec<String>,
     pub cwd: PathBuf,
@@ -412,7 +414,7 @@ impl PtyManager {
 
         let out = pty.clone();
         let shared = self.shared.clone();
-        std::thread::spawn(move || pump_output(reader, &out, on_context));
+        std::thread::spawn(move || pump_output(reader, &out, spec.agent, on_context));
         std::thread::spawn(move || {
             let (success, code) = match child.wait() {
                 Ok(status) => (status.success(), i64::from(status.exit_code())),
@@ -637,17 +639,29 @@ fn kill_after_grace(pty: Arc<Pty>) {
     });
 }
 
-fn pump_output(mut reader: Box<dyn Read + Send>, pty: &Pty, on_context: Option<ContextCallback>) {
+fn pump_output(
+    mut reader: Box<dyn Read + Send>,
+    pty: &Pty,
+    agent: Agent,
+    on_context: Option<ContextCallback>,
+) {
     let mut last_context = None;
     let mut buf = vec![0u8; READ_CHUNK];
-    // ConPTY 시작 질의는 서버가 떼고 답한다 (DESIGN.md 4.5). 맞추기가 끝나면 조각마다 bool 하나만 본다.
+    // 앱이 붙기 전이나 출력을 모으는 동안에도 시작 질의에 바로 답한다 (DESIGN.md 4.5, 4.8).
     let mut startup = StartupQueries::new(cfg!(windows));
+    let mut modes = CodexStartup::new(cfg!(windows) && agent == Agent::Codex);
+    let reply = |data| {
+        if let Some(input) = lock(&pty.input).as_ref() {
+            let _ = input.send(data);
+        }
+    };
     loop {
         let n = match reader.read(&mut buf) {
             Ok(0) | Err(_) => {
                 // 출력이 다 왔다(프로세스가 끝났다). 마지막 화면만 바이트로 남기고 해석기는 버린다.
                 // 실시간 채널을 닫아 구독(전달 작업)이 끝나게 한다.
-                let held = startup.flush();
+                let mut held = startup.flush();
+                held.append(&mut modes.flush());
                 let mut out = lock(&pty.output);
                 if let Screen::Live(screen) = &mut out.screen
                     && !held.is_empty()
@@ -662,10 +676,11 @@ fn pump_output(mut reader: Box<dyn Read + Send>, pty: &Pty, on_context: Option<C
         };
         let fed = startup.feed(&buf[..n]);
         if fed.reply {
-            // 클라이언트가 붙기 전에도 프로세스가 시작되도록 서버가 답한다.
-            if let Some(input) = lock(&pty.input).as_ref() {
-                let _ = input.send(DSR_REPLY);
-            }
+            reply(DSR_REPLY);
+        }
+        let fed = modes.feed(&fed.out);
+        if fed.reply {
+            reply(MODE_REPLY);
         }
         let chunk = &*fed.out;
         if chunk.is_empty() {
@@ -989,6 +1004,7 @@ mod tests {
 
     fn spec(program: PathBuf, args: Vec<String>, cwd: &Path) -> SpawnSpec {
         SpawnSpec {
+            agent: Agent::Claude,
             program,
             args,
             cwd: cwd.to_owned(),
@@ -1069,6 +1085,7 @@ mod tests {
         pump_output(
             Box::new(chunks),
             &pty,
+            Agent::Codex,
             Some(Box::new(move |p| tx.send(p).unwrap())),
         );
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), vec![0, 8]);
@@ -1822,7 +1839,7 @@ mod tests {
     }
 
     /// 새 ConPTY(`conpty.dll`)의 시작 질의가 여러 읽기로 나뉘어 와도 서버가 한 번 답하고 떼어 낸다.
-    /// 그 뒤 프로그램이 묻는 커서 위치는 화면·클라이언트로 그대로 간다 (DESIGN.md 4.5).
+    /// Codex 시작 질의도 서버가 한 번만 답한다. 맨 뒤의 일반 질의는 그대로 넘긴다 (DESIGN.md 4.5, 4.8).
     #[cfg(windows)]
     #[test]
     fn split_startup_queries_are_answered_once_and_later_ones_kept() {
@@ -1869,26 +1886,32 @@ mod tests {
             b"\x1b[6",
             b"n\x1b[",
             b"chello ",
+            b"\x1b[?2004h\x1b[?1004l\x1b[?1004h",
+            b"\x1b[?2004$p\x1b[?90",
+            b"01$p",
             b"\x1b[6n",
-            b"world",
+            b"world\x1b[?2004$p\x1b[?9001$p",
         ]));
-        pump_output(Box::new(reads), &pty, None);
+        pump_output(Box::new(reads), &pty, Agent::Codex, None);
 
         let mut out = Vec::new();
         while let Ok(chunk) = rx.try_recv() {
             out.extend_from_slice(&chunk);
         }
-        assert_eq!(out, b"hello \x1b[6nworld");
+        assert_eq!(
+            out,
+            b"hello \x1b[?2004h\x1b[?1004l\x1b[?1004h\x1b[6nworld\x1b[?2004$p\x1b[?9001$p"
+        );
         let start = Instant::now();
-        while lock(&input).is_empty() {
+        let expected = b"\x1b[1;1R\x1b[?2004;1$y\x1b[?9001;0$y";
+        while lock(&input).len() < expected.len() {
             assert!(start.elapsed() < WAIT, "서버가 답해야 한다");
             std::thread::sleep(Duration::from_millis(5));
         }
-        std::thread::sleep(Duration::from_millis(50));
         assert_eq!(
             *lock(&input),
-            crate::conpty::DSR_REPLY,
-            "답은 시작 질의에 한 번만"
+            expected,
+            "커서와 두 모드에 순서대로 한 번씩만 답한다"
         );
     }
 

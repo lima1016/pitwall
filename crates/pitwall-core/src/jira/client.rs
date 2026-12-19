@@ -157,7 +157,7 @@ fn auth_header(account: &Account, secret: &Secret) -> String {
 }
 
 /// 보내기 전에 실패한 것(연결·이름 찾기·TLS)은 쓰지 않은 게 확실하다. 그 밖은 썼는지 모른다.
-fn write_transport(e: ureq::Error) -> CheckError {
+pub(crate) fn write_transport(e: ureq::Error) -> CheckError {
     use ureq::Timeout;
     match e {
         ureq::Error::Timeout(Timeout::Resolve | Timeout::Connect)
@@ -338,7 +338,7 @@ impl JiraHttp for UreqJira {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::io::{Read, Write};
     use std::net::TcpListener;
 
