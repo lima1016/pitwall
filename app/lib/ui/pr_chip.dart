@@ -120,7 +120,7 @@ class _PrChipViewState extends State<PrChipView> {
             key: const ValueKey('pr-chip-number'),
             tooltip: c.title,
             onTap: () => openInBrowser(c.url),
-            child: Text('PR #${c.number}', style: F.code(size: 11, color: p.fg2)),
+            child: Text(c.gitlab ? 'MR !${c.number}' : 'PR #${c.number}', style: F.code(size: 11, color: p.fg2)),
           ),
           if (label != null) ...[
             const SizedBox(width: S.s2),

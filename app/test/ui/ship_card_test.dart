@@ -165,6 +165,38 @@ void main() {
     expect(c.shipPrs.single, (base: 'develop', title: 'feat: title', draft: false));
   });
 
+  testWidgets('연결된 GitLab이면 [MR 만들기], 열린 MR은 !번호', (tester) async {
+    final c = await pump(
+      tester,
+      const ShipState(branch: 'feat', remote: 'origin', pushed: true, gitlab: true, subject: 'feat: mr'),
+    );
+    expect(find.text(ko.shipCreateMr), findsOneWidget);
+    await tester.tap(key('ship-create-pr'));
+    await settle(tester);
+    expect(c.shipPrs.single.title, 'feat: mr');
+  });
+
+  testWidgets('열린 MR은 !번호, 실패 수 없이 검사 실패', (tester) async {
+    final c = await pumpWithGit(tester, sessions: [s], tab: RightPanelTab.files, changed: const []);
+    c.pr = const PrChip(
+      number: 12,
+      title: 'feat: mr',
+      url: 'https://gitlab.corp/g/app/-/merge_requests/12',
+      state: PrState.open,
+      ci: PrCi.fail,
+      gitlab: true,
+    );
+    c.onDiff = (_, _) async => diffList();
+    c.onShip = (_) async => const ShipState(branch: 'feat', remote: 'origin', pushed: true, gitlab: true);
+    await open(tester, 'taga1111');
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('files-changed-only')));
+    await settle(tester);
+    expect(find.text('!12'), findsOneWidget);
+    expect(find.text(ko.shipCiFail(0)), findsOneWidget);
+    expect(ko.shipCiFail(0), isNot(contains('0')));
+  });
+
   testWidgets('열린 PR은 번호와 검사 상태', (tester) async {
     final c = await pumpWithGit(tester, sessions: [s], tab: RightPanelTab.files, changed: const []);
     c.pr = const PrChip(number: 512, title: 'feat: x', url: 'https://github.com/o/r/pull/512', state: PrState.open, ci: PrCi.pending);
