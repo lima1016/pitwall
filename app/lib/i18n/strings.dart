@@ -1104,6 +1104,8 @@ abstract class Strings {
   String get claudePermAuto;
   String get claudePermBypass;
   String get claudePermHint;
+  String get leaderApprovalTitle;
+  String get leaderApprovalHint;
   String get settingsClaudeDesc;
   String settingsVersionFooter(String version);
   String get settingsDeveloper;
