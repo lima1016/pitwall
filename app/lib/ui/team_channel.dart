@@ -30,6 +30,7 @@ import 'team_face.dart';
 import 'team_mark.dart';
 import 'team_message_row.dart';
 import 'team_plan_card.dart';
+import 'team_task_panel.dart';
 import 'top_bar.dart' show WindowTopRow;
 
 import '../state/team_templates.dart';
@@ -471,11 +472,13 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
         ? _pinnedPlan(team, proposed)
         : null;
     final leaderHere = team?.leader != null && members.any((s) => s.key == team!.leader);
+    // 리더 팀은 오른쪽에 작업 패널, 팀원 목록은 머리줄 버튼 뒤.
+    final leaderTeam = team?.leader != null;
     final name = team?.name ?? '';
     return LayoutBuilder(
       builder: (context, bounds) {
         final wide = bounds.maxWidth >= 760;
-        final panel = wide && !_hidePanel;
+        final panel = wide && (leaderTeam || !_hidePanel);
         return ColoredBox(
           key: const ValueKey('team-reading-surface'),
           color: p.panel.withValues(alpha: .94),
@@ -507,7 +510,7 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
                         ),
                       ),
                       const SizedBox(width: S.s2),
-                      if (!panel && box.maxWidth > 540)
+                      if ((leaderTeam || !panel) && box.maxWidth > 540)
                         ConstrainedBox(
                           constraints: BoxConstraints(maxWidth: box.maxWidth * 0.32),
                           child: SingleChildScrollView(
@@ -545,7 +548,7 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
                         icon: Icons.people_outline,
                         tooltip: L.teamRoster,
                         onPressed: () {
-                          if (wide) {
+                          if (wide && !leaderTeam) {
                             setState(() => _hidePanel = !_hidePanel);
                           } else {
                             _showRoster();
@@ -669,7 +672,20 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
                         ],
                       ),
                     ),
-                    if (panel) SizedBox(width: 250, child: _roster()),
+                    if (panel)
+                      SizedBox(
+                        width: teamTaskPanelWidth,
+                        child: leaderTeam
+                            ? TeamTaskPanel(
+                                plan: team!.plan,
+                                faceOf: (name) => _faceOf('', name),
+                                onOpen: (name) => switch (members.where((s) => s.name == name).firstOrNull) {
+                                  final s? => () => c.peekMember(s),
+                                  null => null,
+                                },
+                              )
+                            : _roster(),
+                      ),
                   ],
                 ),
               ),

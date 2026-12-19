@@ -397,6 +397,18 @@ class EnStrings extends Strings {
   @override
   String get teamAskOther => 'Other answer';
   @override
+  String get teamTasks => 'Tasks';
+  @override
+  String get teamTasksEmpty => 'Shows here once started';
+  @override
+  String get teamTaskDone => 'Done';
+  @override
+  String get teamTaskRunning => 'Working';
+  @override
+  String get teamTaskAsking => 'Needs answer';
+  @override
+  String get teamTaskFailed => 'Failed';
+  @override
   String get teamPausedReason => 'Message limit exceeded';
   @override
   String get routeAll => 'Everyone';

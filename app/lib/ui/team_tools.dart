@@ -122,7 +122,15 @@ extension _Tools on _TeamChannelScreenState {
                         Expanded(
                           child: Align(
                             alignment: Alignment.centerLeft,
-                            child: _MemberPill(session: s, face: _faceOf(s.id), onTap: () => c.peekMember(s)),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: _MemberPill(session: s, face: _faceOf(s.id), onTap: () => c.peekMember(s)),
+                                ),
+                                if (team?.leader != null && team?.leader == s.key) const TeamLeaderBadge(),
+                              ],
+                            ),
                           ),
                         ),
                         PwIconButton(

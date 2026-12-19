@@ -391,6 +391,18 @@ class KoStrings extends Strings {
   @override
   String get teamAskOther => '다른 답';
   @override
+  String get teamTasks => '작업';
+  @override
+  String get teamTasksEmpty => '시작하면 여기 보여요';
+  @override
+  String get teamTaskDone => '끝남';
+  @override
+  String get teamTaskRunning => '작업 중';
+  @override
+  String get teamTaskAsking => '답 기다림';
+  @override
+  String get teamTaskFailed => '안 됨';
+  @override
   String get teamPausedReason => '연속 20건 또는 60초 30건 초과';
   @override
   String get routeAll => '전체';
