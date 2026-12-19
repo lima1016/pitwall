@@ -94,10 +94,10 @@ fn invalid<T>(code: &'static str) -> Result<T, PlanError> {
 
 /// 제목: 1~80자, 제어 문자 없음. spec: 1~4096바이트, 제어 문자는 `\n`·`\t`만.
 fn check_task_text(t: &TaskSpec) -> Result<(), PlanError> {
-    let title_ok = !t.title.is_empty()
+    let title_ok = !t.title.trim().is_empty()
         && t.title.chars().count() <= TITLE_MAX_CHARS
         && !t.title.chars().any(char::is_control);
-    let spec_ok = !t.spec.is_empty()
+    let spec_ok = !t.spec.trim().is_empty()
         && t.spec.len() <= SPEC_MAX_BYTES
         && !t
             .spec
@@ -208,7 +208,11 @@ impl Plan {
     }
 
     /// 대기·준비 작업을 deps 기준으로 다시 `Pending`/`Ready`로 가른다.
+    /// 확인 전(`Proposed`)에는 아무것도 열지 않는다.
     fn open_ready(&mut self) {
+        if self.state != PlanState::Started {
+            return;
+        }
         let done: Vec<u32> = self
             .tasks
             .iter()
@@ -232,6 +236,9 @@ impl Plan {
 
     /// 그 담당의 가장 작은 `Ready`. 담당이 이미 `Running`·`Asking`이면 없음(한 담당에 하나).
     pub fn next_for(&self, assignee: &str) -> Option<u32> {
+        if self.state != PlanState::Started {
+            return None;
+        }
         let mine = || self.tasks.iter().filter(|t| t.assignee == assignee);
         if mine().any(|t| matches!(t.status, TaskStatus::Running | TaskStatus::Asking)) {
             return None;
@@ -311,16 +318,16 @@ impl Plan {
     }
 
     /// 새 계획으로 바꾼다. 입력은 전체 목록이다(번호 = 순서).
-    /// - `Proposed`: 그냥 통째로 바꾼다. 사용자 확인 전이라 항상 `true`.
-    /// - `Started`: `Running`·`Asking`·`Done`·`Failed` 작업은 같은 번호에 같은 내용(제목·spec·담당·deps)으로
-    ///   있어야 하고(아니면 `running_task_changed`) 상태·결과를 그대로 둔다. 나머지(`Pending`·`Ready`)는 새 작업으로 바뀐다.
-    ///   새 팀원이 있으면 `Proposed`로 돌아가고 `true`(다시 확인 필요)를 돌려준다.
+    /// `Running`·`Asking`·`Done`·`Failed` 작업은 상태와 상관없이(`Proposed`로 돌아간 계획도) 같은 번호에
+    /// 같은 내용(제목·spec·담당·deps)으로 있어야 하고(아니면 `running_task_changed`) 상태·결과를 그대로 둔다.
+    /// 나머지(`Pending`·`Ready`)는 새 작업으로 바뀐다(남긴 작업이 없으면 통째 교체).
+    /// 확인 전(`Proposed`)이었거나 새 팀원이 있으면 `Proposed`가 되고 `true`(사용자 확인 필요)를 돌려준다.
     ///
     /// 실패하면 장부는 그대로다.
     pub fn replace(&mut self, input: PlanInput, members: &[&str]) -> Result<bool, PlanError> {
         let new_members = check_new_members(&input.new_members, members)?;
         let mut tasks = check_tasks(&input.tasks, members, &new_members)?;
-        if self.state == PlanState::Started {
+        {
             for old in &self.tasks {
                 if !matches!(
                     old.status,
@@ -531,6 +538,7 @@ mod tests {
         p.run(1);
         p.finish(1, false, Some("막힘".into())).unwrap();
         assert_eq!(status(&p), [Failed, Pending]);
+        assert_eq!(p.next_for("ui"), None);
         assert!(!p.all_done());
     }
 
@@ -620,6 +628,81 @@ mod tests {
         let same = input(vec![ts("api", &[]), ts("api", &[1])], vec![]);
         assert!(!p.replace(same, &m).unwrap());
         assert_eq!(status(&p), [Asking, Pending]);
+    }
+
+    #[test]
+    fn replace_again_while_reproposed_keeps_progress_and_blocks_assignment() {
+        use TaskStatus::*;
+        let m = ["api", "ui"];
+        let mut p = started(vec![ts("api", &[]), ts("ui", &[]), ts("api", &[1])]);
+        p.run(1);
+        p.finish(1, true, None).unwrap();
+        p.run(2);
+        let with_db = || {
+            input(
+                vec![
+                    ts("api", &[]),
+                    ts("ui", &[]),
+                    ts("api", &[1]),
+                    ts("db", &[2]),
+                ],
+                vec![nm("db")],
+            )
+        };
+        assert!(p.replace(with_db(), &m).unwrap());
+        assert_eq!(p.state, PlanState::Proposed);
+        assert_eq!(status(&p), [Done, Running, Pending, Pending]);
+        // 확인 전: 두 번째 replace도 진행 중 작업을 지킨다.
+        let before = p.clone();
+        let bad = input(
+            vec![ts("api", &[]), ts("api", &[]), ts("api", &[1])],
+            vec![],
+        );
+        assert_eq!(code(p.replace(bad, &m)), "running_task_changed");
+        assert_eq!(p, before);
+        assert!(p.replace(with_db(), &m).unwrap());
+        assert_eq!(status(&p), [Done, Running, Pending, Pending]);
+        // 확인 전에는 끝나도 다음을 열거나 배정하지 않는다.
+        p.finish(2, true, None).unwrap();
+        assert_eq!(status(&p), [Done, Done, Pending, Pending]);
+        assert_eq!(p.next_for("api"), None);
+        // 시작하면 deps 기준으로 열린다.
+        p.start();
+        assert_eq!(status(&p), [Done, Done, Ready, Ready]);
+        assert_eq!(p.next_for("api"), Some(3));
+    }
+
+    #[test]
+    fn start_after_reproposal_leaves_running_alone() {
+        use TaskStatus::*;
+        let m = ["api", "ui"];
+        let mut p = started(vec![ts("api", &[]), ts("ui", &[1])]);
+        p.run(1);
+        p.replace(
+            input(
+                vec![ts("api", &[]), ts("ui", &[1]), ts("db", &[])],
+                vec![nm("db")],
+            ),
+            &m,
+        )
+        .unwrap();
+        p.start();
+        assert_eq!(status(&p), [Running, Pending, Ready]);
+    }
+
+    #[test]
+    fn blank_title_or_spec_is_invalid() {
+        for (title, spec) in [("  ", "s"), ("t", " \n\t")] {
+            let t = TaskSpec {
+                title: title.into(),
+                spec: spec.into(),
+                ..ts("api", &[])
+            };
+            assert_eq!(
+                code(propose(input(vec![t], vec![]), &["api"])),
+                "invalid_task"
+            );
+        }
     }
 
     #[test]
