@@ -318,10 +318,20 @@ pub fn send(ctx: &Ctx, id: &str, text: &str, enter: bool, force: bool) -> CliRes
         }
         ws.input(session_id, "\r")?;
     }
-    // 서버가 입력을 PTY에 쓴 뒤에 끊는다.
-    ws.sync(|_| {})?;
+    // 서버가 입력을 PTY에 쓴 뒤에 끊는다. 세션 안이라 버린 입력이면 실패다 (DESIGN.md 7장 12).
+    let mut refused = false;
+    ws.sync(|event| refused |= is_from_session_refusal(&event))?;
     ws.close();
+    if refused {
+        return Err(crate::client::http::from_session());
+    }
     Ok(())
+}
+
+/// 세션 안에서 온 입력이라 서버가 버렸다는 알림인지.
+fn is_from_session_refusal(event: &Value) -> bool {
+    str_field(event, "type") == Some("pty.input_failed")
+        && str_field(event, "error") == Some("from_session")
 }
 
 pub fn stop(ctx: &Ctx, id: &str) -> CliResult {
@@ -763,6 +773,19 @@ mod tests {
         assert_eq!(e.exit, Exit::Refused);
         assert!(e.message.contains("--force"), "{}", e.message);
         assert_eq!(check_send(&owned("needs_permission"), true), Ok(()));
+    }
+
+    #[test]
+    fn from_session_refusal_is_only_the_tagged_input_failure() {
+        assert!(is_from_session_refusal(
+            &json!({"type": "pty.input_failed", "session_id": "s", "error": "from_session"})
+        ));
+        assert!(!is_from_session_refusal(
+            &json!({"type": "pty.input_failed", "session_id": "s"})
+        ));
+        assert!(!is_from_session_refusal(
+            &json!({"type": "pty.output", "error": "from_session"})
+        ));
     }
 
     #[test]

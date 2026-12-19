@@ -649,6 +649,11 @@ impl Launcher {
         self.ptys.tag_of_process(pid)
     }
 
+    /// `pid`가 살아 있는 세션의 프로세스인지 (DESIGN.md 7장 12).
+    pub fn is_session_process(&self, pid: u32) -> bool {
+        self.ptys.is_session_process(pid)
+    }
+
     fn tag(&self, id: &str) -> Result<Uuid, PtyAccessError> {
         self.board.owned_tag(id).ok_or(PtyAccessError::NotFound)
     }

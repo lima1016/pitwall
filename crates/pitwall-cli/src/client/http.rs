@@ -29,6 +29,14 @@ pub fn not_running() -> CliError {
     )
 }
 
+/// 세션 안에서 막힌 명령 (DESIGN.md 7장 12).
+pub fn from_session() -> CliError {
+    CliError::new(
+        Exit::Auth,
+        "not allowed inside a pitwall session: only sessions, tail, wait and team work here",
+    )
+}
+
 pub fn auth_failed() -> CliError {
     CliError::new(
         Exit::Auth,
@@ -164,6 +172,7 @@ pub fn status_error(status: u16, body: &str) -> CliError {
         403 if error_code(body).as_deref() == Some("not_leader") => {
             return CliError::new(Exit::Auth, "not_leader");
         }
+        403 if error_code(body).as_deref() == Some("from_session") => return from_session(),
         401 | 403 => return auth_failed(),
         404 => Exit::NotFound,
         400 | 409 | 422 => Exit::Refused,
@@ -209,6 +218,11 @@ mod tests {
             Exit::Auth
         );
         assert_eq!(status_error(403, "forbidden host").exit, Exit::Auth);
+        assert_eq!(
+            status_error(403, r#"{"error":"from_session"}"#),
+            from_session(),
+            "세션 안에서 막힌 명령은 토큰 문제로 보이지 않는다"
+        );
         let e = status_error(500, "<html>");
         assert_eq!(e.exit, Exit::Other);
         assert_eq!(e.message, "the server answered with status 500");

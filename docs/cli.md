@@ -18,6 +18,7 @@ pitwall stop "$b"                             # no confirmation prompt
 - `<id>` can be the id `spawn` printed; `wait` keeps following the session after Claude Code reports its own session id.
 - `wait --until`: `waiting` (needs permission or input), `idle` (finished a turn), `done` (process ended), `any`.
 - Exit codes: 0 ok, 1 other error, 2 bad arguments, 3 pitwall is not running, 4 token rejected, 5 not found, 6 refused, 7 timed out.
+- Inside a session pitwall started, only `sessions`, `tail`, `wait` and `team` work; `spawn`, `send` and `stop` exit 4 `not allowed inside a pitwall session`. Run them from your own terminal.
 - There is no command to answer permission requests: only a person answers them, on the board or in the terminal. `send` refuses a session that is waiting for a permission answer, because typed text could answer the prompt. `--force` overrides that; use it by hand, never in a script.
 
 Inside a session pitwall started (it sets `PITWALL_SESSION_TAG`) that is in a team, `team` talks to the other members. The server finds the team from that tag. Outside one, every `team` command exits 4.
