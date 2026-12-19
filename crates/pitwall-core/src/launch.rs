@@ -878,7 +878,7 @@ fn codex_args(prompt: Option<&str>, resume: bool, reviewer: Option<CodexReviewer
 
 /// 에이전트별 실행 명령. Codex는 세션 hook이 없어 `settings`를 쓰지 않는다(전역 hook + tag로 묶는다).
 /// `pre`(npm 심을 푼 스크립트)는 맨 앞에 둔다.
-/// 서버마다 새 256비트 비밀값. 운영체제 난수로 만드는 UUID v4 두 개(무작위 244비트)를 섞는다.
+/// 서버마다 새 256비트 비밀값. 운영체제 난수로 만드는 UUID v4 세 개(무작위 366비트)를 섞는다.
 fn new_hook_secret() -> [u8; 32] {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
