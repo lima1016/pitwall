@@ -32,10 +32,18 @@ class _CodexTrustState extends State<CodexTrust> with WidgetsBindingObserver {
   bool _opening = false;
   bool _failed = false;
 
+  // 창이 앞에 있을 때만 3초마다 묻는다. 최소화하거나 포커스를 잃으면 멈추고, 돌아오면 바로 한 번 묻는다
+  // (승인은 보통 Codex 창이나 다른 터미널에서 하므로 돌아오는 순간 반영된다).
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (state == null || state == AppLifecycleState.resumed) _start();
+  }
+
+  void _start() {
+    _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 3), (_) => _check());
   }
 
@@ -48,7 +56,13 @@ class _CodexTrustState extends State<CodexTrust> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _check();
+    if (state == AppLifecycleState.resumed) {
+      _check();
+      _start();
+    } else {
+      _timer?.cancel();
+      _timer = null;
+    }
   }
 
   void _check() {
