@@ -120,7 +120,7 @@ pub async fn guard(State(st): State<AppState>, mut req: Request, next: Next) -> 
         || path.starts_with("/hooks/")
         || path == "/statusline"
         || path == "/ws";
-    if protected && !has_token(headers, &st.token) {
+    if protected && !has_token(headers, &st.token) && !has_hook_key(&st, path, headers) {
         return (StatusCode::UNAUTHORIZED, "missing or invalid token").into_response();
     }
     let is_ws = path == "/ws";
@@ -156,6 +156,23 @@ pub async fn guard(State(st): State<AppState>, mut req: Request, next: Next) -> 
         }
     }
     next.run(req).await
+}
+
+/// http 세션 hook: `/hooks/*`이고 Bearer 값이 `X-Pitwall-Session-Tag`의 hook 비밀값이다 (DESIGN.md 4.5, 7장 2).
+fn has_hook_key(st: &AppState, path: &str, headers: &HeaderMap) -> bool {
+    if !path.starts_with("/hooks/") {
+        return false;
+    }
+    let (Some(tag), Some(key)) = (
+        claimed_tag(headers),
+        headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer ")),
+    ) else {
+        return false;
+    };
+    st.launcher.is_hook_key(tag, key)
 }
 
 fn has_token(headers: &HeaderMap, token: &str) -> bool {
