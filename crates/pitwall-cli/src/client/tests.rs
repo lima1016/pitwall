@@ -675,7 +675,12 @@ fn team_message_reaches_shell_intact() {
         std::thread::sleep(Duration::from_millis(500));
         ok(ctx, &["stop", &b]);
         let seen = plain_text(&follower.join().unwrap());
-        assert_eq!(seen.matches(&body.replace('\n', "")).count(), 1, "{seen:?}");
+        // 팀원 글은 둘째 줄부터 `│ `가 붙는다(DESIGN.md 4.9).
+        assert_eq!(
+            seen.matches(&body.replace('\n', "│ ")).count(),
+            1,
+            "{seen:?}"
+        );
         for line in [first, middle.as_str(), last] {
             assert_eq!(
                 seen.matches(line).count(),

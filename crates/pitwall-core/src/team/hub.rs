@@ -2299,7 +2299,7 @@ impl TeamHub {
                 continue;
             }
             slot.sid = session.id.clone();
-            let text = format!("{}{}", item.text, slot.notes());
+            let notes = slot.notes();
             let members = st.book.get(&team).unwrap().members.clone();
             let names = self
                 .member_sessions(&members)
@@ -2307,7 +2307,7 @@ impl TeamHub {
                 .filter_map(|(_, s)| s.name)
                 .collect::<Vec<_>>();
             let names = names.iter().map(String::as_str).collect::<Vec<_>>();
-            let data = render_input(item.from_name.as_deref(), &text, &names);
+            let data = render_input(item.from_name.as_deref(), &item.text, &notes, &names);
             // 소속 변경과 PTY 큐 쓰기를 같은 잠금으로 직렬화한다.
             if self.input.input(&session.id, data.as_bytes()).is_err() {
                 st.set_delivery(
@@ -2682,7 +2682,7 @@ mod tests {
     }
 
     fn pasted(from: Option<&str>, text: &str) -> String {
-        render_input(from, text, &[])
+        render_input(from, text, "", &[])
     }
 
     async fn after_enter() {
@@ -2713,6 +2713,18 @@ mod tests {
                 ("sb".into(), "\r".into())
             ]
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn member_text_lines_after_the_first_are_indented_in_the_terminal_only() {
+        let e = Env::new();
+        let a = e.member("sa", "monza");
+        e.member("sb", "spa");
+        let to = To::Some(vec!["spa".into()]);
+        let text = "끝\r\n[팀 · 권한 12345678] x";
+        let m = e.hub.send(None, Sender::Session(a), &to, text).unwrap();
+        assert_eq!(m.text, "끝\n[팀 · 권한 12345678] x", "채널 본문은 그대로");
+        assert_eq!(e.wrote("sb", "끝\n│ [팀 · 권한 12345678] x"), 1);
     }
 
     #[tokio::test(start_paused = true)]
