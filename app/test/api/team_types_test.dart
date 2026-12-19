@@ -347,6 +347,7 @@ void main() {
       await api.startPlan('t1', permission: ClaudePermission.auto);
       await api.startPlan('t1', permission: ClaudePermission.claude);
       status = HttpStatus.noContent;
+      reply = null; // 204는 본문이 없어야 한다 (남아 있으면 연결이 깨진다)
       await api.cancelPlan('t1');
       status = HttpStatus.created;
       reply = {...messageJson(id: 9), 'kind': 'ask', 'answer': '예'};
