@@ -2004,6 +2004,23 @@ mod tests {
         panic!("sessions did not reach {n}");
     }
 
+    /// 팀원이 `n`명이 될 때까지 기다린다(최대 10초). 띄운 세션은 보드에 먼저 보이고 팀에는 조금 뒤에 든다.
+    async fn wait_members(st: &AppState, team: &str, n: usize) {
+        for _ in 0..200 {
+            let count = st
+                .teams
+                .snapshot()
+                .into_iter()
+                .find(|t| t.id == team)
+                .map_or(0, |t| t.members.len());
+            if count >= n {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("team did not reach {n} members");
+    }
+
     fn worktree_lines(repo: &std::path::Path) -> usize {
         let out = pitwall_core::process::command("git")
             .arg("-C")
@@ -2123,12 +2140,14 @@ mod tests {
         assert_eq!(t["plan"]["tasks"][0]["status"], "ready");
         assert_eq!(t["plan"]["tasks"][1]["status"], "pending");
 
-        let all = wait_sessions(&st, 2).await;
-        let first = all
-            .iter()
+        // 보드에 뜬 뒤 팀에 넣기까지 틈이 있다: 팀원 수로 기다린다.
+        wait_members(&st, &team, 2).await;
+        let first = st
+            .board
+            .sessions(None)
+            .into_iter()
             .find(|s| s.origin.tag() != leader.origin.tag())
-            .unwrap()
-            .clone();
+            .unwrap();
         assert_eq!(first.name.as_deref(), Some("ui"));
         assert_eq!(
             pitwall_core::paths::compare_key(&first.workspace),
@@ -2139,7 +2158,8 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert_eq!(st.board.sessions(None).len(), 2);
         bind(&st, &first, "c-ui");
-        let all = wait_sessions(&st, 3).await;
+        wait_members(&st, &team, 3).await;
+        let all = st.board.sessions(None);
         let names: Vec<_> = all.iter().filter_map(|s| s.name.clone()).collect();
         assert!(names.contains(&"db".to_owned()), "{names:?}");
         assert_eq!(worktree_lines(&repo), worktrees);
