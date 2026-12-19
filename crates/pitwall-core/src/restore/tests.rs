@@ -1441,7 +1441,13 @@ fn resumable_after_shutdown(graceful: bool) -> Vec<String> {
         Launcher::with_program(f.board.clone(), lasting_claude(&f.root).to_string_lossy());
 
     let plain = launcher
-        .launch_in(f.repo.clone(), Agent::Claude, Vec::new())
+        .launch_in(
+            &f.project_id,
+            None,
+            f.repo.clone(),
+            Agent::Claude,
+            Vec::new(),
+        )
         .unwrap();
     let plain_tag = plain.origin.tag().unwrap();
     hook(
@@ -1720,4 +1726,119 @@ fn resume_history_of_codex_record_runs_codex_resume() {
     let s = r.resume_history(&launcher, CODEX_ID, &f.repo).unwrap();
     assert_eq!(s.agent, Agent::Codex);
     wait_output(&launcher, &s.id, &format!("ARGS=resume {CODEX_ID}"));
+}
+
+#[test]
+fn history_resume_blocks_duplicates_until_process_exit_even_before_a_hook() {
+    let f = fixture();
+    let sessions = f.root.join("codex-sessions");
+    codex_rollout(&sessions, CODEX_ID, &f.repo, "테스트");
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let r = r.with_codex_sessions(sessions);
+    let launcher =
+        Launcher::with_program(f.board.clone(), lasting_claude(&f.root).to_string_lossy());
+    let s = r.resume_history(&launcher, CODEX_ID, &f.repo).unwrap();
+    assert_ne!(s.id, CODEX_ID);
+    let visible = r
+        .history(&f.board, None, None)
+        .unwrap()
+        .iter()
+        .any(|e| e.session_id == CODEX_ID);
+    let second = r.resume_history(&launcher, CODEX_ID, &f.repo);
+    assert!(!visible);
+    assert!(matches!(second, Err(ResumeError::Running)));
+    assert_eq!(f.board.sessions(None).len(), 1);
+    launcher.stop(&s.id).unwrap();
+    let retry = r.resume_history(&launcher, CODEX_ID, &f.repo).unwrap();
+    assert_ne!(s.id, retry.id);
+    launcher.end_all();
+}
+
+#[test]
+fn history_resume_also_blocks_resumable_before_hook() {
+    let f = fixture();
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let tag = Uuid::new_v4();
+    f.board
+        .register_owned_as(tag, f.repo.clone(), None, Agent::Codex, Timestamp::now());
+    hook(
+        &f.board,
+        HookKind::SessionStart,
+        serde_json::json!({"session_id":CODEX_ID,"cwd":f.repo}),
+        Some(tag),
+    );
+    prompt(&f, CODEX_ID, tag);
+    observe_all(&r, &f.board);
+    f.board.process_exited(tag, false, Timestamp::now());
+    observe_all(&r, &f.board);
+    assert_eq!(ids(&r.list(&f.board)), vec![CODEX_ID]);
+    let launcher =
+        Launcher::with_program(f.board.clone(), lasting_claude(&f.root).to_string_lossy());
+    let s = r.resume_history(&launcher, CODEX_ID, &f.repo).unwrap();
+    assert_ne!(s.id, CODEX_ID);
+    let visible = !r.list(&f.board).is_empty();
+    let second = r.resume(&launcher, CODEX_ID);
+    let live_count = f
+        .board
+        .sessions(None)
+        .iter()
+        .filter(|s| !s.status.is_terminal())
+        .count();
+    launcher.end_all();
+    assert!(matches!(second, Err(ResumeError::Running)));
+    assert!(!visible);
+    assert_eq!(live_count, 1);
+}
+
+#[test]
+fn clear_does_not_inherit_prompt_context_or_resumable_status() {
+    let f = fixture();
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let (tag, _) = owned(&f, "first");
+    prompt(&f, "first", tag);
+    f.board.set_context("first", Some(tag), Some(84.0));
+    observe_all(&r, &f.board);
+    hook(
+        &f.board,
+        HookKind::SessionStart,
+        serde_json::json!({"session_id":"second","cwd":f.repo,"source":"clear"}),
+        Some(tag),
+    );
+    let s = f.board.sessions(None).into_iter().next().unwrap();
+    assert_eq!(s.id, "second");
+    assert!(!f.board.set_context("first", Some(tag), Some(99.0)));
+    observe_all(&r, &f.board);
+    f.board.process_exited(tag, false, Timestamp::now());
+    observe_all(&r, &f.board);
+    assert_eq!(
+        (
+            s.last_prompt.is_some(),
+            s.context_percent.is_some(),
+            r.list(&f.board).len()
+        ),
+        (false, false, 0)
+    );
+}
+
+#[test]
+fn delayed_codex_tool_does_not_cancel_conversation_switch() {
+    let f = fixture();
+    let tag = Uuid::new_v4();
+    f.board
+        .register_owned_as(tag, f.repo.clone(), None, Agent::Codex, Timestamp::now());
+    for (event, id) in [
+        (HookKind::SessionStart, "first"),
+        (HookKind::UserPromptSubmit, "first"),
+        (HookKind::SessionEnd, "first"),
+        (HookKind::PostToolUse, "first"),
+        (HookKind::SessionStart, "second"),
+    ] {
+        hook(
+            &f.board,
+            event,
+            serde_json::json!({"session_id":id,"cwd":f.repo,"prompt":"테스트","source":"startup"}),
+            Some(tag),
+        );
+    }
+    assert_eq!(f.board.session_id_for_tag(tag).as_deref(), Some("second"));
 }

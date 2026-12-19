@@ -673,13 +673,12 @@ impl Restore {
             record
         };
         // resume_record가 패닉해도 진행 중 표시는 풀린다.
-        let guard = InFlight(self, session_id);
+        let _guard = InFlight(self, session_id);
         let session = self.resume_record(launcher, &board, &record, session_id)?;
         // 후보에서 먼저 뺀 뒤 진행 중 표시를 푼다. 그 사이에 온 같은 요청이 한 번 더 띄우지 못한다.
         self.lock()
             .candidates
             .retain(|r| r.session_id.as_deref() != Some(session_id));
-        drop(guard);
         let session = carry_name(&board, session, record.name.as_deref());
         let mut inner = self.lock();
         if let Some(tag) = session.origin.tag() {
@@ -747,7 +746,10 @@ impl Restore {
                 return Err(ResumeError::Running);
             }
         }
-        let guard = InFlight(self, session_id);
+        let _guard = InFlight(self, session_id);
+        if live_ids(&board).contains(session_id) {
+            return Err(ResumeError::Running);
+        }
         let result = launch_resume(
             launcher,
             &board,
@@ -756,7 +758,6 @@ impl Restore {
             session_id,
             source.agent,
         );
-        drop(guard);
         let session = carry_name(&board, result?, source.name.as_deref());
         if let Some(tag) = session.origin.tag() {
             let location = location_of(session.project_id.as_deref(), &session.workspace, &board);
@@ -896,9 +897,6 @@ impl Restore {
                     true
                 }
             };
-        if live_ids(&board).contains(session_id) {
-            return Err(ResumeError::Running);
-        }
         // cwd를 담은 가장 깊은 루트·worktree의 프로젝트.
         let project_id = board
             .projects()
@@ -919,7 +917,10 @@ impl Restore {
         if !self.lock().in_flight.insert(session_id.to_owned()) {
             return Err(ResumeError::Running);
         }
-        let guard = InFlight(self, session_id);
+        let _guard = InFlight(self, session_id);
+        if live_ids(&board).contains(session_id) {
+            return Err(ResumeError::Running);
+        }
         // 보드에 남은 끝난 세션의 이름. 새 세션이 그 id로 묶이면 옛 세션은 보드에서 빠진다.
         let name = board
             .sessions(None)
@@ -934,7 +935,6 @@ impl Restore {
             session_id,
             if codex { Agent::Codex } else { Agent::Claude },
         );
-        drop(guard);
         let session = carry_name(&board, result?, name.as_deref());
         if let Some(tag) = session.origin.tag() {
             let location = location_of(session.project_id.as_deref(), &session.workspace, &board);
@@ -978,7 +978,7 @@ fn launch_resume(
     if args.iter().any(|a| a.chars().any(is_cmd_special)) {
         return Err(ResumeError::InvalidId);
     }
-    let session = launcher.launch_in(workspace, agent, args)?;
+    let session = launcher.launch_in(&project.id, Some(session_id), workspace, agent, args)?;
     // 같은 id의 끝난 세션은 띄운 뒤에 지운다. 먼저 지우면 띄우기가 실패하거나 느릴 때 마지막 화면과 탭이 사라진다.
     // 첫 hook이 이보다 먼저 와도 된다: `resume` SessionStart가 끝난 세션을 빼고 묶이며, 그때 아래는 할 일이 없다.
     if board

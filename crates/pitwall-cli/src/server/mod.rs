@@ -1586,24 +1586,30 @@ mod tests {
         let st = state(dir.path());
         let p = st.board.add_project(&proj).unwrap();
         let now = jiff::Timestamp::now();
-        let live = st.board.register_owned_in(
-            &p.id,
-            uuid::Uuid::new_v4(),
-            proj.clone(),
-            None,
-            None,
-            pitwall_core::agent::Agent::Claude,
-            now,
-        );
-        let done = st.board.register_owned_in(
-            &p.id,
-            uuid::Uuid::new_v4(),
-            proj.clone(),
-            None,
-            None,
-            pitwall_core::agent::Agent::Claude,
-            now,
-        );
+        let live = st
+            .board
+            .register_owned_in(
+                &p.id,
+                uuid::Uuid::new_v4(),
+                proj.clone(),
+                None,
+                None,
+                pitwall_core::agent::Agent::Claude,
+                now,
+            )
+            .unwrap();
+        let done = st
+            .board
+            .register_owned_in(
+                &p.id,
+                uuid::Uuid::new_v4(),
+                proj.clone(),
+                None,
+                None,
+                pitwall_core::agent::Agent::Claude,
+                now,
+            )
+            .unwrap();
         st.launcher.stop(&done.id).unwrap();
         st.board.handle_hook(
             pitwall_core::hooks::HookKind::SessionStart,

@@ -927,7 +927,7 @@ impl Board {
     }
 
     /// pitwall이 띄운 세션을 등록한다. 첫 hook 전까지 id는 tag 문자열이다.
-    /// 어느 프로젝트로 띄우는지 모르면(세션 복원) 모든 프로젝트의 worktree 목록을 다시 읽는다.
+    /// 어느 프로젝트로 띄우는지 모르면 모든 프로젝트의 worktree 목록을 다시 읽는다.
     pub fn register_owned(
         &self,
         tag: Uuid,
@@ -947,12 +947,14 @@ impl Board {
         agent: Agent,
         now: Timestamp,
     ) -> Session {
-        self.register_owned_with(None, tag, workspace, branch, None, agent, now)
+        self.register_owned_with(None, tag, workspace, branch, None, agent, now, None)
+            .expect("프로젝트 지정 없이 등록")
     }
 
     /// [`Board::register_owned`]와 같되, `workspace`가 아는 경로가 아니면(새 worktree)
     /// `project_id` 프로젝트의 worktree 목록만 다시 읽는다. 세션을 띄울 때마다 모든 프로젝트에
     /// `git worktree list`를 부르지 않게 한다. `name`은 처음부터 붙일 세션 이름(메인 폴더 세션의 서킷 이름).
+    /// 등록하기 전에 프로젝트가 해제됐으면 None.
     #[allow(clippy::too_many_arguments)]
     pub fn register_owned_in(
         &self,
@@ -963,12 +965,21 @@ impl Board {
         name: Option<String>,
         agent: Agent,
         now: Timestamp,
-    ) -> Session {
-        self.register_owned_with(Some(project_id), tag, workspace, branch, name, agent, now)
+    ) -> Option<Session> {
+        self.register_owned_with(
+            Some(project_id),
+            tag,
+            workspace,
+            branch,
+            name,
+            agent,
+            now,
+            None,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn register_owned_with(
+    pub(crate) fn register_owned_with(
         &self,
         project_id: Option<&str>,
         tag: Uuid,
@@ -977,7 +988,8 @@ impl Board {
         name: Option<String>,
         agent: Agent,
         now: Timestamp,
-    ) -> Session {
+        resuming: Option<&str>,
+    ) -> Option<Session> {
         let mut inner = self.lock();
         if Self::needs_refresh(&inner, &workspace) {
             drop(inner);
@@ -986,8 +998,13 @@ impl Board {
                 None => self.refresh_roots(),
             };
         }
+        // worktree 조회로 잠금을 놓은 사이에 해제됐을 수도 있다.
+        if project_id.is_some_and(|id| !inner.projects.iter().any(|p| p.id == id)) {
+            return None;
+        }
         let id = tag.to_string();
         let mut session = Session::new(id.clone(), workspace.clone(), now);
+        session.resuming = resuming.map(str::to_owned);
         session.origin = Origin::Owned { tag };
         session.branch = branch;
         session.name = name;
@@ -995,7 +1012,7 @@ impl Board {
         session.project_id = match_project(&workspace, &inner.roots).map(|p| p.id.clone());
         inner.sessions.insert(id.clone(), session.clone());
         inner.dirty.insert(id);
-        session
+        Some(session)
     }
 
     /// 세션의 에이전트를 바꾼다(Codex hook으로 처음 본 observed 세션). 같으면 아무것도 안 한다.
@@ -1585,24 +1602,34 @@ impl Board {
 
     /// 등록 해제. 파일은 건드리지 않는다. 있었으면 true.
     pub fn remove_project(&self, id: &str) -> Result<bool, BoardError> {
+        self.remove_project_with_owned(id)
+            .map(|owned| owned.is_some())
+    }
+
+    /// 등록 해제와 같은 잠금에서 종료 대상을 모은다. 대화가 바뀌어도 태그는 유지된다.
+    pub fn remove_project_with_owned(&self, id: &str) -> Result<Option<Vec<String>>, BoardError> {
         let (removed, mut inner) =
             self.edit_config(|c| Ok::<_, BoardError>(c.remove_project(id).then_some(())))?;
         if removed.is_none() {
-            return Ok(false);
+            return Ok(None);
         }
+        let mut owned = Vec::new();
         inner.roots.retain(|r| r.project.id != id);
         let Inner {
             sessions, dirty, ..
         } = &mut *inner;
         for (sid, s) in sessions.iter_mut() {
             if s.project_id.as_deref() == Some(id) {
+                if let Some(tag) = s.origin.tag() {
+                    owned.push(tag.to_string());
+                }
                 s.project_id = None;
                 // 그룹은 프로젝트 항목과 함께 사라졌다.
                 s.group = None;
                 dirty.insert(sid.clone());
             }
         }
-        Ok(true)
+        Ok(Some(owned))
     }
 
     /// 그 프로젝트에 그 그룹이 있는가.
@@ -1830,15 +1857,17 @@ mod tests {
         let b = board(dir.path());
         let p = b.add_project(dir.path()).unwrap();
         let ws = dir.path().to_owned();
-        let s = b.register_owned_in(
-            &p.id,
-            Uuid::new_v4(),
-            ws.clone(),
-            None,
-            None,
-            Agent::Codex,
-            Timestamp::now(),
-        );
+        let s = b
+            .register_owned_in(
+                &p.id,
+                Uuid::new_v4(),
+                ws.clone(),
+                None,
+                None,
+                Agent::Codex,
+                Timestamp::now(),
+            )
+            .unwrap();
         assert_eq!(s.agent, Agent::Codex);
         let s2 = b.register_owned_as(Uuid::new_v4(), ws, None, Agent::Codex, Timestamp::now());
         assert_eq!(s2.agent, Agent::Codex);
@@ -4176,7 +4205,8 @@ mod tests {
                 None,
                 Agent::Claude,
                 Timestamp::now(),
-            );
+            )
+            .unwrap();
         });
         assert_eq!(called, vec!["worktrees"]);
     }
@@ -4213,15 +4243,17 @@ mod tests {
         calls.lock().unwrap().clear();
 
         let tag = Uuid::new_v4();
-        let s = board.register_owned_in(
-            &pa.id,
-            tag,
-            wt.clone(),
-            None,
-            None,
-            Agent::Claude,
-            Timestamp::now(),
-        );
+        let s = board
+            .register_owned_in(
+                &pa.id,
+                tag,
+                wt.clone(),
+                None,
+                None,
+                Agent::Claude,
+                Timestamp::now(),
+            )
+            .unwrap();
         assert_eq!(s.project_id.as_deref(), Some(pa.id.as_str()));
         let calls = calls.lock().unwrap().clone();
         assert_eq!(calls.get(&pa.path), Some(&1), "{calls:?}");
