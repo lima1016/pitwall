@@ -75,7 +75,7 @@ impl GhRunner for NoGh {
 }
 
 impl Accounts {
-    /// `accounts.json`만 읽는다. 없앤 GitLab 항목이 있으면 그 토큰을 지우고 파일을 고쳐 쓴다.
+    /// `accounts.json`만 읽는다.
     pub fn new(
         store: AccountStore,
         secrets: Arc<dyn SecretStore>,
@@ -87,18 +87,7 @@ impl Accounts {
         if read_failed {
             tracing::warn!("계정 목록을 읽지 못해 계정 변경을 중단합니다");
         }
-        let loaded = result.unwrap_or_default();
-        let list = loaded.accounts;
-        if !loaded.dropped.is_empty() {
-            for id in &loaded.dropped {
-                if let Err(e) = secrets.delete(*id) {
-                    tracing::warn!("could not delete a removed account token: {e}");
-                }
-            }
-            if let Err(e) = store.save(&list) {
-                tracing::warn!("could not save accounts.json: {e}");
-            }
-        }
+        let list = result.unwrap_or_default().accounts;
         Accounts {
             store,
             read_failed,
@@ -204,6 +193,20 @@ impl Accounts {
             .filter(|a| a.provider == Provider::Jira && a.login.is_some())
             .cloned()
             .collect()
+    }
+
+    /// 확인된 GitLab 계정들 (M6.2-2 MR, M6.5-3 칩).
+    pub(crate) fn gitlab_accounts(&self) -> Vec<Account> {
+        lock(&self.list)
+            .iter()
+            .filter(|a| a.provider == Provider::Gitlab && a.login.is_some())
+            .cloned()
+            .collect()
+    }
+
+    /// 토큰 저장소. 블로킹 스레드에서 계정 하나의 토큰을 읽을 때만 쓴다.
+    pub(crate) fn secret_store(&self) -> Arc<dyn SecretStore> {
+        self.secrets.clone()
     }
 
     /// 확인된 Jira 계정 하나와 그 토큰. 계정이 없으면 `None`, 토큰은 요청마다 읽는다.
@@ -461,6 +464,7 @@ pub async fn add(State(st): State<AppState>, Json(body): Json<NewAccount>) -> Re
             Some(k) => Some(k),
             None => return code_error(StatusCode::BAD_REQUEST, "invalid_input"),
         },
+        Provider::Gitlab => None,
     };
     if body.token.is_empty() || (kind == Some(JiraKind::Cloud) && email.is_none()) {
         return code_error(StatusCode::BAD_REQUEST, "invalid_input");
@@ -750,34 +754,36 @@ mod tests {
         json!({ "provider": "jira", "kind": "server", "base_url": "https://jira.corp/", "token": token })
     }
 
-    /// GitLab 연결을 없앴다(2026-12-08). 켤 때 옛 항목과 그 토큰을 지우고, Jira 계정은 그대로 둔다.
-    #[test]
-    fn old_gitlab_accounts_and_tokens_are_removed_on_start() {
+    /// GitLab은 종류 없이 주소·토큰만으로 연결하고, 다시 켜도 지워지지 않는다(2026-12-19).
+    #[tokio::test]
+    async fn gitlab_account_connects_and_survives_restart() {
+        let f = fixture();
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("accounts.json");
-        let (gitlab_id, jira_id) = (Uuid::new_v4(), Uuid::new_v4());
-        let file = json!([
-            { "id": gitlab_id, "provider": "gitlab", "base_url": "https://g", "allow_insecure": false },
-            { "id": jira_id, "provider": "jira", "kind": "server", "base_url": "https://j", "allow_insecure": false },
-        ]);
-        std::fs::write(&path, file.to_string()).unwrap();
-        let secrets = Arc::new(MemorySecrets::default());
-        secrets.set(gitlab_id, &Secret::new("old".into())).unwrap();
-        secrets.set(jira_id, &Secret::new("keep".into())).unwrap();
+        let st = app(&f, dir.path());
+        let body = json!({ "provider": "gitlab", "base_url": "https://gitlab.corp/", "token": "good-kim" });
+        let (s, v) = call(&st, "POST", "/api/accounts", Some(body)).await;
+        assert_eq!(s, StatusCode::CREATED, "{v}");
+        let (_, list) = call(&st, "GET", "/api/accounts", None).await;
+        let a = &list["accounts"][0];
+        assert_eq!(
+            (
+                a["provider"].clone(),
+                a["base_url"].clone(),
+                a["login"].clone()
+            ),
+            (json!("gitlab"), json!("https://gitlab.corp"), json!("kim"))
+        );
+        assert!(a.get("kind").is_none_or(Value::is_null));
+        let id = Uuid::parse_str(a["id"].as_str().unwrap()).unwrap();
 
-        let a = Accounts::new(
-            AccountStore::new(path.clone()),
-            secrets.clone(),
-            Arc::new(NoGh),
+        let again = Accounts::new(
+            AccountStore::new(f._dir.path().join("accounts.json")),
+            f.secrets.clone(),
+            f.gh.clone(),
             Arc::new(|_, _| Err(CheckError::Unreachable)),
         );
-
-        assert!(secrets.get(gitlab_id).unwrap().is_none());
-        assert_eq!(secrets.get(jira_id).unwrap().unwrap().expose(), "keep");
-        let ids: Vec<Uuid> = lock(&a.list).iter().map(|x| x.id).collect();
-        assert_eq!(ids, vec![jira_id]);
-        let saved = std::fs::read_to_string(&path).unwrap();
-        assert!(!saved.contains("gitlab"), "{saved}");
+        assert_eq!(again.gitlab_accounts().len(), 1);
+        assert_eq!(f.secrets.get(id).unwrap().unwrap().expose(), "good-kim");
     }
 
     #[tokio::test]

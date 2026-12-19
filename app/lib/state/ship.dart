@@ -19,7 +19,7 @@ enum ShipStage {
   /// 원격이 앞섰다: 세션에 맡긴다.
   behind(1),
 
-  /// 올렸고 PR이 없다(github.com만).
+  /// 올렸고 PR이 없다(github.com·연결된 GitLab만).
   pr(2),
 
   /// PR이 열려 있다: CI를 본다.
@@ -45,7 +45,7 @@ ShipStage shipStage(ShipState s, {required int picked, PrChip? pr, bool rejected
   if (s.ahead > 0) return ShipStage.push;
   if (!s.pushed) return ShipStage.none;
   if (pr != null && (pr.state == PrState.open || pr.state == PrState.draft)) return ShipStage.open;
-  if (pr == null && s.github) return ShipStage.pr;
+  if (pr == null && s.canPr) return ShipStage.pr;
   return ShipStage.done;
 }
 

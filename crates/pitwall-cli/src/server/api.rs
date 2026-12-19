@@ -766,7 +766,9 @@ fn ship_error(e: ship::ShipError) -> Response {
         | E::NotGithub
         | E::Exists
         | E::NotPushed => StatusCode::CONFLICT,
-        E::Auth | E::Network | E::Failed(_) | E::Git(_) => StatusCode::UNPROCESSABLE_ENTITY,
+        E::Auth | E::Network | E::Failed(_) | E::Git(_) | E::UnknownResult => {
+            StatusCode::UNPROCESSABLE_ENTITY
+        }
     };
     let mut body = json!({ "error": e.code() });
     if let Some(d) = e.detail() {
@@ -806,13 +808,17 @@ pub async fn get_ship(
     Path(id): Path<String>,
     Query(q): Query<FilesQuery>,
 ) -> Response {
-    in_worktree(&st, &id, q.root, false, |root| {
+    let gitlab = st.accounts.gitlab_accounts();
+    in_worktree(&st, &id, q.root, false, move |root| {
         if !git::is_repo(root) {
             return Err(ship::ShipError::Git(git::GitError(
                 "not a git repository".into(),
             )));
         }
-        Ok(ship::state(root)?)
+        let mut s = ship::state(root)?;
+        s.gitlab = git::origin_url(root)
+            .is_some_and(|u| pitwall_core::gitlab::match_account(&u, &gitlab).is_some());
+        Ok(s)
     })
     .await
 }
@@ -868,6 +874,9 @@ pub async fn post_pr(
     Path(id): Path<String>,
     Json(b): Json<PrBody>,
 ) -> Response {
+    let gitlab = st.accounts.gitlab_accounts();
+    let secrets = st.accounts.secret_store();
+    let http = st.gitlab.clone();
     in_worktree(&st, &id, b.root, true, move |root| {
         let req = ship::PrRequest {
             base: &b.base,
@@ -875,6 +884,26 @@ pub async fn post_pr(
             body: &b.body,
             draft: b.draft,
         };
+        // 연결된 GitLab이면 서버가 MR을 만든다(7.3). 아니면 `gh`.
+        if let Some(remote) = git::origin_url(root)
+            && let Some((account, project)) = pitwall_core::gitlab::match_account(&remote, &gitlab)
+        {
+            let branch = git::current_branch(root).ok_or(ship::ShipError::Detached)?;
+            let secret = secrets
+                .get(account.id)
+                .ok()
+                .flatten()
+                .ok_or(ship::ShipError::Auth)?;
+            return pitwall_core::gitlab::create_mr(
+                http.as_ref(),
+                account,
+                &secret,
+                &project,
+                &branch,
+                &req,
+            )
+            .map(|url| json!({ "url": url }));
+        }
         ship::create_pr(root, &req).map(|url| json!({ "url": url }))
     })
     .await

@@ -16,6 +16,7 @@ class ShipState {
     this.operation,
     this.conflicts = const [],
     this.github = false,
+    this.gitlab = false,
     this.changed = const [],
     this.commits = const [],
     this.subject,
@@ -34,6 +35,11 @@ class ShipState {
 
   /// `origin`이 github.com: PR을 만들 수 있다.
   final bool github;
+
+  /// `origin`이 연결된 GitLab: MR을 만들 수 있다.
+  final bool gitlab;
+
+  bool get canPr => github || gitlab;
 
   /// 커밋 안 된 변경(지움·옛 이름 포함).
   final List<String> changed;
@@ -65,6 +71,7 @@ class ShipState {
       },
       conflicts: strings(m?['conflicts']),
       github: _as<bool>(m?['github']) ?? false,
+      gitlab: _as<bool>(m?['gitlab']) ?? false,
       changed: strings(m?['changed']),
       commits: [
         for (final c in _as<List>(m?['commits']) ?? const []) ?ShipCommit.parse(c),

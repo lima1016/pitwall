@@ -9,6 +9,7 @@ pub mod discover;
 pub mod events;
 pub mod files;
 pub mod git;
+pub mod gitlab;
 pub mod hooks;
 pub mod jira;
 #[cfg(windows)]

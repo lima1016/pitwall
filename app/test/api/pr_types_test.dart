@@ -24,4 +24,16 @@ void main() {
     final c = PrChip.parse({'number': 1, 'url': 'https://x/1', 'state': 'merged', 'ci': 'new'})!;
     expect((c.ci, c.failed, c.title), (null, 0, ''));
   });
+
+  test('GitLab MR은 파이프라인 주소, http는 GitLab만', () {
+    final c = PrChip.parse({
+      'number': 5,
+      'url': 'http://gitlab.corp/g/app/-/merge_requests/5',
+      'state': 'draft',
+      'gitlab': true,
+    })!;
+    expect((c.gitlab, c.state), (true, PrState.draft));
+    expect(c.checksUrl, 'http://gitlab.corp/g/app/-/merge_requests/5/pipelines');
+    expect(PrChip.parse({'number': 5, 'url': 'http://github.com/o/r/pull/5', 'state': 'open'}), isNull);
+  });
 }

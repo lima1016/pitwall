@@ -1,4 +1,4 @@
-//! 연결된 계정: GitHub(`gh`)·Jira (DESIGN.md M6.5, 7.3).
+//! 연결된 계정: GitHub(`gh`)·Jira·GitLab (DESIGN.md M6.5, 7.3).
 //!
 //! - 비밀이 아닌 정보는 `accounts.json`([`store`]), 토큰은 Windows 자격 증명 관리자([`secret`]).
 //! - 외부 확인은 사용자가 화면을 열거나 누를 때만 부른다. 이 모듈은 스스로 접속하지 않는다.
@@ -21,6 +21,7 @@ pub use store::{AccountStore, accounts_path};
 #[serde(rename_all = "snake_case")]
 pub enum Provider {
     Jira,
+    Gitlab,
 }
 
 /// Jira 종류. 인증 방식과 API 버전이 다르다 (7.3 표).
