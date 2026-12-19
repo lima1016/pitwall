@@ -37,6 +37,7 @@ Widget crewPicture(
   ValueListenable<double>? clock,
   double start = 0,
   MongMotion? mongMotion,
+  bool continuing = false,
 }) {
   final motion = pet == BuiltinPet.mong && clock != null ? mongMotion : null;
   final name = motion?.row == null ? pet.name : 'mong-actions';
@@ -59,7 +60,7 @@ Widget crewPicture(
     errorBuilder: (_, _, _) => SizedBox.square(dimension: size),
   );
   if (motion == null || clock == null) return original;
-  return MongPlayer(motion: motion, size: size, clock: clock, start: start, fallback: original);
+  return MongPlayer(motion: motion, continuing: continuing, size: size, clock: clock, start: start, fallback: original);
 }
 
 /// 가져온 그림이 없거나 읽히지 않을 때 기본 펫(쉬는 몽이)을 보여 준다.
@@ -274,6 +275,7 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
   double _svgStart = 0;
   late final _mongMotions = MongMotions();
   MongMotion? _mongMotion;
+  bool _mongContinuing = false;
 
   /// 도는 중이면 박자를 듣고([_onBeat]), 깨운 뒤 그 프레임 시각을 받을 콜백 id.
   bool _running = false;
@@ -444,6 +446,7 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
     if (restart) {
       _moodStart = _clockNow;
       _mongMotion = null;
+      _mongContinuing = false;
     }
     if (widget.crew == BuiltinPet.mong && !_reduce) {
       _mongMotion ??= _mongMotions.next(widget.mood);
@@ -513,7 +516,8 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
       // 그림을 다시 빌드하거나 잠시 멈췄을 때는 뽑지 않는다. 기존 펫 시계를 그대로 쓴다.
       setState(() {
         _moodStart = now - (now - _moodStart) % MongMotion.cycle;
-        _mongMotion = _mongMotions.next(widget.mood);
+        _mongMotion = _mongMotions.next(widget.mood, continuing: true);
+        _mongContinuing = true;
       });
     }
     _clock.value = now;
@@ -658,6 +662,7 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
                 clock: _reduce ? null : _clock,
                 start: _moodStart,
                 mongMotion: _reduce ? null : _mongMotion,
+                continuing: _mongContinuing,
               ),
             )
           else

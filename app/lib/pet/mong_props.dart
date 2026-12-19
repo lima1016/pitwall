@@ -140,11 +140,12 @@ extension _MongProps on _Mong {
   }
 
   // 인형은 물고 있는 귀, 앞발은 어깨를 축으로 돌린다. 축 안쪽은 겹쳐 두어 틈이 나지 않는다.
-  void _turn(Rect src, Path moving, Path cut, Offset pivot, double angle, {Path? foreground}) {
+  void _turn(Rect src, Path moving, Path cut, Offset pivot, double angle, {Path? foreground, double scale = 1}) {
     _without(src, cut);
     c.save();
     c.translate(pivot.dx, pivot.dy);
     c.rotate(angle);
+    c.scale(scale);
     c.translate(-pivot.dx, -pivot.dy);
     c.clipPath(moving);
     _paint(src);

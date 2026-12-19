@@ -7,7 +7,7 @@ class _Mong {
   final ui.Image image;
   final ink = Paint()..filterQuality = FilterQuality.high;
 
-  void draw(PetMood mood, double seconds) {
+  void draw(PetMood mood, double seconds, {bool? eyes, double effect = 1}) {
     final idle = mood == PetMood.idle, work = mood == PetMood.working, done = mood == PetMood.done;
     // 완료 시계가 1.1초에 멈출 때 꽃가루까지 사라져야 한다.
     final t = done ? min(seconds / 1.1, 1.0) * 1.42 : seconds;
@@ -24,8 +24,8 @@ class _Mong {
       return;
     }
     final nod = work ? _pulse(q - 1.31, .24) + .65 * _pulse(q - 1.69, .19) : 0.0;
-    final open = idle && q > 2.65 && q < 3.18;
-    final smile = work && ((q > 1.23 && q < 1.54) || (q > 3.6 && q < 3.73));
+    final open = idle && (eyes ?? (q > 2.65 && q < 3.18));
+    final smile = work && (eyes ?? ((q > 1.23 && q < 1.54) || (q > 3.6 && q < 3.73)));
     final src = Rect.fromLTWH(smile || open ? 512 : 0, 0, 512, 512);
     final feet = Offset(
       src.left + (smile ? 258 : 256),
@@ -51,7 +51,15 @@ class _Mong {
       celebrate(t);
     }
     if (work) {
-      rays(const Offset(488, 154), -1.1, .43, 23, 23 + 7 * sin(phase * 6), 12, const Color(0xffffb51c));
+      rays(
+        const Offset(488, 154),
+        -1.1,
+        .43,
+        23,
+        23 + 7 * sin(phase * 6),
+        12,
+        const Color(0xffffb51c).withValues(alpha: effect),
+      );
     }
     if (idle) {
       for (var j = 0; j < 3; j++) {
@@ -65,7 +73,7 @@ class _Mong {
             ..strokeWidth = 5
             ..style = PaintingStyle.stroke
             ..strokeJoin = StrokeJoin.round
-            ..color = const Color(0xffdf8720).withValues(alpha: sin(pi * v)),
+            ..color = const Color(0xffdf8720).withValues(alpha: sin(pi * v) * effect),
         );
         c.restore();
       }
