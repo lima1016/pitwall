@@ -280,6 +280,19 @@ impl Plan {
         Ok(())
     }
 
+    /// 넣지 못한 배정: `Running` 작업만 `Failed`(결과 `result`)로 하고 `true`.
+    pub fn cancel_run(&mut self, id: u32, result: &str) -> bool {
+        let Some(t) = self.task_mut(id) else {
+            return false;
+        };
+        if t.status != TaskStatus::Running {
+            return false;
+        }
+        t.status = TaskStatus::Failed;
+        t.result = Some(clip_result(result)).filter(|r| !r.is_empty());
+        true
+    }
+
     /// 리더가 이 작업으로 질문했다: `Ready` → `Asking`.
     pub fn ask(&mut self, id: u32) {
         if let Some(t) = self.task_mut(id)
@@ -551,6 +564,18 @@ mod tests {
         assert_eq!(status(&p), [Failed, Pending]);
         assert_eq!(p.next_for("ui"), None);
         assert!(!p.all_done());
+    }
+
+    #[test]
+    fn cancel_run_fails_only_running() {
+        use TaskStatus::*;
+        let mut p = started(vec![ts("api", &[]), ts("ui", &[])]);
+        p.run(1);
+        assert!(p.cancel_run(1, "배정 취소"));
+        assert!(!p.cancel_run(2, "배정 취소"));
+        assert!(!p.cancel_run(9, "배정 취소"));
+        assert_eq!(status(&p), [Failed, Ready]);
+        assert_eq!(p.tasks[0].result.as_deref(), Some("배정 취소"));
     }
 
     #[test]

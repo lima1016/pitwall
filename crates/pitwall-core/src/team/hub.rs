@@ -41,6 +41,8 @@ const END_GRACE: Duration = Duration::from_secs(5);
 const INTRO_FROM: &str = "pitwall";
 /// 담당이 끝나거나 빠져 실패한 작업의 결과.
 const MEMBER_GONE: &str = "팀원이 끝남";
+/// 큐에서 취소·버려져 넣지 못한 배정의 결과.
+const DISPATCH_CANCELLED: &str = "배정 취소";
 
 /// 세션 PTY 입력. 서버는 기존 PTY 입력 큐(DESIGN.md 4.5)로 구현한다.
 pub trait Input: Send + Sync {
@@ -144,6 +146,8 @@ struct State {
     starts: HashMap<TeamId, u64>,
     /// 리더에게 `작업 모두 끝`을 이미 알린 팀. 계획이 바뀌거나 다시 안 끝난 작업이 생기면 뺀다.
     all_told: HashSet<TeamId>,
+    /// 리더에게 아직 알리지 않은 취소된 배정 (팀, 리더, 작업 번호). [`TeamHub::flush_cancels`]가 잠금 밖에서 알린다.
+    cancelled: Vec<(TeamId, Uuid, u32)>,
 }
 
 impl State {
@@ -249,8 +253,33 @@ impl State {
         }
         for old in overflow {
             self.set_delivery(bus, &old.team, old.msg, &old.sid, DeliveryState::Dropped);
+            self.drop_task(bus, &old);
         }
         message
+    }
+
+    /// 큐에서 빠진 것이 배정이고 그 작업이 아직 `running`이면 `failed`("배정 취소")로 둔다.
+    /// 리더가 있으면 알림을 [`State::cancelled`]에 남긴다.
+    fn drop_task(&mut self, bus: &EventBus, item: &Item) {
+        let Some(id) = item.task else {
+            return;
+        };
+        let Some(team) = self.book.get_mut(&item.team) else {
+            return;
+        };
+        if !team
+            .plan
+            .as_mut()
+            .is_some_and(|p| p.cancel_run(id, DISPATCH_CANCELLED))
+        {
+            return;
+        }
+        bus.publish(BoardEvent::TeamUpserted {
+            team: Box::new(team.clone()),
+        });
+        if let Some(leader) = team.leader {
+            self.cancelled.push((item.team.clone(), leader, id));
+        }
     }
 
     /// 세션의 답이나 들어옴을 채널에 남긴다. 받는 이·전달이 없고 반복 방지 수에도 들지 않는다(멈춘 팀에서도 올린다).
@@ -468,22 +497,35 @@ impl TeamHub {
         Ok(out)
     }
 
-    pub fn cancel(&self, id: &str, msg: u64, sid: &str) -> Result<(), TeamError> {
-        let mut st = self.lock();
-        let tags = st.book.get(id).ok_or(TeamError::NotFound)?.members.clone();
-        for tag in tags {
-            if let Some(slot) = st.slots.get_mut(&tag)
-                && let Some(i) = slot
+    pub fn cancel(self: &Arc<Self>, id: &str, msg: u64, sid: &str) -> Result<(), TeamError> {
+        {
+            let mut st = self.lock();
+            let tags = st.book.get(id).ok_or(TeamError::NotFound)?.members.clone();
+            let found = tags.iter().find_map(|tag| {
+                let slot = st.slots.get_mut(tag)?;
+                let i = slot
                     .queue
                     .iter()
-                    .position(|i| i.team == id && i.msg == msg && i.sid == sid)
-            {
-                slot.queue.remove(i);
-                st.set_delivery(&self.bus, id, msg, sid, DeliveryState::Cancelled);
-                return Ok(());
-            }
+                    .position(|i| i.team == id && i.msg == msg && i.sid == sid)?;
+                slot.queue.remove(i)
+            });
+            let item = found.ok_or(TeamError::NotFound)?;
+            st.set_delivery(&self.bus, id, msg, sid, DeliveryState::Cancelled);
+            st.drop_task(&self.bus, &item);
         }
-        Err(TeamError::NotFound)
+        self.flush_cancels();
+        Ok(())
+    }
+
+    /// 취소된 배정을 리더에게 한 줄씩 알린다(잠금 밖에서 리더 세션을 읽는다).
+    fn flush_cancels(self: &Arc<Self>) {
+        loop {
+            let next = self.lock().cancelled.pop();
+            let Some((team, leader, id)) = next else {
+                return;
+            };
+            self.tell_leader(&team, leader, &format!("작업 {id} 배정 취소"));
+        }
     }
 
     pub fn set_duty(&self, id: &str, sid: &str, duty: &str) -> Result<Team, TeamError> {
@@ -597,7 +639,18 @@ impl TeamHub {
     /// 리더가 계획을 낸다(비밀값 확인은 부르는 쪽). 계획이 없으면 새 제안, 있으면 [`Plan::replace`](super::Plan::replace)
     /// (진행 중·끝난 작업은 두고 나머지를 바꾼다). 채널에 `plan` 카드(요약 한 줄, 전달 없음)를 남기고 반복 방지에 센다.
     /// 틀린 계획이면 장부·채널·반복 방지 수가 그대로다.
-    pub fn submit_plan(&self, tag: Uuid, input: PlanInput) -> Result<TeamMessage, TeamError> {
+    /// 시작한 계획에 새 팀원 없이 작업만 바꾸면 그대로 시작 상태라 쉬는 담당에게 바로 넣는다.
+    pub fn submit_plan(
+        self: &Arc<Self>,
+        tag: Uuid,
+        input: PlanInput,
+    ) -> Result<TeamMessage, TeamError> {
+        let message = self.submit_plan_locked(tag, input)?;
+        self.dispatch_ready(&message.team_id);
+        Ok(message)
+    }
+
+    fn submit_plan_locked(&self, tag: Uuid, input: PlanInput) -> Result<TeamMessage, TeamError> {
         let team = self.team_of(tag).ok_or(TeamError::NotInTeam)?;
         if team.leader != Some(tag) {
             return Err(TeamError::NotLeader);
@@ -805,6 +858,7 @@ impl TeamHub {
                     notice: false,
                 },
             );
+            // 리더가 마지막 작업을 닫으면(`lead`가 빈 목록) 리더가 이미 아니 안내하지 않고 `all_told`도 두지 않는다.
             if !all_done {
                 st.all_told.remove(&team.id);
             } else if !lead.is_empty() && st.all_told.insert(team.id.clone()) {
@@ -1658,6 +1712,10 @@ impl TeamHub {
     }
     /// tag의 큐 맨 앞을 넣을 수 있으면 넣는다. 붙여넣기는 바로, Enter는 [`ENTER_DELAY`] 뒤에 쓴다.
     fn pump(self: &Arc<Self>, tag: Uuid) {
+        // 큐가 넘쳐 버려진 배정이 있으면 먼저 리더에게 알린다(대부분 빈 목록).
+        if !self.lock().cancelled.is_empty() {
+            self.flush_cancels();
+        }
         loop {
             let mut st = self.lock();
             let Some(session) = self.session_of(tag) else {
@@ -1684,7 +1742,7 @@ impl TeamHub {
             if item.team != team {
                 continue;
             }
-            // 리더가 끝난 팀에는 새 작업을 넣지 않는다.
+            // 리더가 끝난 팀에는 새 작업을 넣지 않는다(작업은 실패, 알릴 리더는 없다).
             if item.task.is_some() && leaderless {
                 st.set_delivery(
                     &self.bus,
@@ -1693,6 +1751,7 @@ impl TeamHub {
                     &item.sid,
                     DeliveryState::Dropped,
                 );
+                st.drop_task(&self.bus, &item);
                 continue;
             }
             slot.sid = session.id.clone();
@@ -3564,6 +3623,48 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn replan_after_start_dispatches_to_idle_assignee() {
+        let e = Env::new();
+        let lead = e.leader();
+        let api = e.member("sa", "api");
+        e.run_plan(lead, &[("서버", "api", &[])]);
+        after_enter().await;
+        e.status("sa", api, Status::Working);
+        e.hub.report(api, 1, true, None).unwrap();
+        e.status("sa", api, Status::Idle);
+        after_enter().await;
+        // 시작한 계획에 새 팀원 없이 작업만 더한다: 다시 [시작] 없이 바로 넣는다.
+        let tasks = serde_json::json!({"tasks": [
+            {"title": "서버", "spec": "서버 내용", "assignee": "api"},
+            {"title": "화면", "spec": "화면 내용", "assignee": "api"}
+        ]});
+        e.hub.submit_plan(lead, plan_input(tasks)).unwrap();
+        assert_eq!(e.wrote("sa", "작업 2:"), 1);
+        assert_eq!(e.task_status(2), super::super::TaskStatus::Running);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancelled_dispatch_fails_task_and_tells_leader() {
+        let e = Env::new();
+        let lead = e.leader();
+        e.member("sa", "api");
+        // 치다 만 줄이 있어 배정은 큐에서 기다린다.
+        e.hub.on_user_input("sa", b"x");
+        e.run_plan(lead, &[("서버", "api", &[])]);
+        let m = e
+            .said()
+            .into_iter()
+            .find(|m| m.kind == MessageKind::Task)
+            .unwrap();
+        e.hub.cancel(&e.team, m.id, "sa").unwrap();
+        let team = e.hub.snapshot().into_iter().next().unwrap();
+        let t = &team.plan.unwrap().tasks[0];
+        assert_eq!(t.status, super::super::TaskStatus::Failed);
+        assert_eq!(t.result.as_deref(), Some("배정 취소"));
+        assert_eq!(e.wrote("sl", "[팀 · pitwall] 작업 1 배정 취소"), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn paused_team_does_not_dispatch_until_resume() {
         let e = Env::new();
         let lead = e.leader();
@@ -3613,6 +3714,9 @@ mod tests {
         after_enter().await;
         assert_eq!(e.wrote("sa", "작업 1:"), 0);
         assert_eq!(e.state(m.id, "sa"), DeliveryState::Dropped);
+        // 넣지 못한 작업은 실패로 두고, 알릴 리더가 없다.
+        assert_eq!(e.task_status(1), super::super::TaskStatus::Failed);
+        assert!(!e.said().iter().any(|m| m.text.contains("배정 취소")));
     }
 
     #[tokio::test(start_paused = true)]
