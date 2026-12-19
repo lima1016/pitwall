@@ -202,8 +202,8 @@ class ServerSupervisor extends ChangeNotifier {
         // 0개임을 확인하지 못했다: 서버를 끄지 않고 둔다.
         return true;
       }
-      // observed는 서버가 꺼져도 hook이 조용히 끝난다. 모르는 origin은 보수적으로 센다.
-      final live = sessions.where((s) => s.origin is! ObservedOrigin && !s.status.isFinished).toList();
+      // 모르는 origin도 보수적으로 센다.
+      final live = sessions.where((s) => !s.status.isFinished).toList();
       if (live.isEmpty) {
         await _stopOwnedServer();
         return true;

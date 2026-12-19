@@ -38,7 +38,6 @@ enum Incident {
   resize,
   launch,
   exit,
-  observed,
   output;
 
   String get label => switch (this) {
@@ -71,7 +70,6 @@ enum Incident {
     Incident.resize => L.diagEventResize,
     Incident.launch => L.diagEventLaunch,
     Incident.exit => L.diagEventExit,
-    Incident.observed => L.diagEventObserved,
     Incident.output => L.diagEventOutput,
   };
 }

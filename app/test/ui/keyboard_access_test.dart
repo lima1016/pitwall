@@ -140,6 +140,9 @@ void main() {
     final close = tester.getSize(find.byKey(const ValueKey('focus-tab-close-obsa1111')));
     expect(close.width, greaterThanOrEqualTo(22));
     expect(close.height, greaterThanOrEqualTo(22));
+    // 터미널은 Tab을 Claude에 보낸다. 터미널 밖에서 시작해 탭 줄로 간다.
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
     await tabTo(tester, find.byKey(const ValueKey('focus-tab-obsb2222')));
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pump();

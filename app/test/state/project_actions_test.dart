@@ -409,14 +409,14 @@ void main() {
       expect((c.cleanupOffer!.projectId, c.cleanupOffer!.path, c.cleanupOffer!.label), ('p1', wt, 'monza'));
     });
 
-    test('ended도 묻는다. failed·메인 폴더·정리 불가·observed는 묻지 않는다', () async {
+    test('ended도 묻는다. failed·메인 폴더·정리 불가·모르는 origin은 묻지 않는다', () async {
       final c = await connected();
       cleanable(['C:/git/app-monza', 'C:/git/app']);
       for (final (tag, workspace, origin) in [
         ('tag-f', wt, null),
         ('tag-m', r'C:\git\app', null),
         ('tag-x', r'C:\git\app-other', null),
-        ('tag-o', wt, {'kind': 'observed'}),
+        ('tag-o', wt, {'kind': 'mystery'}),
       ]) {
         server.push({'type': 'session.upserted', 'session': inWorktree('working', tag: tag, workspace: workspace, origin: origin)});
         server.push({

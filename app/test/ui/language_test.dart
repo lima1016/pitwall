@@ -200,11 +200,6 @@ void main() {
           final stops = find.text(en.sessionStop).evaluate().length + find.byTooltip(en.sessionStop).evaluate().length;
           expect(stops, greaterThan(0));
           expectClean(tester);
-          final observed = c.board.sessions.firstWhere((s) => s.origin is ObservedOrigin && s.status.isWaiting);
-          c.openSession(observed);
-          await tester.pump();
-          expect(find.text(en.focusObserved), findsOneWidget);
-          expectClean(tester);
           await tabMenu(tester);
           expect(find.text(en.tabCopyPath), findsOneWidget);
           expectClean(tester);

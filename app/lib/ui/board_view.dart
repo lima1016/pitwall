@@ -28,7 +28,6 @@ import 'session_rename_dialog.dart' show askSessionName;
 import 'stop_confirm.dart' show confirmStopSession;
 import 'focus_screen.dart';
 import 'hooks_connect.dart';
-import 'live_session.dart';
 import 'permission_actions.dart';
 import 'approval_inbox.dart';
 import 'project_home.dart';
@@ -395,8 +394,6 @@ class BoardGrid extends StatelessWidget {
               now: now,
               live: controller,
               unseen: controller.isUnseenDone(sessions[i]),
-              onAdopt: controller.canAdopt(sessions[i]) ? () => controller.adoptSession(sessions[i]) : null,
-              adopting: controller.isAdopting(sessions[i].id),
               onResume: controller.canResumeEnded(sessions[i]) ? () => controller.resumeEnded(sessions[i]) : null,
               resuming: controller.isResuming(sessions[i].id),
             ),
@@ -1052,109 +1049,7 @@ class FocusView extends StatelessWidget {
       );
     }
 
-    Widget row(String label, String value, {bool mono = false}) => Padding(
-      padding: const EdgeInsets.only(bottom: S.s2),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(width: 96, child: Label(label)),
-          Expanded(
-            child: SelectableText(
-              value,
-              style: mono ? F.code(size: 12, color: p.fg2) : F.text(size: 13, color: p.fg2),
-            ),
-          ),
-        ],
-      ),
-    );
-
-    // observed: 터미널은 IDE에 있다. IDE에서 답하라는 안내와 지금 상태. 리뷰(M6.2)를 열면 그 위에 덮는다.
-    return Stack(
-      children: [
-        Positioned.fill(child: _observedBody(context, compact, permission, row)),
-        Positioned.fill(child: _ReviewLayer(controller: controller, session: s)),
-      ],
-    );
-  }
-
-  Widget _observedBody(BuildContext context, bool compact, Widget? permission, Widget Function(String, String, {bool mono}) row) {
-    final p = context.pal;
-    final s = session;
-    return SingleChildScrollView(
-      padding: EdgeInsets.all(compact ? S.s3 : S.s4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ?permission,
-          if (s.pending case InputPending(:final message) when message.isNotEmpty)
-            Container(
-              margin: const EdgeInsets.only(bottom: S.s3),
-              padding: const EdgeInsets.all(S.s3),
-              decoration: BoxDecoration(color: p.hotBg, borderRadius: BorderRadius.circular(R.md)),
-              child: SelectableText(message, style: F.text(size: 13, color: p.fg)),
-            ),
-          Container(
-            padding: const EdgeInsets.all(S.s3),
-            decoration: BoxDecoration(
-              color: p.surface,
-              borderRadius: BorderRadius.circular(R.md),
-              border: Border.all(color: p.line),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.open_in_new, size: 16, color: p.muted),
-                    const SizedBox(width: S.s2),
-                    Expanded(
-                      child: Text(L.focusObserved, style: F.text(size: 13, color: p.fg2)),
-                    ),
-                  ],
-                ),
-                if (s.status == Status.needsInput) ...[
-                  const SizedBox(height: S.s1 + 2),
-                  Text(L.answerInIde, style: F.text(size: 13, weight: 510, color: p.hot)),
-                ],
-              ],
-            ),
-          ),
-          // 끝난 observed 세션은 pitwall 안에서 이어서 연다 (DESIGN.md 6.1 adopt).
-          if (controller.canAdopt(s)) ...[
-            const SizedBox(height: S.s3),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: PwButton(
-                key: ValueKey('focus-adopt-${s.key}'),
-                label: L.adopt,
-                icon: Icons.login_rounded,
-                onPressed: controller.isAdopting(s.id) ? null : () => controller.adoptSession(s),
-              ),
-            ),
-            if (controller.adoptError(s.id) case final err?) ...[
-              const SizedBox(height: S.s2),
-              Text(err, style: F.text(size: 12, color: p.bad)),
-            ],
-          ],
-          const SizedBox(height: S.s4),
-          // 활동 글자만 바뀐 갱신은 이 두 줄만 다시 그린다 (DESIGN.md M6.7).
-          LiveSession(
-            session: s,
-            controller: controller,
-            builder: (context, s) => Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (s.currentActivity != null) row(L.cardActivity, s.currentActivity!, mono: true),
-                if (s.lastPrompt != null) row(L.cardLastPrompt, s.lastPrompt!),
-              ],
-            ),
-          ),
-          row(L.detailProject, controller.board.projectName(s.projectId) ?? L.projectsUnclassified),
-          row(L.detailWorkspace, s.workspace, mono: true),
-          row(L.detailBranch, s.branch ?? L.cardNoBranch, mono: s.branch != null),
-          row(L.detailOrigin, L.originObserved),
-        ],
-      ),
-    );
+    // 보드의 세션은 모두 owned다(DESIGN.md 2장). 모르는 origin(다른 버전의 서버)이면 비워 둔다.
+    return const SizedBox.shrink();
   }
 }

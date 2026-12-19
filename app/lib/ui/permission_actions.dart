@@ -255,26 +255,25 @@ class PermissionBlock extends StatelessWidget {
           // 요청이 바뀌면 사유 입력 상태를 새로 시작한다.
           PermissionActions(key: ValueKey(requestId), busy: busy, onAnswer: onAnswer, onDefer: onDefer)
         else
-          AnswerHint(owned: session.isOwned),
+          const AnswerHint(),
       ],
     );
   }
 }
 
-/// 앱에서 답할 수 없는 대기: owned는 터미널, observed는 IDE에서 답한다.
+/// 앱에서 답할 수 없는 대기: 터미널에서 답한다.
 class AnswerHint extends StatelessWidget {
-  const AnswerHint({super.key, required this.owned});
-  final bool owned;
+  const AnswerHint({super.key});
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
     return Row(
       children: [
-        Icon(owned ? Icons.terminal : Icons.open_in_new, size: 13, color: p.hot),
+        Icon(Icons.terminal, size: 13, color: p.hot),
         const SizedBox(width: S.s1 + 2),
         Flexible(
-          child: Text(owned ? L.answerInTerminal : L.answerInIde, style: F.text(size: 12, color: p.hot)),
+          child: Text(L.answerInTerminal, style: F.text(size: 12, color: p.hot)),
         ),
       ],
     );

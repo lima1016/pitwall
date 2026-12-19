@@ -6,12 +6,11 @@ Map<String, Object?> sessionJson([Map<String, Object?> over = const {}]) => {
   'project_id': 'p1',
   'workspace': r'C:\git\pitwall',
   'branch': 'main',
-  'origin': {'kind': 'observed'},
+  'origin': {'kind': 'owned', 'tag': 'abcdef1234567890'},
   'status': 'working',
   'current_activity': 'Bash: cargo test',
   'last_prompt': '테스트 돌려줘',
   'pending': null,
-  'stale': false,
   'started_at': '2026-11-30T01:02:03Z',
   'updated_at': '2026-11-30T01:05:00Z',
   ...over,
@@ -65,12 +64,11 @@ void main() {
       expect(s.id, 'abcdef1234567890');
       expect(s.projectId, 'p1');
       expect(s.branch, 'main');
-      expect(s.origin, isA<ObservedOrigin>());
+      expect((s.origin as OwnedOrigin).tag, 'abcdef1234567890');
       expect(s.status, Status.working);
       expect(s.currentActivity, 'Bash: cargo test');
       expect(s.lastPrompt, '테스트 돌려줘');
       expect(s.pending, isNull);
-      expect(s.stale, isFalse);
       expect(s.startedAt, DateTime.utc(2026, 11, 30, 1, 2, 3));
       expect(s.key, 'abcdef1234567890');
       expect(s.name, 'main');
@@ -89,13 +87,11 @@ void main() {
         'status': 'teleporting',
         'origin': {'kind': 'remote', 'where': 'mars'},
         'new_field': {'a': 1},
-        'stale': 'yes',
         'started_at': 'not a date',
       }))!;
       expect(s.status, Status.unknown);
       expect(s.origin, isA<UnknownOrigin>());
       expect(s.key, s.id);
-      expect(s.stale, isFalse);
       expect(s.startedAt, isNull);
     });
 
@@ -156,19 +152,14 @@ void main() {
     });
   });
 
-  // 서버 `DELETE /api/sessions/:id` 규칙과 같다: 끝난 세션, 또는 stale observed 세션 (DESIGN.md 2.1).
-  test('canDismiss: 끝났거나 stale observed', () {
-    Session s(Status status, {bool stale = false, bool owned = false}) => Session.fromJson(sessionJson({
-      'status': status.wire,
-      'stale': stale,
-      if (owned) 'origin': {'kind': 'owned', 'tag': 'tag-1'},
-    }))!;
+  // 서버 `DELETE /api/sessions/:id` 규칙과 같다: 끝난 세션만 (DESIGN.md 6.1).
+  test('canDismiss: 끝난 세션만', () {
+    Session s(Status status) => Session.fromJson(sessionJson({'status': status.wire}))!;
     expect(s(Status.ended).canDismiss, isTrue);
-    expect(s(Status.stopped, owned: true).canDismiss, isTrue);
+    expect(s(Status.stopped).canDismiss, isTrue);
+    expect(s(Status.failed).canDismiss, isTrue);
     expect(s(Status.working).canDismiss, isFalse);
-    expect(s(Status.working, stale: true).canDismiss, isTrue);
-    expect(s(Status.needsPermission, stale: true).canDismiss, isTrue);
-    expect(s(Status.working, stale: true, owned: true).canDismiss, isFalse);
+    expect(s(Status.needsPermission).canDismiss, isFalse);
   });
 
   group('ProjectSummary.fromJson', () {

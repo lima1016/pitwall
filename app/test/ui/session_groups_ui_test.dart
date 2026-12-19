@@ -78,7 +78,6 @@ Session moved(Session s, String? group) => Session(
   currentActivity: s.currentActivity,
   lastPrompt: s.lastPrompt,
   pending: s.pending,
-  stale: s.stale,
   startedAt: s.startedAt,
   updatedAt: s.updatedAt,
   group: group,
@@ -89,18 +88,16 @@ Session session(
   String project = 'p1',
   String? group,
   Status status = Status.working,
-  bool owned = false,
 }) => Session(
   id: id,
   projectId: project,
   workspace: 'C:\\git\\app-$id',
   branch: 'b-$id',
-  origin: owned ? OwnedOrigin(id) : const ObservedOrigin(),
+  origin: OwnedOrigin(id),
   status: status,
   currentActivity: null,
   lastPrompt: null,
   pending: null,
-  stale: false,
   startedAt: null,
   updatedAt: null,
   group: group,
@@ -341,17 +338,12 @@ void main() {
     expect(copied, [r'C:\git\app-s3']);
   });
 
-  testWidgets('세션 중지는 살아 있는 owned 세션에만 있고, 확인창에서 [중지]를 눌러야 보낸다', (tester) async {
+  testWidgets('세션 중지는 살아 있는 세션에만 있고, 확인창에서 [중지]를 눌러야 보낸다', (tester) async {
     final c = await pumpApp(tester, [
-      session('o1', owned: true),
-      session('o2', owned: true, status: Status.ended),
-      session('w2'),
+      session('o1'),
+      session('o2', status: Status.ended),
     ]);
     await expand(tester, 'p1');
-    await rightClick(tester, row('w2'));
-    expect(find.text(ko.sessionStop), findsNothing, reason: 'observed는 중지할 수 없다');
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pumpAndSettle();
     await rightClick(tester, row('o1'));
     await tester.tap(find.text(ko.sessionStop));
     await tester.pumpAndSettle();

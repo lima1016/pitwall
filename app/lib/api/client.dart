@@ -198,7 +198,7 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
         if (decision == Decision.deny && message != null && message.isNotEmpty) 'message': message,
       });
 
-  /// owned 세션 중지. observed는 400.
+  /// owned 세션 중지. 끝난 세션은 400.
   Future<void> stopSession(String id) => _write('POST', '/api/sessions/${_seg(id)}/stop');
 
   /// 세션 이름(탭 이름 바꾸기). null이나 빈 문자열이면 자동 이름으로. 바뀐 세션은 `session.updated`로도 온다.
@@ -263,7 +263,7 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   };
 
   // ---- 팀 (DESIGN.md 4.9, 6.1 "팀"). 모두 사용자가 누른 버튼에서만 부른다. 오류 코드는 [ApiException.serverMessage]
-  // (`invalid_name`·`duplicate_name`·`too_many`·`in_other_team`·`not_owned`·`ended`·`not_in_team`·`invalid_text`·`team_paused`, 팀으로 세션 띄우기(`createSession`의 `team`)는 400 `unknown_team`). ----
+  // (`invalid_name`·`duplicate_name`·`too_many`·`in_other_team`·`ended`·`not_in_team`·`invalid_text`·`team_paused`, 팀으로 세션 띄우기(`createSession`의 `team`)는 400 `unknown_team`). ----
 
   /// 팀 만들기. 응답은 201 + Team. 못 읽으면 [FormatException].
   Future<Team> createTeam(String projectId, String name, {Agent agent = Agent.claude}) async {
@@ -326,12 +326,6 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   /// 같은 폴더에서 `claude --resume <id>`를 owned로 띄운다. 응답은 201 + Session. 못 읽으면 [FormatException].
   Future<Session> resumeSession(String sessionId) async {
     final json = await _send('POST', '/api/sessions/resumable/${_seg(sessionId)}/resume', null, const Duration(seconds: 60));
-    return Session.fromJson(json) ?? (throw const FormatException('session'));
-  }
-
-  /// pitwall로 가져오기: 끝난 observed 세션을 같은 폴더에서 `claude --resume <id>`로 owned로 띄운다. 201 + Session.
-  Future<Session> adoptSession(String sessionId) async {
-    final json = await _send('POST', '/api/sessions/${_seg(sessionId)}/adopt', null, const Duration(seconds: 60));
     return Session.fromJson(json) ?? (throw const FormatException('session'));
   }
 

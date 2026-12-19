@@ -21,7 +21,6 @@ Session _codex(Session s) => Session(
   currentActivity: null,
   lastPrompt: null,
   pending: null,
-  stale: false,
   startedAt: null,
   updatedAt: null,
   agent: Agent.codex,

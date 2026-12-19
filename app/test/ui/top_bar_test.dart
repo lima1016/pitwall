@@ -36,7 +36,6 @@ void main() {
       currentActivity: null,
       lastPrompt: null,
       pending: s.pending,
-      stale: false,
       startedAt: null,
       updatedAt: t0.subtract(ago),
     );

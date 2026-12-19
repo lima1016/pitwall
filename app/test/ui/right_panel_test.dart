@@ -47,6 +47,14 @@ GitSummary summary({List<Worktree>? trees}) => GitSummary(
 /// pitwall이 띄운(owned) 세션을 worktree에서. 메인 폴더 카드는 없으므로 세션 줄은 worktree 카드에서 본다.
 Session ownedIn(String id, String workspace) => session(id, tag: id, workspace: workspace);
 
+/// 뒤로 한 칸(Shift+Tab).
+Future<void> shiftTab(WidgetTester tester) async {
+  await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+  await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+  await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+  await tester.pump();
+}
+
 Finder get panel => find.byKey(const ValueKey('right-panel'));
 Finder get rail => find.byKey(const ValueKey('right-panel-rail'));
 
@@ -338,9 +346,11 @@ void main() {
       await pumpWithGit(tester, sessions: [session('obsa1111')]);
       await open(tester, 'obsa1111');
       await settle(tester);
+      // 터미널은 Tab을 Claude에 보낸다. 터미널 밖에서 시작해 뒤에서부터(Shift+Tab) 오른쪽 패널로 간다.
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
       for (var i = 0; i < 60 && startIn('C:/git/app-api').evaluate().isEmpty; i++) {
-        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-        await tester.pump();
+        await shiftTab(tester);
       }
       expect(startIn('C:/git/app-api'), findsOneWidget);
     });
@@ -350,9 +360,10 @@ void main() {
       await open(tester, 'obsa1111');
       await settle(tester);
       bool ring(String p) => tester.widget<Container>(find.byKey(ValueKey('wt-row-${pathKey(p)}'))).foregroundDecoration != null;
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
       for (var i = 0; i < 60 && !ring('C:/git/app-api'); i++) {
-        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-        await tester.pump();
+        await shiftTab(tester);
       }
       expect(ring('C:/git/app-api'), isTrue);
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
@@ -505,20 +516,18 @@ void main() {
       ]);
     });
 
-    testWidgets('세션 줄 [중지]: owned 살아 있음에만. 확인창 [중지]를 눌러야만 stop(취소면 0건)', (tester) async {
+    testWidgets('세션 줄 [중지]: 살아 있는 세션에만. 확인창 [중지]를 눌러야만 stop(취소면 0건)', (tester) async {
       windows();
       final c = await pumpWithGit(tester, sessions: [
         session('obsa1111'),
         ownedIn('tagb2222', 'C:/git/app-api'),
         session('obsc3333', tag: 'obsc3333', status: Status.ended, workspace: 'C:/git/app-api'),
-        session('obsd4444', workspace: 'C:/git/app-api'),
       ]);
       connectFakeSocket(c);
       await open(tester, 'obsa1111');
       await settle(tester);
       Finder stopOf(String id) => find.byKey(ValueKey('wt-stop-$id'));
-      expect(find.byKey(const ValueKey('wt-session-obsd4444')), findsOneWidget);
-      expect(stopOf('obsd4444'), findsNothing, reason: 'observed는 pitwall이 끌 수 없다');
+      expect(find.byKey(const ValueKey('wt-session-obsc3333')), findsOneWidget);
       expect(stopOf('obsc3333'), findsNothing, reason: '이미 끝남');
       expect(find.descendant(of: card('C:/git/app-api'), matching: stopOf('tagb2222')), findsOneWidget);
 
@@ -543,7 +552,7 @@ void main() {
         tester,
         sessions: [
           session('obsa1111'),
-          session('obsd4444', workspace: 'C:/git/app-a'),
+          session('obsd4444', workspace: 'C:/git/app-a', status: Status.ended),
           ownedIn('tagb2222', 'C:/git/app-a'),
         ],
         git: summary(trees: const [
@@ -566,12 +575,13 @@ void main() {
       final cardRight = tester.getRect(card('C:/git/app-b')).right;
       expect(cardRight - shortRight, lessThan(16), reason: '줄 오른쪽 끝에 붙는다');
 
-      // 같은 카드(app-a)의 observed 줄(중지 없음)과 owned 줄(중지 있음)의 상태 글자 오른쪽 끝이 같다.
-      double statusRight(String id) => tester
-          .getRect(find.descendant(of: find.byKey(ValueKey('wt-session-$id')), matching: find.text(ko.status(Status.working))))
+      // 같은 카드(app-a)의 끝난 줄(중지 없음)과 살아 있는 줄(중지 있음)의 상태 글자 오른쪽 끝이 같다.
+      double statusRight(String id, Status st) => tester
+          .getRect(find.descendant(of: find.byKey(ValueKey('wt-session-$id')), matching: find.text(ko.status(st))))
           .right;
       expect(find.byKey(const ValueKey('wt-stop-tagb2222')), findsOneWidget);
-      expect(statusRight('obsd4444'), statusRight('tagb2222'));
+      expect(find.byKey(const ValueKey('wt-stop-obsd4444')), findsNothing);
+      expect(statusRight('obsd4444', Status.ended), statusRight('tagb2222', Status.working));
     });
 
     group('worktree 줄 오른쪽 클릭 메뉴', () {
@@ -728,33 +738,6 @@ void main() {
         expect(c.stops, isEmpty);
       });
 
-      testWidgets('[세션 삭제] 터미널에서 띄운 살아 있는 세션: 꺼져 있고 이유를 적는다', (tester) async {
-        final c = await pumpWithGit(tester, sessions: [session('obsa1111'), session('obsb2222', workspace: 'C:/git/app-api')]);
-        connectFakeSocket(c);
-        await open(tester, 'obsa1111');
-        await settle(tester);
-        await rightClick(tester, 'obsb2222');
-        expect(tester.widget<MenuItemButton>(item(ko.rpSessionDelete)).onPressed, isNull);
-        expect(find.text(ko.rpSessionDeleteObserved), findsOneWidget);
-        expect(c.stops, isEmpty);
-        expect(c.dismissals, isEmpty);
-      });
-
-      testWidgets('[세션 삭제] 30분 넘게 소식 없는(stale) observed 세션: 바로 보드에서 지운다', (tester) async {
-        final c = await pumpWithGit(tester, sessions: [
-          session('obsa1111'),
-          session('obsb2222', workspace: 'C:/git/app-api', stale: true),
-        ]);
-        connectFakeSocket(c);
-        await open(tester, 'obsa1111');
-        await settle(tester);
-        await rightClick(tester, 'obsb2222');
-        expect(find.text(ko.rpSessionDeleteObserved), findsNothing);
-        await tester.tap(item(ko.rpSessionDelete));
-        await tester.pumpAndSettle();
-        expect(c.dismissals, ['obsb2222']);
-        expect(c.stops, isEmpty);
-      });
     });
 
     group('정리 (M6.1, 합치기는 2026-12-02에 없앰)', () {
@@ -1251,11 +1234,11 @@ void main() {
       expect(inputs(sent, 'taga1111'), ['@README.md ']);
     });
 
-    testWidgets('응답을 기다리는 중·공백 경로는 비활성이라 눌러도 보내지 않는다. observed에는 버튼이 없다', (tester) async {
+    testWidgets('응답을 기다리는 중·공백 경로는 비활성이라 눌러도 보내지 않는다. 끝난 세션에는 버튼이 없다', (tester) async {
       windows();
       final c = await pumpWithGit(
         tester,
-        sessions: [owned('taga1111', status: Status.needsPermission), session('obsb2222')],
+        sessions: [owned('taga1111', status: Status.needsPermission), owned('tagb2222', status: Status.ended)],
         tab: RightPanelTab.files,
       );
       final sent = connectFakeSocket(c);
@@ -1277,7 +1260,7 @@ void main() {
       await settle(tester);
       expect(inputs(sent, 'taga1111'), isEmpty);
 
-      c.openSession(c.board.byKey('obsb2222')!);
+      c.openSession(c.board.byKey('tagb2222')!);
       await settle(tester);
       await hover(tester, row('README.md'));
       expect(mentionIn(row('README.md')), findsNothing);

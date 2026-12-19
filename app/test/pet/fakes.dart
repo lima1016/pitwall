@@ -33,12 +33,11 @@ Session session(String id, Status status, {String? tag}) => Session(
   projectId: null,
   workspace: 'C:\\git\\app',
   branch: null,
-  origin: tag == null ? const ObservedOrigin() : OwnedOrigin(tag),
+  origin: OwnedOrigin(tag ?? id),
   status: status,
   currentActivity: null,
   lastPrompt: null,
   pending: null,
-  stale: false,
   startedAt: null,
   updatedAt: null,
 );

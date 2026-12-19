@@ -17,7 +17,7 @@ import 'setup.dart';
 
 /// 서버가 꺼지면 끝나는 세션 수: 끝나지 않은 owned 세션(모르는 origin도 센다). 종료 확인(7.2 "세션 보호")과 같은 기준.
 Iterable<Session> _ending(Iterable<Session> sessions) =>
-    sessions.where((s) => s.origin is! ObservedOrigin && !s.status.isFinished);
+    sessions.where((s) => !s.status.isFinished);
 
 int liveOwnedSessions(Iterable<Session> sessions) => _ending(sessions).length;
 

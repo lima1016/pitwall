@@ -143,7 +143,7 @@ class _FocusScreenState extends State<FocusScreen> {
     }
   }
 
-  /// 활성 칸에 입력을 받는 터미널이 없으면(observed, 끝남, 끊김) 포커스를 터미널 밖으로 옮긴다.
+  /// 활성 칸에 입력을 받는 터미널이 없으면(끝남, 끊김) 포커스를 터미널 밖으로 옮긴다.
   /// 그래야 키가 활성이 아닌 칸 터미널로 가지 않는다. 터미널이 있으면 그 칸 터미널이 스스로 잡는다.
   void _sinkFocusUnlessTerminal() {
     final key = _layout.activeKey;
@@ -844,7 +844,7 @@ class _PaneDropTargetState extends State<_PaneDropTarget> {
 }
 
 /// 탭 닫기. 탭 ×, 가운데 버튼, 메뉴의 닫기가 부르는 한 곳.
-/// owned 살아 있음 = 확인 없이 바로 중지(orca처럼, 2026-12-03), 끝남 = 보드에서 지우기, observed = 탭만 닫기.
+/// owned 살아 있음 = 확인 없이 바로 중지(orca처럼, 2026-12-03), 끝남 = 보드에서 지우기, 그 밖(모르는 origin) = 탭만 닫기.
 /// 닫은 탭은 다시 열 때([BoardController.openSession])까지 칸에 다시 붙지 않는다. 권한 응답은 보내지 않는다.
 Future<void> closeFocusTab(BuildContext context, BoardController c, Session s) async {
   // 잠든 탭: 서버에 없는 세션이다. 탭만 닫고 [기록] 탭 [끊김] 줄에는 남긴다.

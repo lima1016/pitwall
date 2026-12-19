@@ -1278,8 +1278,7 @@ class _SessionRowState extends State<_SessionRow> {
   BoardController get c => widget.controller;
 
   /// [세션 삭제]. owned 살아 있음 = 중지 확인창을 거쳐야만 중지하고
-  /// 끝나면 보드에서도 지운다(`stopSession`이 거는 자동 지우기, 여기서 따로 부르지 않는다). 끝난 세션·stale observed 세션 = 보드에서 지우기.
-  /// 그 밖의 터미널에서 띄운 살아 있는 세션은 pitwall이 끌 수 없어 꺼 둔다.
+  /// 끝나면 보드에서도 지운다(`stopSession`이 거는 자동 지우기, 여기서 따로 부르지 않는다). 끝난 세션 = 보드에서 지우기.
   Future<void> _delete() async {
     final s = widget.session;
     if (s.canStop) {
@@ -1290,7 +1289,6 @@ class _SessionRowState extends State<_SessionRow> {
   }
 
   List<Widget> _menuItems(BuildContext context) {
-    final p = context.pal;
     final s = widget.session;
     final canDelete = s.canStop ? !c.isStopping(s) : s.canDismiss;
     return [
@@ -1313,14 +1311,6 @@ class _SessionRowState extends State<_SessionRow> {
         onPressed: canDelete ? _delete : null,
         child: Text(L.rpSessionDelete),
       ),
-      if (!s.canStop && !s.canDismiss)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 240),
-            child: Text(L.rpSessionDeleteObserved, style: F.text(size: 11.5, color: p.muted)),
-          ),
-        ),
     ];
   }
 

@@ -16,7 +16,6 @@ Session s({TurnSummary? turn, Status status = Status.idle}) => Session(
   currentActivity: null,
   lastPrompt: null,
   pending: null,
-  stale: false,
   startedAt: null,
   updatedAt: null,
   turn: turn,
@@ -37,7 +36,7 @@ void main() {
   test('요약을 읽고, 모르는 값은 버린다', () {
     final session = Session.fromJson({
       'id': 'a',
-      'origin': {'kind': 'observed'},
+      'origin': {'kind': 'owned', 'tag': 'a'},
       'status': 'idle',
       'turn': {'test': 'fail', 'files': 6},
     })!;

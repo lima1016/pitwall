@@ -29,7 +29,6 @@ String teamErrorText(BoardController c, Object e, {bool member = false}) {
     'duplicate_name' => member ? L.teamMemberNameDuplicate : L.teamNameDuplicate,
     'too_many' => L.teamTooMany,
     'in_other_team' => L.teamInOther,
-    'not_owned' => L.teamNotOwned,
     'ended' => L.teamEnded,
     'not_in_team' => L.teamNotIn,
     _ => L.teamFailed(c.errorText(e)),

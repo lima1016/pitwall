@@ -63,9 +63,6 @@ abstract class Strings {
   String get boardEmptyFilteredTitle;
   String get boardEmptyFiltered;
 
-  String get cardStale;
-  String get cardLastPrompt;
-  String get cardActivity;
   String get cardPermission;
   String get cardNoBranch;
   String get prCiPending;
@@ -74,21 +71,16 @@ abstract class Strings {
   String get prMerged;
   String get prClosed;
   String get prRefresh;
-  String get originObserved;
 
   String get focusNewTab;
   String get detailWorkspace;
   String get detailBranch;
-  String get detailProject;
-  String get detailOrigin;
 
   // 크게 보기
-  String get focusObserved;
   String get focusDisconnected;
   String get focusFinished;
   String get focusInputLost;
   String get focusRestart;
-  String get answerInIde;
   String get answerInTerminal;
 
   // 크게 보기 이동과 제자리 분할
@@ -119,7 +111,7 @@ abstract class Strings {
   String get sessionDismiss;
   String dismissFailed(String m);
 
-  /// 크게 보기 탭 × 툴팁: observed(탭만 닫기), 끝난 세션(닫고 보드에서 지우기). owned 살아 있음은 [sessionStop].
+  /// 크게 보기 탭 × 툴팁: 잠든 탭(탭만 닫기), 끝난 세션(닫고 보드에서 지우기). owned 살아 있음은 [sessionStop].
   String get tabClose;
   String get tabCloseDismiss;
 
@@ -157,7 +149,6 @@ abstract class Strings {
   String get teamNameDuplicate;
   String get teamTooMany;
   String get teamInOther;
-  String get teamNotOwned;
   String get teamEnded;
   String get teamNotIn;
   String get teamJoinFailed;
@@ -317,7 +308,6 @@ abstract class Strings {
   String get rpCleanup;
   String get rpSessionOpen;
   String get rpSessionDelete;
-  String get rpSessionDeleteObserved;
   String rpCleanupConfirm(String path);
   String rpCleanupIgnored(List<String> files);
   String rpCleanupLinks(List<String> links);
@@ -486,9 +476,6 @@ abstract class Strings {
   String get tabSleeping;
   String get sleepingWaking;
 
-  /// 끝난 observed 세션을 pitwall 안에서 이어서 열기 (DESIGN.md 6.1 adopt).
-  String get adopt;
-  String adoptFailed(String error);
   String get resumeAction;
   String get resumeForgetTip;
   String get resumeForget;
@@ -1099,7 +1086,6 @@ abstract class Strings {
   String get diagExitCode;
   String get diagDetails;
   String get diagEventExit;
-  String get diagEventObserved;
   String get diagEventOutput;
   String get diagReplay;
   String get diagDetail;

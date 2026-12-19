@@ -74,7 +74,6 @@ Session owned(String id, String tag) => Session(
   currentActivity: null,
   lastPrompt: null,
   pending: null,
-  stale: false,
   startedAt: null,
   updatedAt: null,
 );
