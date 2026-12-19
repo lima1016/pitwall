@@ -290,8 +290,14 @@ fn optional(args: &Value, key: &str) -> CliResult<Option<String>> {
 fn task(args: &Value, key: &str) -> CliResult<Option<u32>> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(None),
+        // `1.0`처럼 소수점으로 온 정수도 받는다.
         Some(v) => v
             .as_u64()
+            .or_else(|| {
+                v.as_f64()
+                    .filter(|f| f.fract() == 0.0 && *f >= 1.0 && *f <= f64::from(u32::MAX))
+                    .map(|f| f as u64)
+            })
             .and_then(|n| u32::try_from(n).ok())
             .filter(|n| *n > 0)
             .map(Some)
@@ -416,6 +422,16 @@ mod tests {
             "task must be a task number"
         );
         assert_eq!(r[5]["id"], 5, "오류 뒤에도 계속 답한다");
+    }
+
+    #[test]
+    fn task_number_accepts_whole_floats_only() {
+        assert_eq!(task(&json!({"task": 3}), "task"), Ok(Some(3)));
+        assert_eq!(task(&json!({"task": 3.0}), "task"), Ok(Some(3)));
+        assert_eq!(task(&json!({}), "task"), Ok(None));
+        for bad in [json!(2.5), json!(0), json!(-1), json!("3"), json!(1e12)] {
+            assert!(task(&json!({ "task": bad }), "task").is_err(), "{bad}");
+        }
     }
 
     #[test]
