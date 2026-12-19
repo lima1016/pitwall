@@ -163,6 +163,12 @@ fn choose(root: &Path, requested: Option<&str>, menu: bool) -> Result<BaseChoice
             .min_by_key(|(n, _)| *n)
             .map(|(_, c)| c.clone())
     });
+    // 기준 브랜치 자신(`main`에서 `main`)이면 비교할 게 커밋 안 한 것뿐이다. 같은 이름 upstream(`origin/main`)이
+    // 있으면 그것과 비교해 아직 올리지 않은 커밋도 보인다(그래야 내보내기 카드가 푸시 단계로 간다).
+    let best = match (best, git::current_branch(root)) {
+        (Some(b), Some(cur)) if b == cur => same_name_upstream(root).or(Some(b)),
+        (best, _) => best,
+    };
     Ok(
         match best.and_then(|b| merge_base(root, &b).map(|mb| (b, mb))) {
             Some((b, mb)) => BaseChoice {
@@ -201,6 +207,18 @@ fn upstream(root: &Path) -> Option<String> {
     let up = up.trim();
     let same = up == branch || up.strip_prefix("origin/") == Some(branch.as_str());
     (!up.is_empty() && !same).then(|| up.to_owned())
+}
+
+/// 지금 브랜치의 upstream이 같은 이름(`main` ↔ `origin/main`)이면 그것.
+fn same_name_upstream(root: &Path) -> Option<String> {
+    let branch = git::current_branch(root)?;
+    let up = run(
+        root,
+        &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+    )
+    .ok()?;
+    let up = up.trim();
+    (up.strip_prefix("origin/") == Some(branch.as_str())).then(|| up.to_owned())
 }
 
 /// 메뉴 후보: upstream(있으면 맨 앞) → `origin/develop`, `develop`, 기본 기준, `origin/main`, `main` 중 있는 것.
@@ -646,6 +664,37 @@ mod tests {
         let b = choose_base(&repo, None).unwrap();
         assert_eq!(b.base.as_deref(), Some("develop"));
         assert!(b.candidates.contains(&"main".to_owned()));
+    }
+
+    #[test]
+    fn base_on_base_branch_uses_its_own_upstream_to_show_unpushed_commits() {
+        let (_d, repo) = setup();
+        git(&repo, &["checkout", "-q", "develop"]);
+        // origin/develop은 한 커밋 뒤(main 위치): dev.txt 커밋은 아직 올리지 않았다.
+        git(
+            &repo,
+            &["update-ref", "refs/remotes/origin/develop", "main"],
+        );
+        git(
+            &repo,
+            &[
+                "config",
+                "remote.origin.url",
+                "https://example.invalid/r.git",
+            ],
+        );
+        git(
+            &repo,
+            &[
+                "config",
+                "remote.origin.fetch",
+                "+refs/heads/*:refs/remotes/origin/*",
+            ],
+        );
+        git(&repo, &["branch", "--set-upstream-to=origin/develop"]);
+        let b = choose_base(&repo, None).unwrap();
+        assert_eq!(b.base.as_deref(), Some("origin/develop"));
+        assert_eq!(paths(&list(&repo, &b).unwrap()), ["dev.txt"]);
     }
 
     #[test]
