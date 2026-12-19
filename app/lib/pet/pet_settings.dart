@@ -8,17 +8,16 @@ import 'package:flutter/foundation.dart';
 import '../i18n/strings.dart';
 import '../settings/app_settings.dart';
 
-/// 가져온 펫의 영숫자 id와 겹치지 않는다. 기존 기본 선택(null)은 랙돌로 이어진다.
+/// 가져온 펫의 영숫자 id와 겹치지 않는다. 기본 선택(null, 예전 피트)은 몽이로 이어진다.
 enum BuiltinPet {
-  pit(null),
   mong('@mong'),
-  bunny('@bunny'),
   somi('@somi');
 
   const BuiltinPet(this.id);
   final String? id;
 
   static BuiltinPet? find(String? id) {
+    if (id == null) return mong;
     for (final pet in values) {
       if (pet.id == id) return pet;
     }
@@ -124,7 +123,7 @@ class PetSettings {
   final int size;
   final bool bubble;
 
-  /// 고른 펫 id. null이면 기본 랙돌.
+  /// 고른 펫 id. null이면 기본 펫(몽이).
   final String? selected;
   BuiltinPet? get builtin => BuiltinPet.find(selected);
   final List<PetEntry> pets;

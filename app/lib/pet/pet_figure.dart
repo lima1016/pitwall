@@ -45,30 +45,23 @@ Widget crewPicture(
     width: size,
     height: size,
     // 원화 묶음이 바뀔 때 이전 그림을 새 좌표로 잘라 그리지 않는다.
-    key: CrewPainter.usesSheet(pet, mood) ? ValueKey(asset) : null,
+    key: ValueKey(asset),
     gaplessPlayback: true,
     excludeFromSemantics: true,
     frameBuilder: (context, child, frame, sync) {
       if (frame == null || child is! RawImage || child.image == null) return child;
-      if (clock == null && mood != PetMood.working && !CrewPainter.usesSheet(pet, mood)) return child;
       return CustomPaint(
         size: Size.square(size),
         painter: CrewPainter(image: child.image!, pet: pet, mood: mood, clock: clock, start: start, mongMotion: motion),
       );
     },
-    errorBuilder: (_, _, _) => builtinPetPicture(size),
+    errorBuilder: (_, _, _) => SizedBox.square(dimension: size),
   );
 }
 
-/// 가져온 그림이 없거나 읽히지 않을 때 기본 랙돌을 보여 준다.
-Widget builtinPetPicture(double size) => Image.asset(
-  'assets/pets/pit-idle.png',
-  key: const ValueKey('pet-builtin'),
-  width: size,
-  height: size,
-  fit: BoxFit.contain,
-  errorBuilder: (_, _, _) => SizedBox.square(dimension: size),
-);
+/// 가져온 그림이 없거나 읽히지 않을 때 기본 펫(쉬는 몽이)을 보여 준다.
+Widget builtinPetPicture(double size) =>
+    KeyedSubtree(key: const ValueKey('pet-builtin'), child: crewPicture(BuiltinPet.mong, PetMood.idle, size));
 
 /// 가져온 SVG(검사·정리된 글자). 그리기에 실패하면 조용히 내장 펫.
 Widget petPicture(String? svg, double size) {

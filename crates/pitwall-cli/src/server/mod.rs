@@ -71,6 +71,8 @@ pub struct AppState {
     pub launcher: Arc<Launcher>,
     /// 팀과 팀 메시지 (DESIGN.md 4.9). 메모리만. Board 이벤트는 `serve`가 띄우는 [`TeamHub::follow`]로 받는다.
     pub teams: Arc<TeamHub>,
+    /// 리더 승인 설정 파일 `team_settings.json` (DESIGN.md 5장). 테스트 빌드 기본값은 None이라 디스크에 쓰지 않는다.
+    pub team_settings: Option<PathBuf>,
     pub token: String,
     pub port: u16,
     /// 권한 요청에 대한 사용자 응답을 기다리는 최대 시간. 테스트에서만 줄인다.
@@ -129,8 +131,15 @@ pub struct AppState {
 impl AppState {
     pub fn new(board: Arc<Board>, launcher: Launcher, token: String, port: u16) -> Self {
         let launcher = Arc::new(launcher);
+        let teams = TeamHub::new(board.clone(), launcher.clone());
+        let team_settings =
+            (!cfg!(test)).then(|| pitwall_core::paths::pitwall_home().join("team_settings.json"));
+        if let Some(path) = &team_settings {
+            teams.set_leader_approvals(team::load_leader_approvals(path));
+        }
         AppState {
-            teams: TeamHub::new(board.clone(), launcher.clone()),
+            teams,
+            team_settings,
             board,
             launcher,
             token,
@@ -318,6 +327,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/teams/{id}/plan/start", post(team::start_plan))
         .route("/api/teams/{id}/plan/cancel", post(team::cancel_plan))
         .route("/api/teams/{id}/asks/{msg}", post(team::answer_ask))
+        .route(
+            "/api/team-settings",
+            get(team::get_settings).put(team::put_settings),
+        )
         .route("/api/team/send", post(team::send_session))
         .route("/api/team/ask", post(team::ask))
         .route("/api/team/plan", post(team::submit_plan))

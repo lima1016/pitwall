@@ -1460,13 +1460,10 @@ class KoStrings extends Strings {
   @override
   final petList = '펫';
   @override
-  final petBuiltinName = '피트 (기본)';
   @override
   final petMong = '몽이';
   @override
   final petSomi = '솜이';
-  @override
-  final petBunny = '코니';
   @override
   final petInUse = '사용 중';
   @override
@@ -2191,6 +2188,10 @@ class KoStrings extends Strings {
   final claudePermBypass = '전부 허용';
   @override
   final claudePermHint = '새 Claude 세션에 적용됩니다. 자동은 Claude Code가 위험하지 않은 요청을 스스로 허용하고, 전부 허용은 아무것도 묻지 않습니다.';
+  @override
+  final leaderApprovalTitle = '리더가 팀원 권한 승인';
+  @override
+  final leaderApprovalHint = '끄면 나만 답합니다.';
   @override
   final settingsClaudeDesc = '기본 에이전트, 연결 상태 및 외부 계정';
   @override

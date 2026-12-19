@@ -23,9 +23,9 @@ void main() {
     if (sizeOf<IntPtr>() == 8) expect(debugOpenFileNameSize, 152);
   });
 
-  test('이전 클래식 피트 선택은 기본 랙돌로 돌아간다', () {
+  test('이전 클래식 피트 선택은 기본 몽이로 돌아간다', () {
     final settings = PetSettings.fromJson({'selected': '@classic'});
-    expect(settings.builtin, BuiltinPet.pit);
+    expect(settings.builtin, BuiltinPet.mong);
     expect(settings.toJson()['selected'], isNull);
   });
 
