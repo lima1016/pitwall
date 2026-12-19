@@ -12,6 +12,8 @@ import 'pet_settings.dart';
 part 'mong_painter.dart';
 part 'mong_actions.dart';
 part 'mong_props.dart';
+part 'mong_tap.dart';
+part 'mong_links.dart';
 part 'somi_painter.dart';
 
 double _pulse(double t, double width) => t.abs() >= width ? 0 : .5 + .5 * cos(pi * t / width);
@@ -62,7 +64,9 @@ class CrewPainter extends CustomPainter {
     canvas.scale(size.width / 640, size.height / 640);
     final mong = _Mong(canvas, image);
     final motion = mongMotion;
-    if (motion == null || motion.row == null) {
+    if (motion == MongMotion.tap) {
+      mong.tap(seconds % MongMotion.cycle);
+    } else if (motion == null || motion.row == null) {
       mong.draw(mood, seconds);
     } else {
       mong.action(motion, seconds);

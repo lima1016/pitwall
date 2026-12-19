@@ -179,7 +179,7 @@ extension _MongActions on _Mong {
     ),
   };
 
-  void action(MongMotion motion, double seconds) {
+  void action(MongMotion motion, double seconds, {Path? cut}) {
     if (motion == MongMotion.delivery) {
       _deliver(motion.phase(seconds), seconds);
       return;
@@ -200,7 +200,11 @@ extension _MongActions on _Mong {
     _shadow(pose.shift, pose.lift);
     c.save();
     pose.apply(c);
-    _poseWithProps(motion, col, src, t);
+    if (cut == null) {
+      _poseWithProps(motion, col, src, t);
+    } else {
+      _without(src, cut);
+    }
     c.restore();
     _foreground(sheet, col, t);
   }
