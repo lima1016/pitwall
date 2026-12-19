@@ -621,11 +621,17 @@ class EnStrings extends Strings {
   @override
   final reviewTyping = 'Text in the input line';
   @override
+  final reviewFinishEdit = 'Save or cancel the comment first';
+  @override
   final reviewWaiting = 'Waiting for an answer';
   @override
   final reviewStarting = 'Starting';
   @override
   final reviewNoSession = 'No session to send to';
+  @override
+  final reviewChooseTarget = 'Select a session again';
+  @override
+  final reviewSendFailed = 'Could not confirm delivery. Check the terminal.';
   @override
   final reviewBinary = 'Binary file';
   @override

@@ -411,7 +411,8 @@ impl Launcher {
             }
         };
         let session = self.spawn_owned(
-            Some(&project.id),
+            &project.id,
+            None,
             req.agent,
             (program, pre),
             workspace,
@@ -427,10 +428,12 @@ impl Launcher {
         Ok((session, t, brief_in_args))
     }
 
-    /// 이미 정해진 작업 폴더에서 주어진 인자로 claude를 owned로 띄운다 (M6.3 세션 복원).
+    /// 지정한 프로젝트의 작업 폴더에서 에이전트를 띄운다. 복원할 때는 첫 훅까지 원래 대화 id를 보관한다.
     /// 폴더 검사와 인자 검사는 호출한 쪽이 한다. 브랜치는 그 폴더의 지금 브랜치. 블로킹.
     pub fn launch_in(
         &self,
+        project_id: &str,
+        resuming: Option<&str>,
         workspace: PathBuf,
         agent: Agent,
         args: Vec<String>,
@@ -438,7 +441,8 @@ impl Launcher {
         let program = self.find_program(agent)?;
         let branch = git::current_branch(&workspace);
         self.spawn_owned(
-            None,
+            project_id,
+            resuming,
             agent,
             program,
             workspace,
@@ -452,12 +456,13 @@ impl Launcher {
     /// PTY로 띄우고 보드에 등록한다. 띄우기가 실패하면 등록하지 않는다.
     /// 등록은 띄운 뒤에 한다: 보드에 보이면 앱이 바로 칸을 열어 attach·resize를 보내는데, 그때 PTY가 없으면
     /// 서버가 버려 화면이 빈 채로 남았다(띄우기가 느린 PC에서 프로젝트의 첫 세션). claude의 첫 hook은 그보다 한참 늦다.
-    /// `project_id`를 알면 새 worktree를 찾을 때 그 프로젝트의 worktree 목록만 다시 읽는다.
-    /// `name`이 있으면 등록하면서 세션 이름으로 붙인다(탭 이름 바꾸기와 같은 값). `project_id`가 있을 때만 쓴다.
+    /// 새 worktree를 찾을 때 그 프로젝트의 worktree 목록만 다시 읽는다.
+    /// `name`이 있으면 등록하면서 세션 이름으로 붙인다(탭 이름 바꾸기와 같은 값).
     #[allow(clippy::too_many_arguments)]
     fn spawn_owned(
         &self,
-        project_id: Option<&str>,
+        project_id: &str,
+        resuming: Option<&str>,
         agent: Agent,
         (program, pre): (PathBuf, Vec<String>),
         workspace: PathBuf,
@@ -466,6 +471,9 @@ impl Launcher {
         args: Vec<String>,
         env: Vec<(String, String)>,
     ) -> Result<Session, LaunchError> {
+        if self.board.project(project_id).is_none() {
+            return Err(LaunchError::ProjectNotFound);
+        }
         let tag = Uuid::new_v4();
         let gate = Arc::new(ExitGate::default());
         let board = self.board.clone();
@@ -513,13 +521,20 @@ impl Launcher {
             )
             .map_err(LaunchError::Spawn)?;
         let now = Timestamp::now();
-        let session = match project_id {
-            Some(id) => self
-                .board
-                .register_owned_in(id, tag, workspace, branch, name, agent, now),
-            None => self
-                .board
-                .register_owned_as(tag, workspace, branch, agent, now),
+        let Some(session) = self.board.register_owned_with(
+            Some(project_id),
+            tag,
+            workspace,
+            branch,
+            name,
+            agent,
+            now,
+            resuming,
+        ) else {
+            // 프로세스를 띄우는 동안 등록 해제됐으면 보드에 올리지 않고 바로 정리한다.
+            let _ = self.ptys.kill(tag);
+            self.ptys.remove(tag);
+            return Err(LaunchError::ProjectNotFound);
         };
         if let Some(success) = gate.registered() {
             report_exit(&self.board, &self.shutting_down, tag, success);
@@ -632,6 +647,15 @@ impl Launcher {
     pub fn input(&self, id: &str, data: &[u8]) -> Result<(), PtyAccessError> {
         let tag = self.tag(id)?;
         Ok(self.ptys.write(tag, data)?)
+    }
+
+    /// 리뷰 입력은 선택한 터미널과 대화를 모두 확인하고 큐에 들어갔을 때만 성공한다.
+    pub fn review_input(&self, tag: &str, conversation: &str, data: &[u8]) -> bool {
+        let Ok(tag) = Uuid::parse_str(tag) else {
+            return false;
+        };
+        self.board
+            .with_review_target(conversation, tag, || self.ptys.write(tag, data).is_ok())
     }
 
     pub fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<(), PtyAccessError> {
@@ -1194,6 +1218,37 @@ mod tests {
         );
         assert_eq!(claude.args[0], "--settings");
         assert!(!claude.env.is_empty());
+    }
+
+    #[test]
+    fn removed_project_cannot_finish_worktree_launch() {
+        let f = fixture(shell());
+        let request = req(&f, Location::NewWorktree);
+        let board = f.launcher.board();
+        let wait = f.launcher.worktree_add.lock().unwrap();
+        let res = std::thread::scope(|scope| {
+            let start = scope.spawn(|| f.launcher.launch(&request));
+            let now = Instant::now();
+            while f.launcher.reserved.lock().unwrap().is_empty() {
+                assert!(now.elapsed() < Duration::from_secs(12));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let owned = board
+                .remove_project_with_owned(&f.project.id)
+                .unwrap()
+                .unwrap();
+            f.launcher.end_and_dismiss(&owned);
+            drop(wait);
+            start.join().unwrap()
+        });
+        let active = board
+            .sessions(None)
+            .into_iter()
+            .filter(|s| !s.status.is_terminal())
+            .count();
+        f.launcher.end_all();
+        assert!(matches!(res, Err(LaunchError::ProjectNotFound)));
+        assert_eq!(active, 0);
     }
 
     #[test]

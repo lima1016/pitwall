@@ -55,6 +55,8 @@ pub fn transition(current: Status, event: &SessionEvent) -> Status {
         E::InputRequested { .. } => Status::NeedsInput,
         // 백그라운드 작업이 남아도 차례는 끝났다. 남은 개수는 현재 작업 칸에만 보인다.
         E::Stopped { .. } | E::WaitingOnBackground { .. } => Status::Idle,
+        E::ConversationEnded if current.is_waiting() => Status::Idle,
+        E::ConversationEnded => current,
         E::Ended | E::ProcessExited { success: true } => Status::Ended,
         E::ProcessExited { success: false } => Status::Failed,
         E::StopRequested => Status::Stopped,
@@ -197,7 +199,11 @@ pub fn apply(session: &mut Session, event: &SessionEvent, now: Timestamp) {
             session.pending = None;
             session.current_activity = Some(background_activity(*tasks));
         }
-        E::Stopped { .. } | E::Ended | E::ProcessExited { .. } | E::StopRequested => {
+        E::Stopped { .. }
+        | E::Ended
+        | E::ConversationEnded
+        | E::ProcessExited { .. }
+        | E::StopRequested => {
             if let E::Stopped { reply } = event {
                 set_reply(session, reply);
                 session.late_guard_at = Some(now);

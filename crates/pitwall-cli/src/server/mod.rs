@@ -1609,24 +1609,30 @@ mod tests {
         let st = state(dir.path());
         let p = st.board.add_project(&proj).unwrap();
         let now = jiff::Timestamp::now();
-        let live = st.board.register_owned_in(
-            &p.id,
-            uuid::Uuid::new_v4(),
-            proj.clone(),
-            None,
-            None,
-            pitwall_core::agent::Agent::Claude,
-            now,
-        );
-        let done = st.board.register_owned_in(
-            &p.id,
-            uuid::Uuid::new_v4(),
-            proj.clone(),
-            None,
-            None,
-            pitwall_core::agent::Agent::Claude,
-            now,
-        );
+        let live = st
+            .board
+            .register_owned_in(
+                &p.id,
+                uuid::Uuid::new_v4(),
+                proj.clone(),
+                None,
+                None,
+                pitwall_core::agent::Agent::Claude,
+                now,
+            )
+            .unwrap();
+        let done = st
+            .board
+            .register_owned_in(
+                &p.id,
+                uuid::Uuid::new_v4(),
+                proj.clone(),
+                None,
+                None,
+                pitwall_core::agent::Agent::Claude,
+                now,
+            )
+            .unwrap();
         st.launcher.stop(&done.id).unwrap();
         assert_eq!(st.board.sessions(Some(&p.id)).len(), 2);
 
@@ -1978,6 +1984,69 @@ mod tests {
         st.launcher.stop("claude-1").unwrap();
     }
 
+    #[tokio::test]
+    async fn websocket_confirms_review_only_for_the_selected_live_conversation() {
+        use futures_util::StreamExt;
+        use pitwall_core::hooks::{HookKind, HookPayload};
+        let dir = tempfile::tempdir().unwrap();
+        let (st, port) = serve_on_random_port(dir.path()).await;
+        let (repo, project_id) = repo_project(&st, dir.path());
+        let launcher = st.launcher.clone();
+        let session = tokio::task::spawn_blocking(move || {
+            launcher.launch_in(&project_id, None, repo, Default::default(), vec![])
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        let tag = session.origin.tag();
+        let payload = HookPayload {
+            session_id: "review".into(),
+            ..Default::default()
+        };
+        st.board.handle_hook_tagged(
+            HookKind::UserPromptSubmit,
+            &payload,
+            Some(tag),
+            jiff::Timestamp::now(),
+        );
+        let mut ws = connect_ws(port).await;
+        read_snapshot(&mut ws).await;
+        for (input_id, conversation, accepted) in [
+            (1, "other", false),
+            (2, "review", true),
+            (3, "review", false),
+            (4, "review", false),
+        ] {
+            if input_id == 3 {
+                st.board.handle_hook_tagged(
+                    HookKind::PermissionRequest,
+                    &payload,
+                    Some(tag),
+                    jiff::Timestamp::now(),
+                );
+            } else if input_id == 4 {
+                st.launcher.stop(&session.id).unwrap();
+            }
+            ws_send(&mut ws, json!({"type":"pty.review_input", "session_id":session.id, "conversation_id":conversation, "input_id":input_id, "data":"\u{1b}[200~test\u{1b}[201~"})).await;
+            let response = tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    let msg = ws.next().await.unwrap().unwrap();
+                    let v: serde_json::Value =
+                        serde_json::from_str(msg.to_text().unwrap()).unwrap();
+                    if v["type"] == "pty.review_result" {
+                        break v;
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                response,
+                json!({"type":"pty.review_result","session_id":session.id,"input_id":input_id,"accepted":accepted})
+            );
+        }
+    }
+
     /// 버린 입력은 보낸 연결에 `pty.input_failed`로 알린다 (DESIGN.md 6.2). 보드에 없는 id는 지금처럼 무시한다.
     #[tokio::test]
     async fn websocket_reports_input_the_pty_did_not_take() {
@@ -2015,7 +2084,7 @@ mod tests {
         'outer: loop {
             ws_send(
                 &mut ws,
-                json!({"type": "pty.input", "session_id": id, "data": "x"}),
+                json!({"type": "pty.input", "session_id": id, "data": "x", "input_id": 17}),
             )
             .await;
             let tick = tokio::time::Instant::now() + Duration::from_millis(200);
@@ -2034,6 +2103,7 @@ mod tests {
                 };
                 if v["type"] == "pty.input_failed" {
                     assert_eq!(v["session_id"], id.as_str());
+                    assert_eq!(v["input_id"], 17);
                     break 'outer;
                 }
             }

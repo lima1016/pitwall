@@ -78,8 +78,9 @@ class _DiffReviewState extends State<DiffReview> {
   final _text = TextEditingController();
   final _textFocus = FocusNode();
   final _focus = FocusNode(debugLabel: 'diff-review');
-  String? _sendTo;
+  (String, String)? _sendTo;
   bool _sending = false;
+  bool _sendFailed = false;
 
   BoardController get c => widget.controller;
   String get _root => widget.target.root;
@@ -102,6 +103,10 @@ class _DiffReviewState extends State<DiffReview> {
     super.didUpdateWidget(old);
     if (!identical(old.target, widget.target)) {
       _draft = null;
+      if (old.target.root != widget.target.root) {
+        _sendTo = null;
+        _sendFailed = false;
+      }
       if (old.target.root != widget.target.root || _list == null) unawaited(_loadList());
       unawaited(_loadFile());
     } else if (old.session.status == Status.working && widget.session.status != Status.working) {
@@ -195,6 +200,7 @@ class _DiffReviewState extends State<DiffReview> {
   }
 
   void _editComment(ReviewComment r) {
+    if (_sending) return;
     _text.text = r.text;
     setState(() => _draft = _Draft(r.side, r.start, r.end, r.quoted, r));
     _textFocus.requestFocus();
@@ -226,7 +232,7 @@ class _DiffReviewState extends State<DiffReview> {
     final key = pathKey(_root);
     final out = [
       for (final s in c.board.sessions)
-        if (s.isOwned && !s.status.isFinished && pathKey(s.workspace) == key) s,
+        if (s.isOwned && !s.status.isFinished && !s.conversationEnded && pathKey(s.workspace) == key) s,
     ];
     out.sort((a, b) => (a.key == widget.session.key ? 0 : 1).compareTo(b.key == widget.session.key ? 0 : 1));
     return out;
@@ -235,18 +241,32 @@ class _DiffReviewState extends State<DiffReview> {
   String _message(List<ReviewComment> comments) =>
       reviewMessage(comments, header: L.reviewHeader, deletedMark: L.reviewDeletedMark);
 
-  Future<void> _send(Session target, String message) async {
+  Future<void> _send(Session target) async {
+    final root = _root;
     final comments = c.review.comments(_root);
+    final message = _message(comments);
+    final current = c.board.byKey(target.key);
     if (_sending ||
-        reviewSendState(target, _root, hub: c.pty, count: comments.length, message: message) != ReviewSend.ready) {
+        _draft != null ||
+        current == null ||
+        current.id != target.id ||
+        current.conversationEnded ||
+        _sendTo != (current.key, current.id) ||
+        reviewSendState(current, root, hub: c.pty, count: comments.length, message: message) != ReviewSend.ready) {
       setState(() {});
       return;
     }
-    setState(() => _sending = true);
-    final ok = await c.sendReview(target, _root, message);
+    setState(() {
+      _sending = true;
+      _sendFailed = false;
+    });
+    final ok = await c.sendReview(current, root, message);
     if (!mounted) return;
-    setState(() => _sending = false);
-    if (ok) c.closeReview(widget.session.key);
+    setState(() {
+      _sending = false;
+      _sendFailed = !ok && _root == root;
+    });
+    if (ok && _root == root && c.review.count(root) == 0 && _draft == null) c.closeReview(widget.session.key);
   }
 
   List<_Item> _items(FileDiff d, List<ReviewComment> comments) {
@@ -281,7 +301,9 @@ class _DiffReviewState extends State<DiffReview> {
     final comments = c.review.comments(_root);
     final message = _message(comments);
     final targets = _targets();
-    final target = targets.where((s) => s.key == _sendTo).firstOrNull ?? targets.firstOrNull;
+    // 처음 보여 준 수신자도 고정한다. 같은 탭에서 다른 대화가 열려도 다시 선택해야 한다.
+    if (_sendTo == null && targets.isNotEmpty) _sendTo = (targets.first.key, targets.first.id);
+    final target = targets.where((s) => (s.key, s.id) == _sendTo).firstOrNull;
     final sendState = reviewSendState(target, _root, hub: c.pty, count: comments.length, message: message);
     final files = {for (final r in comments) r.path}.length;
     final base = _list == null ? null : (_list!.base == null ? L.diffUncommitted : L.diffVsBase(_list!.base!));
@@ -314,12 +336,15 @@ class _DiffReviewState extends State<DiffReview> {
             ),
           ],
           const Spacer(),
-          PwButton(
-            key: const ValueKey('review-close'),
-            label: L.reviewClose,
-            icon: Icons.close,
-            kind: ButtonKind.secondary,
-            onPressed: () => c.closeReview(widget.session.key),
+          Flexible(
+            flex: 2,
+            child: PwButton(
+              key: const ValueKey('review-close'),
+              label: L.reviewClose,
+              icon: Icons.close,
+              kind: ButtonKind.secondary,
+              onPressed: () => c.closeReview(widget.session.key),
+            ),
           ),
         ],
       ),
@@ -361,85 +386,143 @@ class _DiffReviewState extends State<DiffReview> {
       body = const Center(child: RunSpinner());
     }
 
-    final reason = switch (sendState) {
-      ReviewSend.typing => L.reviewTyping,
-      ReviewSend.waiting => L.reviewWaiting,
-      ReviewSend.starting => L.reviewStarting,
-      ReviewSend.noSession => L.reviewNoSession,
-      ReviewSend.tooLong => L.reviewTooLong(reviewBytes(message)),
-      ReviewSend.ready || ReviewSend.empty => null,
-    };
+    final reason = _draft != null
+        ? L.reviewFinishEdit
+        : _sendFailed
+        ? L.reviewSendFailed
+        : switch (sendState) {
+            ReviewSend.typing => L.reviewTyping,
+            ReviewSend.waiting => L.reviewWaiting,
+            ReviewSend.starting => L.reviewStarting,
+            ReviewSend.noSession => targets.isEmpty ? L.reviewNoSession : L.reviewChooseTarget,
+            ReviewSend.tooLong => L.reviewTooLong(reviewBytes(message)),
+            ReviewSend.ready || ReviewSend.empty => null,
+          };
+    final count = Text(
+      L.reviewCount(comments.length, files),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: F.text(size: 12, color: p.fg2),
+    );
+    Widget? hint({int lines = 2}) => reason == null
+        ? null
+        : Tooltip(
+            message: reason,
+            child: Text(
+              reason,
+              key: const ValueKey('review-reason'),
+              maxLines: lines,
+              overflow: TextOverflow.ellipsis,
+              style: F.text(size: 12, color: p.hot),
+            ),
+          );
+    final busy = _sending || _draft != null;
+    final clear = busy || comments.isEmpty ? null : () => c.review.clear(_root);
+    final send = !busy && sendState == ReviewSend.ready && target != null ? () => unawaited(_send(target)) : null;
+    final picker = targets.length > 1 || (target == null && targets.isNotEmpty)
+        ? MenuAnchor(
+            style: pwMenuStyle(context, minWidth: 180),
+            menuChildren: [
+              for (final s in targets)
+                MenuItemButton(
+                  style: pwMenuItemStyle(context),
+                  onPressed: _sending
+                      ? null
+                      : () => setState(() {
+                          _sendTo = (s.key, s.id);
+                          _sendFailed = false;
+                        }),
+                  child: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                ),
+            ],
+            builder: (context, menu, _) => HoverSurface(
+              key: const ValueKey('review-send-to'),
+              onTap: _sending ? null : () => menu.isOpen ? menu.close() : menu.open(),
+              radius: R.sm,
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: Text(
+                      '${L.reviewSendTo} ${target?.name ?? ''}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: F.text(size: 12, color: p.fg2),
+                    ),
+                  ),
+                  Icon(Icons.arrow_drop_down, size: 16, color: p.muted),
+                ],
+              ),
+            ),
+          )
+        : null;
+    final actions = <Widget>[
+      ?picker,
+      PwButton(
+        key: const ValueKey('review-clear'),
+        label: L.reviewClearAll,
+        kind: ButtonKind.secondary,
+        onPressed: clear,
+      ),
+      PwButton(key: const ValueKey('review-send'), label: L.reviewSend, icon: Icons.send, onPressed: send),
+    ];
     final tray = Container(
       padding: const EdgeInsets.symmetric(horizontal: S.s3, vertical: S.s2),
       decoration: BoxDecoration(
         color: p.panel,
         border: Border(top: BorderSide(color: p.line)),
       ),
-      child: Row(
-        children: [
-          Flexible(
-            child: Text(
-              L.reviewCount(comments.length, files),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: F.text(size: 12, color: p.fg2),
-            ),
-          ),
-          const SizedBox(width: S.s3),
-          Expanded(
-            child: reason == null
-                ? const SizedBox.shrink()
-                : Text(
-                    reason,
-                    key: const ValueKey('review-reason'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: F.text(size: 12, color: p.hot),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          // 낮은 분할 칸에서도 대상 선택과 두 버튼은 한 줄에 둔다.
+          if (box.maxWidth < 660 && box.maxHeight < 170) {
+            return SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (reason != null || picker != null) hint(lines: 1) ?? count,
+                  Row(
+                    spacing: S.s2,
+                    children: [
+                      Expanded(child: picker ?? count),
+                      PwIconButton(
+                        key: const ValueKey('review-clear'),
+                        icon: Icons.delete_outline,
+                        tooltip: L.reviewClearAll,
+                        onPressed: clear,
+                      ),
+                      PwIconButton(
+                        key: const ValueKey('review-send'),
+                        icon: Icons.send,
+                        tooltip: L.reviewSend,
+                        onPressed: send,
+                      ),
+                    ],
                   ),
-          ),
-          if (targets.length > 1) ...[
-            MenuAnchor(
-              style: pwMenuStyle(context, minWidth: 180),
-              menuChildren: [
-                for (final s in targets)
-                  MenuItemButton(
-                    style: pwMenuItemStyle(context),
-                    onPressed: () => setState(() => _sendTo = s.key),
-                    child: Text(s.name),
-                  ),
-              ],
-              builder: (context, menu, _) => HoverSurface(
-                key: const ValueKey('review-send-to'),
-                onTap: () => menu.isOpen ? menu.close() : menu.open(),
-                radius: R.sm,
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text('${L.reviewSendTo} ${target?.name ?? ''}', style: F.text(size: 12, color: p.fg2)),
-                    Icon(Icons.arrow_drop_down, size: 16, color: p.muted),
-                  ],
-                ),
+                ],
               ),
-            ),
-            const SizedBox(width: S.s2),
-          ],
-          PwButton(
-            key: const ValueKey('review-clear'),
-            label: L.reviewClearAll,
-            kind: ButtonKind.secondary,
-            onPressed: comments.isEmpty ? null : () => c.review.clear(_root),
-          ),
-          const SizedBox(width: S.s2),
-          PwButton(
-            key: const ValueKey('review-send'),
-            label: L.reviewSend,
-            icon: Icons.send,
-            onPressed: sendState == ReviewSend.ready && !_sending && target != null
-                ? () => unawaited(_send(target, message))
-                : null,
-          ),
-        ],
+            );
+          }
+          if (box.maxWidth < 660) {
+            return SingleChildScrollView(
+              child: Wrap(
+                spacing: S.s2,
+                runSpacing: S.s1,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [count, ?hint(), ...actions],
+              ),
+            );
+          }
+          return Row(
+            spacing: S.s2,
+            children: [
+              Flexible(child: count),
+              Expanded(child: hint() ?? const SizedBox.shrink()),
+              for (final action in actions) Flexible(child: action),
+            ],
+          );
+        },
       ),
     );
 
@@ -510,7 +593,10 @@ class _DiffReviewState extends State<DiffReview> {
                     children: [
                       head,
                       Expanded(child: body),
-                      tray,
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxHeight: box.maxHeight / 2),
+                        child: tray,
+                      ),
                     ],
                   ),
                 ),
@@ -645,16 +731,23 @@ class _CommentCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Text(L.reviewLine(_range(comment.start, comment.end)), style: F.text(size: 11, color: p.muted)),
-              if (comment.stale) ...[
-                const SizedBox(width: S.s2),
-                Text(L.reviewStale, style: F.text(size: 11, weight: 600, color: p.hot)),
-              ],
-              const Spacer(),
-              link(L.reviewEdit, const ValueKey('diff-comment-edit'), onEdit),
-              link(L.reviewDelete, const ValueKey('diff-comment-delete'), onDelete),
+              Wrap(
+                spacing: S.s2,
+                children: [
+                  Text(L.reviewLine(_range(comment.start, comment.end)), style: F.text(size: 11, color: p.muted)),
+                  if (comment.stale) Text(L.reviewStale, style: F.text(size: 11, weight: 600, color: p.hot)),
+                ],
+              ),
+              Wrap(
+                children: [
+                  link(L.reviewEdit, const ValueKey('diff-comment-edit'), onEdit),
+                  link(L.reviewDelete, const ValueKey('diff-comment-delete'), onDelete),
+                ],
+              ),
             ],
           ),
           const SizedBox(height: 2),
@@ -720,8 +813,10 @@ class _Editor extends StatelessWidget {
             ),
           ),
           const SizedBox(height: S.s2),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: S.s2,
+            runSpacing: S.s1,
             children: [
               PwButton(
                 key: const ValueKey('diff-comment-cancel'),
@@ -729,7 +824,6 @@ class _Editor extends StatelessWidget {
                 kind: ButtonKind.secondary,
                 onPressed: onCancel,
               ),
-              const SizedBox(width: S.s2),
               PwButton(key: const ValueKey('diff-comment-save'), label: L.reviewAddComment, onPressed: onSave),
             ],
           ),

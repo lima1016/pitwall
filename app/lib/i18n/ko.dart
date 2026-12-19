@@ -614,11 +614,17 @@ class KoStrings extends Strings {
   @override
   final reviewTyping = '입력칸에 쓰던 글이 있어요';
   @override
+  final reviewFinishEdit = '댓글을 먼저 저장하거나 취소해 주세요';
+  @override
   final reviewWaiting = '응답을 기다리는 중';
   @override
   final reviewStarting = '시작 중';
   @override
   final reviewNoSession = '보낼 세션 없음';
+  @override
+  final reviewChooseTarget = '보낼 세션을 다시 선택하세요';
+  @override
+  final reviewSendFailed = '전송을 확인하지 못했습니다. 터미널을 확인하세요.';
   @override
   final reviewBinary = '바이너리 파일';
   @override

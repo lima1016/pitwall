@@ -339,7 +339,13 @@ sealed class BoardEvent {
             : PtyOutputEvent(id, data, reset: reset, sizes: SizeMark.parseList(m['sizes']));
       case 'pty.input_failed':
         final id = _as<String>(m['session_id']);
-        return id == null ? null : PtyInputFailed(id);
+        return id == null ? null : PtyInputFailed(id, _as<int>(m['input_id']));
+      case 'pty.review_result':
+        final tag = _as<String>(m['session_id']);
+        final inputId = _as<int>(m['input_id']);
+        final accepted = _as<bool>(m['accepted']);
+        if (tag == null || inputId == null || inputId <= 0 || accepted == null) return null;
+        return ReviewInputResult(tag, inputId, accepted);
       case 'memory.changed':
         final project = _as<String>(m['project_id']);
         return project == null ? null : MemoryChanged(project, _as<String>(m['path']) ?? '');      case 'jira.notice':
@@ -407,8 +413,17 @@ class JiraUnreadEvent extends BoardEvent {
 
 /// 서버가 이 연결이 보낸 `pty.input`을 버렸다 (DESIGN.md 6.2). `sessionId`는 보낸 값 그대로(tag).
 class PtyInputFailed extends BoardEvent {
-  const PtyInputFailed(this.sessionId);
+  const PtyInputFailed(this.sessionId, [this.inputId]);
   final String sessionId;
+  final int? inputId;
+}
+
+/// 리뷰 입력 한 건이 해당 터미널의 입력 큐에 들어갔는지 확인한다.
+class ReviewInputResult extends BoardEvent {
+  const ReviewInputResult(this.tag, this.inputId, this.accepted);
+  final String tag;
+  final int inputId;
+  final bool accepted;
 }
 
 /// 서버 → 클라이언트 터미널 출력. `sessionId`는 보낼 때의 현재 id, `data`는 base64.
