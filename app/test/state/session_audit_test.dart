@@ -34,6 +34,81 @@ void main() {
     await c.reloadResumable();
   }
 
+  Future<Session> setupFailed() async {
+    server.sessions = [owned('s1', 't1', status: 'failed')];
+    server.resumable = [
+      {...item('s1', 't1'), 'last_status': 'failed'},
+    ];
+    await start();
+    final old = c.board.byKey('t1')!;
+    c.openSession(old);
+    return old;
+  }
+
+  test('삭제 알림이 먼저 와도 삭제한 세션을 자동으로 다시 열지 않는다', () async {
+    final old = await setupFailed();
+    server.holdWrites = Completer<void>();
+    server.onWrite = (m, p, b) => m == 'DELETE' ? (status: 204, body: null) : (status: 201, body: owned('new', 'new'));
+    final deleting = c.dismissSession(old);
+    await until(() => server.writes.isNotEmpty);
+    server.push({'type': 'session.removed', 'session_id': 's1'});
+    await until(() => c.board.byKey('t1') == null);
+    expect(c.isWaking('t1'), isFalse);
+    server.holdWrites!.complete();
+    await deleting;
+    await Future<void>.delayed(Duration.zero);
+    expect(c.focusKey, isNull);
+    expect(server.writes.map((x) => '${x.method} ${x.path}'), ['DELETE /api/sessions/t1']);
+  });
+
+  test('복원 응답 전 전체 세션으로 나가면 그 화면을 유지한다', () async {
+    final old = await setupFailed();
+    server.holdWrites = Completer<void>();
+    server.onWrite = (m, p, b) => (status: 201, body: owned('new', 'new'));
+    final pending = c.resumeEnded(old);
+    await until(() => server.writes.isNotEmpty);
+    c.setFilter(const AllFilter());
+    expect([c.focusKey, store.last], [null, null]);
+    server.push({'type': 'session.removed', 'session_id': 's1'});
+    await until(() => c.board.byKey('t1') == null);
+    server.resumable = [];
+    server.holdWrites!.complete();
+    await pending;
+    expect([c.focusKey, store.last], [null, null]);
+    expect(c.board.byKey('new'), isNotNull);
+  });
+
+  for (final eventFirst in [false, true]) {
+    test('복원 중 닫은 탭은 새 태그가 도착해도 다시 열지 않는다 (갱신 먼저 $eventFirst)', () async {
+      store.data = {
+        'p1': twoPanes(left: ['t1'], right: ['t2']),
+      };
+      store.last = 'p1';
+      server.sessions = [owned('s2', 't2', status: 'working')];
+      server.resumable = [item('s1', 't1')];
+      server.holdWrites = Completer<void>();
+      server.onWrite = (m, p, b) => (status: 201, body: owned('new', 'new'));
+      await start();
+      await until(() => server.writes.isNotEmpty);
+      expect(c.isWaking('t1'), isTrue);
+      c.hideTab('t1');
+      expect(c.split!.allKeys, ['t2']);
+      server.resumable = [];
+      if (eventFirst) {
+        server.push({'type': 'session.upserted', 'session': owned('new', 'new')});
+        await until(() => c.board.byKey('new') != null);
+      }
+      server.holdWrites!.complete();
+      await until(() => !c.isWaking('t1'));
+      expect(c.board.byKey('new'), isNotNull);
+      server.push({'type': 'session.removed', 'session_id': 'new'});
+      server.push({'type': 'session.upserted', 'session': owned('s1', 'new', status: 'working')});
+      await until(() => c.board.byId('s1') != null);
+      expect(c.split!.allKeys.toList(), ['t2']);
+      expect(c.closedTabCount, 1);
+    });
+  }
+
   test('복원 요청이 실패하면 같은 항목으로 다시 시도할 수 있다', () async {
     server.sessions = [owned('s1', 't1', status: 'failed')];
     server.resumable = [

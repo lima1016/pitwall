@@ -76,6 +76,21 @@ void main() {
     expect(c.isAdopting('done1'), isFalse);
   });
 
+  test('가져오기 응답 전에 서버가 외부 카드를 빼도 가져온 세션을 연다', () async {
+    final c = await connected();
+    final old = byId(c, 'done1');
+    c.openSession(old);
+    final gate = server.holdWrites = Completer<void>();
+    server.onWrite = (m, p, b) => (status: 201, body: owned('done1', 'tag-new'));
+    final pending = c.adoptSession(old);
+    await until(() => server.writes.isNotEmpty);
+    server.push({'type': 'session.removed', 'session_id': 'done1'});
+    await until(() => c.board.byId('done1') == null);
+    gate.complete();
+    await pending;
+    expect(c.focusKey, 'tag-new');
+  });
+
   test('실패: 그 세션의 오류 한 줄을 남기고 열지 않는다. 보내는 중 두 번째 호출은 무시한다', () async {
     final c = await connected();
     c.openSession(byId(c, 'done1'));

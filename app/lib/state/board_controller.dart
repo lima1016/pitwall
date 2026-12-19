@@ -203,7 +203,11 @@ class BoardController extends ChangeNotifier {
 
   // ---- 화면 상태 ----
 
+  // 세션 실행을 기다리는 동안 사용자가 다른 화면으로 이동하면 그 선택을 유지한다.
+  int _navigationEpoch = 0;
+
   void setFilter(BoardFilter f) {
+    _navigationEpoch++;
     _filter = f;
     _clearFocus();
     _view = AppView.board;
@@ -225,6 +229,7 @@ class BoardController extends ChangeNotifier {
       _filter = const AllFilter();
       return openSession(target);
     }
+    _navigationEpoch++;
     _filter = ProjectFilter(projectId);
     _clearFocus();
     _projectHome = projectId;
@@ -402,11 +407,14 @@ class BoardController extends ChangeNotifier {
     if (identical(layout, split)) _followLayout(layout);
   }
 
-  /// 지금 세션을 배치의 활성 탭으로 맞춘다. 활성 탭이 없으면 보드로.
+  /// 서버가 이전 카드를 뺀 경우도 여기로 온다. 자동으로 바뀐 활성 탭은 사용자의 화면 선택으로 세지 않는다.
   void _followLayout(SplitLayout layout) {
     final key = layout.activeKey;
     final s = key == null ? null : tabSession(key);
-    if (s == null) return closeSession();
+    if (s == null) {
+      _clearFocus();
+      return _notify();
+    }
     if (s.key == _focusKey) return _notify();
     _focus(s);
   }
@@ -423,6 +431,7 @@ class BoardController extends ChangeNotifier {
   }
 
   void _openSession(Session s) {
+    _navigationEpoch++;
     _closedTabs.remove(s.key);
     _layoutProject = s.projectId;
     _tabSeen[s.key] = s;
@@ -448,6 +457,7 @@ class BoardController extends ChangeNotifier {
     if (layout == null || layout.projectId != s.projectId || !layout.paneIds.contains(paneId)) {
       return openSession(s);
     }
+    _navigationEpoch++;
     _closedTabs.remove(s.key);
     _tabSeen[s.key] = s;
     layout.moveTo(s.key, paneId);
@@ -463,6 +473,7 @@ class BoardController extends ChangeNotifier {
       if (key != null && _unseenDone.remove(key)) notifyListeners();
       return;
     }
+    _navigationEpoch++;
     layout.activate(paneId);
     _followLayout(layout);
   }
@@ -471,6 +482,7 @@ class BoardController extends ChangeNotifier {
   void dropTab(int paneId, Session s, DropEdge edge) {
     final layout = split;
     if (layout == null || layout.splitWith(s.key, paneId, edge) == null) return;
+    _navigationEpoch++;
     _closedTabs.remove(s.key);
     _focus(s);
   }
@@ -479,6 +491,7 @@ class BoardController extends ChangeNotifier {
   void moveTab(Session s, int paneId, {int? index}) {
     final layout = split;
     if (layout == null || !layout.paneIds.contains(paneId)) return;
+    _navigationEpoch++;
     layout.moveTo(s.key, paneId, index: index);
     _focus(s);
   }
@@ -503,6 +516,7 @@ class BoardController extends ChangeNotifier {
   void leaveTab(String key) {
     final layout = split;
     if (layout == null || layout.paneOf(key) == null) return;
+    if (_focusKey == key) _navigationEpoch++;
     _dropTabs(layout, [key]);
   }
 
@@ -566,6 +580,7 @@ class BoardController extends ChangeNotifier {
 
   /// 사이드바 팀 줄: 크게 보기를 닫고 가운데를 그 팀 채널로. 잠깐 연 팀원 탭이 있으면 다시 뺀다.
   void openTeamChannel(String teamId) {
+    _navigationEpoch++;
     _channelBack = null;
     _peekAdded
       ..forEach(_dropTab)
@@ -643,6 +658,7 @@ class BoardController extends ChangeNotifier {
       if (v == AppView.board && (_focusKey != null || _projectHome != null || _teamChannel != null)) closeSession();
       return;
     }
+    _navigationEpoch++;
     _view = v;
     _notify();
   }
@@ -880,6 +896,7 @@ class BoardController extends ChangeNotifier {
 
   /// 크게 보기를 닫고 보드로 ([← 전체 보기]). 분할 배치는 남는다(프로젝트마다).
   void closeSession() {
+    _navigationEpoch++;
     _clearFocus();
     _notify();
   }
@@ -1089,7 +1106,7 @@ class BoardController extends ChangeNotifier {
     // 끊긴 사이 지워진 세션의 기억은 버린다 (오래 켜 두어도 쌓이지 않게).
     pty.retainSessions({for (final s in board.sessions) s.id});
     pty.replaceAsking(board.sessions);
-    _closedTabs.removeWhere((key) => board.byKey(key) == null);
+    _closedTabs.removeWhere((key) => board.byKey(key) == null && !_waking.containsKey(key));
     // 이어서 하기 목록이 오기 전에는 끊긴 탭을 지우지 않는다(잠든 탭일 수 있다).
     _resumableReady = false;
     _syncLayouts();
@@ -1684,11 +1701,12 @@ class BoardController extends ChangeNotifier {
     _notify();
     try {
       await api.dismissSession(key);
-      // 그 탭만 빼고 남은 탭으로 이어 간다. 남은 탭이 없으면 보드로.
-      if (split?.paneOf(key) != null) {
-        leaveTab(key);
-      } else if (_focusKey == key) {
-        closeSession();
+      // 다른 프로젝트로 옮겼더라도 삭제한 탭을 뺀다. removed가 올 때까지 새로 붙이지 않는다.
+      final layout = split;
+      _dropTab(key);
+      if (board.byKey(key) == null) _closedTabs.remove(key);
+      if (_focusKey == key) {
+        layout == null ? closeSession() : _followLayout(layout);
       }
     } on Object catch (e) {
       actionError = L.dismissFailed(_failure(e));
@@ -1947,9 +1965,7 @@ class BoardController extends ChangeNotifier {
     _notify();
     String? error;
     try {
-      final s = await _launched(() => _requireApi().resumeSession(r.sessionId));
-      _removeResumable(r.sessionId);
-      _sessionCreated(s, r.tag == null ? null : split?.paneOf(r.tag!));
+      await _openRestored(r.sessionId, () => _requireApi().resumeSession(r.sessionId), tab: r.tag);
     } on Object catch (e) {
       error = L.resumeFailed(_failure(e));
     } finally {
@@ -2008,9 +2024,7 @@ class BoardController extends ChangeNotifier {
     actionError = null;
     _notify();
     try {
-      final created = await _launched(() => _requireApi().resumeHistory(id, s.workspace));
-      _removeResumable(id);
-      _sessionCreated(created, split?.paneOf(s.key));
+      await _openRestored(id, () => _requireApi().resumeHistory(id, s.workspace), tab: s.key);
     } on ApiException catch (e) {
       final text = e.statusCode == HttpStatus.notFound ? L.resumeNoConversation : L.resumeFailed(_failure(e));
       _reportFor(s, _resumeErrors, text);
@@ -2058,9 +2072,7 @@ class BoardController extends ChangeNotifier {
     if (!_resuming.add(e.sessionId)) return null;
     _notify();
     try {
-      final s = await _launched(() => _requireApi().resumeHistory(e.sessionId, e.cwd));
-      _removeResumable(e.sessionId);
-      _sessionCreated(s, null);
+      await _openRestored(e.sessionId, () => _requireApi().resumeHistory(e.sessionId, e.cwd));
       return null;
     } on Object catch (err) {
       return L.resumeFailed(_failure(err));
@@ -2080,9 +2092,7 @@ class BoardController extends ChangeNotifier {
     actionError = null;
     _notify();
     try {
-      final created = await _launched(() => _requireApi().adoptSession(id));
-      _removeResumable(id);
-      _sessionCreated(created, null);
+      await _openRestored(id, () => _requireApi().adoptSession(id));
     } on Object catch (e) {
       _reportFor(s, _adoptErrors, L.adoptFailed(_failure(e)));
     } finally {
@@ -2115,6 +2125,7 @@ class BoardController extends ChangeNotifier {
   /// 새 세션. 성공하면 보드에 넣고 크게 보기를 연다(팀원은 열지 않는다). 실패하면 던진다 (새 세션 창이 오류를 보여 준다).
   /// [intoPane]: 분할 새 칸에서 시작했으면 그 칸 id. 만든 세션이 그 칸에 열린다 ([openInPane]).
   Future<Session> createSession(CreateSessionRequest req, {int? intoPane}) async {
+    final navigation = _navigationEpoch;
     var skipped = 0;
     final s = await _launched(() async {
       final r = await _requireApi().createSessionResult(reviewedRequest(req));
@@ -2126,7 +2137,7 @@ class BoardController extends ChangeNotifier {
     if (req.team != null && s.team == req.team) {
       _memberCreated(s);
     } else {
-      _sessionCreated(s, intoPane);
+      _sessionCreated(s, intoPane, navigation);
     }
     return s;
   }
@@ -2212,11 +2223,24 @@ class BoardController extends ChangeNotifier {
     _notify();
   }
 
+  Future<void> _openRestored(String id, Future<Session> Function() launch, {String? tab}) async {
+    final navigation = _navigationEpoch;
+    final created = await _launched(launch);
+    _removeResumable(id);
+    _sessionCreated(created, tab == null ? null : split?.paneOf(tab), navigation);
+  }
+
   /// 새 세션은 `/ws`로도 오지만 응답을 바로 넣어 곧장 크게 보기를 연다. 응답보다 첫 hook(id 변경)이
   /// 먼저 왔으면 옛 id로 다시 넣지 않는다 (카드 중복 방지, web `sessionCreated`와 같다).
-  void _sessionCreated(Session s, int? intoPane) {
+  void _sessionCreated(Session s, int? intoPane, int navigation) {
+    if (_disposed) return;
     pty.noteSession(s);
     if (board.byKey(s.key) == null) board.apply(SessionUpserted(s));
+    if (navigation != _navigationEpoch) {
+      _syncLayouts();
+      _notify();
+      return;
+    }
     intoPane == null ? openSession(s) : openInPane(intoPane, s);
   }
 
@@ -2242,7 +2266,8 @@ class BoardController extends ChangeNotifier {
   var _lastViewRestored = false;
 
   /// 보드에 없는 탭을 남길지: 목록이 아직 안 왔거나 잠든 탭.
-  bool _keepsTab(String key) => board.byKey(key) != null || !_resumableReady || sleeping(key) != null;
+  bool _keepsTab(String key) =>
+      board.byKey(key) != null || (!_dismissing.contains(key) && (!_resumableReady || sleeping(key) != null));
 
   /// 이 key가 잠든 탭이면 그 이어서 하기 항목.
   Resumable? sleeping(String key) {
@@ -2297,6 +2322,7 @@ class BoardController extends ChangeNotifier {
     final layout = split;
     if (layout == null || !_resumableReady || _view != AppView.board || _status != ConnectionStatus.open) return;
     for (final key in layout.visibleKeys) {
+      if (_dismissing.contains(key) || _closedTabs.contains(key)) continue;
       if (!_waking.containsKey(key) && !_wakeErrors.containsKey(key)) {
         if (sleeping(key) case final r?) unawaited(_wake(key, r));
       }
@@ -2315,6 +2341,11 @@ class BoardController extends ChangeNotifier {
       if (board.byKey(created.key) == null) board.apply(SessionUpserted(created));
       _removeResumable(r.sessionId);
       _tabSeen.remove(key);
+      // 응답 전에 닫았다면 새 태그로도 닫힌 채로 둔다. 먼저 온 /ws가 만든 탭도 뺀다.
+      if (_closedTabs.remove(key)) {
+        if (_focusKey != created.key) _dropTab(created.key);
+        return;
+      }
       _tabSeen[created.key] = created;
       for (final layout in _layouts.values) {
         layout.replaceKey(key, created.key);
