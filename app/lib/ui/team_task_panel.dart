@@ -6,16 +6,16 @@
 // 움직이는 것은 파노라마 반짝임과 기본 테마 답 기다림 고리([RunSpinner])뿐이다. 둘 다 공용 박자([Beat])에 맞춰 끊어
 // 그리고, 애니메이션 줄이기·가려진 경로·숨은 창이면 멈춘다. 그 밖은 값이 바뀔 때만 다시 그린다.
 
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
 import '../api/team_types.dart';
+import '../diag/diag_recorder.dart' show DiagCause;
 import '../i18n/strings.dart';
 import '../theme/tokens.dart';
 import 'beat.dart';
-import 'common.dart' show RunSpinner;
+import 'common.dart' show BeatClock, RunSpinner;
 import 'team_face.dart';
 import 'team_plan_card.dart' show TaskNumber;
 
@@ -844,12 +844,21 @@ class _StarPainter extends CustomPainter {
 
 /// 파노라마의 하는 중인 별. 애니메이션 줄이기·꺼진 `TickerMode`면 시계 없이(멈춘 별) 그린다.
 /// 모든 별이 시계 하나를 같이 듣고, 그 시계는 공용 박자에서 초당 6번만 움직인다.
-/// 창이 숨거나 최소화되면 바로, 포커스를 잃고 [RunSpinner.inactiveGrace]가 지나면 멈춘다.
+/// 멈춤 규칙(숨은 창·inactive 유예)은 [RunSpinner]와 같은 [BeatClock]이 맡는다.
 class TaskTwinkle extends StatelessWidget {
   const TaskTwinkle({super.key, required this.builder});
   final Widget Function(Animation<double>? clock) builder;
 
-  static final _clock = _TwinkleClock();
+  /// 초당 단계 수.
+  static const _perSecond = 6;
+
+  /// 값은 흐른 시간(초). 12초마다 0으로 돌아간다(2.4초·1.2초 반짝임이 끊기지 않는 길이).
+  static final _clock = BeatClock(
+    every: Beat.perSecond ~/ _perSecond,
+    wrap: 12 * _perSecond,
+    perUnit: _perSecond,
+    cause: DiagCause.spinner,
+  );
 
   /// 공유 시계가 박자를 듣는 중인지(테스트용).
   @visibleForTesting
@@ -859,81 +868,6 @@ class TaskTwinkle extends StatelessWidget {
   Widget build(BuildContext context) {
     final still = (MediaQuery.maybeDisableAnimationsOf(context) ?? false) || !TickerMode.valuesOf(context).enabled;
     return RepaintBoundary(child: builder(still ? null : _clock));
-  }
-}
-
-/// 값은 흐른 시간(초). 12초마다 0으로 돌아간다(2.4초·1.2초 반짝임이 끊기지 않는 길이).
-class _TwinkleClock extends Animation<double>
-    with AnimationLazyListenerMixin, AnimationLocalListenersMixin, AnimationLocalStatusListenersMixin {
-  static const _perSecond = 6;
-  static const _wrap = 12 * _perSecond;
-
-  bool _onBeat = false;
-  int _step = 0;
-  AppLifecycleListener? _life;
-  bool _awake = true;
-  Timer? _inactiveTimer;
-
-  bool get running => _onBeat;
-
-  @override
-  double get value => _step / _perSecond;
-
-  @override
-  AnimationStatus get status => AnimationStatus.forward;
-
-  @override
-  void didStartListening() {
-    _life = AppLifecycleListener(onStateChange: _setLife);
-    _setLife(WidgetsBinding.instance.lifecycleState);
-  }
-
-  @override
-  void didStopListening() {
-    _life?.dispose();
-    _life = null;
-    _inactiveTimer?.cancel();
-    _inactiveTimer = null;
-    _awake = true;
-    _stop();
-    _step = 0;
-  }
-
-  void _setLife(AppLifecycleState? s) {
-    if (s == AppLifecycleState.inactive) {
-      _inactiveTimer ??= Timer(RunSpinner.inactiveGrace, () {
-        _inactiveTimer = null;
-        _awake = false;
-        _stop();
-      });
-      return;
-    }
-    _inactiveTimer?.cancel();
-    _inactiveTimer = null;
-    _awake = s == null || s == AppLifecycleState.resumed;
-    if (_awake) {
-      _start();
-    } else {
-      _stop();
-    }
-  }
-
-  void _start() {
-    if (_onBeat || _life == null || !_awake) return;
-    _onBeat = true;
-    Beat.add(_tick);
-  }
-
-  void _tick(int beat) {
-    if (beat % (Beat.perSecond ~/ _perSecond) != 0) return;
-    _step = (_step + 1) % _wrap;
-    notifyListeners();
-  }
-
-  void _stop() {
-    if (!_onBeat) return;
-    _onBeat = false;
-    Beat.remove(_tick);
   }
 }
 
