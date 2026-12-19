@@ -26,6 +26,7 @@ use pitwall_core::project::{AddProjectError, GroupError};
 use pitwall_core::session::registry::{
     BoardError, DismissError, RenameError, RespondError, SessionPatch, StopError,
 };
+use pitwall_core::ship;
 use pitwall_core::worktree_include;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -746,6 +747,137 @@ pub async fn get_file_diff(
         Some(Err(e)) => files_error(e),
         None => internal(),
     }
+}
+
+// ---- 내보내기 (DESIGN.md M6.2-2) ----
+// 사용자가 누를 때만 온다. 메시지·본문·git 출력은 로그에 남기지 않는다.
+
+fn ship_error(e: ship::ShipError) -> Response {
+    use ship::ShipError as E;
+    let status = match &e {
+        E::Invalid | E::NotChanged => StatusCode::BAD_REQUEST,
+        E::InProgress
+        | E::Nothing
+        | E::Busy
+        | E::Detached
+        | E::NoRemote
+        | E::Behind
+        | E::NoGh
+        | E::NotGithub
+        | E::Exists
+        | E::NotPushed => StatusCode::CONFLICT,
+        E::Auth | E::Network | E::Failed(_) | E::Git(_) => StatusCode::UNPROCESSABLE_ENTITY,
+    };
+    let mut body = json!({ "error": e.code() });
+    if let Some(d) = e.detail() {
+        body["detail"] = json!(d);
+    }
+    (status, Json(body)).into_response()
+}
+
+/// worktree를 찾은 뒤 `f`를 블로킹 스레드에서. 경로 검사는 파일 API와 같다.
+async fn in_worktree<T: Serialize + Send + 'static>(
+    st: &AppState,
+    id: &str,
+    root: PathBuf,
+    created: bool,
+    f: impl FnOnce(&std::path::Path) -> Result<T, ship::ShipError> + Send + 'static,
+) -> Response {
+    let Some(project) = st.board.project(id) else {
+        return project_not_found();
+    };
+    let result = blocking(move || match files::find_worktree(&project.path, &root) {
+        Ok(root) => Ok(f(&root)),
+        Err(e) => Err(e),
+    })
+    .await;
+    match result {
+        Some(Ok(Ok(v))) if created => (StatusCode::CREATED, Json(v)).into_response(),
+        Some(Ok(Ok(v))) => Json(v).into_response(),
+        Some(Ok(Err(e))) => ship_error(e),
+        Some(Err(e)) => files_error(e),
+        None => internal(),
+    }
+}
+
+/// 내보내기 상태: 브랜치, 올릴 원격, 앞섬·뒤처짐, 진행 중인 merge·rebase와 충돌 파일.
+pub async fn get_ship(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<FilesQuery>,
+) -> Response {
+    in_worktree(&st, &id, q.root, false, |root| {
+        if !git::is_repo(root) {
+            return Err(ship::ShipError::Git(git::GitError(
+                "not a git repository".into(),
+            )));
+        }
+        Ok(ship::state(root)?)
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+pub struct CommitBody {
+    root: PathBuf,
+    paths: Vec<String>,
+    message: String,
+}
+
+pub async fn post_commit(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(b): Json<CommitBody>,
+) -> Response {
+    let r = in_worktree(&st, &id, b.root, true, move |root| {
+        ship::commit(root, &b.paths, &b.message)
+    })
+    .await;
+    st.git_cache.clear();
+    r
+}
+
+#[derive(Deserialize)]
+pub struct PushBody {
+    root: PathBuf,
+}
+
+pub async fn post_push(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(b): Json<PushBody>,
+) -> Response {
+    let r = in_worktree(&st, &id, b.root, false, ship::push).await;
+    st.git_cache.clear();
+    r
+}
+
+#[derive(Deserialize)]
+pub struct PrBody {
+    root: PathBuf,
+    base: String,
+    title: String,
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    draft: bool,
+}
+
+pub async fn post_pr(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(b): Json<PrBody>,
+) -> Response {
+    in_worktree(&st, &id, b.root, true, move |root| {
+        let req = ship::PrRequest {
+            base: &b.base,
+            title: &b.title,
+            body: &b.body,
+            draft: b.draft,
+        };
+        ship::create_pr(root, &req).map(|url| json!({ "url": url }))
+    })
+    .await
 }
 
 /// worktree 안 그림 파일 하나의 원본 바이트. 다른 종류 415, 10 MiB 초과 413.

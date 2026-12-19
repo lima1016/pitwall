@@ -599,6 +599,27 @@ fn git_checked(dir: &Path, args: &[&std::ffi::OsStr]) -> Result<String, GitError
     )
 }
 
+/// 내보내기(`ship`)용 쓰기 git. 출력을 그대로 돌려준다(실패 종류는 부른 쪽이 stderr로 가린다).
+/// 비밀번호를 묻느라 멈추지 않게 `GIT_TERMINAL_PROMPT=0`, stdin은 `input`(없으면 닫음).
+pub(crate) fn git_write(
+    dir: &Path,
+    args: &[&str],
+    input: Option<Vec<u8>>,
+    timeout: Duration,
+) -> std::io::Result<Output> {
+    CALLS.with(|c| c.set(c.get().wrapping_add(1)));
+    let mut cmd = command("git");
+    cmd.args(["-c", "core.fsmonitor=false"])
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0");
+    for var in REPO_ENV_VARS {
+        cmd.env_remove(var);
+    }
+    crate::process::output_with_timeout_input(&mut cmd, timeout, input)
+}
+
 fn checked_output(cmd: &mut Command, timeout: Duration) -> Result<String, GitError> {
     let out = run_git(cmd, timeout).map_err(|e| GitError(format!("failed to run git: {e}")))?;
     if out.status.success() {
