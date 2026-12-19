@@ -194,12 +194,13 @@ fn tools(leader: bool) -> Vec<Value> {
 fn permission_tool(name: &str, what: &str) -> Value {
     tool(
         name,
-        &format!("팀원의 권한 요청 한 건을 {what}한다. 이유는 꼭 적는다."),
+        &format!("팀원의 권한 요청 한 건을 {what}한다. 코드와 이유는 꼭 적는다."),
         json!({
             "request": { "type": "string", "description": "알림의 8자 요청 번호" },
+            "code": { "type": "string", "description": "알림의 허용 team approve 줄에 있는 코드" },
             "reason": { "type": "string" },
         }),
-        &["request", "reason"],
+        &["request", "code", "reason"],
     )
 }
 
@@ -262,6 +263,7 @@ fn run_tool(ctx: &Ctx, name: &str, args: &Value, out: &mut dyn Write) -> CliResu
         "team_approve" | "team_deny" if leader => commands::team_permission(
             ctx,
             &string(args, "request")?,
+            &string(args, "code")?,
             name == "team_approve",
             &string(args, "reason")?,
         ),
@@ -383,7 +385,7 @@ mod tests {
         let r = exchange(
             &ctx(Some("t"), false),
             &[
-                r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"team_approve","arguments":{"request":"abcd1234","reason":"x"}}}"#,
+                r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"team_approve","arguments":{"request":"abcd1234","code":"c","reason":"x"}}}"#,
             ],
         );
         assert_eq!(r[0]["result"]["isError"], true);

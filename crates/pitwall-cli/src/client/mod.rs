@@ -171,9 +171,11 @@ pub enum TeamCmd {
         #[arg(long, value_name = "N")]
         task: Option<u32>,
     },
-    /// Leader: allow a member's permission request (the 8-character id from the notice)
+    /// Leader: allow a member's permission request (the 8-character id and the code from the notice)
     Approve {
         id: String,
+        /// The code from the notice
+        code: String,
         /// Why (required)
         #[arg(required = true, allow_hyphen_values = true, trailing_var_arg = true)]
         reason: Vec<String>,
@@ -181,6 +183,8 @@ pub enum TeamCmd {
     /// Leader: deny a member's permission request
     Deny {
         id: String,
+        /// The code from the notice
+        code: String,
         /// Why (required)
         #[arg(required = true, allow_hyphen_values = true, trailing_var_arg = true)]
         reason: Vec<String>,
@@ -267,11 +271,11 @@ pub fn execute(cmd: Command, ctx: &Ctx, out: &mut dyn Write) -> CliResult {
                 options,
                 task,
             } => commands::team_ask(ctx, &question, &options, task),
-            TeamCmd::Approve { id, reason } => {
-                commands::team_permission(ctx, &id, true, &reason.join(" "))
+            TeamCmd::Approve { id, code, reason } => {
+                commands::team_permission(ctx, &id, &code, true, &reason.join(" "))
             }
-            TeamCmd::Deny { id, reason } => {
-                commands::team_permission(ctx, &id, false, &reason.join(" "))
+            TeamCmd::Deny { id, code, reason } => {
+                commands::team_permission(ctx, &id, &code, false, &reason.join(" "))
             }
             TeamCmd::Done { id, text } => commands::team_task(ctx, id, true, &text.join(" ")),
             TeamCmd::Failed { id, text } => commands::team_task(ctx, id, false, &text.join(" ")),

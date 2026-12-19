@@ -166,12 +166,12 @@ pub async fn handler(
     ws: WebSocketUpgrade,
 ) -> Response {
     // 세션 안에서 온 연결은 보기만 한다(DESIGN.md 7장 12): 답할 UI로 세지 않고 입력·크기 메시지는 버린다.
-    let read_only = from_session.is_some();
-    let ui = !is_cli(&headers) && !read_only;
+    let caller = from_session.map(|axum::Extension(f)| f.0);
+    let ui = !is_cli(&headers) && caller.is_none();
     ws.protocols([WS_PROTOCOL])
         .max_message_size(MAX_CLIENT_MESSAGE)
         .max_frame_size(MAX_CLIENT_MESSAGE)
-        .on_upgrade(move |socket| run(socket, st, ui, read_only))
+        .on_upgrade(move |socket| run(socket, st, ui, caller))
 }
 
 /// CLI라고 밝힌 연결인지. 권한에 답할 수 없어 답할 UI로 세지 않는다 (DESIGN.md 4.4).
@@ -487,7 +487,8 @@ impl Drop for ClientCount {
     }
 }
 
-async fn run(mut socket: WebSocket, st: AppState, ui: bool, read_only: bool) {
+/// `caller`: 세션 안에서 온 연결이면 그 세션 tag(보기 전용).
+async fn run(mut socket: WebSocket, st: AppState, ui: bool, caller: Option<Uuid>) {
     let _count = ui.then(|| ClientCount::new(&st));
     // 구독을 먼저 해야 스냅샷과 그 사이의 변경을 놓치지 않는다.
     let mut rx = st.ws_feed.subscribe(&st.board);
@@ -536,7 +537,7 @@ async fn run(mut socket: WebSocket, st: AppState, ui: bool, read_only: bool) {
                 heartbeat.heard(Instant::now());
                 match msg {
                     Some(Ok(Message::Text(text))) => {
-                        if !handle_client(&mut socket, &st, &text, &out_tx, &mut attached, read_only).await {
+                        if !handle_client(&mut socket, &st, &text, &out_tx, &mut attached, caller).await {
                             return;
                         }
                     }
@@ -715,7 +716,7 @@ async fn handle_client(
     text: &str,
     out_tx: &mpsc::Sender<Queued>,
     attached: &mut Attached,
-    read_only: bool,
+    caller: Option<Uuid>,
 ) -> bool {
     let msg = match serde_json::from_str::<ClientMessage>(text) {
         Ok(m) => m,
@@ -724,7 +725,7 @@ async fn handle_client(
             return true;
         }
     };
-    if read_only
+    if caller.is_some()
         && !matches!(
             msg,
             ClientMessage::Attach { .. } | ClientMessage::Detach { .. }
@@ -744,6 +745,20 @@ async fn handle_client(
     }
     match msg {
         ClientMessage::Attach { session_id } => {
+            // 세션 안에서는 남의 리더 터미널을 보지 못한다: 리더 권한 안내의 확인 코드가 거기에만 있다(4.9).
+            if let Some(me) = caller
+                && let Some(target) = st.board.owned_tag(&session_id)
+                && target != me
+                && st
+                    .teams
+                    .team_of(target)
+                    .is_some_and(|t| t.leader == Some(target))
+            {
+                let text = serde_json::json!({
+                    "type": "pty.attach_failed", "session_id": session_id, "error": "from_session"
+                });
+                return send_text(socket, text.to_string()).await;
+            }
             // 화면 만들기와 base64·JSON은 blocking 스레드에서 한다 ([`snapshot_message`]와 같은 까닭).
             let launcher = st.launcher.clone();
             let board = st.board.clone();
