@@ -44,3 +44,4 @@ pitwall team deny 1a2b3c4d k7pq "touches files outside the task"
 - `done`/`failed` text is optional; a member closes only their own task, the leader (key set) any task.
 - Server errors print one short line, e.g. `a task can only depend on earlier tasks`. Exit 4 not leader, 5 unknown task or request, 6 refused (bad plan, task not running, team paused, leader approvals turned off in Settings, wrong approval code; the request stays open).
 - `team send` exits 6 with `team is paused; the user must resume it` when the team hit the loop limit.
+- Claude Code team members get the same commands as pitwall MCP tools (`team_send`, `team_members`, `team_tasks`, `team_done`, `team_failed`, and for the leader `team_plan`, `team_ask`, `team_approve`, `team_deny`). pitwall starts them with `pitwall mcp`, so they need no shell quoting. The shell commands above still work.

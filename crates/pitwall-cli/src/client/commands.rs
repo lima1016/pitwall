@@ -445,8 +445,14 @@ pub fn team_text(text: &str, stdin: &mut dyn Read) -> CliResult<String> {
 }
 
 pub fn team_send(ctx: &Ctx, to: &str, text: &str) -> CliResult {
-    let tag = session_tag(ctx)?;
+    session_tag(ctx)?;
     let text = team_text(text, &mut std::io::stdin())?;
+    team_send_text(ctx, to, &text)
+}
+
+/// 본문을 그대로 보낸다(`-`도 글자 그대로). MCP 도구는 stdin이 프로토콜이라 이것만 쓴다.
+pub fn team_send_text(ctx: &Ctx, to: &str, text: &str) -> CliResult {
+    let tag = session_tag(ctx)?;
     let to = if to.trim() == "all" {
         json!("all")
     } else {
@@ -598,12 +604,18 @@ pub fn team_plan_input(source: &str, stdin: &mut dyn Read) -> CliResult<Value> {
 }
 
 pub fn team_plan(ctx: &Ctx, source: &str, stdin: &mut dyn Read) -> CliResult {
-    let (tag, key) = leader_ids(ctx)?;
+    leader_ids(ctx)?;
     let plan = team_plan_input(source, stdin)?;
+    team_plan_value(ctx, &plan)
+}
+
+/// 이미 읽은 계획 JSON을 낸다(MCP 도구).
+pub fn team_plan_value(ctx: &Ctx, plan: &Value) -> CliResult {
+    let (tag, key) = leader_ids(ctx)?;
     let conn = Conn::load(&ctx.runtime_path)?;
     conn.post_with_headers(
         "/api/team/plan",
-        &plan,
+        plan,
         &[(TAG_HEADER, tag), (LEADER_HEADER, key)],
     )
     .map(|_| ())

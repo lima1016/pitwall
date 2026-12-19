@@ -19,7 +19,7 @@ use crate::project::Project;
 use crate::pty::{self, Attachment, PtyError, PtyManager, SpawnSpec};
 use crate::session::Session;
 use crate::session::registry::{Board, DismissError, StopError};
-use crate::team::{leader_brief, team_brief};
+use crate::team::{Via, leader_brief_via, team_brief, team_brief_via};
 
 /// 처음 띄울 때 터미널 크기. 클라이언트가 붙으면 resize로 맞춘다.
 const INITIAL_COLS: u16 = 120;
@@ -790,8 +790,9 @@ fn team_launch_args(
     let leader = team.leader_key.is_some();
     let brief = match (allow_rules, leader) {
         (false, _) => String::new(),
-        (true, true) => leader_brief(exe, &team.name, name, &team.mates),
-        (true, false) => team_brief(
+        (true, true) => leader_brief_via(Via::Tools, exe, &team.name, name, &team.mates),
+        (true, false) => team_brief_via(
+            Via::Tools,
             exe,
             &team.name,
             name,
@@ -806,7 +807,33 @@ fn team_launch_args(
 const MEMBER_CMDS: [&str; 5] = ["send:*", "members", "tasks", "done:*", "failed:*"];
 const LEADER_ONLY: [&str; 5] = ["plan:*", "task:*", "ask:*", "approve:*", "deny:*"];
 
-/// 팀원 인자: 기본 팀 도구 막기, 허용 규칙(팀 명령만), 안내 덧붙이기.
+/// 팀원 세션에만 붙이는 MCP 서버 (`pitwall mcp`, DESIGN.md 4.5). 비밀값은 싣지 않고 환경 변수 이름만
+/// `${…}`로 적는다(Claude Code가 세션 환경에서 채운다). 리더만 리더 키 자리를 받는다.
+fn team_mcp_config(exe: &Path, leader: bool) -> String {
+    let mut env = serde_json::json!({
+        "PITWALL_SESSION_TAG": format!("${{{}}}", crate::pty::SESSION_TAG_ENV),
+        "PITWALL_HOME": "${PITWALL_HOME:-}",
+    });
+    if leader {
+        env["PITWALL_LEADER_KEY"] = "${PITWALL_LEADER_KEY}".into();
+    }
+    serde_json::json!({
+        "mcpServers": {
+            "pitwall": {
+                "type": "stdio",
+                "command": exe.display().to_string(),
+                "args": ["mcp"],
+                "env": env,
+                "alwaysLoad": true,
+            }
+        }
+    })
+    .to_string()
+}
+
+/// 팀원 인자: 기본 팀 도구 막기, pitwall MCP 도구와 허용 규칙(팀 명령만), 안내 덧붙이기.
+/// 셸 규칙은 MCP 서버가 뜨지 않았을 때를 위한 Bash 것만 둔다. PowerShell `& "<exe>"`에는
+/// 와일드카드 허용 규칙이 맞지 않는다(DESIGN.md 결정 기록 2026-12-19).
 fn team_args(exe: &Path, brief: &str, allow_rules: bool, leader: bool) -> Vec<String> {
     let mut args = vec![
         "--disallowedTools".to_owned(),
@@ -814,6 +841,8 @@ fn team_args(exe: &Path, brief: &str, allow_rules: bool, leader: bool) -> Vec<St
         "ListAgents".to_owned(),
     ];
     if allow_rules {
+        args.push("--mcp-config".to_owned());
+        args.push(team_mcp_config(exe, leader));
         let posix = paths::git_bash_form(exe);
         let exe = exe.display();
         let cmds: Vec<&str> = MEMBER_CMDS
@@ -821,12 +850,9 @@ fn team_args(exe: &Path, brief: &str, allow_rules: bool, leader: bool) -> Vec<St
             .chain(LEADER_ONLY.into_iter().filter(|_| leader))
             .collect();
         args.push("--allowedTools".to_owned());
+        args.push("mcp__pitwall__*".to_owned());
         for cmd in &cmds {
             args.push(format!("Bash(\"{exe}\" team {cmd})"));
-        }
-        // Windows의 Claude Code는 PowerShell로도 실행한다. 같은 명령만 허용한다.
-        for cmd in &cmds {
-            args.push(format!("PowerShell(& \"{exe}\" team {cmd})"));
         }
         // Git Bash에서는 `/c/…`로 바꿔 쓴다. Bash 규칙은 글자 그대로 맞춘다 (DESIGN.md 4.5).
         if let Some(posix) = posix {
@@ -2058,14 +2084,15 @@ mod tests {
         let a = &spec.args;
         assert_eq!(&a[..2], ["--settings", "/h/s.json"]);
         assert_eq!(&a[2..5], ["--disallowedTools", "SendMessage", "ListAgents"]);
-        assert_eq!(a[5], "--allowedTools");
-        assert_eq!(a[16], "--append-system-prompt");
-        assert_eq!(&a[18..], ["--", "go"]);
-        assert_eq!(a.len(), 20);
+        assert_eq!(a[5], "--mcp-config");
+        assert_eq!(&a[7..9], ["--allowedTools", "mcp__pitwall__*"]);
+        assert_eq!(a[14], "--append-system-prompt");
+        assert_eq!(&a[16..], ["--", "go"]);
+        assert_eq!(a.len(), 18);
     }
 
     #[test]
-    fn team_brief_arg_follows_append_system_prompt_and_contains_exe() {
+    fn team_brief_arg_follows_append_system_prompt_and_names_tools() {
         let exe = Path::new("/x/pitwall");
         let spec = team_spec(exe, None, None);
         let i = spec
@@ -2073,7 +2100,13 @@ mod tests {
             .iter()
             .position(|a| a == "--append-system-prompt")
             .unwrap();
-        assert!(spec.args[i + 1].contains("/x/pitwall"));
+        // MCP 도구가 붙는 Claude 팀원은 도구 이름으로 안내한다.
+        assert!(
+            spec.args[i + 1].contains("team_send 도구"),
+            "{}",
+            spec.args[i + 1]
+        );
+        assert!(!spec.args[i + 1].contains("/x/pitwall"));
     }
 
     #[test]
@@ -2083,13 +2116,49 @@ mod tests {
         let win = r"C:\Users\홍 길동\Program Files (x86)\pitwall.exe";
         let posix = "/c/Users/홍 길동/Program Files (x86)/pitwall.exe";
         let cmds = ["send:*", "members", "tasks", "done:*", "failed:*"];
+        assert_eq!(args[3], "--mcp-config");
+        let config: serde_json::Value = serde_json::from_str(&args[4]).unwrap();
+        assert_eq!(config["mcpServers"]["pitwall"]["command"], win);
+        assert_eq!(args[5], "--allowedTools");
+        assert_eq!(args[6], "mcp__pitwall__*");
         for (i, cmd) in cmds.iter().enumerate() {
-            assert_eq!(args[4 + i], format!(r#"Bash("{win}" team {cmd})"#));
-            assert_eq!(args[9 + i], format!(r#"PowerShell(& "{win}" team {cmd})"#));
-            assert_eq!(args[14 + i], format!(r#"Bash("{posix}" team {cmd})"#));
+            assert_eq!(args[7 + i], format!(r#"Bash("{win}" team {cmd})"#));
+            assert_eq!(args[12 + i], format!(r#"Bash("{posix}" team {cmd})"#));
         }
-        assert_eq!(args[19], "--append-system-prompt");
-        assert_eq!(args[20], "b");
+        assert!(
+            !args.iter().any(|a| a.starts_with("PowerShell(")),
+            "{args:?}"
+        );
+        assert_eq!(args[17], "--append-system-prompt");
+        assert_eq!(args[18], "b");
+    }
+
+    /// MCP 설정에는 비밀값을 싣지 않고 `${…}`로만 적는다. 리더만 리더 키 자리를 받는다.
+    #[test]
+    fn mcp_config_names_env_without_values() {
+        let config = |leader| {
+            let args = team_args(Path::new("/x/pitwall"), "b", true, leader);
+            let i = args.iter().position(|a| a == "--mcp-config").unwrap();
+            serde_json::from_str::<serde_json::Value>(&args[i + 1]).unwrap()
+        };
+        let member = config(false);
+        let server = &member["mcpServers"]["pitwall"];
+        assert_eq!(server["type"], "stdio");
+        assert_eq!(server["command"], "/x/pitwall");
+        assert_eq!(server["args"], serde_json::json!(["mcp"]));
+        assert_eq!(server["alwaysLoad"], true);
+        assert_eq!(
+            server["env"],
+            serde_json::json!({
+                "PITWALL_SESSION_TAG": "${PITWALL_SESSION_TAG}",
+                "PITWALL_HOME": "${PITWALL_HOME:-}",
+            })
+        );
+        let leader = config(true);
+        assert_eq!(
+            leader["mcpServers"]["pitwall"]["env"]["PITWALL_LEADER_KEY"],
+            "${PITWALL_LEADER_KEY}"
+        );
     }
 
     #[test]
@@ -2124,12 +2193,8 @@ mod tests {
         let (m, _) = team_launch_args(Path::new("claude.exe"), exe, &team_named("팀"), None);
         assert!(in_args);
         for cmd in ["plan:*", "tasks", "task:*", "ask:*", "approve:*", "deny:*"] {
-            for form in [
-                format!("Bash(\"/x/pitwall\" team {cmd})"),
-                format!("PowerShell(& \"/x/pitwall\" team {cmd})"),
-            ] {
-                assert!(l.contains(&form), "{form} missing in {l:?}");
-            }
+            let form = format!("Bash(\"/x/pitwall\" team {cmd})");
+            assert!(l.contains(&form), "{form} missing in {l:?}");
         }
         for cmd in ["approve:*", "deny:*", "plan:*", "task:*", "ask:*"] {
             assert!(!m.iter().any(|a| a.contains(&format!("team {cmd}"))));
