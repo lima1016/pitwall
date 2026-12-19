@@ -14,6 +14,7 @@ part 'coni.dart';
 part 'crew_eyes.dart';
 part 'mong_painter.dart';
 part 'mong_actions.dart';
+part 'mong_joints.dart';
 part 'somi_painter.dart';
 
 double _pulse(double t, double width) => t.abs() >= width ? 0 : .5 + .5 * cos(pi * t / width);

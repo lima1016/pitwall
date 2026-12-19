@@ -12,6 +12,8 @@ import 'package:pitwall_app/pet/pet_settings.dart';
 import 'package:pitwall_app/pet/pet_mood.dart';
 import 'package:pitwall_app/theme/tokens.dart';
 
+typedef _SampleMotion = Future<List<int>> Function(double);
+
 const _frame = ValueKey('crew-frame');
 Future<void> showPet(WidgetTester tester, BuiltinPet pet, PetMood mood, {bool reduce = false}) async {
   await tester.pumpWidget(
@@ -201,23 +203,106 @@ void main() {
     );
   });
 
-  testWidgets('완료 원반은 오른쪽 위에서 몽이에게 날아온다', (tester) async {
+  Future<_SampleMotion> showMotion(WidgetTester tester, PetMood mood, MongMotion motion) async {
     final clock = ValueNotifier(0.0);
     addTearDown(clock.dispose);
     await tester.pumpWidget(
       Center(
         child: RepaintBoundary(
           key: _frame,
-          child: crewPicture(BuiltinPet.mong, PetMood.done, 136, clock: clock, mongMotion: MongMotion.frisbee),
+          child: crewPicture(BuiltinPet.mong, mood, 136, clock: clock, mongMotion: motion),
         ),
       ),
     );
     final context = tester.element(find.byKey(_frame));
-    await tester.runAsync(() => precacheImage(const AssetImage('assets/pets/mong-actions-done.png'), context));
-    Future<int> rightEdge(double t) async {
+    await tester.runAsync(() => precacheImage(AssetImage('assets/pets/mong-actions-${mood.name}.png'), context));
+    return (double t) async {
       clock.value = t;
       await tester.pump();
-      final rgba = await pixels(tester);
+      return pixels(tester);
+    };
+  }
+
+  // 60Hz에서 자세가 바뀌는 한 프레임의 픽셀 차이로 화면 전체가 튀는 회귀를 잡는다.
+  for (final (mood, motion, times) in [
+    (PetMood.waiting, MongMotion.bark, [.3, .52, .78, 1.0, 1.35]),
+    (PetMood.idle, MongMotion.plush, [.45, .92, 1.25, 1.55, 3.55, 4.0]),
+    (PetMood.working, MongMotion.typing, [.17, .33, .53, 1.46, 2.0]),
+    (PetMood.waiting, MongMotion.bell, [.38, .78, 1.02, 1.33, 1.58]),
+    (PetMood.working, MongMotion.read, [.63, 1.13, 1.54, 2.08]),
+    (PetMood.done, MongMotion.horn, [.18, .36, .78]),
+  ]) {
+    testWidgets('몽이 ${motion.name} 동작에서 자세가 바뀌어도 몸 전체가 튀지 않는다', (tester) async {
+      final sample = await showMotion(tester, mood, motion);
+
+      Future<double> change(double from, double to) async {
+        final before = await sample(from);
+        final after = await sample(to);
+        var delta = 0;
+        for (var i = 0; i < before.length; i++) {
+          delta += (before[i] - after[i]).abs();
+        }
+        return delta / (255 * before.length);
+      }
+
+      for (final t in times) {
+        expect(await change(t - 1 / 120, t + 1 / 120), lessThan(.065), reason: '$t초');
+      }
+      if (motion == MongMotion.horn) {
+        // 피리를 물고 있는 동안 실제로 펴졌다가 다시 말려야 한다.
+        Future<int> tip(double t) async {
+          final rgba = await sample(t);
+          for (var x = 135; x > 0; x--) {
+            // 날리는 꽃가루 한 조각은 피리 끝보다 가늘다.
+            var thickness = 0;
+            for (var y = 48; y < 70; y++) {
+              if (rgba[(136 * y + x) * 4 + 3] > 150) thickness++;
+              if (thickness >= 5) return x;
+            }
+          }
+          return 0;
+        }
+
+        final extended = await tip(.54);
+        expect(extended, greaterThan(113));
+        expect(await tip(.37), lessThan(extended - 10));
+        expect(await tip(.77), lessThan(extended - 10));
+      }
+      if (motion == MongMotion.read) {
+        expect(await change(1.21, 1.48), greaterThan(.01), reason: '앞발로 종이를 넘기는 중에도 움직인다');
+      }
+    });
+  }
+
+  testWidgets('몽이가 공을 쫓아 뛰는 동안 공은 먼저 튀었다가 앞발 쪽으로 내려온다', (tester) async {
+    final sample = await showMotion(tester, PetMood.idle, MongMotion.ball);
+    Future<Offset> ball(double t) async {
+      final rgba = await sample(t);
+      var sum = Offset.zero;
+      var count = 0;
+      for (var y = 70; y < 125; y++) {
+        for (var x = 74; x < 136; x++) {
+          final i = (136 * y + x) * 4;
+          if (rgba[i] > 170 && rgba[i] - rgba[i + 1] > 93 && rgba[i + 3] > 200) {
+            sum += Offset(x.toDouble(), y.toDouble());
+            count++;
+          }
+        }
+      }
+      expect(count, greaterThan(35));
+      return sum / count.toDouble();
+    }
+
+    final up = await ball(.88);
+    final down = await ball(1.19);
+    expect(down.dx, lessThan(up.dx - 6));
+    expect(down.dy, greaterThan(up.dy + 8));
+  });
+
+  testWidgets('완료 원반은 오른쪽 위에서 몽이에게 날아온다', (tester) async {
+    final sample = await showMotion(tester, PetMood.done, MongMotion.frisbee);
+    Future<int> rightEdge(double t) async {
+      final rgba = await sample(t);
       for (var x = 135; x >= 0; x--) {
         for (var y = 0; y < 48; y++) {
           if (rgba[(136 * y + x) * 4 + 3] > 170) return x;
