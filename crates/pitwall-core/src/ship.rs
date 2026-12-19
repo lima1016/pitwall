@@ -411,20 +411,35 @@ pub fn commit(root: &Path, paths: &[String], message: &str) -> Result<Committed,
     }
     // 경로가 많으면 명령줄(Windows 32K)을 넘으므로 stdin으로 넘긴다. 와일드카드로 읽지 않는다.
     let spec: Vec<u8> = paths.iter().flat_map(|p| p.bytes().chain([0])).collect();
-    let add = git::git_write(
+    // `git rm`으로 이미 스테이지된 삭제는 index에도 폴더에도 없어 `add`가 pathspec 오류를 낸다.
+    // `add`에서만 빼고, 커밋 pathspec에는 남긴다.
+    let staged_gone = git::git_readonly(
         root,
-        &[
-            "--literal-pathspecs",
-            "add",
-            "-A",
-            "--pathspec-from-file=-",
-            "--pathspec-file-nul",
-        ],
-        Some(spec.clone()),
-        WRITE_TIMEOUT,
-    )
-    .map_err(run_failed)?;
-    check(&add)?;
+        &["diff", "--cached", "--name-only", "--diff-filter=D", "-z"],
+    )?;
+    let staged_gone: std::collections::HashSet<&str> =
+        staged_gone.split('\0').filter(|p| !p.is_empty()).collect();
+    let to_add: Vec<u8> = paths
+        .iter()
+        .filter(|p| !staged_gone.contains(p.as_str()))
+        .flat_map(|p| p.bytes().chain([0]))
+        .collect();
+    if !to_add.is_empty() {
+        let add = git::git_write(
+            root,
+            &[
+                "--literal-pathspecs",
+                "add",
+                "-A",
+                "--pathspec-from-file=-",
+                "--pathspec-file-nul",
+            ],
+            Some(to_add),
+            WRITE_TIMEOUT,
+        )
+        .map_err(run_failed)?;
+        check(&add)?;
+    }
     // 메시지는 stdin을 pathspec이 쓰므로 임시 파일로. 끝나면 지운다.
     let msg_file =
         std::env::temp_dir().join(format!("pitwall-commit-{}.txt", uuid::Uuid::new_v4()));
@@ -760,6 +775,17 @@ mod tests {
             files.lines().collect::<Vec<_>>(),
             ["A\t[a].txt", "D\ta.txt"]
         );
+    }
+
+    #[test]
+    fn commits_a_deletion_already_staged_with_git_rm() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = setup(tmp.path());
+        std::fs::write(app.join("b.txt"), "new\n").unwrap();
+        run(&app, &["rm", "-q", "a.txt"]);
+        commit(&app, &["a.txt".into(), "b.txt".into()], "chore: 지움").unwrap();
+        let files = run(&app, &["show", "--name-status", "--format=", "HEAD"]);
+        assert_eq!(files.lines().collect::<Vec<_>>(), ["D\ta.txt", "A\tb.txt"]);
     }
 
     #[test]

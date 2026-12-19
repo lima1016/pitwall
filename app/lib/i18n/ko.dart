@@ -1093,8 +1093,6 @@ class KoStrings extends Strings {
   @override
   final resumeForgetTip = '목록에서 지우기 — git·폴더는 그대로';
   @override
-  final resumeForget = '지우기';
-  @override
   final historyInterrupted = '끊김';
 
   @override

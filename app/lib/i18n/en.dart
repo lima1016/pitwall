@@ -1113,8 +1113,6 @@ class EnStrings extends Strings {
   @override
   final resumeForgetTip = 'Remove from list — git and folders stay';
   @override
-  final resumeForget = 'Remove';
-  @override
   final historyInterrupted = 'Interrupted';
 
   @override

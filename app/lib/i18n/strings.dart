@@ -542,7 +542,6 @@ abstract class Strings {
 
   String get resumeAction;
   String get resumeForgetTip;
-  String get resumeForget;
 
   /// [기록] 탭 맨 위 끊긴 세션 표시 (서버가 다시 켜지기 전에 끝나지 않은 pitwall 세션).
   String get historyInterrupted;
