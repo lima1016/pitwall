@@ -2483,6 +2483,7 @@ class BoardController extends ChangeNotifier {
     _generation++;
     _timer?.cancel();
     _teardown();
+    pty.dispose();
     memory.dispose();
     jira.dispose();
     teams.dispose();

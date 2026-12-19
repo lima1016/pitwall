@@ -410,9 +410,21 @@ class PtyHub {
     if (_isSuspended) _resume();
   }
 
+  /// 허브를 버릴 때(컨트롤러가 바뀌거나 닫힐 때) 남은 타이머를 멈춘다.
+  void dispose() {
+    _hiddenTimer?.cancel();
+    _hiddenTimer = null;
+    _flushTimer?.cancel();
+    _flushTimer = null;
+  }
+
   void _suspend() {
     _hiddenTimer = null;
     _isSuspended = true;
+    _pending.clear();
+    _pendingReset.clear();
+    _pendingCount = 0;
+    _pendingBytes = 0;
     _flushTimer?.cancel();
     _flushTimer = null;
     _heldSince = null;
@@ -422,6 +434,11 @@ class PtyHub {
         ..release();
     }
     _heldFeeds.clear();
+    // 화면 지우기는 진단에서 멈춤 후보(reset)로 세지 않는다.
+    diag.hiddenDetach(_detachAll);
+  }
+
+  void _detachAll() {
     for (final tag in _entries.keys.toList()) {
       final entry = _entries.remove(tag)!;
       if (entry.attached && (_send?.call({'type': 'pty.detach', 'session_id': tag}) ?? false)) _detached.add(tag);
@@ -865,6 +882,11 @@ class PtyHub {
   }
 
   bool resize(String tag, int cols, int rows) {
+    if (_isSuspended) {
+      // 뗀 동안은 보내지 않고 기억만 한다. 다시 붙일 때 이 크기를 보낸다.
+      (_entries[tag] ?? _suspended[tag])?.lastSize = (cols, rows);
+      return false;
+    }
     final entry = _entries[tag];
     if (entry != null) {
       entry.lastSize = (cols, rows);
