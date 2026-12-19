@@ -114,6 +114,15 @@ impl MessageLog {
         self.teams.get(team)?.iter().find(|m| m.id == id)
     }
 
+    /// `id`보다 뒤에 기록된 그 팀 메시지.
+    pub fn after(&self, team: &str, id: u64) -> impl Iterator<Item = &TeamMessage> {
+        self.teams
+            .get(team)
+            .into_iter()
+            .flatten()
+            .filter(move |m| m.id > id)
+    }
+
     pub fn recent(&self, team: &str) -> Vec<TeamMessage> {
         self.teams
             .get(team)

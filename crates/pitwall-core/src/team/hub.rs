@@ -101,7 +101,7 @@ struct Item {
     sid: SessionId,
     from_name: Option<String>,
     text: String,
-    /// 작업 배정이면 그 번호. 리더가 빠지면 아직 안 넣은 배정은 버린다.
+    /// 작업 배정이면 그 번호(보고·안내는 없음). 리더가 빠지면 아직 안 넣은 배정은 버린다.
     task: Option<u32>,
 }
 
@@ -111,6 +111,8 @@ struct Extra {
     kind: MessageKind,
     task: Option<u32>,
     notice: bool,
+    /// 작업 배정이다(큐 항목에 작업 번호를 단다). 보고·안내는 메시지에만 번호를 단다.
+    dispatch: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -268,7 +270,7 @@ impl State {
                         sid: s.id.clone(),
                         from_name: paste_from.clone(),
                         text: paste.clone(),
-                        task: extra.task,
+                        task: extra.task.filter(|_| extra.dispatch),
                     },
                 ));
             }
@@ -321,6 +323,25 @@ impl State {
             self.set_delivery(bus, &p.team, p.msg, &item.sid, DeliveryState::Cancelled);
         }
         Some(p)
+    }
+
+    /// 그 팀의 아직 안 넣은 배정(`task`면 그 번호만)을 큐에서 빼고 `cancelled`로 둔다. 작업 장부는 건드리지 않는다
+    /// (닫힌 작업이나 옛 계획의 배정이 같은 번호의 새 작업을 닫거나 실패시키지 않게).
+    fn cancel_dispatches(&mut self, bus: &EventBus, team: &str, task: Option<u32>) {
+        let mut gone = Vec::new();
+        for slot in self.slots.values_mut() {
+            slot.queue.retain(|i| {
+                let stale =
+                    i.team == team && i.task.is_some() && (task.is_none() || i.task == task);
+                if stale {
+                    gone.push((i.msg, i.sid.clone()));
+                }
+                !stale
+            });
+        }
+        for (msg, sid) in gone {
+            self.set_delivery(bus, team, msg, &sid, DeliveryState::Cancelled);
+        }
     }
 
     /// 큐에서 빠진 것이 배정이고 그 작업이 아직 `running`이면 `failed`("배정 취소")로 둔다.
@@ -753,12 +774,12 @@ impl TeamHub {
             return Err(TeamError::Paused);
         }
         // 끝나지 않은 작업이 없으면 1번부터 새 계획(작업 한도도 새로).
-        let plan = match t.plan.clone() {
+        let (plan, fresh) = match t.plan.clone() {
             Some(mut p) if p.has_open() => {
                 p.replace(input, &names).map_err(plan_err)?;
-                p
+                (p, false)
             }
-            _ => propose(input, &names).map_err(plan_err)?,
+            _ => (propose(input, &names).map_err(plan_err)?, true),
         };
         let text = format!(
             "작업 {}개 · 새 팀원 {}명",
@@ -784,6 +805,9 @@ impl TeamHub {
         st.all_told.remove(&team.id);
         let t = t.clone();
         self.publish_team(&t);
+        if fresh {
+            st.cancel_dispatches(&self.bus, &team.id, None);
+        }
         let name = leader.name.clone().unwrap_or_else(|| leader.id.clone());
         Ok(st.push_note(
             &self.bus,
@@ -971,7 +995,13 @@ impl TeamHub {
             if ask.answer.is_some() {
                 return Err(TeamError::AlreadyAnswered);
             }
-            let (question, task) = (ask.text.clone(), ask.task);
+            let question = ask.text.clone();
+            // 같은 번호로 더 새 질문이 있으면 이 질문의 작업은 이미 없어졌다(취소·새 계획): 작업은 건드리지 않는다.
+            let task = ask.task.filter(|&id| {
+                !st.log
+                    .after(team_id, msg)
+                    .any(|m| m.kind == MessageKind::Ask && m.task == Some(id))
+            });
             let answered = st
                 .log
                 .set_answer(team_id, msg, text.clone())
@@ -1269,6 +1299,7 @@ impl TeamHub {
             let all_done = plan.all_done();
             let t = t.clone();
             self.publish_team(&t);
+            st.cancel_dispatches(&self.bus, &team.id, Some(task));
             let word = if ok { "끝" } else { "실패" };
             let body = match result {
                 Some(r) => format!("작업 {task} {word}: {}", escape_invisible(&r)),
@@ -1284,6 +1315,7 @@ impl TeamHub {
                     kind: MessageKind::Task,
                     task: Some(task),
                     notice: false,
+                    dispatch: false,
                 },
             );
             // 리더가 마지막 작업을 닫으면(`lead`가 빈 목록) 리더가 이미 아니 안내하지 않고 `all_told`도 두지 않는다.
@@ -1300,6 +1332,7 @@ impl TeamHub {
                         kind: MessageKind::Task,
                         task: None,
                         notice: true,
+                        dispatch: false,
                     },
                 );
             }
@@ -1389,6 +1422,7 @@ impl TeamHub {
                             kind: MessageKind::Task,
                             task: Some(id),
                             notice: false,
+                            dispatch: true,
                         },
                     );
                     tag
@@ -1721,6 +1755,7 @@ impl TeamHub {
                     kind: MessageKind::Task,
                     task: None,
                     notice: true,
+                    dispatch: false,
                 },
             );
         }
@@ -4839,5 +4874,89 @@ mod tests {
         assert_eq!(e.hub.lock().perms.len(), 1);
         e.hub.delete(&e.team).unwrap();
         assert!(e.hub.lock().perms.is_empty());
+    }
+
+    // ---- R23: 새 계획에서 옛 배정·질문이 같은 번호 작업을 건드리지 않는다 ----
+
+    #[tokio::test(start_paused = true)]
+    async fn closed_task_drops_its_queued_dispatch_and_fresh_plan_is_untouched() {
+        use super::super::TaskStatus;
+        let e = Env::new();
+        let lead = e.leader();
+        let api = e.member("sa", "api");
+        // 사용자가 치던 입력 뒤에 배정이 줄을 선다.
+        e.hub.on_user_input("sa", b"ab");
+        e.run_plan(lead, &[("서버", "api", &[])]);
+        assert_eq!(e.task_status(1), TaskStatus::Running);
+        assert_eq!(e.wrote("sa", "작업 1:"), 0);
+        let old = e
+            .said()
+            .into_iter()
+            .find(|m| m.kind == MessageKind::Task && m.to == ["sa"])
+            .unwrap();
+        // 리더가 닫는다: 줄 선 옛 배정은 취소로 빠진다.
+        e.hub.report(lead, 1, true, None).unwrap();
+        assert!(e.hub.queue(&e.team).unwrap().iter().all(|w| w.id != old.id));
+        assert_eq!(e.state(old.id, "sa"), DeliveryState::Cancelled);
+        // 1번부터 새 계획. 새 1번은 옛 배정에 닫히거나 실패하지 않는다.
+        e.status("sa", api, Status::Working);
+        e.run_plan(lead, &[("화면", "api", &[])]);
+        assert_eq!(e.task_status(1), TaskStatus::Ready);
+        e.status("sa", api, Status::Idle);
+        e.hub.on_user_input("sa", b"\r");
+        after_enter().await;
+        assert_eq!(e.wrote("sa", "작업 1: 서버"), 0);
+        assert_eq!(e.task_status(1), TaskStatus::Running);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fresh_plan_drops_stale_dispatches_left_in_queue() {
+        use super::super::TaskStatus;
+        let e = Env::new();
+        let lead = e.leader();
+        let api = e.member("sa", "api");
+        e.hub.on_user_input("sa", b"ab");
+        e.run_plan(lead, &[("서버", "api", &[])]);
+        // 배정이 줄에 남은 채 작업만 닫힌 경우(다른 길로 닫힘)를 흉내 낸다.
+        {
+            let mut st = e.hub.lock();
+            let t = st.book.get_mut(&e.team).unwrap();
+            t.plan.as_mut().unwrap().cancel_run(1, "x");
+        }
+        assert_eq!(e.hub.queue(&e.team).unwrap().len(), 1);
+        e.status("sa", api, Status::Working);
+        e.hub
+            .submit_plan(
+                lead,
+                plan_input(serde_json::json!({"tasks": [{"title": "화면", "spec": "s", "assignee": "api"}]})),
+            )
+            .unwrap();
+        assert!(e.hub.queue(&e.team).unwrap().is_empty());
+        e.hub.start_plan(&e.team).unwrap();
+        e.status("sa", api, Status::Idle);
+        e.hub.on_user_input("sa", b"\r");
+        after_enter().await;
+        assert_eq!(e.wrote("sa", "작업 1: 서버"), 0);
+        assert_eq!(e.task_status(1), TaskStatus::Running);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stale_ask_answer_does_not_reopen_new_task_with_same_number() {
+        use super::super::TaskStatus;
+        let e = Env::new();
+        let lead = e.leader();
+        let api = e.member("sa", "api");
+        e.status("sa", api, Status::Working);
+        e.run_plan(lead, &[("서버", "api", &[])]);
+        let old = e.hub.ask(lead, "옛 질문", vec![], Some(1)).unwrap();
+        // 취소가 질문 중 작업을 지우고, 새 계획 1번에 새 질문.
+        e.hub.cancel_plan(&e.team).unwrap();
+        e.run_plan(lead, &[("화면", "api", &[])]);
+        let new = e.hub.ask(lead, "새 질문", vec![], Some(1)).unwrap();
+        assert_eq!(e.task_status(1), TaskStatus::Asking);
+        e.hub.answer_ask(&e.team, old.id, "옛 답").unwrap();
+        assert_eq!(e.task_status(1), TaskStatus::Asking);
+        e.hub.answer_ask(&e.team, new.id, "새 답").unwrap();
+        assert_eq!(e.task_status(1), TaskStatus::Ready);
     }
 }

@@ -611,6 +611,7 @@ async fn spawn_members(
         }
         let tag = launched.session.origin.tag();
         if join_launched(&st, &tl, launched).is_err() {
+            failed();
             continue;
         }
         wait_first_hook(&st.board, tag).await;
