@@ -315,36 +315,40 @@ class _DiffReviewState extends State<DiffReview> {
       ),
       child: Row(
         children: [
-          Flexible(
-            child: Text(
-              _path,
-              key: const ValueKey('review-path'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: F.code(size: 12, color: p.fg),
+          // 경로·기준이 남는 폭을 다 쓰고, [터미널로]는 오른쪽 끝에 붙는다.
+          Expanded(
+            child: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    _path,
+                    key: const ValueKey('review-path'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: F.code(size: 12, color: p.fg),
+                  ),
+                ),
+                if (base != null) ...[
+                  const SizedBox(width: S.s3),
+                  Flexible(
+                    child: Text(
+                      base,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: F.text(size: 11.5, color: p.muted),
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
-          if (base != null) ...[
-            const SizedBox(width: S.s3),
-            Flexible(
-              child: Text(
-                base,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: F.text(size: 11.5, color: p.muted),
-              ),
-            ),
-          ],
-          const Spacer(),
-          Flexible(
-            flex: 2,
-            child: PwButton(
-              key: const ValueKey('review-close'),
-              label: L.reviewClose,
-              icon: Icons.close,
-              kind: ButtonKind.secondary,
-              onPressed: () => c.closeReview(widget.session.key),
-            ),
+          const SizedBox(width: S.s2),
+          PwButton(
+            key: const ValueKey('review-close'),
+            label: L.reviewClose,
+            icon: Icons.close,
+            kind: ButtonKind.secondary,
+            onPressed: () => c.closeReview(widget.session.key),
           ),
         ],
       ),
@@ -514,12 +518,14 @@ class _DiffReviewState extends State<DiffReview> {
               ),
             );
           }
+          // 개수·안내가 남는 폭을 쓰고 버튼들은 오른쪽 끝에 모인다. 대상 이름이 길면 대상 칸만 줄인다.
           return Row(
             spacing: S.s2,
             children: [
-              Flexible(child: count),
+              count,
               Expanded(child: hint() ?? const SizedBox.shrink()),
-              for (final action in actions) Flexible(child: action),
+              if (picker != null) ConstrainedBox(constraints: const BoxConstraints(maxWidth: 220), child: picker),
+              for (final action in actions) if (action != picker) action,
             ],
           );
         },
