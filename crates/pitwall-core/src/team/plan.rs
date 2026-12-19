@@ -312,8 +312,8 @@ impl Plan {
 
     /// 새 계획으로 바꾼다. 입력은 전체 목록이다(번호 = 순서).
     /// - `Proposed`: 그냥 통째로 바꾼다. 사용자 확인 전이라 항상 `true`.
-    /// - `Started`: `Running`·`Done`·`Failed` 작업은 같은 번호에 같은 내용(제목·spec·담당·deps)으로
-    ///   있어야 하고(아니면 `running_task_changed`) 상태·결과를 그대로 둔다. 나머지는 새 작업으로 바뀐다.
+    /// - `Started`: `Running`·`Asking`·`Done`·`Failed` 작업은 같은 번호에 같은 내용(제목·spec·담당·deps)으로
+    ///   있어야 하고(아니면 `running_task_changed`) 상태·결과를 그대로 둔다. 나머지(`Pending`·`Ready`)는 새 작업으로 바뀐다.
     ///   새 팀원이 있으면 `Proposed`로 돌아가고 `true`(다시 확인 필요)를 돌려준다.
     ///
     /// 실패하면 장부는 그대로다.
@@ -324,7 +324,10 @@ impl Plan {
             for old in &self.tasks {
                 if !matches!(
                     old.status,
-                    TaskStatus::Running | TaskStatus::Done | TaskStatus::Failed
+                    TaskStatus::Running
+                        | TaskStatus::Asking
+                        | TaskStatus::Done
+                        | TaskStatus::Failed
                 ) {
                     continue;
                 }
@@ -600,6 +603,23 @@ mod tests {
         // 다시 시작해도 돌고 있는 것은 건드리지 않는다.
         p.start();
         assert_eq!(status(&p), [Done, Running, Pending]);
+    }
+
+    #[test]
+    fn replace_keeps_asking_task() {
+        use TaskStatus::*;
+        let m = ["api"];
+        let mut p = started(vec![ts("api", &[]), ts("api", &[])]);
+        p.ask(1);
+        let changed = input(vec![ts("ui", &[]), ts("api", &[])], vec![]);
+        assert_eq!(
+            code(p.replace(changed, &["api", "ui"])),
+            "running_task_changed"
+        );
+        assert_eq!(status(&p), [Asking, Ready]);
+        let same = input(vec![ts("api", &[]), ts("api", &[1])], vec![]);
+        assert!(!p.replace(same, &m).unwrap());
+        assert_eq!(status(&p), [Asking, Pending]);
     }
 
     #[test]
