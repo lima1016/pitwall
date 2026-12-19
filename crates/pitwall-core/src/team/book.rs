@@ -141,6 +141,8 @@ pub enum TeamError {
     InvalidPlan(&'static str),
     #[error("request body is too large")]
     TooLarge,
+    #[error("wrong approval code")]
+    BadCode,
 }
 
 /// 이름 `all`과 쉼표는 `team send`의 받는 사람 표기와 겹쳐 안 된다.

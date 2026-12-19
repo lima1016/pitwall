@@ -531,6 +531,7 @@ pub fn team_error_line(code: &str) -> String {
         "leader_taken" => "this team already has a leader",
         "invalid_body" => "the request is malformed",
         "not_found" => "no such request",
+        "bad_code" => "wrong approval code; copy it from the [팀 · 권한 …] notice",
         other => return format!("request failed: {other}"),
     };
     line.to_owned()
@@ -652,11 +653,18 @@ pub fn team_ask(ctx: &Ctx, question: &str, options: &[String], task: Option<u32>
     .map_err(team_error)
 }
 
-/// `team approve|deny <요청 id> <이유>`. 이유는 필수(clap이 막는다).
-pub fn team_permission(ctx: &Ctx, request: &str, allow: bool, reason: &str) -> CliResult {
+/// `team approve|deny <요청 id> <코드> <이유>`. 코드·이유는 필수(clap이 막는다).
+pub fn team_permission(
+    ctx: &Ctx,
+    request: &str,
+    code: &str,
+    allow: bool,
+    reason: &str,
+) -> CliResult {
     let (tag, key) = leader_ids(ctx)?;
     let body = json!({
         "request": request,
+        "code": code,
         "decision": if allow { "allow" } else { "deny" },
         "reason": reason,
     });
