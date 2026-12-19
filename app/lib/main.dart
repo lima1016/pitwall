@@ -458,7 +458,9 @@ class _MainSlotState extends State<_MainSlot> {
   late final AppLifecycleListener _life;
 
   void _visibility(AppLifecycleState? state) {
-    widget.controller.pty.setForeground(state == null || state == AppLifecycleState.resumed);
+    widget.controller.pty
+      ..setForeground(state == null || state == AppLifecycleState.resumed)
+      ..setHidden(state == AppLifecycleState.hidden || state == AppLifecycleState.paused);
   }
 
   @override

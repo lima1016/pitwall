@@ -735,6 +735,230 @@ void main() {
     });
   });
 
+  group('창이 숨은 지 오래되면 모두 뗀다 (사용자 결정 2026-12-19)', () {
+    const after = Duration(seconds: 60);
+
+    testWidgets('60초 전에 다시 보이면 아무것도 떼지 않는다', (tester) async {
+      final hub = PtyHub(hiddenDetachAfter: after);
+      final wire = Wire();
+      hub.connected(wire.send);
+      final view = FakeView();
+      hub.subscribe('t1', view);
+      hub.setHidden(true);
+      await tester.pump(after - const Duration(seconds: 1));
+      hub.setHidden(false);
+      await tester.pump(after * 2);
+      expect(wire.ofType('pty.detach'), isEmpty);
+      expect(wire.ofType('pty.attach'), hasLength(1));
+      expect(view.resets, 0);
+      hub.handleOutput('t1', b64('a'));
+      expect(view.text, 'a');
+    });
+
+    testWidgets('숨은 채로 60초가 지나면 모두 detach하고 해석하지 않는다', (tester) async {
+      final hub = PtyHub(hiddenDetachAfter: after);
+      final wire = Wire();
+      hub.connected(wire.send);
+      final a = FakeView(), b = FakeView();
+      hub.subscribe('t1', a);
+      hub.subscribe('t2', b);
+      hub.handleOutput('t1', b64('old'));
+      hub.setHidden(true);
+      hub.setHidden(true); // 같은 상태가 다시 와도 타이머를 새로 걸지 않는다.
+      await tester.pump(after);
+      expect(wire.ofType('pty.detach'), [
+        {'type': 'pty.detach', 'session_id': 't1'},
+        {'type': 'pty.detach', 'session_id': 't2'},
+      ]);
+      expect(a.resets, 1, reason: '숨은 동안 화면을 비운다');
+      expect(hub.bufferedBytes('t1'), 0);
+      // 서버가 detach를 받기 전에 보낸 출력도 그리지 않는다.
+      hub.handleOutput('t1', b64('late'));
+      await tester.pump(after);
+      expect(a.writes, isEmpty);
+      expect(wire.ofType('pty.attach'), hasLength(2), reason: '숨은 동안 다시 붙이지 않는다');
+    });
+
+    testWidgets('뒤 박자로 모아 둔 출력도 버리고, 뗀 뒤에는 타이머가 남지 않는다', (tester) async {
+      final hub = PtyHub(hiddenDetachAfter: after, outputInterval: const Duration(milliseconds: 40));
+      hub.connected(Wire().send);
+      final view = FakeView();
+      hub.subscribe('t1', view);
+      hub
+        ..setForeground(false)
+        ..setHidden(true);
+      await tester.pump(after - const Duration(milliseconds: 100));
+      hub.handleOutput('t1', b64('held'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(hub.backgroundOutputInterval * 2);
+      expect(view.writes, isEmpty);
+      expect(hub.queuedChunks('t1'), 0);
+      // testWidgets는 끝날 때 남은 타이머가 있으면 실패한다.
+    });
+
+    testWidgets('다시 보이면 화면이 남은 터미널만 attach하고 reset으로 다시 그린다', (tester) async {
+      final hub = PtyHub(hiddenDetachAfter: after);
+      final wire = Wire();
+      hub.connected(wire.send);
+      final shown = FakeView();
+      hub.subscribe('t1', shown);
+      hub.resize('t1', 80, 24);
+      // 숨은 탭: 화면을 비우라는 요청을 받으면 스스로 구독을 뗀다(TerminalRelay가 숨었을 때와 같다).
+      late final void Function() unsub;
+      final kept = _DropOnReset(() => unsub());
+      unsub = hub.subscribe('t2', kept);
+      hub.setHidden(true);
+      await tester.pump(after);
+      wire.sent.clear();
+
+      hub.setHidden(false);
+      expect(wire.sent, [
+        {'type': 'pty.attach', 'session_id': 't1'},
+        {'type': 'pty.resize', 'session_id': 't1', 'cols': 80, 'rows': 24},
+      ]);
+      hub.handleOutput('t1', b64('screen'), reset: true);
+      expect(shown.text, 'screen');
+      hub.handleOutput('t1', b64('!'));
+      expect(shown.text, 'screen!');
+      expect(hub.input('t1', 'x'), isTrue);
+      hub.focus('t1');
+      expect(shown.focuses, 1);
+
+      // 숨은 탭은 다시 열 때 새로 붙는다.
+      hub.subscribe('t2', FakeView());
+      expect(wire.ofType('pty.attach').last, {'type': 'pty.attach', 'session_id': 't2'});
+    });
+
+    testWidgets('뗀 동안 연 화면은 다시 보일 때 attach한다', (tester) async {
+      final hub = PtyHub(hiddenDetachAfter: after);
+      final wire = Wire();
+      hub.connected(wire.send);
+      final view = FakeView();
+      hub.subscribe('t1', view);
+      hub.setHidden(true);
+      await tester.pump(after);
+      final unsub = hub.subscribe('t1', view);
+      hub.subscribe('t3', FakeView());
+      expect(wire.ofType('pty.attach'), hasLength(1), reason: '숨은 동안에는 attach하지 않는다');
+      unsub();
+      hub.setHidden(false);
+      expect(wire.ofType('pty.attach').skip(1), [
+        {'type': 'pty.attach', 'session_id': 't3'},
+      ]);
+    });
+
+    testWidgets('59초에 돌아왔다 다시 숨으면 60초를 처음부터 다시 잰다', (tester) async {
+      final hub = PtyHub(hiddenDetachAfter: after);
+      final wire = Wire();
+      hub.connected(wire.send);
+      hub.subscribe('t1', FakeView());
+      hub.setHidden(true);
+      await tester.pump(after - const Duration(seconds: 1));
+      hub
+        ..setHidden(false)
+        ..setHidden(true);
+      await tester.pump(after - const Duration(seconds: 1));
+      expect(wire.ofType('pty.detach'), isEmpty);
+      await tester.pump(const Duration(seconds: 1));
+      expect(wire.ofType('pty.detach'), hasLength(1));
+    });
+
+    testWidgets('뗀 동안 다시 연결되면 attach하지 않고, 다시 보일 때 새 연결로 attach한다', (tester) async {
+      final hub = PtyHub(hiddenDetachAfter: after);
+      final first = Wire();
+      hub.connected(first.send);
+      final view = FakeView();
+      hub.subscribe('t1', view);
+      hub.setHidden(true);
+      await tester.pump(after);
+      hub.disconnected();
+      final second = Wire();
+      hub.connected(second.send);
+      expect(second.sent, isEmpty);
+      hub.resize('t1', 100, 30);
+      expect(second.sent, isEmpty, reason: '뗀 동안은 크기도 보내지 않는다');
+      hub.setHidden(false);
+      expect(second.sent, [
+        {'type': 'pty.attach', 'session_id': 't1'},
+        {'type': 'pty.resize', 'session_id': 't1', 'cols': 100, 'rows': 30},
+      ]);
+      hub.handleOutput('t1', b64('screen'), reset: true);
+      expect(view.text, 'screen');
+    });
+
+    testWidgets('연결이 끊긴 채로 다시 보이면 연결될 때 attach한다', (tester) async {
+      final hub = PtyHub(hiddenDetachAfter: after);
+      hub.connected(Wire().send);
+      final view = FakeView();
+      hub.subscribe('t1', view);
+      hub.setHidden(true);
+      await tester.pump(after);
+      hub
+        ..disconnected()
+        ..setHidden(false);
+      final wire = Wire();
+      hub.connected(wire.send);
+      expect(wire.ofType('pty.attach'), [
+        {'type': 'pty.attach', 'session_id': 't1'},
+      ]);
+      hub.handleOutput('t1', b64('back'), reset: true);
+      expect(view.text, 'back');
+    });
+
+    testWidgets('뗄 때 아직 모르는 id로 잡아 둔 출력도 버린다', (tester) async {
+      final hub = PtyHub(hiddenDetachAfter: after);
+      hub.connected(Wire().send);
+      final view = FakeView();
+      hub.subscribe('tag', view);
+      hub.handleOutput('claude-1', b64('pending'));
+      hub.setHidden(true);
+      await tester.pump(after);
+      hub.setHidden(false);
+      hub.noteSession(owned('claude-1', 'tag'));
+      expect(view.text, isEmpty);
+    });
+
+    testWidgets('뗄 때의 화면 지우기는 진단에서 reset으로 세지 않는다', (tester) async {
+      final hub = PtyHub(hiddenDetachAfter: after);
+      hub.connected(Wire().send);
+      hub.subscribe('t1', _DiagResetView());
+      diag.start(const DiagEnv(appVersion: '0.0.0', os: 'test', locale: 'ko_KR', dpr: 1));
+      hub.setHidden(true);
+      await tester.pump(after);
+      final s = diag.stop()!;
+      expect(s.terminalResets, 0);
+      expect(s.hiddenDetaches, 1);
+    });
+
+    testWidgets('dispose하면 숨은 뒤 걸어 둔 타이머가 남지 않는다', (tester) async {
+      final hub = PtyHub(hiddenDetachAfter: after);
+      final wire = Wire();
+      hub.connected(wire.send);
+      hub.subscribe('t1', FakeView());
+      hub
+        ..setHidden(true)
+        ..dispose();
+      await tester.pump(after * 2);
+      expect(wire.ofType('pty.detach'), isEmpty);
+    });
+
+    testWidgets('포커스만 잃은 창(inactive)은 떼지 않는다', (tester) async {
+      final hub = PtyHub(hiddenDetachAfter: after);
+      final wire = Wire();
+      hub.connected(wire.send);
+      final view = FakeView();
+      hub.subscribe('t1', view);
+      hub
+        ..setForeground(false)
+        ..setHidden(false);
+      await tester.pump(after * 2);
+      expect(wire.ofType('pty.detach'), isEmpty);
+      hub.handleOutput('t1', b64('a'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(view.text, 'a');
+    });
+  });
+
   group('큰 출력은 잘라서 이벤트 루프를 돌려 가며 넘긴다 (다시 붙을 때 그려 둔 화면)', () {
     /// 손으로 돌리는 "다음 차례".
     final turns = <void Function()>[];
@@ -1032,4 +1256,25 @@ void main() {
     hub.handleOutput('keep', b64('still mapped'));
     expect(view.text, 'still mapped');
   });
+}
+
+/// 숨은 탭 화면: 지우라는 요청을 받으면 구독을 뗀다.
+class _DropOnReset extends FakeView {
+  _DropOnReset(this.drop);
+  final void Function() drop;
+
+  @override
+  void reset() {
+    super.reset();
+    drop();
+  }
+}
+
+/// 실제 칸처럼 지울 때 진단에 reset을 남긴다.
+class _DiagResetView extends FakeView {
+  @override
+  void reset() {
+    super.reset();
+    diag.terminalReset();
+  }
 }
