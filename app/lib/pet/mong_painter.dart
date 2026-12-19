@@ -13,7 +13,7 @@ class _Mong {
     final idle = mood == PetMood.idle, work = mood == PetMood.working, done = mood == PetMood.done;
     // 완료 시계가 1.1초에 멈출 때 꽃가루까지 사라져야 한다.
     final t = done ? min(seconds / 1.1, 1.0) * 1.42 : seconds;
-    final q = t % 4.6;
+    final q = t % MongMotion.cycle;
     final flight = done ? max(0.0, 1 - pow((t - .53) / .31, 2).toDouble()) : 0.0;
     final h = 60 * flight;
     c.drawOval(
@@ -112,7 +112,7 @@ class _Mong {
   }
 
   void waiting(double q) {
-    final phase = q * 2 * pi / 4.6;
+    final phase = q * 2 * pi / MongMotion.cycle;
     final tap = _pulse(q - .87, .24) + .88 * _pulse(q - 1.4, .23);
     final lift = _pulse(q - 1.12, 1.1);
     final peek = _pulse(q - 2.93, .77), bob = _pulse(q - 3.88, .28);

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:path_parsing/path_parsing.dart';
 
+import 'mong_motion.dart';
 import 'pet_mood.dart';
 import 'pet_settings.dart';
 
@@ -12,6 +13,8 @@ part 'crew_parts.dart';
 part 'coni.dart';
 part 'crew_eyes.dart';
 part 'mong_painter.dart';
+part 'mong_actions.dart';
+part 'mong_joints.dart';
 part 'somi_painter.dart';
 
 double _pulse(double t, double width) => t.abs() >= width ? 0 : .5 + .5 * cos(pi * t / width);
@@ -23,8 +26,15 @@ class CrewPainter extends CustomPainter {
       pet == BuiltinPet.somi ||
       pet == BuiltinPet.bunny && (mood == PetMood.working || mood == PetMood.waiting);
 
-  CrewPainter({required this.pet, required this.mood, required this.image, required this.clock, required this.start})
-    : super(repaint: clock);
+  CrewPainter({
+    required this.pet,
+    required this.mood,
+    required this.image,
+    required this.clock,
+    required this.start,
+    this.mongMotion,
+  }) : super(repaint: clock);
+  final MongMotion? mongMotion;
   final BuiltinPet pet;
   final PetMood mood;
   final ui.Image image;
@@ -40,7 +50,12 @@ class CrewPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(CrewPainter old) =>
-      old.image != image || old.pet != pet || old.mood != mood || old.clock != clock || old.start != start;
+      old.image != image ||
+      old.pet != pet ||
+      old.mood != mood ||
+      old.clock != clock ||
+      old.start != start ||
+      old.mongMotion != mongMotion;
   @override
   void paint(Canvas canvas, Size size) {
     canvas.save();
@@ -52,7 +67,13 @@ class CrewPainter extends CustomPainter {
     }
     if (pet == BuiltinPet.mong) {
       canvas.scale(size.width / 640, size.height / 640);
-      _Mong(canvas, image).draw(mood, seconds);
+      final mong = _Mong(canvas, image);
+      final motion = mongMotion;
+      if (motion == null || motion.row == null) {
+        mong.draw(mood, seconds);
+      } else {
+        mong.action(motion, seconds);
+      }
       canvas.restore();
       return;
     }
