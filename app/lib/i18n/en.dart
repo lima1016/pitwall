@@ -2233,6 +2233,10 @@ class EnStrings extends Strings {
   @override
   final claudePermHint = 'Applies to new Claude sessions. Auto lets Claude Code approve safe requests itself; Allow all never asks.';
   @override
+  final leaderApprovalTitle = 'Leader approves member permissions';
+  @override
+  final leaderApprovalHint = 'Off: only you answer.';
+  @override
   final settingsClaudeDesc = 'Default agent, connection status and linked accounts';
   @override
   String settingsVersionFooter(String version) => 'pitwall v$version';
