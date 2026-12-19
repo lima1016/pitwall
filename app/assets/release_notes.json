@@ -1,5 +1,28 @@
 [
   {
+    "version": "1.4.0",
+    "date": "2026-12-20",
+    "features": [
+      { "head": true, "ko": "리더 세션이 일을 작업으로 나눠 팀원을 띄우고, 계획 확인·질문·권한 처리를 채널 카드로 보입니다.", "en": "A leader session splits work into tasks and starts teammates; plans, questions and permissions show as channel cards." },
+      { "head": true, "ko": "[파일] 탭에서 고른 파일을 바로 커밋·푸시하고 PR(GitLab은 MR)을 만들 수 있습니다.", "en": "Commit and push picked files and open a PR (an MR on GitLab) right from the Files tab." },
+      { "ko": "GitLab 계정을 연결하면 MR과 CI 상태가 보입니다.", "en": "Connect a GitLab account to see MRs and CI status." },
+      { "ko": "설정에서 새 Claude 세션의 권한 모드를 고를 수 있습니다.", "en": "Pick the permission mode for new Claude sessions in Settings." },
+      { "ko": "worktree 정리 창에서 브랜치도 함께 지우거나 강제로 지울 수 있습니다.", "en": "The worktree cleanup dialog can also delete the branch or force the removal." },
+      { "ko": "몽이가 기본 펫이 되고, 상황에 따라 짖기·인형 놀이 같은 동작을 합니다.", "en": "Mongi is now the default pet and barks or plays with toys depending on what is happening." }
+    ],
+    "fixes": [
+      { "ko": "pitwall이 띄우지 않은 세션은 더 이상 보드에 올리지 않습니다.", "en": "Sessions pitwall did not start no longer appear on the board." },
+      { "ko": "세션 hook을 exe 대신 http로 보내 PC 부담을 줄였습니다.", "en": "Session hooks go over http instead of starting an exe, easing the load on your PC." },
+      { "ko": "창이 1분 넘게 숨어 있으면 터미널을 떼어 메모리를 줄입니다.", "en": "Terminals detach after the window is hidden for a minute, saving memory." },
+      { "ko": "서버가 갑자기 꺼진 뒤 남은 세션 프로세스를 다음 시작 때 정리합니다(Windows).", "en": "Session processes left behind after a server crash are cleaned up on the next start (Windows)." },
+      { "ko": "pitwall 세션 안의 프로그램은 읽기와 팀 명령만 쓸 수 있습니다(Windows).", "en": "Programs inside a pitwall session can only read and use team commands (Windows)." },
+      { "ko": "zip 파일로 직접 업데이트할 때도 서명을 확인하고 낮은 버전은 거절합니다.", "en": "Updating from a zip file now checks the signature and refuses older versions." },
+      { "ko": "진단용 터미널 출력 기록에 글자 내용을 남기지 않고, 하루가 지나면 지웁니다.", "en": "The diagnostic terminal trace no longer keeps text and is deleted after a day." },
+      { "ko": "main에서 커밋한 뒤 푸시로 넘어가지 않거나 git rm으로 지운 파일 커밋이 실패하던 문제를 고쳤습니다.", "en": "Fixed committing on main not moving on to push, and commits failing for files removed with git rm." },
+      { "ko": "기록 탭 버튼이 한 줄에 들어가고, worktree 탭의 헷갈리던 숫자를 뺐습니다.", "en": "History tab buttons fit on one line, and the confusing worktree tab count is gone." }
+    ]
+  },
+  {
     "version": "1.3.0",
     "date": "2026-12-19",
     "features": [
@@ -73,17 +96,5 @@
       { "ko": "Codex의 훅 연결 상태가 알 수 없음으로 남는 문제를 고쳤습니다.", "en": "Fixed a connection check that could leave Codex hook status unknown." },
       { "ko": "Windows 콘솔 인코딩에 따라 설치 파일 서명 확인이 실패하는 문제를 고쳤습니다.", "en": "Fixed Windows installer signature checks on systems with different console encodings." }
     ]
-  },
-  {
-    "version": "0.10.0",
-    "date": "2026-12-13",
-    "features": [
-      { "head": true, "ko": "세션을 팀으로 묶고 채널에서 함께 대화", "en": "Group sessions into a team and talk in one channel" },
-      { "head": true, "ko": "팀원끼리도 메시지를 주고받음", "en": "Team members message each other" },
-      { "ko": "팀원마다 이름·맡을 일·헬멧 그림", "en": "Each member gets a name, a job and a helmet" },
-      { "ko": "팀원의 승인 요청을 채널에서 바로 답함", "en": "Answer members' permission requests in the channel" },
-      { "ko": "새 앱 아이콘과 로고", "en": "New app icon and logo" }
-    ],
-    "fixes": []
   }
 ]
