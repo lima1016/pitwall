@@ -230,11 +230,38 @@ class FakeController extends BoardController {
   }
 
   @override
-  Future<WorktreeRemoved> removeWorktree(String projectId, String path, {bool ignoredOk = false, bool linksOk = false}) {
-    worktreeOps.add((['remove', if (ignoredOk) 'ignored-ok', if (linksOk) 'links-ok'].join('-'), path));
+  Future<WorktreeRemoved> removeWorktree(
+    String projectId,
+    String path, {
+    bool ignoredOk = false,
+    bool linksOk = false,
+    bool force = false,
+    bool deleteBranch = false,
+  }) {
+    worktreeOps.add(
+      (
+        [
+          'remove',
+          if (ignoredOk) 'ignored-ok',
+          if (linksOk) 'links-ok',
+          if (force) 'force',
+          if (deleteBranch) 'delete-branch',
+        ].join('-'),
+        path,
+      ),
+    );
     removeProjects.add(projectId);
     final f = onRemove;
-    return f == null ? super.removeWorktree(projectId, path, ignoredOk: ignoredOk, linksOk: linksOk) : f(path);
+    return f == null
+        ? super.removeWorktree(
+            projectId,
+            path,
+            ignoredOk: ignoredOk,
+            linksOk: linksOk,
+            force: force,
+            deleteBranch: deleteBranch,
+          )
+        : f(path);
   }
 
   /// 있으면 새 세션 요청을 서버 대신 받는다: 요청과 칸을 기록하고, 돌려준 세션을 실제 컨트롤러처럼 연다.

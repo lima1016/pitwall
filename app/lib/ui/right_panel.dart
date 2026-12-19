@@ -15,7 +15,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
-import '../api/client.dart' show ApiException, ignoredFiles, isWorktreeGone, linkPaths;
+import '../api/client.dart' show ApiException, changedLines, ignoredFiles, isWorktreeGone, linkPaths;
 import '../api/launch_types.dart';
 import '../api/project_types.dart';
 import '../api/types.dart';
@@ -30,7 +30,7 @@ import 'context_chip.dart';
 import 'context_menu.dart';
 import 'files_tab.dart';
 import 'history_tab.dart';
-import 'dialog_kit.dart' show showConfirm;
+import 'dialog_kit.dart' show showConfirm, showConfirmWithCheck;
 import 'new_session_dialog.dart';
 import 'sidebar_tree.dart' show MainFolderBadge;
 import 'system_open.dart' show exploreFolder;
@@ -190,6 +190,9 @@ class _RightPanelState extends State<RightPanel> {
   /// 프로젝트별 정리 못 하는 worktree의 이유 (경로 키 → 이유). 이름 툴팁 둘째 줄.
   Map<String, Map<String, CleanBlock>> _blocked = const {};
 
+  /// 프로젝트별 안 합친 worktree의 기준에 없는 커밋 수 (경로 키 → 수). 정리 확인 창에 보인다.
+  Map<String, Map<String, int>> _unmerged = const {};
+
   /// 프로젝트별 보관됨 브랜치 (worktree 없는 안 합친 브랜치, 서버가 준 순서).
   Map<String, List<String>> _archived = const {};
 
@@ -256,6 +259,7 @@ class _RightPanelState extends State<RightPanel> {
       _readKey = null;
       _cleanables = const {};
       _blocked = const {};
+      _unmerged = const {};
       _archived = const {};
       _reloadTimer?.cancel();
       _reloadIds.clear();
@@ -330,6 +334,7 @@ class _RightPanelState extends State<RightPanel> {
     final errors = <String, String>{};
     final cleanables = <String, List<String>>{};
     final blocked = <String, Map<String, CleanBlock>>{};
+    final unmerged = <String, Map<String, int>>{};
     final archived = <String, List<String>>{};
     var next = 0;
     Future<void> worker() async {
@@ -342,6 +347,7 @@ class _RightPanelState extends State<RightPanel> {
           final report = await cleanable;
           cleanables[id] = report.paths;
           blocked[id] = {for (final (path, why) in report.blocked) pathKey(path): why};
+          unmerged[id] = {for (final e in report.unmerged.entries) pathKey(e.key): e.value};
           archived[id] = report.archived;
         } on Object catch (e) {
           // git 아닌 프로젝트는 오류가 아니다: 흐린 한 줄만.
@@ -359,6 +365,7 @@ class _RightPanelState extends State<RightPanel> {
         _errors = {..._errors}..removeWhere((id, _) => only.contains(id))..addAll(errors);
         _cleanables = {..._cleanables}..removeWhere((id, _) => only.contains(id))..addAll(cleanables);
         _blocked = {..._blocked}..removeWhere((id, _) => only.contains(id))..addAll(blocked);
+        _unmerged = {..._unmerged}..removeWhere((id, _) => only.contains(id))..addAll(unmerged);
         _archived = {..._archived}..removeWhere((id, _) => only.contains(id))..addAll(archived);
       });
       return;
@@ -368,6 +375,7 @@ class _RightPanelState extends State<RightPanel> {
       _errors = errors;
       _cleanables = cleanables;
       _blocked = blocked;
+      _unmerged = unmerged;
       _archived = archived;
       _loading = false;
     });
@@ -405,23 +413,21 @@ class _RightPanelState extends State<RightPanel> {
   Future<void> _op(
     ProjectSummary pr,
     Worktree w, {
-    required String title,
-    required String body,
-    required String confirmLabel,
-    required bool danger,
+    /// 확인 창. null이면 취소, 아니면 창의 체크 값.
+    required Future<bool?> Function() ask,
     /// (알릴 말, 지워졌는지). 지워졌으면 다시 읽기 전에 줄을 뺀다.
-    required Future<(String?, bool)> Function() run,
+    required Future<(String?, bool)> Function(bool checked) run,
   }) async {
     final k = pathKey(w.path);
     if (_working.contains(k)) return;
-    final ok = await showConfirm(context, title: title, body: body, confirmLabel: confirmLabel, danger: danger);
-    if (!ok || !mounted) return;
+    final checked = await ask();
+    if (checked == null || !mounted) return;
     setState(() => _working.add(k));
     String? message;
     var failed = false;
     var removed = false;
     try {
-      (message, removed) = await run();
+      (message, removed) = await run(checked);
     } on Object catch (e) {
       failed = true;
       message = L.rpOpFailed(c.errorText(e));
@@ -463,21 +469,62 @@ class _RightPanelState extends State<RightPanel> {
     );
   }
 
-  Future<void> _cleanup(ProjectSummary pr, Worktree w) => _op(
-    pr,
-    w,
-    title: L.rpCleanup,
-    body: L.rpCleanupConfirm(w.path),
-    confirmLabel: L.rpCleanup,
-    danger: true,
-    run: () async {
-      Future<bool> ask(String body) =>
-          showConfirm(context, title: L.rpCleanup, body: body, confirmLabel: L.rpCleanup, danger: true);
+  /// 브랜치가 기준에 합쳐졌는지: 정리 가능이거나, 막힌 이유가 합쳐짐 검사 뒤의 것이면 합쳐졌다(서버 `cleanable` 순서).
+  /// 안 합쳤으면 false, 모르면(못 읽음·기준 브랜치 등) null.
+  bool? _merged(String projectId, String key) {
+    if ((_cleanables[projectId] ?? const []).any((p) => pathKey(p) == key)) return true;
+    return switch (_blocked[projectId]?[key]) {
+      CleanBlock.notMerged => false,
+      CleanBlock.missing || CleanBlock.noCommits || CleanBlock.changes || CleanBlock.link || CleanBlock.ignored => true,
+      _ => null,
+    };
+  }
+
+  /// 정리: 안 합친 브랜치면 [브랜치도 지우기] 체크가 있는 창, 아니면 확인 창.
+  /// 서버가 막으면(링크·무시된 파일·커밋 안 된 변경) 한 번 더 묻고 다시 보낸다.
+  Future<void> _cleanup(ProjectSummary pr, Worktree w) {
+    final k = pathKey(w.path);
+    final branch = w.branch;
+    final merged = _merged(pr.id, k);
+    return _op(
+      pr,
+      w,
+      ask: () async => merged == false && branch != null
+          ? showConfirmWithCheck(
+              context,
+              title: L.rpCleanup,
+              body: L.rpCleanupConfirmFolder(w.path),
+              checkLabel: L.rpDeleteBranchToo(branch),
+              hint: L.rpUnmergedLost(_unmerged[pr.id]?[k]),
+              confirmLabel: L.rpCleanup,
+            )
+          : await showConfirm(
+                  context,
+                  title: L.rpCleanup,
+                  body: merged == true && branch != null
+                      ? L.rpCleanupConfirmMerged(w.path, branch)
+                      : L.rpCleanupConfirm(w.path),
+                  confirmLabel: L.rpCleanup,
+                  danger: true,
+                )
+              ? false
+              : null,
+      run: (deleteBranch) async {
+      Future<bool> ask(String body, {String? title}) =>
+          showConfirm(context, title: title ?? L.rpCleanup, body: body, confirmLabel: title ?? L.rpCleanup, danger: true);
       var ignoredOk = false;
       var linksOk = false;
+      var force = false;
       while (true) {
         try {
-          final r = await c.removeWorktree(pr.id, w.path, ignoredOk: ignoredOk, linksOk: linksOk);
+          final r = await c.removeWorktree(
+            pr.id,
+            w.path,
+            ignoredOk: ignoredOk,
+            linksOk: linksOk,
+            force: force,
+            deleteBranch: deleteBranch,
+          );
           return (r.branchDeleted ? L.rpCleaned(r.branch) : L.rpCleanedKeptBranch(r.branch), true);
         } on Object catch (e) {
           // 다른 곳에서 이미 지웠다: 알릴 것 없이 다시 읽는다.
@@ -487,7 +534,12 @@ class _RightPanelState extends State<RightPanel> {
           final links = linkPaths(e);
           // git이 무시하는 파일(.env 등)이 있다: 한 번 더 묻고 지운다 (#255).
           final files = ignoredFiles(e);
-          if (!linksOk && links != null) {
+          // 커밋 안 된 변경이 있다: 강제로 지울지 묻는다.
+          final changes = changedLines(e);
+          if (!force && changes != null) {
+            if (!await ask(L.rpCleanupChanges(changes), title: L.rpForceDelete)) return (null, false);
+            force = true;
+          } else if (!linksOk && links != null) {
             if (!await ask(L.rpCleanupLinks(links))) return (null, false);
             linksOk = true;
           } else if (!ignoredOk && files != null) {
@@ -499,7 +551,8 @@ class _RightPanelState extends State<RightPanel> {
         }
       }
     },
-  );
+    );
+  }
 
   /// 보이는 프로젝트의 정리 가능 경로 (프로젝트 순서, 그 안은 서버가 준 순서).
   /// 같은 경로가 두 프로젝트에 나오면 먼저 나온 프로젝트 것만 둔다 ([_allBody]와 같다).

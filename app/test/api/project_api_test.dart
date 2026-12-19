@@ -291,7 +291,8 @@ void main() {
       server.body = {
         'paths': ['C:/git/app-a', '', 3, 'C:/git/app-b'],
         'blocked': [
-          {'path': 'C:/git/app-x', 'reason': 'not_merged'},
+          {'path': 'C:/git/app-x', 'reason': 'not_merged', 'unmerged': 3},
+          {'path': 'C:/git/app-w', 'reason': 'not_merged', 'unmerged': 'x'},
           {'path': 'C:/git/app-y', 'reason': 'no_commits'},
           {'path': 'C:/git/app-l', 'reason': 'locked'},
           {'path': 'C:/git/app-z', 'reason': 'someday'},
@@ -308,15 +309,29 @@ void main() {
       expect(r.paths, ['C:/git/app-a', 'C:/git/app-b']);
       expect(r.blocked, [
         ('C:/git/app-x', CleanBlock.notMerged),
+        ('C:/git/app-w', CleanBlock.notMerged),
         ('C:/git/app-y', CleanBlock.noCommits),
         ('C:/git/app-l', CleanBlock.locked),
       ]);
       expect(r.archived, ['wip']);
+      expect(r.unmerged, {'C:/git/app-x': 3}, reason: '안 합친 커밋 수, 이상한 값은 없는 것으로');
       expect(server.requests.single.method, 'GET');
       expect(server.requests.single.path, '/api/projects/p%201/worktrees/cleanable');
       expect(parseCleanable('x').paths, isEmpty);
       expect(parseCleanable({'paths': 'C:/x'}).paths, isEmpty);
       expect(parseCleanable({'paths': <String>[]}).blocked, isEmpty, reason: '옛 서버는 blocked가 없다');
+    });
+
+    test('POST worktrees/remove: 확인한 것만 본문에 넣는다. 409 changes는 줄로 읽는다', () async {
+      server.body = {'branch': 'feat/x', 'branch_deleted': true};
+      final r = await api.removeWorktree('p1', 'C:/git/app-x', force: true, deleteBranch: true);
+      expect(r.branchDeleted, isTrue);
+      expect(server.requests.single.body, {'path': 'C:/git/app-x', 'force': true, 'delete_branch': true});
+      expect(
+        changedLines(const ApiException(409, 'x', {'error': 'x', 'changes': [' M a.rs']})),
+        [' M a.rs'],
+      );
+      expect(changedLines(const ApiException(409, 'locked')), isNull);
     });
   });
 

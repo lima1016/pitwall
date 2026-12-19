@@ -664,6 +664,22 @@ class EnStrings extends Strings {
   String rpCleanupConfirm(String path) =>
       'Delete the folder $path (git worktree remove). A merged branch is deleted too; an unmerged branch is kept.';
   @override
+  String rpCleanupConfirmMerged(String path, String branch) => 'Delete the folder $path and the $branch branch.';
+  @override
+  String rpCleanupConfirmFolder(String path) => 'Delete the folder $path.';
+  @override
+  String rpDeleteBranchToo(String branch) => 'Also delete the $branch branch';
+  @override
+  String rpUnmergedLost(int? n) => switch (n) {
+    null => 'Unmerged commits will be lost.',
+    1 => '1 unmerged commit will be lost.',
+    _ => '$n unmerged commits will be lost.',
+  };
+  @override
+  final rpForceDelete = 'Force delete';
+  @override
+  String rpCleanupChanges(List<String> lines) => 'Uncommitted changes will be lost.\n\n${lines.join('\n')}';
+  @override
   String rpCleaned(String branch) => 'Removed the worktree and the $branch branch.';
   @override
   String rpCleanedKeptBranch(String branch) =>

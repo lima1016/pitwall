@@ -816,6 +816,10 @@ pub enum WorktreeOpError {
     /// 지금 상태로는 할 수 없다(커밋 안 된 변경, 살아 있는 세션 등). 아무것도 바꾸지 않았다.
     #[error("{0}")]
     Blocked(String),
+    /// 커밋 안 된 변경이 있다(`git status --porcelain` 줄 몇 개). 확인을 받고 `force`로 다시 부르면
+    /// 지운다. 아무것도 바꾸지 않았다.
+    #[error("this worktree has uncommitted changes: {}", .0.join(", "))]
+    Changes(Vec<String>),
     /// git이 무시하는 파일이 있다(경로 몇 개). 확인을 받고 다시 부르면 지운다. 아무것도 바꾸지 않았다.
     #[error("this worktree has files git ignores: {}", .0.join(", "))]
     Ignored(Vec<String>),
@@ -894,10 +898,15 @@ const IGNORED_SHOWN: usize = 5;
 /// 정리 확인에 알릴 링크 수.
 const LINKS_SHOWN: usize = 5;
 
+/// 정리 확인에 알릴 커밋 안 된 변경 수.
+const CHANGES_SHOWN: usize = 5;
+
 /// worktree를 지우면 잃는 것: 커밋 안 된 변경과, git이 무시하는 파일([`REBUILDABLE`] 제외, #255).
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Dirt {
     changes: bool,
+    /// 커밋 안 된 변경의 `git status --porcelain` 줄(`XY path`), [`CHANGES_SHOWN`]개까지.
+    changed: Vec<String>,
     /// worktree 기준 경로(폴더는 `/`로 끝남), [`IGNORED_SHOWN`]개까지.
     ignored: Vec<String>,
 }
@@ -917,9 +926,21 @@ fn dirt(dir: &Path) -> Result<Dirt, GitError> {
         ],
     )?;
     let mut dirt = Dirt::default();
-    for entry in out.split('\0').filter(|e| !e.is_empty()) {
+    let mut entries = out.split('\0').filter(|e| !e.is_empty());
+    while let Some(entry) = entries.next() {
         let Some(path) = entry.strip_prefix("!! ") else {
             dirt.changes = true;
+            // 이름 바꿈·복사는 `-z`에서 원래 이름이 다음 항목으로 따로 온다.
+            if entry
+                .as_bytes()
+                .first()
+                .is_some_and(|x| matches!(x, b'R' | b'C'))
+            {
+                entries.next();
+            }
+            if dirt.changed.len() < CHANGES_SHOWN {
+                dirt.changed.push(entry.to_owned());
+            }
             continue;
         };
         let name = path.trim_end_matches('/').rsplit('/').next().unwrap_or("");
@@ -1036,6 +1057,9 @@ pub enum Blocked {
 pub struct BlockedWorktree {
     pub path: PathBuf,
     pub reason: Blocked,
+    /// [`Blocked::NotMerged`]일 때 기준에 없는 커밋 수. 못 세면 없음.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unmerged: Option<u32>,
 }
 
 /// 보관됨: 어느 worktree에도 없고 기준에 합쳐지지 않은 로컬 브랜치 (DESIGN.md 6장 `cleanable`).
@@ -1109,12 +1133,24 @@ fn cleanable_in(project: &Path, live: impl Fn(&Path) -> bool) -> Result<Cleanabl
         match reason {
             None => report.paths.push(w.path),
             Some(reason) => report.blocked.push(BlockedWorktree {
+                unmerged: match (reason, w.branch.as_deref()) {
+                    (Blocked::NotMerged, Some(b)) => unmerged_count(&main, b, &targets),
+                    _ => None,
+                },
                 path: w.path,
                 reason,
             }),
         }
     }
     Ok(report)
+}
+
+/// `branch`에만 있고 [`merge_targets`] 어디에도 없는 커밋 수. 없는 기준은 건너뛴다. 못 세면 `None`.
+fn unmerged_count(main: &Path, branch: &str, targets: &[String]) -> Option<u32> {
+    let source = format!("refs/heads/{branch}");
+    let mut args = vec!["rev-list", "--count", "--ignore-missing", &source, "--not"];
+    args.extend(targets.iter().map(String::as_str));
+    git_readonly(main, &args).ok()?.trim().parse().ok()
 }
 
 /// 보관됨 목록: 로컬 브랜치를 최근 커밋 순으로 한 번 읽고(`for-each-ref`), 체크아웃된 것·합쳐진 것·기준 브랜치를 뺀다.
@@ -1203,27 +1239,46 @@ fn never_committed(main: &Path, branch: &str) -> bool {
     )
 }
 
+/// [`remove_worktree`]에서 사용자가 확인한 것.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RemoveOptions {
+    /// git이 무시하는 파일([`Dirt`])도 지운다 (#255).
+    pub ignored_ok: bool,
+    /// 안의 링크·정션은 링크 자체만 먼저 지운다 (#198).
+    pub links_ok: bool,
+    /// 커밋 안 된 변경도 지운다(`git worktree remove --force`).
+    pub force: bool,
+    /// 기준에 합치지 않은 브랜치도 지운다(`branch -D`). 기준 브랜치는 지우지 않는다.
+    pub delete_branch: bool,
+}
+
 /// [`remove_worktree`] 결과.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Removed {
     pub branch: String,
-    /// 기준([`merged_into_base`])에 이미 합쳐진 브랜치라 지웠다. false면 브랜치는 남아 있다.
+    /// 브랜치를 지웠다(합쳐졌거나 [`RemoveOptions::delete_branch`]). false면 브랜치는 남아 있다.
     pub branch_deleted: bool,
 }
 
-/// worktree를 지운다(`--force` 없음). 브랜치는 [`merged_into_base`]일 때만 지운다:
-/// 메인 폴더 HEAD에 합쳐졌으면 `branch -d`, 다른 기준에만 합쳐졌으면 그 확인을 믿고 `branch -D`
+/// worktree를 지운다. 커밋 안 된 변경이 있으면 `force`일 때만 `--force`로 지운다.
+/// 브랜치는 [`merged_into_base`]면 늘, 아니면 `delete_branch`일 때만 지운다(기준 브랜치는 안 지움):
+/// 메인 폴더 HEAD에 합쳐졌으면 `branch -d`, 아니면 `branch -D`
 /// (`-d`는 HEAD·upstream만 보아 develop에 합쳐진 브랜치를 거절한다).
-/// `live_session`이면(그 경로에서 끝나지 않은 세션이 있음) 막는다. 확인은 부르는 쪽이 받는다.
+/// `live_session`이면(그 경로에서 끝나지 않은 세션이 있음) 강제여도 막는다. 확인은 부르는 쪽이 받는다.
 /// git이 무시하는 파일([`Dirt`])이 있으면 `ignored_ok`일 때만 지운다: `git worktree remove`는 묻지 않고 지운다 (#255).
 /// 안에 링크·정션이 있으면 `links_ok`일 때만 링크 자체를 먼저 지우고 정리한다 (#198).
 pub fn remove_worktree(
     project: &Path,
     path: &Path,
     live_session: bool,
-    ignored_ok: bool,
-    links_ok: bool,
+    opts: RemoveOptions,
 ) -> Result<Removed, WorktreeOpError> {
+    let RemoveOptions {
+        ignored_ok,
+        links_ok,
+        force,
+        delete_branch,
+    } = opts;
     let t = target(project, path)?;
     if live_session {
         return Err(WorktreeOpError::Blocked(
@@ -1236,11 +1291,8 @@ pub fn remove_worktree(
     } else {
         Dirt::default()
     };
-    if dirt.changes {
-        return Err(WorktreeOpError::Blocked(format!(
-            "'{}' has uncommitted changes. Commit or discard them first.",
-            t.branch
-        )));
+    if dirt.changes && !force {
+        return Err(WorktreeOpError::Changes(dirt.changed));
     }
     // git status는 무시된 폴더 안의 링크를 보지 않는다. `git worktree remove`가 링크 너머를 지우지 않게,
     // 확인을 받은 뒤 링크 자체만 먼저 지운다 (#198). 폴더가 이미 없으면 git은 기록만 지운다.
@@ -1300,10 +1352,12 @@ pub fn remove_worktree(
         return Err(unchecked(hit));
     }
     // 확인한 뒤에 잠겼으면 git이 거절한다: 같은 오류로 돌려준다.
-    if let Err(GitError(why)) = git_checked(
-        &t.main,
-        &["worktree".as_ref(), "remove".as_ref(), t.path.as_os_str()],
-    ) {
+    let mut remove: Vec<&std::ffi::OsStr> = vec!["worktree".as_ref(), "remove".as_ref()];
+    if dirt.changes {
+        remove.push("--force".as_ref());
+    }
+    remove.push(t.path.as_os_str());
+    if let Err(GitError(why)) = git_checked(&t.main, &remove) {
         return Err(if why.contains("locked working tree") {
             WorktreeOpError::Locked
         } else {
@@ -1311,9 +1365,11 @@ pub fn remove_worktree(
         });
     }
     let source = format!("refs/heads/{}", t.branch);
-    let merged = merged_into_base(&t.main, &t.branch, &merge_targets(&t.main));
-    // 합쳐진 브랜치를 못 지웠으면 "안 합쳐서 남김"과 섞지 않고 오류로 알린다. worktree는 이미 지워졌다.
-    if merged {
+    let targets = merge_targets(&t.main);
+    let delete = merged_into_base(&t.main, &t.branch, &targets)
+        || (delete_branch && !is_base_branch(&t.branch, &targets));
+    // 지울 브랜치를 못 지웠으면 "남김"과 섞지 않고 오류로 알린다. worktree는 이미 지워졌다.
+    if delete {
         let flag = if is_ancestor(&t.main, &source, "HEAD") {
             "-d"
         } else {
@@ -1325,7 +1381,7 @@ pub fn remove_worktree(
         );
         if let Err(GitError(why)) = deleted {
             return Err(WorktreeOpError::Blocked(format!(
-                "the worktree was removed, but deleting the merged branch '{}' failed: {}",
+                "the worktree was removed, but deleting the branch '{}' failed: {}",
                 t.branch,
                 why.trim()
             )));
@@ -1333,7 +1389,7 @@ pub fn remove_worktree(
     }
     Ok(Removed {
         branch: t.branch,
-        branch_deleted: merged,
+        branch_deleted: delete,
     })
 }
 
@@ -1455,7 +1511,7 @@ pub(crate) mod tests {
             marker.to_string_lossy().replace('\\', "/")
         );
         run(&repo, &["config", "core.fsmonitor", &cmd]);
-        remove_worktree(&repo, &wt, false, false, false).unwrap();
+        remove_worktree(&repo, &wt, false, RemoveOptions::default()).unwrap();
         assert!(!wt.exists());
         assert!(!marker.exists(), "fsmonitor 명령이 돌았다");
     }
@@ -1932,13 +1988,13 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let repo = repo_with_identity(dir.path());
         assert_eq!(
-            remove_worktree(&repo, &repo, false, false, false).unwrap_err(),
+            remove_worktree(&repo, &repo, false, RemoveOptions::default()).unwrap_err(),
             WorktreeOpError::MainFolder
         );
         let elsewhere = dir.path().join("not-a-worktree");
         std::fs::create_dir(&elsewhere).unwrap();
         assert_eq!(
-            remove_worktree(&repo, &elsewhere, false, false, false).unwrap_err(),
+            remove_worktree(&repo, &elsewhere, false, RemoveOptions::default()).unwrap_err(),
             WorktreeOpError::NotWorktree
         );
         let detached = dir.path().join("app-detached");
@@ -1953,7 +2009,7 @@ pub(crate) mod tests {
             ],
         );
         assert_eq!(
-            remove_worktree(&repo, &detached, false, false, false).unwrap_err(),
+            remove_worktree(&repo, &detached, false, RemoveOptions::default()).unwrap_err(),
             WorktreeOpError::NoBranch
         );
         assert!(detached.is_dir());
@@ -1967,16 +2023,86 @@ pub(crate) mod tests {
         add_worktree(&repo, &wt, "feat").unwrap();
 
         assert!(matches!(
-            remove_worktree(&repo, &wt, true, false, false),
+            remove_worktree(&repo, &wt, true, RemoveOptions::default()),
             Err(WorktreeOpError::Blocked(_))
         ));
         std::fs::write(wt.join("scratch.txt"), "s").unwrap();
-        assert!(matches!(
-            remove_worktree(&repo, &wt, false, false, false),
-            Err(WorktreeOpError::Blocked(_))
-        ));
+        assert_eq!(
+            remove_worktree(&repo, &wt, false, RemoveOptions::default()).unwrap_err(),
+            WorktreeOpError::Changes(vec!["?? scratch.txt".into()])
+        );
         assert!(wt.join("scratch.txt").exists());
         assert!(branch_exists(&repo, "feat"));
+        // 강제해도 살아 있는 세션은 막는다.
+        let force = RemoveOptions {
+            force: true,
+            ..Default::default()
+        };
+        assert!(matches!(
+            remove_worktree(&repo, &wt, true, force),
+            Err(WorktreeOpError::Blocked(_))
+        ));
+        assert!(wt.exists());
+    }
+
+    /// 커밋 안 된 변경은 확인(`force`)을 받으면 지운다. 이름 바꾼 파일은 한 줄로 알린다.
+    #[test]
+    fn force_removes_worktree_with_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with_identity(dir.path());
+        let wt = dir.path().join("app-feat");
+        add_worktree(&repo, &wt, "feat").unwrap();
+        commit_file(&wt, "a.txt", "a");
+        run(&repo, &["merge", "-q", "--no-ff", "--no-edit", "feat"]);
+        run(&wt, &["mv", "a.txt", "b.txt"]);
+        std::fs::write(wt.join("new.txt"), "n").unwrap();
+
+        let Err(WorktreeOpError::Changes(lines)) =
+            remove_worktree(&repo, &wt, false, RemoveOptions::default())
+        else {
+            panic!("changes must block without force");
+        };
+        assert_eq!(lines, ["R  b.txt", "?? new.txt"]);
+
+        let r = remove_worktree(
+            &repo,
+            &wt,
+            false,
+            RemoveOptions {
+                force: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(r.branch_deleted);
+        assert!(!wt.exists());
+        assert!(!branch_exists(&repo, "feat"));
+    }
+
+    /// 안 합친 브랜치는 `delete_branch`일 때만 지운다. 기준 브랜치는 골라도 지우지 않는다.
+    #[test]
+    fn delete_branch_removes_unmerged_branch_but_never_base() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with_identity(dir.path());
+        let delete = RemoveOptions {
+            delete_branch: true,
+            ..Default::default()
+        };
+
+        let wip = dir.path().join("app-wip");
+        add_worktree(&repo, &wip, "wip").unwrap();
+        commit_file(&wip, "w.txt", "w");
+        let r = remove_worktree(&repo, &wip, false, delete).unwrap();
+        assert!(r.branch_deleted);
+        assert!(!wip.exists());
+        assert!(!branch_exists(&repo, "wip"));
+
+        let dev = dir.path().join("app-dev");
+        add_worktree(&repo, &dev, "develop").unwrap();
+        commit_file(&dev, "d.txt", "d");
+        let r = remove_worktree(&repo, &dev, false, delete).unwrap();
+        assert!(!r.branch_deleted);
+        assert!(branch_exists(&repo, "develop"));
     }
 
     /// 잠긴 worktree(`git worktree lock`, 이유 있음·없음)는 다른 쪽 것이다: 정리 대상이 아니고 지우지도 않는다.
@@ -2023,7 +2149,7 @@ pub(crate) mod tests {
         assert_eq!(report.blocked[0].reason, Blocked::Locked);
 
         assert_eq!(
-            remove_worktree(&repo, &held, false, false, false).unwrap_err(),
+            remove_worktree(&repo, &held, false, RemoveOptions::default()).unwrap_err(),
             WorktreeOpError::Locked
         );
         assert!(held.is_dir());
@@ -2039,7 +2165,7 @@ pub(crate) mod tests {
         add_worktree(&repo, &gone, "gone").unwrap();
         std::fs::remove_dir_all(&gone).unwrap();
 
-        let r = remove_worktree(&repo, &gone, false, false, false).unwrap();
+        let r = remove_worktree(&repo, &gone, false, RemoveOptions::default()).unwrap();
         assert_eq!(r.branch, "gone");
         assert!(
             worktrees(&repo)
@@ -2058,7 +2184,7 @@ pub(crate) mod tests {
         add_worktree(&repo, &done, "done").unwrap();
         commit_file(&done, "d.txt", "d");
         run(&repo, &["merge", "-q", "--no-ff", "--no-edit", "done"]);
-        let r = remove_worktree(&repo, &done, false, false, false).unwrap();
+        let r = remove_worktree(&repo, &done, false, RemoveOptions::default()).unwrap();
         assert_eq!(
             r,
             Removed {
@@ -2072,7 +2198,7 @@ pub(crate) mod tests {
         let wip = dir.path().join("app-wip");
         add_worktree(&repo, &wip, "wip").unwrap();
         commit_file(&wip, "w.txt", "w");
-        let r = remove_worktree(&repo, &wip, false, false, false).unwrap();
+        let r = remove_worktree(&repo, &wip, false, RemoveOptions::default()).unwrap();
         assert!(!r.branch_deleted, "unmerged branch is kept");
         assert!(!wip.exists());
         assert!(branch_exists(&repo, "wip"));
@@ -2149,8 +2275,16 @@ pub(crate) mod tests {
         ];
         want.sort();
         assert_eq!(why, want);
+        // 안 합친 것만 기준에 없는 커밋 수를 센다(확인 창에 보인다).
+        let unmerged: Vec<(String, Option<u32>)> = report
+            .blocked
+            .iter()
+            .filter(|b| b.unmerged.is_some())
+            .map(|b| (key(&b.path), b.unmerged))
+            .collect();
+        assert_eq!(unmerged, vec![(key(&wip), Some(1))]);
         assert!(
-            remove_worktree(&repo, &empty, false, false, false)
+            remove_worktree(&repo, &empty, false, RemoveOptions::default())
                 .unwrap()
                 .branch_deleted
         );
@@ -2189,7 +2323,7 @@ pub(crate) mod tests {
         // 확인 없이는 링크를 알리기만 하고 아무것도 지우지 않는다.
         let shown = Path::new("node_modules").join("dep");
         assert_eq!(
-            remove_worktree(&repo, &wt, false, false, false),
+            remove_worktree(&repo, &wt, false, RemoveOptions::default()),
             Err(WorktreeOpError::Links(vec![
                 shown.to_string_lossy().into_owned()
             ]))
@@ -2200,9 +2334,17 @@ pub(crate) mod tests {
 
         // 확인하면 링크 자체만 지우고 정리한다. 링크가 가리키던 바깥 파일은 남는다.
         assert!(
-            remove_worktree(&repo, &wt, false, false, true)
-                .unwrap()
-                .branch_deleted
+            remove_worktree(
+                &repo,
+                &wt,
+                false,
+                RemoveOptions {
+                    links_ok: true,
+                    ..Default::default()
+                }
+            )
+            .unwrap()
+            .branch_deleted
         );
         assert!(!wt.exists());
         assert!(kept.exists(), "the link target must survive");
@@ -2230,10 +2372,19 @@ pub(crate) mod tests {
         crate::paths::make_link(&shared, &wt.join("node_modules"));
 
         assert_eq!(
-            remove_worktree(&repo, &wt, false, false, false),
+            remove_worktree(&repo, &wt, false, RemoveOptions::default()),
             Err(WorktreeOpError::Links(vec!["node_modules".into()]))
         );
-        remove_worktree(&repo, &wt, false, false, true).unwrap();
+        remove_worktree(
+            &repo,
+            &wt,
+            false,
+            RemoveOptions {
+                links_ok: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert!(!wt.exists());
         assert!(shared.join("pkg/index.js").exists());
     }
@@ -2272,8 +2423,8 @@ pub(crate) mod tests {
         assert_eq!(
             dirt(&env),
             Ok(Dirt {
-                changes: false,
                 ignored: vec![".env".into(), "secrets/".into()],
+                ..Dirt::default()
             })
         );
         let report = cleanable_worktrees(&repo, |_| false).unwrap();
@@ -2286,7 +2437,7 @@ pub(crate) mod tests {
         assert_eq!(report.blocked[0].reason, Blocked::Ignored);
 
         assert_eq!(
-            remove_worktree(&repo, &env, false, false, false),
+            remove_worktree(&repo, &env, false, RemoveOptions::default()),
             Err(WorktreeOpError::Ignored(vec![
                 ".env".into(),
                 "secrets/".into()
@@ -2295,13 +2446,21 @@ pub(crate) mod tests {
         assert!(env.join(".env").exists());
         assert!(branch_exists(&repo, "env"));
         assert!(
-            remove_worktree(&repo, &env, false, true, false)
-                .unwrap()
-                .branch_deleted
+            remove_worktree(
+                &repo,
+                &env,
+                false,
+                RemoveOptions {
+                    ignored_ok: true,
+                    ..Default::default()
+                }
+            )
+            .unwrap()
+            .branch_deleted
         );
         assert!(!env.exists());
         assert!(
-            remove_worktree(&repo, &built, false, false, false)
+            remove_worktree(&repo, &built, false, RemoveOptions::default())
                 .unwrap()
                 .branch_deleted
         );
@@ -2370,10 +2529,10 @@ pub(crate) mod tests {
                 .any(|b| key(&b.path) == key(&dev) && b.reason == Blocked::Base)
         );
 
-        let removed = remove_worktree(&repo, &feat, false, false, false).unwrap();
+        let removed = remove_worktree(&repo, &feat, false, RemoveOptions::default()).unwrap();
         assert!(removed.branch_deleted);
         assert!(!branch_exists(&repo, "feat"));
-        let removed = remove_worktree(&repo, &dev, false, false, false).unwrap();
+        let removed = remove_worktree(&repo, &dev, false, RemoveOptions::default()).unwrap();
         assert!(!removed.branch_deleted);
         assert!(branch_exists(&repo, "develop"));
     }
@@ -2480,7 +2639,7 @@ pub(crate) mod tests {
         add_worktree(&repo, &wip, "wip").unwrap();
         commit_file(&wip, "w.txt", "w");
         assert!(
-            !remove_worktree(&repo, &wip, false, false, false)
+            !remove_worktree(&repo, &wip, false, RemoveOptions::default())
                 .unwrap()
                 .branch_deleted
         );

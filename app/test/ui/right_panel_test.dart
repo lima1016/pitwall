@@ -815,6 +815,71 @@ void main() {
         expect(find.text(ko.rpCleaned('feat/api')), findsOneWidget);
       });
 
+      testWidgets('[정리]: 합쳐진 브랜치는 폴더와 브랜치를 지운다고 알린다', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        c.onCleanable = (_) async => ['C:/git/app-api'];
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await hover(tester, card('C:/git/app-api'));
+        await tester.tap(cleanupOf('C:/git/app-api'));
+        await tester.pumpAndSettle();
+        expect(find.text(ko.rpCleanupConfirmMerged('C:/git/app-api', 'feat/api')), findsOneWidget);
+        expect(find.byKey(const ValueKey('confirm-check')), findsNothing);
+      });
+
+      testWidgets('[정리]: 안 합친 브랜치는 [브랜치도 지우기]가 꺼진 채로 열리고, 체크하면 delete_branch로 보낸다', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        c.onCleanableReport = (_) async => const CleanableReport(
+          blocked: [('C:/git/app-api', CleanBlock.notMerged), ('C:/git/app-login', CleanBlock.notMerged)],
+          unmerged: {'C:/git/app-api': 3},
+        );
+        c.onRemove = (_) async => const WorktreeRemoved(branch: 'feat/api', branchDeleted: true);
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await hover(tester, card('C:/git/app-api'));
+        await tester.tap(cleanupOf('C:/git/app-api'));
+        await tester.pumpAndSettle();
+        expect(find.text(ko.rpCleanupConfirmFolder('C:/git/app-api')), findsOneWidget);
+        expect(find.text(ko.rpDeleteBranchToo('feat/api')), findsOneWidget);
+        expect(find.text(ko.rpUnmergedLost(3)), findsOneWidget);
+        await tester.tap(find.text(ko.rpDeleteBranchToo('feat/api')));
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(c.worktreeOps, [('remove-delete-branch', 'C:/git/app-api')]);
+        expect(find.text(ko.rpCleaned('feat/api')), findsOneWidget);
+
+        // 체크하지 않으면 브랜치는 남긴다. 수를 모르면 수 없이 알린다.
+        await hover(tester, card('C:/git/app-login'));
+        await tester.tap(cleanupOf('C:/git/app-login'));
+        await tester.pumpAndSettle();
+        expect(find.text(ko.rpUnmergedLost(null)), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(c.worktreeOps.last, ('remove', 'C:/git/app-login'));
+      });
+
+      testWidgets('[정리]: 커밋 안 된 변경(409 changes)이면 [강제로 지우기]를 묻고, 누르면 force로 다시 보낸다', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        var calls = 0;
+        c.onRemove = (path) => calls++ == 0
+            ? Future.error(const ApiException(409, 'changes', {'error': 'changes', 'changes': [' M src/a.rs', '?? n.txt']}))
+            : Future.value(const WorktreeRemoved(branch: 'feat/api', branchDeleted: true));
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await hover(tester, card('C:/git/app-api'));
+        await tester.tap(cleanupOf('C:/git/app-api'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(find.text(ko.rpCleanupChanges([' M src/a.rs', '?? n.txt'])), findsOneWidget);
+        expect(find.text(ko.rpForceDelete), findsWidgets);
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(c.worktreeOps, [('remove', 'C:/git/app-api'), ('remove-force', 'C:/git/app-api')]);
+        expect(find.text(ko.rpCleaned('feat/api')), findsOneWidget);
+      });
+
       testWidgets('[정리]: 다른 곳에서 이미 지운 worktree(400 not a worktree)면 오류 없이 다시 읽는다', (tester) async {
         final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
         c.onRemove = (_) => Future.error(const ApiException(400, 'not a worktree of this project'));
