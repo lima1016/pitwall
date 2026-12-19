@@ -29,6 +29,7 @@ import 'ui/board_view.dart';
 import 'ui/terminal_keep.dart';
 import 'ui/terminal_pane.dart' show TerminalFontScope;
 import 'ui/cleanup_offer.dart';
+import 'ui/diag_controls.dart' show deleteStaleTerminalTrace;
 import 'ui/team_channel.dart' show TeamPausedListener;
 import 'ui/file_drop.dart';
 import 'ui/jira_view.dart' show JiraScreenScope;
@@ -84,6 +85,8 @@ Future<void> main(List<String> args) async {
     ..permissionStore = settings
     ..start();
   diag.liveTerminals = () => controller.pty.liveViews;
+  // 24시간 지난 터미널 출력 기록은 지운다(DESIGN.md 7장 10).
+  unawaited(deleteStaleTerminalTrace());
   // 붙었던 서버가 죽으면 다시 띄운다 (DESIGN.md 7.2). 다시 붙으면 [이어서 하기]가 끊긴 세션을 보인다.
   supervisor.superviseConnection(
     changes: controller,

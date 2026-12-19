@@ -951,7 +951,8 @@ void main() {
         final begin = l.firstWhere((e) => e['k'] == 'begin');
         expect(begin['sent'], [begin['cols'], begin['rows']]);
         final out = l.firstWhere((e) => e['k'] == 'out');
-        expect(utf8.decode(base64Decode(out['d'] as String)), 'a\x08\x1b[K');
+        // 출력 글자는 가려서 남긴다(이스케이프·제어 문자는 그대로).
+        expect(utf8.decode(base64Decode(out['d'] as String)), 'x\x08\x1b[K');
         expect(l.where((e) => e['k'] == 'text').single['n'], 5);
         expect(l.where((e) => e['k'] == 'key').single['name'], 'backspace');
         // 친 글자 내용은 남기지 않는다.
@@ -985,7 +986,7 @@ void main() {
         expect(begins.first.containsKey('again'), isFalse);
         expect(begins.last['again'], 'focus');
         expect(begins.last['p'], begins.first['p']);
-        expect((begins.last['screen'] as List).first, startsWith('ab'));
+        expect((begins.last['screen'] as List).first, startsWith('xx'), reason: '화면 글자도 가려서 남긴다');
       });
     });
 

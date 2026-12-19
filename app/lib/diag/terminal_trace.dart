@@ -3,10 +3,12 @@
 // 개발자 칸에서 켰을 때만 만든다. 메모리에 모았다가 기록을 끝낼 때 파일 하나로 쓴다.
 // 상한을 넘으면 오래된 앞부분을 조각 단위로 버린다. 조각마다 칸이 그때 화면부터 다시 남기므로 남은 부분만으로 다시 그릴 수 있다.
 // 남기는 것: 포커스된 칸의 출력 바이트, 칸을 처음 볼 때의 화면, 크기, 키 이름, 확정한 글자 수.
-// 친 글자 내용은 남기지 않는다(출력에 echo된 것은 화면과 같으니 남는다).
+// 친 글자 내용은 남기지 않는다. 출력·화면은 [TraceMask]로 글자를 가려서 남긴다(폭·이스케이프는 그대로).
 
 import 'dart:collection';
 import 'dart:convert';
+
+import 'trace_mask.dart';
 
 class TerminalTrace {
   TerminalTrace({required Map<String, Object?> header, this.maxBytes = 8 * 1024 * 1024, DateTime Function()? clock})
@@ -27,6 +29,7 @@ class TerminalTrace {
   final _segments = ListQueue<_Segment>()..add(_Segment());
   int _segmentsBytes = 0;
   int _panes = 0;
+  final _masks = <int, TraceMask>{};
 
   /// 새 조각이 시작될 때마다 바뀐다. 칸은 이 값이 바뀌면 다음에 쓰기 전에 화면부터 다시 남긴다([begin]의 `again`).
   int generation = 0;
@@ -80,6 +83,8 @@ class TerminalTrace {
     (int, int)? sent,
   }) {
     final id = pane ?? ++_panes;
+    // 포커스가 없던 동안 놓친 출력이 있으면 그 사이 이스케이프 상태를 모르니 가리개를 새로 시작한다.
+    if (again != 'segment') _masks.remove(id);
     _add(id, 'begin', {
       'again': ?again,
       'cols': cols,
@@ -87,12 +92,14 @@ class TerminalTrace {
       'x': cursorX,
       'y': cursorY,
       if (sent != null) 'sent': [sent.$1, sent.$2],
-      'screen': screen,
+      'screen': [for (final line in screen) TraceMask.screen(line)],
     });
     return id;
   }
 
-  void output(int pane, List<int> data) => _add(pane, 'out', {'d': base64Encode(data)});
+  /// 출력 조각. 글자를 가린 바이트만 남긴다.
+  void output(int pane, List<int> data) =>
+      _add(pane, 'out', {'d': base64Encode((_masks[pane] ??= TraceMask()).output(data))});
 
   /// 크기: `view`(화면이 정함), `sent`(서버에 보냄), `replay`(지난 출력을 그 크기로 다시 그림), `replay-done`.
   void size(int pane, String kind, int cols, int rows) => _add(pane, kind, {'cols': cols, 'rows': rows});
