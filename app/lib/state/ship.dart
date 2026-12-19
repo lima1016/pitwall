@@ -36,7 +36,8 @@ enum ShipStage {
 }
 
 /// [s]와 고른 파일 수 [picked], 그 브랜치 PR [pr], 방금 푸시가 원격이 앞서 거절됐는지 [rejected]로 단계를 정한다.
-ShipStage shipStage(ShipState s, {required int picked, PrChip? pr, bool rejected = false}) {
+/// [base]는 비교 기준(`origin/develop` 등). 기준 브랜치에서 올렸으면 PR 단계 없이 끝.
+ShipStage shipStage(ShipState s, {required int picked, PrChip? pr, bool rejected = false, String? base}) {
   if (s.operation != null || s.conflicts.isNotEmpty) return ShipStage.conflict;
   if (s.branch == null) return ShipStage.none;
   if (picked > 0) return ShipStage.commit;
@@ -45,7 +46,7 @@ ShipStage shipStage(ShipState s, {required int picked, PrChip? pr, bool rejected
   if (s.ahead > 0) return ShipStage.push;
   if (!s.pushed) return ShipStage.none;
   if (pr != null && (pr.state == PrState.open || pr.state == PrState.draft)) return ShipStage.open;
-  if (pr == null && s.canPr) return ShipStage.pr;
+  if (pr == null && canOpenPr(s, base)) return ShipStage.pr;
   return ShipStage.done;
 }
 
@@ -100,6 +101,9 @@ bool? allPicked(ShipPicks p, Iterable<String> paths) {
   final n = list.where(p.picked).length;
   return n == 0 ? false : (n == list.length ? true : null);
 }
+
+/// PR/MR을 만들 수 있는지: 연결된 GitHub·GitLab이고 지금 브랜치가 PR 기준 브랜치가 아니다.
+bool canOpenPr(ShipState s, String? base) => s.canPr && s.branch != prBase(base);
 
 /// 비교 기준(`origin/develop`)에서 PR 기준 브랜치 이름(`develop`).
 String prBase(String? base) {

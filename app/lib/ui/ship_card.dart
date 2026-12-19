@@ -73,7 +73,7 @@ class _ShipCardState extends State<ShipCard> {
 
   BoardController get c => widget.controller;
 
-  bool get _wantsPr => widget.state.pushed && widget.state.ahead == 0 && widget.state.canPr;
+  bool get _wantsPr => widget.state.pushed && widget.state.ahead == 0 && canOpenPr(widget.state, widget.base);
 
   @override
   void initState() {
@@ -219,7 +219,7 @@ class _ShipCardState extends State<ShipCard> {
   @override
   Widget build(BuildContext context) {
     final s = widget.state;
-    final stage = shipStage(s, picked: widget.picked.length, pr: _wantsPr ? _pr : null, rejected: _rejected);
+    final stage = shipStage(s, picked: widget.picked.length, pr: _wantsPr ? _pr : null, rejected: _rejected, base: widget.base);
     if (stage == ShipStage.none) return const SizedBox.shrink();
     final p = context.pal;
     final bad = stage == ShipStage.conflict || stage == ShipStage.behind;
