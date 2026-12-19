@@ -24,10 +24,12 @@ import 'dialog_kit.dart' show InlineError, PwDialog, PwPressable;
 import 'live_session.dart';
 import 'new_session_dialog.dart' show showNewSessionDialog;
 import 'permission_actions.dart' show ExpandableCode, PermissionActions;
+import 'team_ask_card.dart';
 import 'team_composer.dart';
 import 'team_face.dart';
 import 'team_mark.dart';
 import 'team_message_row.dart';
+import 'team_plan_card.dart';
 import 'top_bar.dart' show WindowTopRow;
 
 import '../state/team_templates.dart';
@@ -41,6 +43,14 @@ String teamSendErrorText(BoardController c, Object e) => switch (e is ApiExcepti
   'not_in_team' => L.teamNotIn,
   'team_paused' => L.teamPaused,
   _ => L.teamSendFailed(c.errorText(e)),
+};
+
+/// 계획·질문 카드 버튼 실패 한 줄.
+String teamCardErrorText(BoardController c, Object e) => switch (e is ApiException ? e.serverMessage : null) {
+  'team_paused' => L.teamPaused,
+  'no_plan' => L.teamNoPlan,
+  'invalid_text' => L.teamSendInvalid,
+  _ => L.teamFailed(c.errorText(e)),
 };
 
 class TeamChannelScreen extends StatefulWidget {
@@ -58,6 +68,8 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
   bool _hidePanel = false;
   String _query = '';
   String? _error;
+  bool _planBusy = false;
+  final _answering = <int>{};
 
   BoardController get c => widget.controller;
   TeamState get teams => c.teams;
@@ -136,6 +148,49 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
       await c.resumeTeam(widget.teamId);
     } on Object catch (e) {
       if (mounted) setState(() => _error = L.teamResumeFailed(c.errorText(e)));
+    }
+  }
+
+  /// 계획 [시작]·[취소]. 실패는 입력칸 위 한 줄.
+  Future<void> _plan(Future<void> Function() call) async {
+    if (_planBusy) return;
+    final team = widget.teamId;
+    setState(() {
+      _planBusy = true;
+      _error = null;
+    });
+    try {
+      await call();
+    } on Object catch (e) {
+      if (mounted && widget.teamId == team) _error = teamCardErrorText(c, e);
+    } finally {
+      if (mounted) setState(() => _planBusy = false);
+    }
+  }
+
+  /// 새 Claude 세션과 같은 프로젝트 권한 모드로 시작한다(새 팀원이 그 모드로 뜬다).
+  Future<void> _startPlan() {
+    final team = teams.team(widget.teamId);
+    final permission = team == null || team.agent != Agent.claude ? null : c.permissionFor(team.projectId);
+    return _plan(() => c.startTeamPlan(widget.teamId, permission: permission));
+  }
+
+  /// 질문에 답한다. 이미 답한 질문이면 오류 없이 메시지를 다시 읽는다.
+  Future<void> _answer(int messageId, String text) async {
+    if (!_answering.add(messageId)) return;
+    final team = widget.teamId;
+    setState(() => _error = null);
+    try {
+      await c.answerTeamAsk(team, messageId, text);
+    } on Object catch (e) {
+      if (e is ApiException && e.serverMessage == 'already_answered') {
+        unawaited(teams.reloadMessages(team));
+      } else if (mounted && widget.teamId == team) {
+        _error = teamCardErrorText(c, e);
+      }
+    } finally {
+      _answering.remove(messageId);
+      if (mounted) setState(() {});
     }
   }
 
@@ -296,13 +351,64 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
     return rows;
   }
 
-  Widget _message(List<TeamMessage> messages, int at, List<String> memberNames) {
+  Widget _message(List<TeamMessage> messages, int at, List<String> memberNames, int? latestPlan) {
     final m = messages[at];
     final from = m.from;
     if (m.kind == TeamMessageKind.join && from != null) {
       return TeamJoinRow(key: ValueKey('team-msg-${m.id}'), name: _from(m), face: _faceOf(from, m.fromName));
     }
     final member = _memberById(from);
+    if (m.kind == TeamMessageKind.permission || m.kind == TeamMessageKind.task) {
+      return KeyedSubtree(
+        key: ValueKey('team-msg-${m.id}'),
+        child: TeamLineRow(
+          key: ValueKey('team-line-${m.id}'),
+          message: m,
+          avatar: m.fromUser
+              ? const TeamFace(null, size: 18)
+              : from == null
+              ? const TeamMark(size: 16)
+              : TeamFace(_faceOf(from, m.fromName), size: 18),
+        ),
+      );
+    }
+    if (m.kind == TeamMessageKind.plan || m.kind == TeamMessageKind.ask) {
+      final plan = teams.team(widget.teamId)?.plan;
+      final Widget card;
+      if (m.kind == TeamMessageKind.ask) {
+        card = TeamAskCard(
+          message: m,
+          busy: _answering.contains(m.id),
+          onAnswer: (text) => _answer(m.id, text),
+        );
+      } else if (m.id == latestPlan && plan != null) {
+        // 카드는 팀의 지금 계획을 그린다. 옛 계획 메시지는 같은 계획을 되풀이하지 않게 한 줄.
+        card = TeamPlanCard(
+          plan: plan,
+          faceOf: (name) => _faceOf('', name),
+          busy: _planBusy,
+          onStart: _startPlan,
+          onCancel: () => _plan(() => c.cancelTeamPlan(widget.teamId)),
+        );
+      } else {
+        card = Text(
+          m.text,
+          key: ValueKey('team-plan-old-${m.id}'),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: F.text(size: 12.5, color: context.pal.muted),
+        );
+      }
+      return TeamSpeaker(
+        key: ValueKey('team-msg-${m.id}'),
+        avatar: from == null ? const _PitwallFace() : TeamFace(_faceOf(from, m.fromName)),
+        name: _from(m),
+        at: m.at,
+        head: !continuesSpeaker(at == 0 ? null : messages[at - 1], m),
+        onAvatarTap: member == null ? null : () => _pickFace(member),
+        child: card,
+      );
+    }
     return TeamMessageRow(
       key: ValueKey('team-msg-${m.id}'),
       message: m,
@@ -334,6 +440,8 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
         ? all
         : all.where((m) => m.text.toLowerCase().contains(_query) || _from(m).toLowerCase().contains(_query)).toList();
     final live = _live(p, members);
+    // 버튼은 마지막 계획 메시지에만.
+    final latestPlan = all.where((m) => m.kind == TeamMessageKind.plan).lastOrNull?.id;
     final asks = members.where((s) => s.status == Status.needsPermission || s.status == Status.needsInput).length;
 
     final paused = teams.paused(widget.teamId);
@@ -494,7 +602,7 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
                                           ),
                                       ],
                                     )
-                                  : _message(messages, messages.length - i, memberNames),
+                                  : _message(messages, messages.length - i, memberNames, latestPlan),
                             ),
                           ),
                           if (asks > 1) Text('${L.teamNeeds} · $asks', style: F.text(size: 12, color: p.hot)),
@@ -518,12 +626,14 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
                               children: [
                                 if (_error case final e?) ...[InlineError(e, maxLines: 1), const SizedBox(height: 6)],
                                 TeamComposer(
-                                  key: ValueKey('team-composer-${widget.teamId}'),
+                                  // 리더가 생기거나 끝나면 기본 받는 사람이 바뀐다.
+                                  key: ValueKey('team-composer-${widget.teamId}-${team?.leader}'),
                                   members: members,
                                   sending: _sending,
                                   onSend: _send,
                                   draft: teams.draft(widget.teamId),
-                                  target: teams.target(widget.teamId),
+                                  // 고른 적이 없으면 리더 팀은 리더에게.
+                                  target: teams.hasTarget(widget.teamId) ? teams.target(widget.teamId) : team?.leader,
                                   onTarget: (v) => teams.setTarget(widget.teamId, v),
                                   onDraft: (text) => teams.setDraft(widget.teamId, text),
                                 ),

@@ -17,9 +17,12 @@ import 'package:pitwall_app/state/notices.dart';
 import 'package:pitwall_app/state/team_state.dart';
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/common.dart' show PwButton;
+import 'package:pitwall_app/ui/dialog_kit.dart' show InlineError;
 import 'package:pitwall_app/ui/focus_screen.dart' show FocusScreen;
 import 'package:pitwall_app/ui/team_channel.dart';
+import 'package:pitwall_app/ui/team_ask_card.dart';
 import 'package:pitwall_app/ui/team_face.dart';
+import 'package:pitwall_app/ui/team_plan_card.dart';
 
 import '../widget_test.dart' show FakeController;
 
@@ -75,6 +78,28 @@ class ChatController extends FakeController {
 
   @override
   Future<void> setMemberFace(String teamId, Session s, int face) async => faces.add((teamId, s.key, face));
+
+  final planStarts = <(String, ClaudePermission?)>[];
+  final planCancels = <String>[];
+  Object? planError;
+
+  @override
+  Future<void> startTeamPlan(String teamId, {ClaudePermission? permission}) async {
+    if (planError case final e?) throw e;
+    planStarts.add((teamId, permission));
+  }
+
+  @override
+  Future<void> cancelTeamPlan(String teamId) async => planCancels.add(teamId);
+
+  final askAnswers = <(String, int, String)>[];
+  Object? askError;
+
+  @override
+  Future<void> answerTeamAsk(String teamId, int messageId, String text) async {
+    if (askError case final e?) throw e;
+    askAnswers.add((teamId, messageId, text));
+  }
 }
 
 Session member(String id, {String? team = 't1', Status status = Status.idle}) => Session(
@@ -933,5 +958,195 @@ void main() {
     await tester.pump();
     expect(mentionList, findsOneWidget);
     expect(tester.getSize(feed), before);
+  });
+
+  group('리더 팀 카드', () {
+    const plan = TeamPlan(
+      tasks: [
+        TeamTask(id: 1, title: '응답 형식 정리', spec: '-', assignee: 'api'),
+        TeamTask(id: 2, title: '통합 테스트', spec: '-', assignee: 'b-s2', deps: [1]),
+      ],
+      newMembers: [NewMember(name: 'api', face: 3)],
+    );
+
+    void lead(ChatController c, {TeamPlan? plan = plan}) =>
+        c.teams.apply(TeamUpserted(Team(id: 't1', projectId: 'p1', name: '결제 개편', leader: 's1', plan: plan)));
+
+    TeamMessage special(
+      int id,
+      TeamMessageKind kind,
+      String text, {
+      List<String> options = const [],
+      int? task,
+      String? answer,
+    }) => TeamMessage(
+      id: id,
+      teamId: 't1',
+      at: null,
+      from: 's1',
+      fromName: 'b-s1',
+      to: const [],
+      text: text,
+      deliveries: const {},
+      kind: kind,
+      options: options,
+      task: task,
+      answer: answer,
+    );
+
+    testWidgets('plan_card_start_calls_startPlan_with_project_permission', (tester) async {
+      final c = await pumpChat(tester);
+      await c.setPermission('p1', ClaudePermission.acceptEdits);
+      lead(c);
+      c.teams.apply(TeamMessageEvent(special(1, TeamMessageKind.plan, '작업 1개')));
+      c.teams.apply(TeamMessageEvent(special(2, TeamMessageKind.plan, '작업 2개 · 새 팀원 1명')));
+      await tester.pumpAndSettle();
+      // 옛 계획 메시지는 한 줄, 최신 것만 버튼.
+      expect(find.byKey(const ValueKey('team-plan-start')), findsOneWidget);
+      expect(find.text('작업 1개'), findsOneWidget);
+      expect(find.text(ko.teamPlanNew), findsOneWidget);
+      expect(find.textContaining('← 1', findRichText: true), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('team-plan-start')));
+      await tester.pumpAndSettle();
+      expect(c.planStarts, [('t1', ClaudePermission.acceptEdits)]);
+      await tester.tap(find.byKey(const ValueKey('team-plan-cancel')));
+      await tester.pumpAndSettle();
+      expect(c.planCancels, ['t1']);
+
+      c.planError = const ApiException(409, 'team_paused');
+      await tester.tap(find.byKey(const ValueKey('team-plan-start')));
+      await tester.pumpAndSettle();
+      expect(find.text(ko.teamPaused), findsWidgets);
+
+      lead(c, plan: TeamPlan(started: true, tasks: plan.tasks));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('team-plan-start')), findsNothing);
+      expect(find.text(ko.teamPlanStarted), findsOneWidget);
+    });
+
+    testWidgets('ask_option_sends_answer', (tester) async {
+      final c = await pumpChat(tester);
+      lead(c);
+      c.teams.apply(
+        TeamMessageEvent(special(5, TeamMessageKind.ask, '버튼을 뺄까요?', options: ['빼기', '두기'], task: 3)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('${ko.teamTaskNo(3)} · 버튼을 뺄까요?'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('team-ask-5-1')));
+      await tester.pumpAndSettle();
+      expect(c.askAnswers, [('t1', 5, '두기')]);
+
+      await tester.enterText(find.byKey(const ValueKey('team-ask-5-text')), '주문 상세로');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(c.askAnswers.last, ('t1', 5, '주문 상세로'));
+
+      // 이미 답한 질문: 오류 줄 없이 지나간다.
+      c.askError = const ApiException(409, 'already_answered');
+      await tester.tap(find.byKey(const ValueKey('team-ask-5-0')));
+      await tester.pumpAndSettle();
+      expect(find.byType(InlineError), findsNothing);
+
+      c.teams.apply(
+        TeamMessageEvent(special(5, TeamMessageKind.ask, '버튼을 뺄까요?', options: ['빼기', '두기'], task: 3, answer: '두기')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('${ko.teamMe}: 두기'), findsOneWidget);
+      expect(find.byKey(const ValueKey('team-ask-5-0')), findsNothing);
+      expect(find.byKey(const ValueKey('team-ask-5-text')), findsNothing);
+    });
+
+    testWidgets('permission_line_has_no_tool_input', (tester) async {
+      final c = await pumpChat(tester);
+      lead(c);
+      c.teams.apply(TeamMessageEvent(special(7, TeamMessageKind.permission, 'b-s2 · Bash\n{"command":"rm -rf build"}')));
+      c.teams.apply(TeamMessageEvent(special(8, TeamMessageKind.task, '작업 2 끝: 테스트 통과', task: 2)));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('team-line-7')), findsOneWidget);
+      expect(find.textContaining('b-s2 · Bash'), findsOneWidget);
+      expect(find.textContaining('rm -rf'), findsNothing);
+      expect(find.byKey(const ValueKey('team-line-8')), findsOneWidget);
+      expect(find.textContaining('테스트 통과'), findsOneWidget);
+    });
+
+    testWidgets('composer_defaults_to_leader', (tester) async {
+      final c = await pumpChat(tester);
+      lead(c);
+      c.openTeamChannel('t2');
+      await tester.pumpAndSettle();
+      c.openTeamChannel('t1');
+      await tester.pumpAndSettle();
+      await tester.enterText(input, '나눠줘');
+      await pressEnter(tester);
+      expect(c.sends.last.$2, ['s1']);
+    });
+  });
+
+  group('카드 테마', () {
+    tearDown(() => Look.current = Look.basic);
+    const plan = TeamPlan(
+      tasks: [
+        TeamTask(id: 1, title: '결제 API 응답 형식을 정리하고 오류 코드를 하나로 맞춘다', spec: '-', assignee: '아주긴이름의팀원입니다'),
+        TeamTask(id: 12, title: '통합 테스트', spec: '-', assignee: 'test', deps: [1, 3, 5, 7]),
+      ],
+      newMembers: [NewMember(name: 'test')],
+    );
+    final looks = {
+      'basic': (Palette.dark, Look.basic),
+      'grandPrix': (Palette.grandPrixLight, Look.grandPrix),
+      'sketchbook': (Palette.sketchbookDark, Look.sketchbook),
+      'forest': (Palette.forestLight, Look.forest),
+      'panorama': (Palette.midnight, Look.basic),
+    };
+    for (final MapEntry(key: name, value: (palette, look)) in looks.entries) {
+      testWidgets('plan_and_ask_cards_render_in_$name', (tester) async {
+        Look.current = look;
+        for (final width in [280.0, 700.0]) {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: ThemeData(extensions: [palette]),
+              home: Scaffold(
+                body: Center(
+                  child: SizedBox(
+                    width: width,
+                    child: Column(
+                      children: [
+                        TeamPlanCard(plan: plan, faceOf: (_) => 1, onStart: () async {}, onCancel: () async {}),
+                        TeamAskCard(
+                          message: TeamMessage(
+                            id: 1,
+                            teamId: 't1',
+                            at: null,
+                            from: 's1',
+                            fromName: 'b-s1',
+                            to: const [],
+                            text: '버튼을 뺄까요?',
+                            deliveries: const {},
+                            kind: TeamMessageKind.ask,
+                            options: const ['빼기', '두기', '주문 상세로 옮기기', '그대로'],
+                            task: 3,
+                          ),
+                          onAnswer: (_) async {},
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          expect(tester.takeException(), isNull);
+          expect(find.byKey(const ValueKey('team-plan-start')), findsOneWidget);
+          // 테마 컨셉: 그랑프리 번호판은 기울인 글씨, 낙서장 카드는 기울어 있다.
+          final number = tester.widget<Text>(find.text('12'));
+          expect(number.style?.fontStyle == FontStyle.italic, look == Look.grandPrix);
+          final tilted = find.descendant(
+            of: find.byKey(const ValueKey('team-plan-card')),
+            matching: find.byType(Transform),
+          );
+          expect(tilted.evaluate().isNotEmpty, look == Look.sketchbook);
+        }
+      });
+    }
   });
 }

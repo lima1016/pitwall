@@ -377,6 +377,26 @@ class EnStrings extends Strings {
   @override
   String get teamLeaderName => 'Leader';
   @override
+  String teamPlanTasks(int n) => n == 1 ? '1 task' : '$n tasks';
+  @override
+  String teamPlanNewMembers(int n) => n == 1 ? '1 new member' : '$n new members';
+  @override
+  String get teamPlanNew => 'new';
+  @override
+  String get teamPlanStart => 'Start';
+  @override
+  String get teamPlanCancel => 'Cancel';
+  @override
+  String get teamPlanHint => 'Changes below';
+  @override
+  String get teamPlanStarted => 'Started';
+  @override
+  String get teamNoPlan => 'No plan';
+  @override
+  String teamTaskNo(int n) => 'Task $n';
+  @override
+  String get teamAskOther => 'Other answer';
+  @override
   String get teamPausedReason => 'Message limit exceeded';
   @override
   String get routeAll => 'Everyone';

@@ -371,6 +371,26 @@ class KoStrings extends Strings {
   @override
   String get teamLeaderName => '리더';
   @override
+  String teamPlanTasks(int n) => '작업 $n개';
+  @override
+  String teamPlanNewMembers(int n) => '새 팀원 $n명';
+  @override
+  String get teamPlanNew => '새로';
+  @override
+  String get teamPlanStart => '시작';
+  @override
+  String get teamPlanCancel => '취소';
+  @override
+  String get teamPlanHint => '고칠 점은 아래에';
+  @override
+  String get teamPlanStarted => '시작함';
+  @override
+  String get teamNoPlan => '계획 없음';
+  @override
+  String teamTaskNo(int n) => '작업 $n';
+  @override
+  String get teamAskOther => '다른 답';
+  @override
   String get teamPausedReason => '연속 20건 또는 60초 30건 초과';
   @override
   String get routeAll => '전체';

@@ -163,6 +163,20 @@ abstract class Strings {
   String get teamSeparate;
   String get teamLeaderSwitch;
   String get teamLeaderName;
+
+  /// 리더 계획 카드: 작업 수, 새 팀원 수, 새로 띄울 담당 표시, 버튼, 고칠 점 안내, 시작한 계획, 계획 없음 오류.
+  String teamPlanTasks(int n);
+  String teamPlanNewMembers(int n);
+  String get teamPlanNew;
+  String get teamPlanStart;
+  String get teamPlanCancel;
+  String get teamPlanHint;
+  String get teamPlanStarted;
+  String get teamNoPlan;
+
+  /// 리더 질문 카드: 작업 번호, 직접 쓰는 답 칸.
+  String teamTaskNo(int n);
+  String get teamAskOther;
   String get teamPausedReason;
   String get routeAll;
   String get routeNote;

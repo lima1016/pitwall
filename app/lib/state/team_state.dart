@@ -22,15 +22,17 @@ class TeamState extends ChangeNotifier {
   /// 이번 연결의 스냅샷을 받기 시작한 때. 그 전에 쓴 메시지는 전달 상태만 바뀌어 온 것이라 안 읽은 수에 세지 않는다.
   DateTime? _since;
 
-  /// 팀마다 채널 입력칸에 쓰던 글. 화면이 바뀌어도 남는다.
-  final _targets = <String, String>{};
+  /// 팀마다 고른 받는 사람. null 값 = 자동(멘션)을 골랐다. 고른 적이 없으면 [hasTarget]이 false다.
+  final _targets = <String, String?>{};
   String? target(String id) => _targets[id];
-  void setTarget(String id, String? value) {
-    if (value == null) {
-      _targets.remove(id);
-    } else {
-      _targets[id] = value;
-    }
+  bool hasTarget(String id) => _targets.containsKey(id);
+  void setTarget(String id, String? value) => _targets[id] = value;
+
+  /// 메시지를 서버에서 다시 읽는다 (이미 답한 질문 등, 화면이 놓친 변경).
+  Future<void> reloadMessages(String teamId) {
+    if (_loading.containsKey(teamId)) return _loading[teamId]!;
+    _loaded.remove(teamId);
+    return loadMessages(teamId);
   }
 
   final _drafts = <String, String>{};
