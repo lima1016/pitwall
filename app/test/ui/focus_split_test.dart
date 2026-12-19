@@ -807,6 +807,36 @@ void main() {
       expect(menuItem(tester, ko.splitDown).onPressed, isNotNull);
     });
 
+    for (final direction in [ko.splitLeft, ko.splitRight]) {
+      testWidgets('활성 탭을 분할하면 지난 터미널 질의는 건너뛰고 새 질의에만 한 번 답한다 ($direction)', (tester) async {
+        windows();
+        const tag = 'taga1111';
+        final c = await pumpApp(tester, sessions: [owned(tag), owned('tagb2222')]);
+        final sent = connectFakeSocket(c);
+        await open(tester, tag);
+        const queries = '\x1b[?2004h\x1b[?2004\$p\x1b[?9001\$p\x1b]10;?\x1b\\\x1b]11;?\x1b\\';
+        // 한 번에 그리는 양을 넘겨 분할한 칸이 뜬 뒤에도 보관 출력을 이어 그리게 한다.
+        c.pty.handleOutput(tag, base64Encode(utf8.encode(queries + ' ' * (c.pty.sliceBytes + 1))));
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(inputs(sent, tag), [
+          '\x1b[?2004;1\$y',
+          '\x1b[?9001;0\$y',
+          startsWith('\x1b]10;rgb:'),
+          startsWith('\x1b]11;rgb:'),
+        ]);
+        sent.clear();
+
+        await moveToSplit(tester, tag, direction);
+        expect(tabsIn(tester, direction == ko.splitRight ? 1 : 0), [tag]);
+        expect(inputs(sent, tag), isEmpty);
+        c.pty.handleOutput(tag, base64Encode(utf8.encode('\x1b[?2004\$p')));
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(inputs(sent, tag), ['\x1b[?2004;1\$y']);
+        await typeKey(tester, LogicalKeyboardKey.keyH, 'h');
+        expect(inputs(sent, tag).last, 'h');
+      });
+    }
+
     testWidgets('키 입력은 활성 칸 터미널로만. 다른 칸을 누르면 그 칸이 활성', (tester) async {
       windows();
       final c = await pumpApp(tester, sessions: [owned('taga1111'), owned('tagc3333')]);
