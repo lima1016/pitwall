@@ -284,6 +284,32 @@ pub fn parent_map() -> std::collections::HashMap<u32, u32> {
     }
 }
 
+/// 이 서버(`127.0.0.1:<server_port>`)로 붙은 루프백 연결 중 상대 포트가 `peer_port`인 것을 연 프로세스 id
+/// (DESIGN.md 7장 12). TCP 표를 못 읽거나 없으면 None. Windows만 본다(그 밖은 늘 None = 세션 밖).
+#[cfg(windows)]
+pub fn loopback_peer_pid(peer_port: u16, server_port: u16) -> Option<u32> {
+    use netstat_esr::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo};
+    let sockets =
+        netstat_esr::get_sockets_info(AddressFamilyFlags::IPV4, ProtocolFlags::TCP).ok()?;
+    sockets.iter().find_map(|s| match &s.protocol_socket_info {
+        ProtocolSocketInfo::Tcp(t)
+            if t.local_port == peer_port
+                && t.remote_port == server_port
+                && t.local_addr.is_loopback() =>
+        {
+            // 닫히는 중(TIME_WAIT)인 연결은 주인이 0이다: 모름.
+            s.associated_pids.first().copied().filter(|pid| *pid != 0)
+        }
+        _ => None,
+    })
+}
+
+/// Windows 밖은 아직 판정하지 않는다(macOS에서 netstat-esr가 연결을 찾지 못함, Linux는 빌드 안 됨).
+#[cfg(not(windows))]
+pub fn loopback_peer_pid(_peer_port: u16, _server_port: u16) -> Option<u32> {
+    None
+}
+
 /// 프로세스를 만든 시각(비교용 값). Windows는 `GetProcessTimes`의 만든 시각, 열 수 없으면 None.
 /// 그 밖은 부모가 끝나면 init이 새 부모가 되어(ppid가 바뀜) 비교할 필요가 없으므로 늘 `Some(0)`.
 pub fn birth_time(pid: u32) -> Option<u64> {
@@ -316,6 +342,25 @@ fn parse_ps_parents(text: &str) -> std::collections::HashMap<u32, u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 같은 프로세스가 연 루프백 연결의 주인은 이 프로세스다. 없는 연결은 None.
+    #[cfg(windows)]
+    #[test]
+    fn loopback_peer_pid_finds_this_process() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let server_port = server.local_addr().unwrap().port();
+        let client = std::net::TcpStream::connect(("127.0.0.1", server_port)).unwrap();
+        let _accepted = server.accept().unwrap();
+        let peer_port = client.local_addr().unwrap().port();
+        assert_eq!(
+            loopback_peer_pid(peer_port, server_port),
+            Some(std::process::id())
+        );
+        assert_eq!(
+            loopback_peer_pid(peer_port, server_port.wrapping_add(1)),
+            None
+        );
+    }
 
     /// 시간이 지나면 손자 프로세스까지 끝낸다 (`codex delete`: node → codex.exe).
     #[cfg(windows)]

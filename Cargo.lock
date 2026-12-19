@@ -1124,6 +1124,7 @@ dependencies = [
  "dunce",
  "jiff",
  "keyring",
+ "netstat-esr",
  "notify",
  "portable-pty",
  "serde",

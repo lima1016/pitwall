@@ -162,13 +162,16 @@ async fn relay(mut rx: broadcast::Receiver<BoardEvent>, tx: broadcast::Sender<Fe
 pub async fn handler(
     State(st): State<AppState>,
     headers: HeaderMap,
+    from_session: Option<axum::Extension<super::auth::FromSession>>,
     ws: WebSocketUpgrade,
 ) -> Response {
-    let ui = !is_cli(&headers);
+    // 세션 안에서 온 연결은 보기만 한다(DESIGN.md 7장 12): 답할 UI로 세지 않고 입력·크기 메시지는 버린다.
+    let read_only = from_session.is_some();
+    let ui = !is_cli(&headers) && !read_only;
     ws.protocols([WS_PROTOCOL])
         .max_message_size(MAX_CLIENT_MESSAGE)
         .max_frame_size(MAX_CLIENT_MESSAGE)
-        .on_upgrade(move |socket| run(socket, st, ui))
+        .on_upgrade(move |socket| run(socket, st, ui, read_only))
 }
 
 /// CLI라고 밝힌 연결인지. 권한에 답할 수 없어 답할 UI로 세지 않는다 (DESIGN.md 4.4).
@@ -484,7 +487,7 @@ impl Drop for ClientCount {
     }
 }
 
-async fn run(mut socket: WebSocket, st: AppState, ui: bool) {
+async fn run(mut socket: WebSocket, st: AppState, ui: bool, read_only: bool) {
     let _count = ui.then(|| ClientCount::new(&st));
     // 구독을 먼저 해야 스냅샷과 그 사이의 변경을 놓치지 않는다.
     let mut rx = st.ws_feed.subscribe(&st.board);
@@ -533,7 +536,7 @@ async fn run(mut socket: WebSocket, st: AppState, ui: bool) {
                 heartbeat.heard(Instant::now());
                 match msg {
                     Some(Ok(Message::Text(text))) => {
-                        if !handle_client(&mut socket, &st, &text, &out_tx, &mut attached).await {
+                        if !handle_client(&mut socket, &st, &text, &out_tx, &mut attached, read_only).await {
                             return;
                         }
                     }
@@ -712,6 +715,7 @@ async fn handle_client(
     text: &str,
     out_tx: &mpsc::Sender<Queued>,
     attached: &mut Attached,
+    read_only: bool,
 ) -> bool {
     let msg = match serde_json::from_str::<ClientMessage>(text) {
         Ok(m) => m,
@@ -720,6 +724,24 @@ async fn handle_client(
             return true;
         }
     };
+    if read_only
+        && !matches!(
+            msg,
+            ClientMessage::Attach { .. } | ClientMessage::Detach { .. }
+        )
+    {
+        tracing::debug!("ignored websocket message from a session process");
+        // 입력은 버렸다고 알린다: `pitwall send`가 성공으로 보이지 않게.
+        if let ClientMessage::Input { session_id, .. }
+        | ClientMessage::ReviewInput { session_id, .. } = &msg
+        {
+            let text = serde_json::json!({
+                "type": "pty.input_failed", "session_id": session_id, "error": "from_session"
+            });
+            return send_text(socket, text.to_string()).await;
+        }
+        return true;
+    }
     match msg {
         ClientMessage::Attach { session_id } => {
             // 화면 만들기와 base64·JSON은 blocking 스레드에서 한다 ([`snapshot_message`]와 같은 까닭).
