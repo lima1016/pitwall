@@ -4,41 +4,28 @@ import 'pet_mood.dart';
 
 enum MongMotion {
   nap,
-  plush(0, [(.45, 1), (.92, 2), (1.25, 3), (1.55, 2), (1.83, 3), (2.2, 2), (2.84, 3), (3.18, 2), (3.55, 1), (4, 0)]),
-  roll(1, [(.5, 1), (.92, 2), (1.32, 1), (1.75, 2), (2.22, 3), (3.7, 0)]),
-  ball(2, [(.48, 1), (.77, 2), (1.24, 3), (1.94, 0)], 2),
+  plush(0),
+  roll(1),
+  ball(2, 2),
   nod,
-  typing(0, [(1.46, 3), (2, 0)], 2),
-  delivery(1, [(.12, 1), (.3, 2), (.44, 3)], 8),
-  read(2, [], 2),
+  typing(0, 2),
+  delivery(1, 8),
+  read(2, 2),
   tap,
-  bark(0, [(.3, 1), (.52, 2), (.78, 1), (1, 3), (1.35, 0)], 2),
-  bell(1, [(.38, 1), (.78, 2), (1.02, 1), (1.33, 2), (1.58, 3)], 2),
-  beg(2, [(.42, 1), (.84, 2), (1.22, 3), (1.55, 2), (1.94, 1)], 2),
+  bark(0, 2),
+  bell(1, 2),
+  beg(2, 2),
   confetti,
-  trophy(0, [(.19, 1), (.4, 2), (.81, 3)]),
-  horn(1, [(.18, 1), (.36, 2), (.78, 3)]),
-  frisbee(2, [(.22, 1), (.46, 2), (.77, 3)]);
+  trophy(0),
+  horn(1),
+  frisbee(2);
 
-  // 새 원화는 상태별 한 장에 세 줄이다. 기존 동작은 전용 원화와 그리기를 유지한다.
-  const MongMotion([this.row, this._poses = const [], this._repeats = 1]);
+  // 전용 원화는 행 번호가 없고, 나머지는 상태별 원화에서 한 행을 쓴다.
+  const MongMotion([this.row, this.repeats = 1]);
   final int? row;
-  final List<(double, int)> _poses; // 표정이나 자세를 바꾸는 시각(초)과 원화의 열. 관절과 소품은 연속해서 움직인다.
-  final int _repeats;
-
+  final int repeats;
   static const cycle = 4.6;
-
-  double phase(double seconds) => _repeats == 1 ? seconds : seconds % (cycle / _repeats);
-
-  int frameAt(double seconds) {
-    final t = phase(seconds);
-    var column = 0;
-    for (final (at, pose) in _poses) {
-      if (t < at) break;
-      column = pose;
-    }
-    return column;
-  }
+  double phase(double seconds) => repeats == 1 ? seconds : seconds % (cycle / repeats);
 
   static List<MongMotion> of(PetMood mood) => switch (mood) {
     PetMood.idle => const [nap, plush, roll, ball],
