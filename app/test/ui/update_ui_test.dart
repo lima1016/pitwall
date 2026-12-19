@@ -314,7 +314,7 @@ void main() {
     expect(find.byKey(const ValueKey('notice-update-apply')), findsOneWidget);
   });
 
-  testWidgets('준비됨 말풍선 → 확인창: 실행 중인 owned 세션 수를 알리고, 취소하면 준비된 채, [업데이트]면 적용', (tester) async {
+  testWidgets('준비됨 말풍선 → 확인창: 실행 중인 세션 수를 알리고, 취소하면 준비된 채, [업데이트]면 적용', (tester) async {
     final u = make();
     await u.checkNow();
     await u.prepare();
@@ -324,7 +324,6 @@ void main() {
       sessions: [
         session('a', tag: 't1', status: Status.working),
         session('b', tag: 't2', status: Status.ended),
-        session('c', status: Status.working),
       ],
     );
     await tester.pumpAndSettle();
@@ -335,7 +334,6 @@ void main() {
     expect(find.text(ko.updateSessionsEnd(1)), findsOneWidget);
     expect(find.byKey(const ValueKey('ending-a')), findsOneWidget);
     expect(find.byKey(const ValueKey('ending-b')), findsNothing);
-    expect(find.byKey(const ValueKey('ending-c')), findsNothing);
     expect(find.text(ko.updateVerified), findsOneWidget);
 
     await tester.tap(find.byKey(UpdateConfirmDialog.cancelKey));

@@ -23,7 +23,6 @@ pub(super) fn team_error(e: TeamError) -> Response {
         TeamError::InvalidText => (StatusCode::BAD_REQUEST, "invalid_text"),
         TeamError::InvalidDuty => (StatusCode::BAD_REQUEST, "invalid_duty"),
         TeamError::InvalidFace => (StatusCode::BAD_REQUEST, "invalid_face"),
-        TeamError::NotOwned => (StatusCode::BAD_REQUEST, "not_owned"),
         TeamError::AgentMismatch => (StatusCode::BAD_REQUEST, "agent_mismatch"),
         TeamError::Ended => (StatusCode::BAD_REQUEST, "ended"),
         TeamError::NotInTeam => (StatusCode::BAD_REQUEST, "not_in_team"),
@@ -309,9 +308,7 @@ pub(super) fn team_for_launch(
 /// 넣지 못해도(그 사이 팀이 지워짐 등) 세션은 그대로 돌려준다.
 pub(super) fn join_launched(st: &AppState, team: &TeamLaunch, launched: Launched) -> Session {
     let session = launched.session;
-    let Some(tag) = session.origin.tag() else {
-        return session;
-    };
+    let tag = session.origin.tag();
     match st.teams.join_spawned(
         &team.id,
         tag,
@@ -402,7 +399,7 @@ mod tests {
         st.board.handle_hook_tagged(
             HookKind::SessionStart,
             &p,
-            s.origin.tag(),
+            Some(s.origin.tag()),
             jiff::Timestamp::now(),
         );
         st.board
@@ -413,7 +410,7 @@ mod tests {
     }
 
     fn tag_of(s: &Session) -> String {
-        s.origin.tag().unwrap().to_string()
+        s.origin.tag().to_string()
     }
 
     async fn new_team(st: &AppState, project_id: &str, name: &str) -> String {
@@ -962,13 +959,7 @@ mod tests {
         // 소개 메시지 없이 넣는다(소개를 넣은 뒤의 기다림과 섞이지 않게).
         for s in [&b, &c] {
             st.teams
-                .join_spawned(
-                    &team,
-                    s.origin.tag().unwrap(),
-                    false,
-                    &Default::default(),
-                    &[],
-                )
+                .join_spawned(&team, s.origin.tag(), false, &Default::default(), &[])
                 .unwrap();
         }
         let mut ws = connect_ws(port).await;

@@ -320,12 +320,11 @@ pub async fn remove_project(State(st): State<AppState>, Path(id): Path<String>) 
     let project_id = id.clone();
     let s = st.clone();
     let result = blocking(move || {
-        // 해제하면 세션의 프로젝트가 지워지므로 그 전에 owned 세션을 모은다.
+        // 해제하면 세션의 프로젝트가 지워지므로 그 전에 세션을 모은다.
         let owned: Vec<String> = s
             .board
             .sessions(Some(&id))
             .into_iter()
-            .filter(|x| x.origin.tag().is_some())
             .map(|x| x.id)
             .collect();
         let r = s.board.remove_project(&id);
@@ -859,13 +858,12 @@ pub async fn create_session(
     }
 }
 
-/// owned 세션 중지. observed는 400.
+/// 세션 중지. 이미 끝난 세션은 400.
 pub async fn stop_session(State(st): State<AppState>, Path(id): Path<String>) -> Response {
     let launcher = st.launcher.clone();
     match blocking(move || launcher.stop(&id)).await {
         Some(Ok(())) => StatusCode::NO_CONTENT.into_response(),
         Some(Err(e @ StopError::NotFound)) => error(StatusCode::NOT_FOUND, e),
-        Some(Err(e @ StopError::NotOwned)) => error(StatusCode::BAD_REQUEST, e),
         None => internal(),
     }
 }
@@ -1099,7 +1097,7 @@ pub async fn receive_hook(
         // 세션 hook은 그 터미널의 claude만 가진다: 새 대화 id로 시작하면 탭이 따라간다 (DESIGN.md 4.5).
         let id = match tag {
             Some(tag) if from_session && !codex => {
-                board.handle_terminal_hook(kind, &payload, tag, agent, now)
+                board.handle_terminal_hook(kind, &payload, tag, now)
             }
             tag => board.handle_hook_agent(kind, &payload, tag, agent, now),
         };
@@ -1198,9 +1196,7 @@ async fn wait_for_permission(
         };
     }
     let wait = match blocking(move || {
-        let wait = board.request_permission(&payload, tag, jiff::Timestamp::now());
-        board.set_observed_agent(&payload.session_id, agent);
-        wait
+        board.request_permission_agent(&payload, tag, agent, jiff::Timestamp::now())
     })
     .await
     {
@@ -1343,9 +1339,7 @@ async fn codex_tag_by_pid(st: &AppState, headers: &HeaderMap, body: &Bytes) -> O
         .sessions(None)
         .iter()
         .any(|s| {
-            s.origin.tag() == Some(tag)
-                && s.agent == Agent::Codex
-                && paths::is_within(&cwd, &s.workspace)
+            s.origin.tag() == tag && s.agent == Agent::Codex && paths::is_within(&cwd, &s.workspace)
         })
         .then_some(tag)
 }

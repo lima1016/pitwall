@@ -8,12 +8,11 @@ Session s(String id, {String? project = 'p1', Status status = Status.working, St
       projectId: project,
       workspace: r'C:\git\app',
       branch: null,
-      origin: tag == null ? const ObservedOrigin() : OwnedOrigin(tag),
+      origin: OwnedOrigin(tag ?? id),
       status: status,
       currentActivity: null,
       lastPrompt: null,
       pending: null,
-      stale: false,
       startedAt: started,
       updatedAt: null,
     );
@@ -113,7 +112,6 @@ void main() {
       DateTime? updated,
       Status? status,
       String? branch,
-      bool? stale,
       String? group,
       String? customName,
       String? reply,
@@ -128,7 +126,6 @@ void main() {
           currentActivity: activity ?? x.currentActivity,
           lastPrompt: prompt ?? x.lastPrompt,
           pending: x.pending,
-          stale: stale ?? x.stale,
           startedAt: x.startedAt,
           updatedAt: updated ?? x.updatedAt,
           group: group ?? x.group,
@@ -141,11 +138,10 @@ void main() {
       expect(onlyActivityChanged(a, changed(a, activity: 'Bash: ls', prompt: 'fix', updated: DateTime(2026))), isTrue);
       expect(onlyActivityChanged(a, changed(a, status: Status.idle)), isFalse);
       expect(onlyActivityChanged(a, changed(a, branch: 'feat')), isFalse);
-      expect(onlyActivityChanged(a, changed(a, stale: true)), isFalse);
       // 쉬는 중에 Stop이 또 오면 답 한 줄만 바뀐다: 사이드바 툴팁에 보이므로 가리지 않는다.
       expect(onlyActivityChanged(a, changed(a, reply: '끝')), isFalse);
       expect(onlyActivityChanged(a, s('a', project: 'p2')), isFalse);
-      expect(onlyActivityChanged(a, s('a', tag: 'tag-1')), isFalse, reason: 'observed → owned');
+      expect(onlyActivityChanged(a, s('a', tag: 'tag-1')), isFalse, reason: 'tag가 바뀜');
       // 2026-12-04 사용자 보고 "그룹에 끌어 놓아도 바로 반영 안 되고 접었다 펴야 들어간다": 그룹·이름은 사이드바에 보인다.
       expect(onlyActivityChanged(a, changed(a, group: 'g1')), isFalse);
       expect(onlyActivityChanged(a, changed(a, customName: '로그인')), isFalse);

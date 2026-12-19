@@ -95,8 +95,6 @@ pub enum TeamError {
     DuplicateName,
     #[error("a project can have at most 20 teams")]
     TooMany,
-    #[error("session is not owned by pitwall")]
-    NotOwned,
     #[error("session agent does not match team")]
     AgentMismatch,
     #[error("session has ended")]

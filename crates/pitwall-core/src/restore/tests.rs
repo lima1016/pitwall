@@ -350,7 +350,7 @@ fn owned(f: &Fixture, sid: &str) -> (Uuid, Session) {
         .board
         .sessions(None)
         .into_iter()
-        .find(|s| s.origin.tag() == Some(tag))
+        .find(|s| s.origin.tag() == tag)
         .unwrap();
     (tag, s)
 }
@@ -362,7 +362,7 @@ fn observe_all(r: &Restore, board: &Board) {
 }
 
 #[test]
-fn observe_records_owned_sessions_only() {
+fn observe_records_owned_session() {
     let f = fixture();
     let (r, _) = Restore::open(f.root.join(FILE_NAME));
     let tag = Uuid::new_v4();
@@ -370,13 +370,6 @@ fn observe_records_owned_sessions_only() {
         .board
         .register_owned(tag, f.repo.clone(), Some("main".into()), Timestamp::now());
     assert!(r.observe(&s, &f.board).unwrap(), "만들 때 쓴다");
-    // observed 세션은 남기지 않는다.
-    hook(
-        &f.board,
-        HookKind::SessionStart,
-        serde_json::json!({"session_id": "observed-1", "cwd": f.repo}),
-        None,
-    );
     observe_all(&r, &f.board);
     let (store, _) = SessionStore::load(f.root.join(FILE_NAME));
     assert_eq!(store.records().len(), 1);
@@ -505,13 +498,8 @@ fn resumable_conditions() {
         ],
     );
     let (r, _) = Restore::open(f.root.join(FILE_NAME));
-    // 지금 살아 있는 세션과 겹친다 (바깥에서 이미 이어서 열었다).
-    hook(
-        &f.board,
-        HookKind::SessionStart,
-        serde_json::json!({"session_id": "live", "cwd": f.repo}),
-        None,
-    );
+    // 지금 살아 있는 세션과 겹친다 (다른 탭에서 이미 이어서 열었다).
+    let (live_tag, _) = owned(&f, "live");
     let list = r.list(&f.board);
     assert_eq!(ids(&list), vec!["ok-new", "ok-old"]);
     assert_eq!(list[0].location, LocationKind::MainFolder);
@@ -522,7 +510,7 @@ fn resumable_conditions() {
         &f.board,
         HookKind::SessionEnd,
         serde_json::json!({"session_id": "live", "cwd": f.repo}),
-        None,
+        Some(live_tag),
     );
     assert_eq!(ids(&r.list(&f.board)), vec!["live", "ok-new", "ok-old"]);
 }
@@ -764,7 +752,7 @@ fn resume_runs_claude_with_resume_flag_in_same_folder() {
     );
     assert_eq!(paths::compare_key(&s.workspace), paths::compare_key(&wt));
     assert_eq!(s.branch.as_deref(), Some("y"));
-    let tag = s.origin.tag().expect("owned");
+    let tag = s.origin.tag();
     assert_eq!(s.id, tag.to_string(), "새 tag로 띄운다");
     wait_output(&launcher, &s.id, &format!("ARGS=--resume {SID}"));
 
@@ -821,12 +809,7 @@ fn resume_errors() {
     );
 
     // 같은 id가 보드에서 살아 있으면 409 감.
-    hook(
-        &f.board,
-        HookKind::SessionStart,
-        serde_json::json!({"session_id": SID, "cwd": f.repo}),
-        None,
-    );
+    let (sid_tag, _) = owned(&f, SID);
     assert!(matches!(
         r.resume(&launcher, SID),
         Err(ResumeError::Running)
@@ -837,7 +820,7 @@ fn resume_errors() {
         &f.board,
         HookKind::SessionEnd,
         serde_json::json!({"session_id": SID, "cwd": f.repo}),
-        None,
+        Some(sid_tag),
     );
     let s = r.resume(&launcher, SID).unwrap();
     assert!(!f.board.sessions(None).iter().any(|x| x.id == SID));
@@ -1023,119 +1006,6 @@ fn resume_refuses_without_a_transcript_file() {
     ));
 }
 
-// ---- pitwall로 가져오기 (DESIGN.md 6.1 `POST /api/sessions/:id/adopt`) ----
-
-fn observed(f: &Fixture, sid: &str, cwd: &Path) {
-    hook(
-        &f.board,
-        HookKind::SessionStart,
-        serde_json::json!({"session_id": sid, "cwd": cwd}),
-        None,
-    );
-}
-
-fn end_observed(f: &Fixture, sid: &str, cwd: &Path) {
-    hook(
-        &f.board,
-        HookKind::SessionEnd,
-        serde_json::json!({"session_id": sid, "cwd": cwd}),
-        None,
-    );
-}
-
-#[test]
-fn adopt_resumes_an_ended_observed_session_as_owned() {
-    let f = fixture();
-    let wt = f.root.join("app-z");
-    git::add_worktree(&f.repo, &wt, "z").unwrap();
-    observed(&f, SID, &wt);
-    f.board.rename(SID, Some("밖에서 시작")).unwrap();
-    end_observed(&f, SID, &wt);
-    let (r, _) = Restore::open(f.root.join(FILE_NAME));
-    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
-
-    let s = r.adopt(&launcher, SID).unwrap();
-    assert_eq!(s.name.as_deref(), Some("밖에서 시작"), "이름을 이어 받는다");
-    let tag = s.origin.tag().expect("owned");
-    assert_eq!(paths::compare_key(&s.workspace), paths::compare_key(&wt));
-    assert_eq!(s.branch.as_deref(), Some("z"));
-    assert!(
-        !f.board.sessions(None).iter().any(|x| x.id == SID),
-        "끝난 observed 세션은 보드에서 지운다"
-    );
-    wait_output(&launcher, &s.id, &format!("ARGS=--resume {SID}"));
-    let (store, _) = SessionStore::load(f.root.join(FILE_NAME));
-    let new = store.records().iter().find(|x| x.tag == tag).unwrap();
-    assert_eq!(new.resumed_from.as_deref(), Some(SID));
-    assert!(
-        new.prompted,
-        "대화 기록이 있으므로 이어서 하기 대상이 될 수 있다"
-    );
-}
-
-#[test]
-fn adopt_errors() {
-    let f = fixture();
-    let (r, _) = Restore::open(f.root.join(FILE_NAME));
-    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
-
-    assert!(matches!(
-        r.adopt(&launcher, "-x"),
-        Err(ResumeError::InvalidId)
-    ));
-    assert!(matches!(
-        r.adopt(&launcher, SID),
-        Err(ResumeError::NotFound)
-    ));
-
-    // 돌고 있는 observed 세션은 받지 않는다.
-    observed(&f, SID, &f.repo);
-    assert!(matches!(r.adopt(&launcher, SID), Err(ResumeError::Running)));
-
-    // owned 세션은 대상이 아니다.
-    let (_, s) = owned(&f, "owned-1");
-    assert!(matches!(
-        r.adopt(&launcher, &s.id),
-        Err(ResumeError::NotFound)
-    ));
-
-    // 프로젝트 밖(미분류) 세션은 대상이 아니다.
-    let outside = f.root.join("elsewhere");
-    std::fs::create_dir_all(&outside).unwrap();
-    observed(&f, "loose", &outside);
-    end_observed(&f, "loose", &outside);
-    assert!(matches!(
-        r.adopt(&launcher, "loose"),
-        Err(ResumeError::NotFound)
-    ));
-
-    // 대화 기록 파일이 없다고 확인되면 띄우지 않고 보드의 세션도 남긴다.
-    end_observed(&f, SID, &f.repo);
-    let projects = f.root.join("claude-projects");
-    std::fs::create_dir_all(projects.join("x")).unwrap();
-    let (r2, _) = Restore::open(f.root.join(FILE_NAME));
-    let r2 = r2.with_transcripts(projects.clone());
-    assert!(matches!(
-        r2.adopt(&launcher, SID),
-        Err(ResumeError::NotFound)
-    ));
-    assert!(f.board.sessions(None).iter().any(|x| x.id == SID));
-
-    // 기록 파일이 있으면 연다.
-    std::fs::write(projects.join("x").join(format!("{SID}.jsonl")), "").unwrap();
-    let s = r2.adopt(&launcher, SID).unwrap();
-    wait_output(&launcher, &s.id, "ARGS=--resume");
-
-    // 실행 파일이 없으면 실행 오류.
-    observed(&f, "late", &f.repo);
-    end_observed(&f, "late", &f.repo);
-    let missing = Launcher::with_program(f.board.clone(), "pitwall-test-no-such-program");
-    assert!(matches!(
-        r.adopt(&missing, "late"),
-        Err(ResumeError::Launch(_))
-    ));
-}
-
 // ---- 세션 그룹 (DESIGN.md 2026-12-04) ----
 
 /// 기록에는 그룹을 두지 않는다. 예전 파일의 `group` 키는 무시하고, 다시 연 세션은 그 그룹이 있어도 "그룹 없음"으로
@@ -1228,7 +1098,7 @@ fn history_lists_sessions_inside_registered_projects_only() {
     ));
 
     // 살아 있는 세션은 뺀다.
-    observed(&f, "in-root", &f.repo);
+    owned(&f, "in-root");
     let all = r.history(&f.board, None, None).unwrap();
     assert_eq!(history_ids(&all), vec!["in-gone", "in-sub", "in-wt"]);
 }
@@ -1256,7 +1126,7 @@ fn resume_history_runs_claude_resume_in_that_folder() {
     let s = r.resume_history(&launcher, SID, &wt).unwrap();
     assert_eq!(paths::compare_key(&s.workspace), paths::compare_key(&wt));
     wait_output(&launcher, &s.id, &format!("ARGS=--resume {SID}"));
-    let tag = s.origin.tag().expect("owned");
+    let tag = s.origin.tag();
     let (store, _) = SessionStore::load(f.root.join(FILE_NAME));
     let rec = store.records().iter().find(|x| x.tag == tag).unwrap();
     assert_eq!(rec.resumed_from.as_deref(), Some(SID));
@@ -1316,7 +1186,7 @@ fn failed_resume_keeps_the_ended_session_on_the_board() {
     ));
     let left = f.board.sessions(None);
     assert_eq!(left.len(), 1, "마지막 화면과 탭이 남아야 다시 누를 수 있다");
-    assert_eq!(left[0].origin.tag(), Some(old));
+    assert_eq!(left[0].origin.tag(), old);
 }
 
 #[test]
@@ -1386,7 +1256,7 @@ fn resume_history_errors() {
         ),
         "폴더가 없으면 거절"
     );
-    observed(&f, SID, &f.repo);
+    owned(&f, SID);
     assert!(matches!(
         r.resume_history(&launcher, SID, &f.repo),
         Err(ResumeError::Running)
@@ -1441,7 +1311,7 @@ fn resumable_after_shutdown(graceful: bool) -> Vec<String> {
     let plain = launcher
         .launch_in(f.repo.clone(), Agent::Claude, Vec::new())
         .unwrap();
-    let plain_tag = plain.origin.tag().unwrap();
+    let plain_tag = plain.origin.tag();
     hook(
         &f.board,
         HookKind::SessionStart,
@@ -1455,7 +1325,7 @@ fn resumable_after_shutdown(graceful: bool) -> Vec<String> {
         &f.board,
         HookKind::SessionStart,
         serde_json::json!({"session_id": RESUMED_HOOKED, "cwd": f.repo, "source": "resume"}),
-        hooked.origin.tag(),
+        Some(hooked.origin.tag()),
     );
     observe_all(&r, &f.board);
     assert_eq!(launcher.pty_stats().live, 3);
@@ -1606,7 +1476,7 @@ fn old_record_without_agent_reads_as_claude() {
 
 #[test]
 fn record_keeps_session_agent() {
-    let mut s = Session::new("sid".into(), PathBuf::from("/w"), at(0));
+    let mut s = Session::new("sid".into(), PathBuf::from("/w"), Uuid::new_v4(), at(0));
     s.agent = Agent::Codex;
     let r = record_of(&s, Uuid::new_v4(), LocationKind::MainFolder, None, true);
     assert_eq!(r.agent, Agent::Codex);

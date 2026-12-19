@@ -77,12 +77,6 @@ class FakeController extends BoardController {
     return true;
   }
 
-  /// [pitwall로 가져오기]를 누른 세션 id (DESIGN.md 6.1 adopt).
-  final adopts = <String>[];
-
-  @override
-  Future<void> adoptSession(Session s) async => adopts.add(s.id);
-
   /// 끝난 owned 세션 [이어서]를 누른 세션 id.
   final resumes = <String>[];
 
@@ -296,7 +290,6 @@ Session session(
   String? reply,
   PendingRequest? pending,
   String? tag,
-  bool stale = false,
   String workspace = r'C:\git\app',
   int? context,
   String? name,
@@ -306,13 +299,12 @@ Session session(
   projectId: project,
   workspace: workspace,
   branch: branch == defaultBranch ? 'feat/$id' : branch,
-  origin: tag == null ? const ObservedOrigin() : OwnedOrigin(tag),
+  origin: OwnedOrigin(tag ?? id),
   status: status,
   currentActivity: activity,
   lastPrompt: prompt,
   lastReply: reply,
   pending: pending,
-  stale: stale,
   startedAt: null,
   updatedAt: null,
   contextPercent: context,
@@ -440,17 +432,13 @@ void main() {
     expect(c.focused, isNull, reason: '카드 안 버튼은 크게 보기를 열지 않는다');
   });
 
-  testWidgets('답할 수 없는 권한 요청: 버튼 없이 안내 (observed는 IDE, owned는 터미널)', (tester) async {
+  testWidgets('답할 수 없는 권한 요청: 버튼 없이 터미널에서 답하라는 안내', (tester) async {
     const gone = PermissionPending(requestId: null, toolName: 'Bash', summary: 'Bash: ls');
     await pumpApp(
       tester,
-      sessions: [
-        session('obs11111', status: Status.needsPermission, pending: gone),
-        session('own11111', status: Status.needsPermission, pending: gone, tag: 'own11111'),
-      ],
+      sessions: [session('own11111', status: Status.needsPermission, pending: gone, tag: 'own11111')],
     );
     expect(find.text(ko.permAllow), findsNothing);
-    expect(find.text(ko.answerInIde), findsOneWidget);
     expect(find.text(ko.answerInTerminal), findsOneWidget);
   });
 
@@ -462,26 +450,25 @@ void main() {
     expect(c.dismissals, ['done1111']);
   });
 
-  testWidgets('브랜치 없음, 미분류, 모르는 상태, stale', (tester) async {
+  testWidgets('브랜치 없음, 미분류, 모르는 상태', (tester) async {
     await pumpApp(
       tester,
-      sessions: [session('zzzz9999', project: null, branch: null, status: Status.unknown, stale: true)],
+      sessions: [session('zzzz9999', project: null, branch: null, status: Status.unknown)],
     );
-    // M6.0: 모르는 상태는 "완료" 묶음의 목록 줄. 브랜치가 없으면 빼고, stale은 메타 줄에 붙는다.
+    // M6.0: 모르는 상태는 "완료" 묶음의 목록 줄. 브랜치가 없으면 뺀다.
     final row = find.byKey(const ValueKey('row-zzzz9999'));
     expect(find.descendant(of: row, matching: find.text(ko.status(Status.unknown))), findsOneWidget);
-    expect(find.descendant(of: row, matching: find.text('${ko.projectsUnclassified} · ${ko.cardStale}')), findsOneWidget);
+    expect(find.descendant(of: row, matching: find.text(ko.projectsUnclassified)), findsOneWidget);
     expect(find.text(ko.cardNoBranch), findsNothing);
-    // 사이드바 "미분류" 줄과 보드의 "미분류" 프로젝트 머리줄
-    expect(find.text(ko.projectsUnclassified), findsNWidgets(2));
+    // 사이드바 "미분류" 줄, 보드의 "미분류" 프로젝트 머리줄, 위 목록 줄의 메타
+    expect(find.text(ko.projectsUnclassified), findsNWidgets(3));
     expect(find.descendant(of: find.byKey(const ValueKey('board-project--')), matching: find.text(ko.projectsUnclassified)), findsOneWidget);
   });
 
-  testWidgets('카드: 브랜치가 없으면 브랜치 칸을 빼고, stale이면 메타 줄에 안내', (tester) async {
-    await pumpApp(tester, sessions: [session('yyyy8888', project: null, branch: null, stale: true)]);
+  testWidgets('카드: 브랜치가 없으면 브랜치 칸을 뺀다', (tester) async {
+    await pumpApp(tester, sessions: [session('yyyy8888', project: null, branch: null)]);
     final card = find.byKey(const ValueKey('card-yyyy8888'));
     expect(find.descendant(of: card, matching: find.text(ko.projectsUnclassified)), findsOneWidget);
-    expect(find.descendant(of: card, matching: find.text(ko.cardStale)), findsOneWidget);
     expect(find.text(ko.cardNoBranch), findsNothing);
   });
 
@@ -653,22 +640,6 @@ void main() {
       await tester.pump();
       expect(find.text(ko.focusFinished), findsOneWidget);
       expect(find.byKey(const ValueKey('focus-resume-tag-2')), findsNothing);
-    });
-
-    testWidgets('observed 세션: IDE 안내, 현재 활동, 마지막 지시, 입력 대기 메시지. 터미널 없음', (tester) async {
-      await pumpApp(tester, sessions: [
-        session('obs22222', status: Status.needsInput, activity: 'Read: a.rs', prompt: '고쳐줘',
-            pending: const InputPending('어느 파일인가요?')),
-      ]);
-      // 대기 세션은 사이드바 인박스에도 이름이 있어 카드를 키로 누른다.
-      await tester.tap(find.byKey(const ValueKey('card-obs22222')));
-      await tester.pump();
-      expect(find.byType(TerminalView), findsNothing);
-      expect(find.text(ko.focusObserved), findsOneWidget);
-      expect(find.text(ko.answerInIde), findsOneWidget);
-      expect(find.text('Read: a.rs'), findsOneWidget);
-      expect(find.text('고쳐줘'), findsOneWidget);
-      expect(find.text('어느 파일인가요?'), findsOneWidget);
     });
 
     testWidgets('권한 요청: 크게 보기에도 [허용] [거부]. [거부] → 사유 → 보내기 1건', (tester) async {

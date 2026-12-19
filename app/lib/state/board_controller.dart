@@ -1386,7 +1386,7 @@ class BoardController extends ChangeNotifier {
           timeline.sessionChange(diag.elapsed.inMilliseconds, e.session, initial: _batching);
           diag.markCount.value = timeline.marks.length + timeline.expiredMarks;
         }
-        if (prevStatus == null) diag.note(e.session.isOwned ? Incident.launch : Incident.observed);
+        if (prevStatus == null && e.session.isOwned) diag.note(Incident.launch);
         if (e.session.status.isFinished && !(prevStatus?.isFinished ?? false)) diag.note(Incident.exit);
       }
       _trackDone(prevStatus, e.session);
@@ -2032,19 +2032,6 @@ class BoardController extends ChangeNotifier {
     }
   }
 
-  final _adopting = <String>{};
-  final _adoptErrors = <String, String>{};
-
-  /// pitwall로 가져오기 (DESIGN.md 6.1 `POST /api/sessions/:id/adopt`): 끝난 observed 세션이고 등록된 프로젝트에 있을 때만.
-  /// 돌고 있는 세션은 같은 대화를 두 프로세스가 쓰게 되므로 받지 않는다.
-  bool canAdopt(Session s) =>
-      !s.isOwned && s.status.isFinished && s.projectId != null && board.projectName(s.projectId) != null;
-
-  bool isAdopting(String sessionId) => _adopting.contains(sessionId);
-
-  /// 마지막 가져오기 실패 문구. 성공하거나 다시 누르면 지운다.
-  String? adoptError(String sessionId) => _adoptErrors[sessionId];
-
   /// 세션 기록 (DESIGN.md M6.3-2). 연결이 없으면 [StateError]. 테스트는 바꿔 끼운다.
   Future<List<HistoryEntry>> fetchHistory({String? projectId, String? path}) {
     final api = _api;
@@ -2061,25 +2048,6 @@ class BoardController extends ChangeNotifier {
       return null;
     } on Object catch (err) {
       return L.resumeFailed(_failure(err));
-    }
-  }
-
-  /// [pitwall로 가져오기]: 성공하면 받은 세션 크게 보기, 실패하면 [adoptError], 크게 보고 있지 않으면 [actionError]. 던지지 않는다.
-  Future<void> adoptSession(Session s) async {
-    final id = s.id;
-    if (_adopting.contains(id)) return;
-    _adopting.add(id);
-    _adoptErrors.remove(id);
-    actionError = null;
-    _notify();
-    try {
-      final created = await _launched(() => _requireApi().adoptSession(id));
-      _sessionCreated(created, null);
-    } on Object catch (e) {
-      _reportFor(s, _adoptErrors, L.adoptFailed(_failure(e)));
-    } finally {
-      _adopting.remove(id);
-      _notify();
     }
   }
 
@@ -2269,7 +2237,6 @@ class BoardController extends ChangeNotifier {
     currentActivity: null,
     lastPrompt: null,
     pending: null,
-    stale: false,
     startedAt: r.startedAt,
     updatedAt: r.lastAt,
     customName: r.label,

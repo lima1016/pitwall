@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/state/board_controller.dart' show RightPanelTab;
-import 'package:pitwall_app/ui/board_view.dart' show BoardGrid, FocusView, MainArea;
+import 'package:pitwall_app/ui/board_view.dart' show BoardGrid, MainArea;
 import 'package:pitwall_app/ui/files_tab.dart' show FilesTab;
 import 'package:pitwall_app/ui/focus_screen.dart' show FocusScreen;
 import 'package:pitwall_app/ui/right_panel.dart' show RightPanel;
@@ -95,18 +95,6 @@ void main() {
     // 같은 프로젝트 세션의 상태가 바뀌면 오른쪽 패널의 세션 줄은 다시 그린다.
     await live(tester, c, owned('uuuu2222', activity: 'Read: step 4', status: Status.needsInput));
     expect(identical(panelChild(), panel), isFalse);
-  });
-
-  testWidgets('observed 크게 보기의 현재 활동 줄은 활동만 바뀌어도 새 글자', (tester) async {
-    final c = await pumpApp(tester, sessions: [session('oooo1111', activity: 'Bash: before')]);
-    c.openSession(c.board.byKey('oooo1111')!);
-    await tester.pump();
-    final view = tester.widget(find.byType(FocusView));
-    expect(find.text('Bash: before'), findsOneWidget);
-
-    await live(tester, c, session('oooo1111', activity: 'Bash: after'));
-    expect(find.text('Bash: after'), findsOneWidget);
-    expect(identical(tester.widget(find.byType(FocusView)), view), isTrue);
   });
 
   testWidgets('오른쪽 패널 [파일]/[worktree] 탭: 탭 전환은 바로 보이고, 활동만 바뀌면 어느 탭도 다시 빌드하지 않는다', (tester) async {

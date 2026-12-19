@@ -27,7 +27,6 @@ Session s(
   PendingRequest? pending,
   Duration? startedAgo,
   Duration? updatedAgo,
-  bool stale = false,
   String? tag,
   int? context,
 }) {
@@ -37,12 +36,11 @@ Session s(
     projectId: project,
     workspace: r'C:\git\app',
     branch: branch,
-    origin: tag == null ? const ObservedOrigin() : OwnedOrigin(tag),
+    origin: OwnedOrigin(tag ?? id),
     status: status,
     currentActivity: activity,
     lastPrompt: null,
     pending: pending,
-    stale: stale,
     startedAt: startedAgo == null ? null : now.subtract(startedAgo),
     updatedAt: updatedAgo == null ? null : now.subtract(updatedAgo),
     contextPercent: context,
@@ -130,14 +128,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Edit: app/lib/ui/sidebar.dart'), findsOneWidget);
     expect(x('done'), x('work'));
-  });
-
-  testWidgets('작업 중인 외부 세션에는 응답 안내를 숨긴다', (tester) async {
-    await pumpApp(tester, sessions: [s('work1111')]);
-    await tester.tap(find.byKey(const ValueKey('card-work1111')));
-    await tester.pumpAndSettle();
-    expect(find.text(ko.focusObserved), findsOneWidget);
-    expect(find.text(ko.answerInIde), findsNothing);
   });
 
   testWidgets('머리줄: "전체 세션"(세션 수 요약은 없다, 2026-12-08), 필터 세그먼트 개수', (tester) async {
@@ -264,7 +254,7 @@ void main() {
     final card = find.byKey(const ValueKey('card-inpt1111'));
     expect(find.descendant(of: card, matching: find.text(ko.status(Status.needsInput))), findsOneWidget);
     expect(find.descendant(of: card, matching: find.textContaining('Partial refunds too?')), findsOneWidget);
-    expect(find.descendant(of: card, matching: find.text(ko.answerInIde)), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text(ko.answerInTerminal)), findsOneWidget);
   });
 
   testWidgets('작업 중 카드: 현재 활동과 상태 표시·컨텍스트 게이지, 메타, 경과 "N분째"', (tester) async {
@@ -292,7 +282,7 @@ void main() {
     expect(find.descendant(of: card, matching: find.text(ko.elapsedFor(const Duration(minutes: 12)))), findsOneWidget);
   });
 
-  testWidgets('준비됨 카드도 상태 글자가 없다. observed는 게이지 없이 점과 이름만', (tester) async {
+  testWidgets('준비됨 카드도 상태 글자가 없다. 컨텍스트를 모르면 게이지 없이 점과 이름만', (tester) async {
     await pumpApp(tester, sessions: [s('redy1111', status: Status.starting)]);
     final card = find.byKey(const ValueKey('card-redy1111'));
     expect(find.descendant(of: card, matching: find.text(ko.status(Status.starting))), findsNothing);
@@ -318,25 +308,6 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('row-idle1111')));
     await tester.pump();
     expect(c.focused?.id, 'idle1111');
-  });
-
-  testWidgets('끝나지 않은 stale observed 카드에도 [×] → 지우기 1건. stale owned 카드에는 없다', (tester) async {
-    final c = await pumpApp(
-      tester,
-      sessions: [
-        s('gone1111', stale: true),
-        s('ownd1111', tag: 'ownd1111', stale: true),
-        s('work1111'),
-      ],
-    );
-    Finder x(String id) =>
-        find.descendant(of: find.byKey(ValueKey('card-$id')), matching: find.byTooltip(ko.sessionDismiss));
-    expect(x('ownd1111'), findsNothing);
-    expect(x('work1111'), findsNothing);
-    await tester.tap(x('gone1111'));
-    await tester.pump();
-    expect(c.dismissals, ['gone1111']);
-    expect(c.focused, isNull);
   });
 
   testWidgets('필터: [작업 중]을 고르면 그 묶음만. 크게 보기를 다녀와도 남는다', (tester) async {
@@ -385,7 +356,6 @@ void main() {
           pending: i.isEven ? answerable : InputPending(i == 3 ? long : 'Which option?'),
           startedAgo: Duration(minutes: i * 13),
           updatedAgo: Duration(hours: i),
-          stale: i == 5,
           tag: i % 3 == 0 ? 't$i' : null,
         ),
     ];
@@ -412,26 +382,6 @@ void main() {
     }
   });
 
-  testWidgets('끝난 observed 세션 줄에만 [pitwall로 가져오기]. 누르면 가져오기 1건, 크게 보기는 열지 않는다', (tester) async {
-    final c = await pumpApp(
-      tester,
-      sessions: [
-        s('done1111', status: Status.ended),
-        s('work1111'),
-        s('ownd1111', status: Status.ended, tag: 'ownd1111'),
-        s('lose1111', status: Status.ended, project: null),
-      ],
-    );
-    expect(find.byKey(const ValueKey('adopt-done1111')), findsOneWidget);
-    expect(find.byKey(const ValueKey('adopt-ownd1111')), findsNothing, reason: 'owned');
-    expect(find.byKey(const ValueKey('adopt-lose1111')), findsNothing, reason: '미분류');
-    expect(find.byKey(const ValueKey('adopt-work1111')), findsNothing, reason: '돌고 있음');
-    await tester.tap(find.byKey(const ValueKey('adopt-done1111')));
-    await tester.pump();
-    expect(c.adopts, ['done1111']);
-    expect(c.focused, isNull);
-  });
-
   testWidgets('끝난 owned 세션 줄에 [이어서]. 대화가 묶이기 전에 끝났거나 돌고 있으면 없다', (tester) async {
     final c = await pumpApp(
       tester,
@@ -439,33 +389,13 @@ void main() {
         s('done1111', status: Status.ended, tag: 'tag-done'),
         s('tag-none', status: Status.failed, tag: 'tag-none'),
         s('work1111', tag: 'tag-work'),
-        s('obsv1111', status: Status.ended),
       ],
     );
     expect(find.byKey(const ValueKey('resume-tag-none')), findsNothing);
     expect(find.byKey(const ValueKey('resume-tag-work')), findsNothing);
-    expect(find.byKey(const ValueKey('resume-obsv1111')), findsNothing, reason: 'observed는 [가져오기]');
     await tester.tap(find.byKey(const ValueKey('resume-tag-done')));
     await tester.pump();
     expect(c.resumes, ['done1111']);
     expect(c.focused, isNull, reason: '줄 열기로 새지 않는다');
-  });
-
-  testWidgets('끝난 observed 세션 크게 보기에 [pitwall로 가져오기], 돌고 있으면 없다', (tester) async {
-    final c = await pumpApp(
-      tester,
-      sessions: [
-        s('done1111', status: Status.ended),
-        s('work1111'),
-      ],
-    );
-    c.openSession(c.board.sessions.firstWhere((x) => x.id == 'work1111'));
-    await tester.pump();
-    expect(find.byKey(const ValueKey('focus-adopt-work1111')), findsNothing);
-    c.openSession(c.board.sessions.firstWhere((x) => x.id == 'done1111'));
-    await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('focus-adopt-done1111')));
-    await tester.pump();
-    expect(c.adopts, ['done1111']);
   });
 }

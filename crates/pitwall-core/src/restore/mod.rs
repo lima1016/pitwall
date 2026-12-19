@@ -515,11 +515,9 @@ impl Restore {
         result
     }
 
-    /// 보드 세션 하나를 기록에 반영한다. owned만. 파일에 쓸 변화였으면 true. 블로킹.
+    /// 보드 세션 하나를 기록에 반영한다. 파일에 쓸 변화였으면 true. 블로킹.
     pub fn observe(&self, session: &Session, board: &Board) -> io::Result<bool> {
-        let Some(tag) = session.origin.tag() else {
-            return Ok(false);
-        };
+        let tag = session.origin.tag();
         let location = location_of(session.project_id.as_deref(), &session.workspace, board);
         let mut inner = self.lock();
         let old = inner.store.find_tag(tag);
@@ -678,19 +676,18 @@ impl Restore {
         drop(guard);
         let session = carry_name(&board, session, record.name.as_deref());
         let mut inner = self.lock();
-        if let Some(tag) = session.origin.tag() {
-            let location = location_of(session.project_id.as_deref(), &session.workspace, &board);
-            let record = record_of(
-                &session,
-                tag,
-                location,
-                Some(session_id.to_owned()),
-                record.prompted,
-            );
-            inner.store.upsert(record);
-            // 기록을 못 써도 세션은 이미 떴다. 다음 변화 때 다시 쓴다.
-            let _ = inner.store.save();
-        }
+        let tag = session.origin.tag();
+        let location = location_of(session.project_id.as_deref(), &session.workspace, &board);
+        let record = record_of(
+            &session,
+            tag,
+            location,
+            Some(session_id.to_owned()),
+            record.prompted,
+        );
+        inner.store.upsert(record);
+        // 기록을 못 써도 세션은 이미 떴다. 다음 변화 때 다시 쓴다.
+        let _ = inner.store.save();
         Ok(session)
     }
 
@@ -717,52 +714,6 @@ impl Restore {
             session_id,
             record.agent,
         )
-    }
-
-    /// pitwall로 가져오기: 끝난 observed 세션을 같은 폴더에서 `claude --resume <id>`로 owned로 띄운다.
-    /// 돌고 있으면 [`ResumeError::Running`]. 블로킹. (DESIGN.md 6.1 `POST /api/sessions/:id/adopt`)
-    pub fn adopt(&self, launcher: &Launcher, session_id: &str) -> Result<Session, ResumeError> {
-        if !is_safe_session_id(session_id) {
-            return Err(ResumeError::InvalidId);
-        }
-        let board = launcher.board().clone();
-        let source = board
-            .sessions(None)
-            .into_iter()
-            .find(|s| s.id == session_id && s.origin.tag().is_none())
-            .ok_or(ResumeError::NotFound)?;
-        if !source.status.is_terminal() {
-            return Err(ResumeError::Running);
-        }
-        if source.agent == Agent::Claude && !self.has_conversation(session_id) {
-            return Err(ResumeError::NotFound);
-        }
-        {
-            let mut inner = self.lock();
-            if !inner.in_flight.insert(session_id.to_owned()) {
-                return Err(ResumeError::Running);
-            }
-        }
-        let guard = InFlight(self, session_id);
-        let result = launch_resume(
-            launcher,
-            &board,
-            source.project_id.as_deref(),
-            &source.workspace,
-            session_id,
-            source.agent,
-        );
-        drop(guard);
-        let session = carry_name(&board, result?, source.name.as_deref());
-        if let Some(tag) = session.origin.tag() {
-            let location = location_of(session.project_id.as_deref(), &session.workspace, &board);
-            let record = record_of(&session, tag, location, Some(session_id.to_owned()), true);
-            let mut inner = self.lock();
-            inner.store.upsert(record);
-            // 기록을 못 써도 세션은 이미 떴다. 다음 변화 때 다시 쓴다.
-            let _ = inner.store.save();
-        }
-        Ok(session)
     }
 }
 
@@ -932,14 +883,13 @@ impl Restore {
         );
         drop(guard);
         let session = carry_name(&board, result?, name.as_deref());
-        if let Some(tag) = session.origin.tag() {
-            let location = location_of(session.project_id.as_deref(), &session.workspace, &board);
-            let record = record_of(&session, tag, location, Some(session_id.to_owned()), true);
-            let mut inner = self.lock();
-            inner.store.upsert(record);
-            // 기록을 못 써도 세션은 이미 떴다. 다음 변화 때 다시 쓴다.
-            let _ = inner.store.save();
-        }
+        let tag = session.origin.tag();
+        let location = location_of(session.project_id.as_deref(), &session.workspace, &board);
+        let record = record_of(&session, tag, location, Some(session_id.to_owned()), true);
+        let mut inner = self.lock();
+        inner.store.upsert(record);
+        // 기록을 못 써도 세션은 이미 떴다. 다음 변화 때 다시 쓴다.
+        let _ = inner.store.save();
         Ok(session)
     }
 }
@@ -1097,7 +1047,7 @@ fn live_tags(board: &Board) -> HashSet<Uuid> {
         .sessions(None)
         .into_iter()
         .filter(|s| !s.status.is_terminal())
-        .filter_map(|s| s.origin.tag())
+        .map(|s| s.origin.tag())
         .collect()
 }
 

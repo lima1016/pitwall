@@ -48,7 +48,7 @@ class FakeServer {
     {'id': 'p1', 'name': 'app', 'path': r'C:\git\app', 'session_count': 1, 'waiting_count': 0},
   ];
   List<Object?> sessions = [
-    {'id': 's1', 'project_id': 'p1', 'workspace': r'C:\git\app', 'origin': {'kind': 'observed'}, 'status': 'working'},
+    {'id': 's1', 'project_id': 'p1', 'workspace': r'C:\git\app', 'origin': {'kind': 'owned', 'tag': 's1'}, 'status': 'working'},
   ];
 
   Future<void> start({int port = 0}) async {
@@ -573,7 +573,7 @@ void main() {
     'id': id,
     'project_id': 'p1',
     'workspace': r'C:\git\app',
-    'origin': origin ?? {'kind': 'observed'},
+    'origin': origin ?? {'kind': 'owned', 'tag': id},
     'status': 'needs_permission',
     'pending': {'kind': 'permission', 'request_id': requestId, 'tool_name': 'Bash', 'summary': 'Bash: rm -rf x'},
   };

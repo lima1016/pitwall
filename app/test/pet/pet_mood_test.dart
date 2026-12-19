@@ -9,12 +9,11 @@ Session s(String id, Status status, {PendingRequest? pending, String? lastPrompt
   projectId: 'p1',
   workspace: 'C:\\git\\app',
   branch: null,
-  origin: const ObservedOrigin(),
+  origin: OwnedOrigin(id),
   status: status,
   currentActivity: activity,
   lastPrompt: lastPrompt,
   pending: pending,
-  stale: false,
   startedAt: null,
   updatedAt: null,
 );

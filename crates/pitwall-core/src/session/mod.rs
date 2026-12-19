@@ -20,21 +20,19 @@ pub use state::Status;
 /// Claude Code `session_id`.
 pub type SessionId = String;
 
-/// 세션 출처.
+/// 세션 출처. 보드의 세션은 모두 pitwall이 PTY로 띄운 owned 세션이다 (DESIGN.md 2장).
+/// 보내는 모양(`{"kind":"owned","tag":...}`)은 클라이언트와의 약속이라 enum으로 둔다.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Origin {
-    /// 사용자가 직접 띄운 세션. hook으로만 상태를 받는다.
-    Observed,
-    /// pitwall이 PTY로 띄운 세션. `tag`는 spawn 때 `PITWALL_SESSION_TAG`로 심은 값.
+    /// `tag`는 spawn 때 `PITWALL_SESSION_TAG`로 심은 값.
     Owned { tag: Uuid },
 }
 
 impl Origin {
-    pub fn tag(&self) -> Option<Uuid> {
+    pub fn tag(&self) -> Uuid {
         match self {
-            Origin::Observed => None,
-            Origin::Owned { tag } => Some(*tag),
+            Origin::Owned { tag } => *tag,
         }
     }
 }
@@ -79,8 +77,6 @@ pub struct Session {
     #[serde(skip)]
     pub turn_log: TurnLog,
     pub pending: Option<PendingRequest>,
-    /// observed 세션에서 hook이 오래 오지 않음. 상태는 바꾸지 않는 표시용 플래그.
-    pub stale: bool,
     /// 컨텍스트 창 사용률(0~100, 정수). owned 세션의 statusLine에서만 온다.
     /// 아직 모르면 None. 상태가 아니라 표시용 값이다.
     pub context_percent: Option<u8>,
@@ -114,13 +110,14 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(id: SessionId, workspace: PathBuf, now: Timestamp) -> Self {
+    /// pitwall이 `tag`로 띄운 세션. 첫 hook 전까지 `id`는 tag 문자열이다.
+    pub fn new(id: SessionId, workspace: PathBuf, tag: Uuid, now: Timestamp) -> Self {
         Session {
             id,
             project_id: None,
             workspace,
             branch: None,
-            origin: Origin::Observed,
+            origin: Origin::Owned { tag },
             status: Status::Starting,
             current_activity: None,
             last_prompt: None,
@@ -128,7 +125,6 @@ impl Session {
             turn: None,
             turn_log: TurnLog::default(),
             pending: None,
-            stale: false,
             context_percent: None,
             name: None,
             group: None,

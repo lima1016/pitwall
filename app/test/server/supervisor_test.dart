@@ -90,7 +90,7 @@ Map<String, Object?> sessionJson(String id, String status, {String? tag}) => {
   'id': id,
   'project_id': 'p1',
   'workspace': r'C:\git\app',
-  'origin': tag == null ? {'kind': 'observed'} : {'kind': 'owned', 'tag': tag},
+  'origin': {'kind': 'owned', 'tag': tag ?? id},
   'status': status,
 };
 
@@ -299,7 +299,6 @@ void main() {
       server.sessions = [
         sessionJson('done', 'ended', tag: 'done'),
         sessionJson('stop', 'stopped', tag: 'stop'),
-        sessionJson('obs', 'working'), // observed는 세지 않는다
       ];
       final asked = <int>[];
       expect(await s.handleExit(asker(asked, ExitChoice.cancel)), isTrue);

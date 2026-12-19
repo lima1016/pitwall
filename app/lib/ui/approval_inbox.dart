@@ -210,7 +210,7 @@ class _RequestCard extends StatelessWidget {
             )
           else ...[
             Text(L.status(s.status), style: F.text(size: 13, color: p.hot)),
-            AnswerHint(owned: s.isOwned),
+            const AnswerHint(),
           ],
         ],
       ),
@@ -446,7 +446,7 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
             )
           else ...[
             Text(L.status(s.status), style: F.text(size: 13, color: p.hot)),
-            AnswerHint(owned: s.isOwned),
+            const AnswerHint(),
           ],
           Row(
             children: [

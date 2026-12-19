@@ -22,14 +22,13 @@ Session waiting(String id, Status status, Duration ago, {String? project = 'p1'}
   projectId: project,
   workspace: r'C:\git\app',
   branch: null,
-  origin: const ObservedOrigin(),
+  origin: OwnedOrigin(id),
   status: status,
   currentActivity: null,
   lastPrompt: null,
   pending: status == Status.needsPermission
       ? const PermissionPending(requestId: 'r1', toolName: 'Bash', summary: 'Bash: rm -rf x')
       : const InputPending('Which one?'),
-  stale: false,
   startedAt: null,
   updatedAt: fixedNow.subtract(ago),
 );

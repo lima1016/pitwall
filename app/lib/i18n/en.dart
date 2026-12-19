@@ -91,8 +91,6 @@ class EnStrings extends Strings {
   @override
   String get diagEventExit => 'Session ended';
   @override
-  String get diagEventObserved => 'External session';
-  @override
   String get diagEventOutput => 'Slow output frame';
   @override
   String get diagReplay => 'Replay';
@@ -224,12 +222,6 @@ class EnStrings extends Strings {
   final boardEmptyFiltered = 'This project has no sessions.';
 
   @override
-  final cardStale = 'No updates for 30+ min';
-  @override
-  final cardLastPrompt = 'Last prompt';
-  @override
-  final cardActivity = 'Now';
-  @override
   final cardPermission = 'Wants to run';
   @override
   final cardNoBranch = 'no branch';
@@ -245,8 +237,6 @@ class EnStrings extends Strings {
   final prClosed = 'closed';
   @override
   final prRefresh = 'Check again';
-  @override
-  final originObserved = 'Started outside pitwall';
 
   @override
   final focusNewTab = 'New session (start now in the main folder)';
@@ -254,14 +244,8 @@ class EnStrings extends Strings {
   final detailWorkspace = 'Workspace';
   @override
   final detailBranch = 'Branch';
-  @override
-  final detailProject = 'Project';
-  @override
-  final detailOrigin = 'Started from';
 
   // 크게 보기
-  @override
-  final focusObserved = 'This session was started outside pitwall, so its terminal is not available here.';
   @override
   final focusDisconnected = 'Disconnected from pitwall. Terminal input is paused until it reconnects.';
   @override
@@ -270,8 +254,6 @@ class EnStrings extends Strings {
   final focusInputLost = "Input isn't reaching this session. End it and start fresh.";
   @override
   final focusRestart = 'Start fresh';
-  @override
-  final answerInIde = 'Answer in your IDE terminal.';
   @override
   final answerInTerminal = 'Open the session and answer in its terminal.';
 
@@ -373,8 +355,6 @@ class EnStrings extends Strings {
   final teamTooMany = 'Up to 20 teams per project';
   @override
   final teamInOther = 'Already in another team';
-  @override
-  final teamNotOwned = 'Only sessions started by pitwall';
   @override
   final teamEnded = 'Session has ended';
   @override
@@ -677,8 +657,6 @@ class EnStrings extends Strings {
   @override
   final rpSessionDelete = 'Delete session';
   @override
-  final rpSessionDeleteObserved = 'Sessions started from your own terminal can be deleted once they end';
-  @override
   String rpCleanupIgnored(List<String> files) => 'Files git ignores will be deleted too.\n\n${files.join('\n')}';
   @override
   String rpCleanupLinks(List<String> links) => 'Only the links are removed. The folders they point to are kept.\n\n${links.join('\n')}';
@@ -977,10 +955,6 @@ class EnStrings extends Strings {
   final tabSleeping = 'Asleep';
   @override
   final sleepingWaking = 'Resuming';
-  @override
-  final adopt = 'Open in pitwall';
-  @override
-  String adoptFailed(String error) => "Couldn't open in pitwall: $error";
   @override
   final resumeAction = 'Resume';
   @override

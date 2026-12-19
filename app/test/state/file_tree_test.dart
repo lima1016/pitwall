@@ -99,8 +99,7 @@ void main() {
       expect(mentionState(owned(Status.idle), root, 'a\u007f.md'), MentionState.space);
     });
 
-    test('observed, 끝난 세션, 하위 폴더 작업 위치, 세션 없음은 보이지 않는다', () {
-      expect(mentionState(session('obsa1111', workspace: root), root, 'a'), MentionState.hidden);
+    test('끝난 세션, 하위 폴더 작업 위치, 세션 없음은 보이지 않는다', () {
       expect(mentionState(owned(Status.stopped), root, 'a'), MentionState.hidden);
       expect(mentionState(owned(Status.idle, workspace: r'C:\git\app\src'), root, 'a'), MentionState.hidden);
       expect(mentionState(null, root, 'a'), MentionState.hidden);

@@ -10,7 +10,7 @@ use serde::Serialize;
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
-use super::{Origin, PendingRequest, Session, SessionEvent, SessionId, state};
+use super::{PendingRequest, Session, SessionEvent, SessionId, state};
 use crate::agent::Agent;
 use crate::events::{BoardEvent, EventBus};
 use crate::git;
@@ -46,15 +46,13 @@ pub enum BoardError {
 pub enum StopError {
     #[error("session not found")]
     NotFound,
-    #[error("only sessions started by pitwall can be stopped")]
-    NotOwned,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DismissError {
     #[error("session not found")]
     NotFound,
-    #[error("only ended, failed, stopped or stale observed sessions can be dismissed")]
+    #[error("only ended, failed or stopped sessions can be dismissed")]
     NotTerminal,
 }
 
@@ -154,13 +152,6 @@ struct Rebind {
     terminal: bool,
 }
 
-/// 서버가 남기는 끝난 observed 세션 개수 (DESIGN.md 2.1). 넘으면 오래된 것부터 뺀다.
-/// owned 세션은 세지 않는다 (PTY와 함께 앱이 지운다).
-const KEEP_ENDED_OBSERVED: usize = 30;
-
-/// 서버가 남기는 끝나지 않은 observed 세션 개수. 넘으면 오래 조용한 것부터 뺀다 (SessionEnd를 못 받은 세션).
-const KEEP_LIVE_OBSERVED: usize = 100;
-
 pub struct Board {
     config_path: PathBuf,
     /// 시작할 때 설정 파일이 깨져 옮겨 둔 곳. 서버가 경고 로그로 알린다.
@@ -178,19 +169,16 @@ pub struct Board {
 
 type SaveFn = dyn Fn(&Config, &Path) -> Result<(), ConfigError> + Send + Sync;
 
-type BranchFn = dyn Fn(&Path) -> Option<String> + Send + Sync;
 type WorktreesFn = dyn Fn(&Path) -> Vec<PathBuf> + Send + Sync;
 
 /// 보드가 쓰는 git 질의. 테스트에서 바꿔 끼워 잠금 밖에서 도는지 확인한다.
 struct Git {
-    current_branch: Box<BranchFn>,
     worktree_paths: Box<WorktreesFn>,
 }
 
 impl Default for Git {
     fn default() -> Self {
         Git {
-            current_branch: Box::new(git::current_branch),
             worktree_paths: Box::new(git::worktree_paths),
         }
     }
@@ -292,19 +280,10 @@ impl Board {
         self.bus.clone()
     }
 
-    /// hook 하나를 반영한다. 반영한 세션 id를 돌려준다. session_id가 없으면 무시.
-    pub fn handle_hook(
-        &self,
-        kind: HookKind,
-        payload: &HookPayload,
-        now: Timestamp,
-    ) -> Option<SessionId> {
-        self.handle_hook_tagged(kind, payload, None, now)
-    }
-
-    /// `tag`가 있으면 owned 세션과 묶는다 (DESIGN.md 4.5).
-    /// - 그 tag의 세션이 아직 안 묶였거나(id가 tag) 끝난 상태면 id를 `session_id`로 바꾼다.
-    /// - 이미 묶인 Codex 탭의 다른 id는 무시하고, Claude 하위 세션이나 모르는 tag는 observed로 처리한다.
+    /// hook 하나를 반영한다. 반영한 세션 id를 돌려준다 (DESIGN.md 4.5).
+    /// - 보드의 세션은 모두 owned다. 보드에 없는 `session_id`는 `tag`의 owned 세션을 그 id로 옮길 수 있을 때만
+    ///   받는다(아직 안 묶였거나(id가 tag) 끝났거나, 다시 묶는 시작). 그 밖(tag 없음, 모르는 tag, 살아 있는
+    ///   탭 안의 하위 claude 등)은 버리고 None.
     /// - 세션 hook에서 온 것은 [`Board::handle_terminal_hook`]을 쓴다.
     pub fn handle_hook_tagged(
         &self,
@@ -324,11 +303,10 @@ impl Board {
         kind: HookKind,
         payload: &HookPayload,
         tag: Uuid,
-        agent: Agent,
         now: Timestamp,
     ) -> Option<SessionId> {
         let terminal = kind == HookKind::SessionStart;
-        let id = self.ingest(
+        self.ingest(
             kind,
             payload,
             Some(tag),
@@ -336,13 +314,11 @@ impl Board {
             None,
             terminal,
             now,
-        )?;
-        self.set_observed_agent(&id, agent);
-        Some(id)
+        )
     }
 
-    /// [`Board::handle_hook_tagged`]와 같고, 받은 hook의 에이전트를 observed 세션에 붙인다 (DESIGN.md 4.8).
-    /// owned 세션은 띄울 때 정한 에이전트를 그대로 둔다.
+    /// [`Board::handle_hook_tagged`]와 같고, tag 없는 Codex hook이면 묶을 탭을 짐작한다 (DESIGN.md 4.8).
+    /// 에이전트는 띄울 때 정한 것을 그대로 둔다.
     pub fn handle_hook_agent(
         &self,
         kind: HookKind,
@@ -352,9 +328,7 @@ impl Board {
         now: Timestamp,
     ) -> Option<SessionId> {
         let tag = tag.or_else(|| self.guess_codex_tag(payload, agent));
-        let id = self.handle_hook_tagged(kind, payload, tag, now)?;
-        self.set_observed_agent(&id, agent);
-        Some(id)
+        self.handle_hook_tagged(kind, payload, tag, now)
     }
 
     /// Codex는 hook에 tag 환경 변수를 넘기지 않는다(DESIGN.md 4.8). 보드에 없는 Codex `session_id`면
@@ -370,7 +344,7 @@ impl Board {
             return None;
         }
         let mut found = inner.sessions.values().filter_map(|s| {
-            let tag = s.origin.tag()?;
+            let tag = s.origin.tag();
             (s.agent == Agent::Codex
                 && !s.status.is_terminal()
                 && s.id == tag.to_string()
@@ -381,30 +355,12 @@ impl Board {
         found.next().is_none().then_some(first)
     }
 
-    /// observed 세션이면 에이전트를 붙인다. Claude(기본)면 아무것도 안 한다.
-    pub fn set_observed_agent(&self, id: &str, agent: Agent) {
-        if agent == Agent::Claude {
-            return;
-        }
-        let mut inner = self.lock();
-        if let Some(s) = inner.sessions.get_mut(id)
-            && s.origin.tag().is_none()
-            && s.agent != agent
-        {
-            s.agent = agent;
-            inner.dirty.insert(id.to_owned());
-        }
-    }
-
     /// 본문 없이 tag만 온 hook: 그 owned 세션에 이벤트만 반영한다(한글 프롬프트에서 Codex가 빈 본문을 보낸 적이 있다,
     /// DESIGN.md 4.8). 모르는 tag면 None.
     pub fn handle_tag_only(&self, kind: HookKind, tag: Uuid, now: Timestamp) -> Option<SessionId> {
         let (id, workspace) = {
             let inner = self.lock();
-            let s = inner
-                .sessions
-                .values()
-                .find(|s| s.origin.tag() == Some(tag))?;
+            let s = inner.sessions.values().find(|s| s.origin.tag() == tag)?;
             (s.id.clone(), s.workspace.clone())
         };
         let payload = HookPayload {
@@ -415,8 +371,21 @@ impl Board {
         self.handle_hook_tagged(kind, &payload, Some(tag), now)
     }
 
+    /// [`Board::request_permission`]과 같고, tag 없는 Codex hook이면 묶을 탭을 짐작한다 (DESIGN.md 4.8).
+    pub fn request_permission_agent(
+        self: &Arc<Self>,
+        payload: &HookPayload,
+        tag: Option<Uuid>,
+        agent: Agent,
+        now: Timestamp,
+    ) -> Option<PermissionWait> {
+        let tag = tag.or_else(|| self.guess_codex_tag(payload, agent));
+        self.request_permission(payload, tag, now)
+    }
+
     /// `PermissionRequest` hook: 대기 요청을 만들고 사용자 응답을 기다릴 핸들을 돌려준다
-    /// (DESIGN.md 4.4). session_id가 없으면 None. 끝난 세션이면 곧바로 "결정 없음"으로 끝나는 핸들.
+    /// (DESIGN.md 4.4). session_id가 없거나 owned 세션에 묶이지 않는 hook이면 None(기다리지 않고 터미널로).
+    /// 끝난 세션이면 곧바로 "결정 없음"으로 끝나는 핸들.
     pub fn request_permission(
         self: &Arc<Self>,
         payload: &HookPayload,
@@ -591,7 +560,6 @@ impl Board {
             return None;
         }
         let id = payload.session_id.clone();
-        let workspace = payload.cwd.clone().unwrap_or_else(|| PathBuf::from("."));
         let mut events = Vec::new();
         // `/clear`의 새 SessionStart는 앞 세션의 SessionEnd보다 먼저 올 수 있다 (DESIGN.md 4.5).
         let clearing = kind == HookKind::SessionStart && payload.source.as_deref() == Some("clear");
@@ -607,112 +575,71 @@ impl Board {
         // 고른 id의 끝난 세션을 보드에서 뺐으면 그 id. 새 카드보다 먼저 removed를 보낸다.
         let mut replaced: Option<SessionId> = None;
 
-        // 새 세션을 만들어야 하면 git(브랜치, worktree 목록)은 잠금을 놓고 부른 뒤 다시 잡는다.
-        // 그 사이에 바뀌었을 수 있으므로 판단은 다시 잡은 잠금 아래에서 한 번 더 한다.
-        let mut branch: Option<Option<String>> = None;
-        let mut inner = loop {
-            let mut inner = self.lock();
-            // 지운 owned 세션의 늦은 hook (#72). 받으면 observed 세션이 새로 생긴다.
-            if let Some(tag) = tag
-                && inner.retired.contains(&tag)
-            {
-                return None;
-            }
-            // owned 세션이 다른 id로 옮겨 간 뒤 옛 id로 늦게 온 hook (`/clear` 앞 세션의 SessionEnd 등).
-            // SessionStart는 `/resume`으로 돌아온 것일 수 있어 받는다.
-            if tag.is_some() && kind != HookKind::SessionStart && inner.released.contains(&id) {
-                return None;
-            }
-            // 끝난 프로세스의 늦은 시작은 같은 탭을 되살리거나 다른 대화로 옮길 수 없다.
-            if kind == HookKind::SessionStart
-                && let Some(tag) = tag
-                && inner.sessions.values().any(|s| {
-                    s.origin.tag() == Some(tag) && s.agent == Agent::Codex && s.status.is_terminal()
-                })
-            {
-                return None;
-            }
-            if kind == HookKind::SessionEnd {
-                if let Some(s) = inner.sessions.get_mut(&id) {
-                    if s.agent == Agent::Codex
-                        && let Some(owner) = s.origin.tag()
-                    {
-                        if !s.status.is_terminal() && tag.is_none_or(|t| t == owner) {
-                            s.codex_conversation_ended = true;
-                            inner.dirty.insert(id.clone());
-                        }
-                        return None;
-                    }
-                } else if let Some(tag) = tag
-                    && inner
-                        .sessions
-                        .values()
-                        .any(|s| s.agent == Agent::Codex && s.origin.tag() == Some(tag))
-                {
-                    // 다른 대화의 종료만으로 아직 연결되지 않은 탭을 차지할 수 없다.
-                    return None;
-                }
-            }
-            if (resuming || terminal)
-                && let Some(tag) = tag
-                && Self::take_ended_for_resume(&mut inner, tag, &id, rebind_when)
-            {
-                replaced = Some(id.clone());
-            }
-            if kind == HookKind::SessionStart
-                && inner.sessions.get(&id).is_some_and(|s| {
-                    s.agent == Agent::Codex && s.origin.tag().is_some() && s.status.is_terminal()
-                })
-            {
-                return None;
-            }
-            let creates = !inner.sessions.contains_key(&id)
-                && tag.is_none_or(|tag| Self::rebind_source(&inner, tag, rebind_when).is_none());
-            // 보드에 없는 대화의 끝: 보여 줄 것이 없다. 카드를 만들면 지운 세션이 끝난 채로 다시 생긴다
-            // (지운 뒤 늦게 온 hook, Codex가 쉰 지 30분 뒤 보내는 SessionEnd).
-            if creates && kind == HookKind::SessionEnd {
-                return None;
-            }
-            // 이미 대화에 묶인 Codex 탭에서 다른 id로 온 hook은 별도 터미널이 아니다.
-            // 다시 묶을 수 있는 경우는 위에서 제외했다. 권한 대기도 등록하지 않는다.
-            if creates
-                && let Some(tag) = tag
-                && inner
-                    .sessions
-                    .values()
-                    .any(|s| s.agent == Agent::Codex && s.origin.tag() == Some(tag))
-            {
-                return None;
-            }
-            if !creates || branch.is_some() {
-                break inner;
-            }
-            let refresh = Self::needs_refresh(&inner, &workspace);
-            drop(inner);
-            branch = Some((self.git.current_branch)(&workspace));
-            if refresh {
-                self.refresh_for(&workspace);
-            }
-        };
-
-        let rebound = match tag {
-            Some(tag) if !inner.sessions.contains_key(&id) => {
-                Self::rebind(&mut inner, tag, &id, rebind_when)
-            }
-            _ => None,
-        };
-
-        if !inner.sessions.contains_key(&id) {
-            // 서버가 세션 도중에 켜진 경우에도 어떤 hook이든 세션을 만든다.
-            let mut session = Session::new(id.clone(), workspace.clone(), now);
-            session.branch = branch.flatten();
-            session.project_id = match_project(&workspace, &inner.roots).map(|p| p.id.clone());
-            if kind != HookKind::SessionStart {
-                // SessionStart를 못 본 세션은 일단 작업 중으로 본다. 아래 이벤트가 덮어쓴다.
-                session.status = state::Status::Working;
-            }
-            inner.sessions.insert(id.clone(), session);
+        let mut inner = self.lock();
+        // 지운 owned 세션의 늦은 hook (#72).
+        if let Some(tag) = tag
+            && inner.retired.contains(&tag)
+        {
+            return None;
         }
+        // owned 세션이 다른 id로 옮겨 간 뒤 옛 id로 늦게 온 hook (`/clear` 앞 세션의 SessionEnd 등).
+        // SessionStart는 `/resume`으로 돌아온 것일 수 있어 받는다.
+        if tag.is_some() && kind != HookKind::SessionStart && inner.released.contains(&id) {
+            return None;
+        }
+        // 끝난 프로세스의 늦은 시작은 같은 탭을 되살리거나 다른 대화로 옮길 수 없다.
+        if kind == HookKind::SessionStart
+            && let Some(tag) = tag
+            && inner
+                .sessions
+                .values()
+                .any(|s| s.origin.tag() == tag && s.agent == Agent::Codex && s.status.is_terminal())
+        {
+            return None;
+        }
+        if kind == HookKind::SessionEnd
+            && let Some(s) = inner.sessions.get_mut(&id)
+            && s.agent == Agent::Codex
+        {
+            if !s.status.is_terminal() && tag.is_none_or(|t| t == s.origin.tag()) {
+                s.codex_conversation_ended = true;
+                inner.dirty.insert(id.clone());
+            }
+            return None;
+        }
+        // 다른 대화의 종료만으로 아직 연결되지 않은 Codex 탭을 차지할 수 없다.
+        if kind == HookKind::SessionEnd
+            && !inner.sessions.contains_key(&id)
+            && let Some(tag) = tag
+            && inner
+                .sessions
+                .values()
+                .any(|s| s.agent == Agent::Codex && s.origin.tag() == tag)
+        {
+            return None;
+        }
+        if (resuming || terminal)
+            && let Some(tag) = tag
+            && Self::take_ended_for_resume(&mut inner, tag, &id, rebind_when)
+        {
+            replaced = Some(id.clone());
+        }
+        if kind == HookKind::SessionStart
+            && inner
+                .sessions
+                .get(&id)
+                .is_some_and(|s| s.agent == Agent::Codex && s.status.is_terminal())
+        {
+            return None;
+        }
+        // 보드에 없는 id: tag의 owned 세션을 그 id로 옮길 수 있을 때만 받는다. 그 밖은 pitwall이 띄우지 않은
+        // 세션이거나(tag 없음, 모르는 tag) 살아 있는 탭 안의 다른 대화(하위 claude, 묶인 Codex 탭의 다른 id)라
+        // 버린다 (DESIGN.md 2장). 보드에 없는 대화의 끝(SessionEnd)도 여기서 버린다.
+        let rebound = if inner.sessions.contains_key(&id) {
+            None
+        } else {
+            Some(Self::rebind(&mut inner, tag?, &id, rebind_when)?)
+        };
 
         inner.sessions.get_mut(&id)?.codex_conversation_ended = false;
         // 늦게 온 도구 hook은 상태에서는 무시돼도 차례 기록에는 넣는다 (DESIGN.md 4.10).
@@ -729,9 +656,7 @@ impl Board {
                 }
             }
             None => {
-                let session = inner.sessions.get_mut(&id)?;
-                session.updated_at = now;
-                session.stale = false;
+                inner.sessions.get_mut(&id)?.updated_at = now;
             }
         }
 
@@ -755,13 +680,6 @@ impl Board {
                 summary: summary.clone(),
             });
             inner.waiters.insert(request_id, tx);
-        }
-
-        let session = inner.sessions.get(&id)?;
-        if session.origin == Origin::Observed && session.status.is_terminal() {
-            for session_id in Self::evict_ended_observed(&mut inner) {
-                events.push(BoardEvent::SessionRemoved { session_id });
-            }
         }
 
         match rebound {
@@ -790,30 +708,6 @@ impl Board {
         Some(id)
     }
 
-    /// 끝난 observed 세션이 [`KEEP_ENDED_OBSERVED`]개를 넘으면 오래전에 갱신된 것부터 뺀다.
-    /// 상태 전환이 아니라 지우기(dismiss)와 같은 목록에서 빼기다. 뺀 id를 돌려준다.
-    fn evict_ended_observed(inner: &mut Inner) -> Vec<SessionId> {
-        let mut ended: Vec<(Timestamp, SessionId)> = inner
-            .sessions
-            .values()
-            .filter(|s| s.origin == Origin::Observed && s.status.is_terminal())
-            .map(|s| (s.updated_at, s.id.clone()))
-            .collect();
-        let Some(over) = ended.len().checked_sub(KEEP_ENDED_OBSERVED) else {
-            return Vec::new();
-        };
-        ended.sort();
-        ended
-            .into_iter()
-            .take(over)
-            .map(|(_, id)| {
-                inner.sessions.remove(&id);
-                inner.dirty.remove(&id);
-                id
-            })
-            .collect()
-    }
-
     /// tag의 owned 세션 중 새 `session_id`로 옮길 수 있는 것의 id.
     /// 아직 안 묶였거나 끝났으면 옮긴다. `/clear`의 SessionStart면 살아 있어도 옮기고,
     /// `resume` SessionStart면 아직 지시를 받지 않은 세션(대화 고르기)만 살아 있어도 옮긴다.
@@ -822,7 +716,7 @@ impl Board {
         inner
             .sessions
             .values()
-            .find(|s| s.origin.tag() == Some(tag))
+            .find(|s| s.origin.tag() == tag)
             .filter(|s| {
                 when.clearing
                     || when.terminal
@@ -835,27 +729,22 @@ impl Board {
     }
 
     /// 대화 고르기로 고른 id가 보드에 다른 **끝난** 세션으로 있고 tag의 세션이 그 id로 옮겨 갈 수 있으면
-    /// 그 세션을 보드에서 뺀다(owned면 [지우기]처럼 tag 은퇴). 뺐으면 true. removed는 부른 쪽이 보낸다.
-    /// 터미널의 시작([`Rebind::terminal`])이면 살아 있는 observed 카드도 뺀다: 그 대화는 이제 이 터미널에 있다.
+    /// 그 세션을 보드에서 뺀다([지우기]처럼 tag 은퇴). 뺐으면 true. removed는 부른 쪽이 보낸다.
     fn take_ended_for_resume(inner: &mut Inner, tag: Uuid, id: &str, when: Rebind) -> bool {
         let Some(existing) = inner.sessions.get(id) else {
             return false;
         };
-        let takeable =
-            existing.status.is_terminal() || (when.terminal && existing.origin == Origin::Observed);
-        if !takeable || existing.origin.tag() == Some(tag) {
+        let other_tag = existing.origin.tag();
+        if !existing.status.is_terminal() || other_tag == tag {
             return false;
         }
-        let other_tag = existing.origin.tag();
         if Self::rebind_source(inner, tag, when).is_none() {
             return false;
         }
-        if let Some(t) = other_tag {
-            if inner.retired.len() >= RETIRED_TAGS {
-                inner.retired.pop_front();
-            }
-            inner.retired.push_back(t);
+        if inner.retired.len() >= RETIRED_TAGS {
+            inner.retired.pop_front();
         }
+        inner.retired.push_back(other_tag);
         inner.sessions.remove(id);
         inner.dirty.remove(id);
         true
@@ -945,8 +834,7 @@ impl Board {
             };
         }
         let id = tag.to_string();
-        let mut session = Session::new(id.clone(), workspace.clone(), now);
-        session.origin = Origin::Owned { tag };
+        let mut session = Session::new(id.clone(), workspace.clone(), tag, now);
         session.branch = branch;
         session.name = name;
         session.agent = agent;
@@ -956,21 +844,8 @@ impl Board {
         session
     }
 
-    /// 세션의 에이전트를 바꾼다(Codex hook으로 처음 본 observed 세션). 같으면 아무것도 안 한다.
-    pub fn set_agent(&self, id: &str, agent: Agent) {
-        let mut inner = self.lock();
-        let Some(session) = inner.sessions.get_mut(id) else {
-            return;
-        };
-        if session.agent == agent {
-            return;
-        }
-        session.agent = agent;
-        inner.dirty.insert(id.to_owned());
-    }
-
     /// owned 세션의 컨텍스트 사용률을 넣는다 (statusLine에서 온다).
-    /// `session_id`로 찾고, 없으면 `tag`로 찾는다(첫 hook 전이면 id가 아직 tag다). owned가 아니면 버린다.
+    /// `session_id`로 찾고, 없으면 `tag`로 찾는다(첫 hook 전이면 id가 아직 tag다).
     /// 0~100으로 자른 정수 %. 바뀌었을 때만 변경 목록에 넣고 true. `updated_at`은 건드리지 않는다
     /// (목록 순서가 사용률 때문에 흔들리지 않게).
     pub fn set_context(&self, session_id: &str, tag: Option<Uuid>, percent: Option<f64>) -> bool {
@@ -982,7 +857,7 @@ impl Board {
                 inner
                     .sessions
                     .values()
-                    .find(|s| s.origin.tag() == Some(t))
+                    .find(|s| s.origin.tag() == t)
                     .map(|s| s.id.clone())
             })
         };
@@ -992,9 +867,6 @@ impl Board {
         let Some(session) = inner.sessions.get_mut(&key) else {
             return false;
         };
-        if session.origin.tag().is_none() {
-            return false;
-        }
         let value = percent
             .filter(|p| p.is_finite())
             .map(|p| p.round().clamp(0.0, 100.0) as u8);
@@ -1015,15 +887,15 @@ impl Board {
         inner
             .sessions
             .values()
-            .find(|s| s.origin.tag() == Some(tag))
+            .find(|s| s.origin.tag() == tag)
             .map(|s| s.id.clone())
     }
 
-    /// owned 세션이면 tag. 현재 id나 tag 문자열 둘 다 받는다.
+    /// 세션의 tag. 현재 id나 tag 문자열 둘 다 받는다. 없으면 None.
     pub fn owned_tag(&self, id_or_tag: &str) -> Option<Uuid> {
         let inner = self.lock();
         let key = Self::find_key(&inner, id_or_tag)?;
-        inner.sessions.get(&key)?.origin.tag()
+        Some(inner.sessions.get(&key)?.origin.tag())
     }
 
     /// 종료된 탭의 대화를 새 프로세스에서 열 때는 이전 tag를 재사용하지 않는다.
@@ -1033,7 +905,7 @@ impl Board {
         if session.status.is_terminal() {
             return None;
         }
-        session.origin.tag()
+        Some(session.origin.tag())
     }
 
     /// tag가 지금 묶인 세션 id.
@@ -1042,7 +914,7 @@ impl Board {
         inner
             .sessions
             .values()
-            .find(|s| s.origin.tag() == Some(tag))
+            .find(|s| s.origin.tag() == tag)
             .map(|s| s.id.clone())
     }
 
@@ -1051,7 +923,7 @@ impl Board {
         let mut inner = self.lock();
         let key = Self::find_key(&inner, id_or_tag).ok_or(StopError::NotFound)?;
         let session = inner.sessions.get(&key).ok_or(StopError::NotFound)?;
-        let tag = session.origin.tag().ok_or(StopError::NotOwned)?;
+        let tag = session.origin.tag();
         let gone = Self::apply_event(&mut inner, &key, &SessionEvent::StopRequested, now);
         inner.dirty.insert(key.clone());
         drop(inner);
@@ -1092,7 +964,7 @@ impl Board {
             let key = inner
                 .sessions
                 .values()
-                .find(|s| s.origin.tag() == Some(tag))
+                .find(|s| s.origin.tag() == tag)
                 .map(|s| s.id.clone())?;
             let name = match (team, &inner.sessions[&key].name) {
                 (Some(t), None) => {
@@ -1183,16 +1055,13 @@ impl Board {
     }
 
     /// 끝난 세션(`ended`/`failed`/`stopped`)을 보드에서 지운다. 상태 전환이 아니라 목록에서 빼기.
-    /// 오래 소식 없는(`stale`) observed 세션도 지울 수 있다: 터미널 창을 닫으면 SessionEnd가 오지 않아
-    /// 끝나지 않은 채로 남기 때문이다 (DESIGN.md 2.1). 이때도 상태는 바꾸지 않고 목록에서만 뺀다.
     /// 파일이나 git은 건드리지 않는다. 현재 id 또는 tag 문자열을 받는다.
     pub fn dismiss(&self, id_or_tag: &str) -> Result<(), DismissError> {
         let key = {
             let mut inner = self.lock();
             let key = Self::find_key(&inner, id_or_tag).ok_or(DismissError::NotFound)?;
             let session = inner.sessions.get(&key).ok_or(DismissError::NotFound)?;
-            let abandoned = session.origin == Origin::Observed && session.stale;
-            if !session.status.is_terminal() && !abandoned {
+            if !session.status.is_terminal() {
                 return Err(DismissError::NotTerminal);
             }
             let pending = state::pending_request_id(session);
@@ -1201,12 +1070,10 @@ impl Board {
             if let Some(request_id) = pending {
                 inner.waiters.remove(&request_id);
             }
-            if let Some(tag) = tag {
-                if inner.retired.len() >= RETIRED_TAGS {
-                    inner.retired.pop_front();
-                }
-                inner.retired.push_back(tag);
+            if inner.retired.len() >= RETIRED_TAGS {
+                inner.retired.pop_front();
             }
+            inner.retired.push_back(tag);
             inner.sessions.remove(&key);
             inner.dirty.remove(&key);
             key
@@ -1232,7 +1099,7 @@ impl Board {
         let Some(key) = inner
             .sessions
             .values()
-            .find(|s| s.origin.tag() == Some(tag))
+            .find(|s| s.origin.tag() == tag)
             .map(|s| s.id.clone())
         else {
             return;
@@ -1256,18 +1123,6 @@ impl Board {
     /// 등록된 프로젝트가 없으면 다시 읽을 것도 없다.
     fn needs_refresh(inner: &Inner, cwd: &Path) -> bool {
         !inner.roots.is_empty() && match_project(cwd, &inner.roots).is_none()
-    }
-
-    /// 어느 프로젝트에도 안 맞는 `cwd`의 worktree 목록을 고른 만큼만 다시 읽는다 (S5).
-    /// `.git` 파일이 등록된 프로젝트를 가리키면 그 프로젝트만, 메인 체크아웃이거나 git이 아니면 읽지 않고,
-    /// 알 수 없으면 모든 프로젝트를 [`ROOTS_TTL`]에 한 번까지만. 잠금 밖에서 부른다.
-    fn refresh_for(&self, cwd: &Path) {
-        let owner = git::worktree_owner(cwd);
-        match self.refresh_plan(owner) {
-            Refresh::No => {}
-            Refresh::Project(id) => drop(self.refresh_project_roots(&id)),
-            Refresh::All => drop(self.refresh_roots()),
-        }
     }
 
     /// 경로 비교(정규화, 디스크를 본다)는 보드 잠금 밖에서 한다.
@@ -1407,59 +1262,6 @@ impl Board {
             });
         }
         n
-    }
-
-    /// stale 플래그를 다시 계산하고 바뀐 세션을 변경 목록에 넣는다. SessionEnd 없이 오래 조용한
-    /// observed 세션([`state::is_abandoned`])과 [`KEEP_LIVE_OBSERVED`]를 넘는 것은 빼고 removed를 보낸다.
-    pub fn tick_stale(&self, now: Timestamp) {
-        let mut inner = self.lock();
-        let Inner {
-            sessions, dirty, ..
-        } = &mut *inner;
-        for (id, s) in sessions.iter_mut() {
-            if state::refresh_stale(s, now) {
-                dirty.insert(id.clone());
-            }
-        }
-        let removed = Self::prune_observed(&mut inner, now);
-        drop(inner);
-        for session_id in removed {
-            self.bus.publish(BoardEvent::SessionRemoved { session_id });
-        }
-    }
-
-    /// 오래 조용하거나 개수를 넘는 끝나지 않은 observed 세션을 뺀다. 뺀 id를 돌려준다.
-    fn prune_observed(inner: &mut Inner, now: Timestamp) -> Vec<SessionId> {
-        let mut live: Vec<(Timestamp, SessionId)> = inner
-            .sessions
-            .values()
-            .filter(|s| s.origin == Origin::Observed && !s.status.is_terminal())
-            .map(|s| (s.updated_at, s.id.clone()))
-            .collect();
-        live.sort();
-        let over = live.len().saturating_sub(KEEP_LIVE_OBSERVED);
-        let gone: Vec<SessionId> = live
-            .into_iter()
-            .enumerate()
-            .filter(|(i, (_, id))| {
-                *i < over
-                    || inner
-                        .sessions
-                        .get(id)
-                        .is_some_and(|s| state::is_abandoned(s, now))
-            })
-            .map(|(_, (_, id))| id)
-            .collect();
-        for id in &gone {
-            if let Some(s) = inner.sessions.remove(id)
-                && let Some(request_id) = state::pending_request_id(&s)
-            {
-                // 기다리던 hook은 tx가 버려져 "결정 없음"으로 끝난다.
-                inner.waiters.remove(&request_id);
-            }
-            inner.dirty.remove(id);
-        }
-        gone
     }
 
     /// 세션 목록. 최근 갱신 순. `project`가 있으면 그 프로젝트만.
@@ -1695,6 +1497,24 @@ mod tests {
         }
     }
 
+    /// pitwall이 띄운 세션의 hook. 보드에 없는 `session_id`면 그 폴더에 owned 세션을 먼저 등록하고
+    /// 그 tag로 보낸다(첫 hook이 id를 묶는다). 보드에 없는 대화의 `SessionEnd`는 등록하지 않는다.
+    fn hook(b: &Board, kind: HookKind, p: &HookPayload, now: Timestamp) -> Option<SessionId> {
+        let tag = match b.owned_tag(&p.session_id) {
+            Some(tag) => tag,
+            None if kind == HookKind::SessionEnd || p.session_id.is_empty() => {
+                return b.handle_hook_tagged(kind, p, None, now);
+            }
+            None => {
+                let tag = Uuid::new_v4();
+                let cwd = p.cwd.clone().unwrap_or_else(|| PathBuf::from("."));
+                b.register_owned(tag, cwd, None, now);
+                tag
+            }
+        };
+        b.handle_hook_tagged(kind, p, Some(tag), now)
+    }
+
     #[test]
     fn turn_log_collects_tools_and_summarizes_when_idle() {
         use crate::session::turn::{TestState, TurnSummary};
@@ -1707,20 +1527,22 @@ mod tests {
             tool_input: Some(input),
             ..payload("s1", &ws)
         };
-        b.handle_hook(HookKind::UserPromptSubmit, &payload("s1", &ws), now);
+        hook(&b, HookKind::UserPromptSubmit, &payload("s1", &ws), now);
         let file = ws.join("src").join("a.rs");
-        b.handle_hook(
+        hook(
+            &b,
             HookKind::PostToolUse,
             &tool("Edit", serde_json::json!({ "file_path": file })),
             now,
         );
-        b.handle_hook(
+        hook(
+            &b,
             HookKind::PostToolUseFailure,
             &tool("Bash", serde_json::json!({ "command": "cargo test" })),
             now,
         );
         assert_eq!(b.sessions(None)[0].turn, None, "작업 중에는 요약 없음");
-        b.handle_hook(HookKind::Stop, &payload("s1", &ws), now);
+        hook(&b, HookKind::Stop, &payload("s1", &ws), now);
         assert_eq!(
             b.sessions(None)[0].turn,
             Some(TurnSummary {
@@ -1729,7 +1551,8 @@ mod tests {
             })
         );
         // Stop 뒤 늦게 온 도구 hook도 기록에 들어간다.
-        b.handle_hook(
+        hook(
+            &b,
             HookKind::PostToolUse,
             &tool("Bash", serde_json::json!({ "command": "cargo test" })),
             now,
@@ -1740,7 +1563,7 @@ mod tests {
             vec!["src/a.rs".to_owned()]
         );
         // 새 지시는 기록을 비운다.
-        b.handle_hook(HookKind::UserPromptSubmit, &payload("s1", &ws), now);
+        hook(&b, HookKind::UserPromptSubmit, &payload("s1", &ws), now);
         assert_eq!(b.sessions(None)[0].turn_log, Default::default());
         assert_eq!(b.sessions(None)[0].turn, None);
     }
@@ -1756,7 +1579,7 @@ mod tests {
             turn_id: Some("t1".into()),
             ..payload("c1", dir.path())
         };
-        b.handle_hook(HookKind::PostToolUse, &p, Timestamp::now());
+        hook(&b, HookKind::PostToolUse, &p, Timestamp::now());
         assert_eq!(b.sessions(None)[0].turn_log.test, Some(Outcome::Ran));
     }
 
@@ -1784,20 +1607,6 @@ mod tests {
     }
 
     #[test]
-    fn set_agent_marks_observed_session() {
-        let dir = tempfile::tempdir().unwrap();
-        let b = board(dir.path());
-        b.handle_hook(
-            HookKind::SessionStart,
-            &payload("s1", dir.path()),
-            Timestamp::now(),
-        );
-        assert_eq!(b.sessions(None)[0].agent, Agent::Claude);
-        b.set_agent("s1", Agent::Codex);
-        assert_eq!(b.sessions(None)[0].agent, Agent::Codex);
-    }
-
-    #[test]
     fn hook_creates_session_matched_to_project() {
         let dir = tempfile::tempdir().unwrap();
         let proj = dir.path().join("app");
@@ -1806,7 +1615,8 @@ mod tests {
         let p = b.add_project(&proj).unwrap();
 
         let now = Timestamp::now();
-        b.handle_hook(
+        hook(
+            &b,
             HookKind::SessionStart,
             &payload("s1", &proj.join("src")),
             now,
@@ -1824,7 +1634,8 @@ mod tests {
         let proj = dir.path().join("app");
         std::fs::create_dir_all(&proj).unwrap();
         let b = board(dir.path());
-        b.handle_hook(
+        hook(
+            &b,
             HookKind::SessionStart,
             &payload("s1", &proj),
             Timestamp::now(),
@@ -1850,7 +1661,7 @@ mod tests {
         p.tool_name = Some("Bash".into());
         p.tool_input = Some(serde_json::json!({"command": "ls"}));
         p.notification_type = None;
-        b.handle_hook(HookKind::PermissionRequest, &p, Timestamp::now());
+        hook(&b, HookKind::PermissionRequest, &p, Timestamp::now());
         let s = &b.sessions(None)[0];
         assert_eq!(s.status, Status::NeedsPermission);
         assert!(matches!(s.pending, Some(PendingRequest::Permission { .. })));
@@ -1861,7 +1672,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
         let p = HookPayload::default();
-        assert_eq!(b.handle_hook(HookKind::Stop, &p, Timestamp::now()), None);
+        assert_eq!(hook(&b, HookKind::Stop, &p, Timestamp::now()), None);
         assert!(b.sessions(None).is_empty());
     }
 
@@ -1869,10 +1680,12 @@ mod tests {
     fn flush_coalesces_and_publishes_upserts() {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
-        let mut rx = b.subscribe();
         let now = Timestamp::now();
+        hook(&b, HookKind::SessionStart, &payload("s1", dir.path()), now);
+        b.flush();
+        let mut rx = b.subscribe();
         for _ in 0..5 {
-            b.handle_hook(HookKind::PreToolUse, &payload("s1", dir.path()), now);
+            hook(&b, HookKind::PreToolUse, &payload("s1", dir.path()), now);
         }
         assert_eq!(b.flush(), 1, "같은 세션의 연속 변경은 한 번만 보낸다");
         assert_eq!(b.flush(), 0);
@@ -1890,9 +1703,9 @@ mod tests {
         let b = board(dir.path());
         b.add_project(&proj).unwrap();
         let now = Timestamp::now();
-        b.handle_hook(HookKind::PermissionRequest, &payload("a", &proj), now);
-        b.handle_hook(HookKind::UserPromptSubmit, &payload("b", &proj), now);
-        b.handle_hook(HookKind::SessionEnd, &payload("c", &proj), now);
+        hook(&b, HookKind::PermissionRequest, &payload("a", &proj), now);
+        hook(&b, HookKind::UserPromptSubmit, &payload("b", &proj), now);
+        hook(&b, HookKind::SessionEnd, &payload("c", &proj), now);
         let s = &b.projects()[0];
         assert_eq!(s.session_count, 2);
         assert_eq!(s.waiting_count, 1);
@@ -1904,10 +1717,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
         let wake = b.changes();
+        hook(
+            &b,
+            HookKind::SessionStart,
+            &payload("s1", dir.path()),
+            Timestamp::now(),
+        );
+        b.flush();
+        // 등록하며 남은 신호 하나를 먼저 받는다.
+        let _ = tokio::time::timeout(Duration::from_millis(50), wake.notified()).await;
         let quiet = tokio::time::timeout(Duration::from_millis(50), wake.notified()).await;
         assert!(quiet.is_err(), "변경이 없는데 깨웠다");
-        b.handle_hook(
-            HookKind::SessionStart,
+        hook(
+            &b,
+            HookKind::UserPromptSubmit,
             &payload("s1", dir.path()),
             Timestamp::now(),
         );
@@ -1915,18 +1738,6 @@ mod tests {
             .await
             .expect("변경이 있으면 깨운다");
         assert_eq!(b.flush(), 1);
-    }
-
-    #[test]
-    fn tick_marks_stale_sessions_dirty() {
-        let dir = tempfile::tempdir().unwrap();
-        let b = board(dir.path());
-        let now = Timestamp::now();
-        b.handle_hook(HookKind::SessionStart, &payload("s1", dir.path()), now);
-        b.flush();
-        b.tick_stale(now + jiff::SignedDuration::from_mins(31));
-        assert_eq!(b.flush(), 1);
-        assert!(b.sessions(None)[0].stale);
     }
 
     fn tagged(b: &Board, kind: HookKind, session: &str, cwd: &Path, tag: Uuid) {
@@ -1953,9 +1764,9 @@ mod tests {
         assert_eq!(b.session_id_for_tag(tag), Some(s.id));
     }
 
-    /// 컨텍스트 사용률(statusLine, 4.5 "세션 컨텍스트"): owned 세션만, 정수 %로, 바뀔 때만 알린다.
+    /// 컨텍스트 사용률(statusLine, 4.5 "세션 컨텍스트"): 정수 %로, 바뀔 때만 알린다.
     #[test]
-    fn context_usage_is_rounded_owned_only_and_notifies_on_change() {
+    fn context_usage_is_rounded_and_notifies_on_change() {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
         let tag = Uuid::new_v4();
@@ -1983,19 +1794,9 @@ mod tests {
         b.set_context("claude-1", Some(tag), None);
         assert_eq!(b.sessions(None)[0].context_percent, None);
 
-        // observed 세션(tag 없음)은 받지 않는다.
-        b.handle_hook(
-            HookKind::SessionStart,
-            &payload("outside", dir.path()),
-            Timestamp::now(),
-        );
+        // 보드에 없는 세션은 받지 않는다.
         assert!(!b.set_context("outside", None, Some(10.0)));
-        let outside = b
-            .sessions(None)
-            .into_iter()
-            .find(|s| s.id == "outside")
-            .unwrap();
-        assert_eq!(outside.context_percent, None);
+        assert!(!b.set_context("outside", Some(Uuid::new_v4()), Some(10.0)));
     }
 
     /// 세션 이름(탭 이름 바꾸기): 앞뒤 공백을 자르고, 비우면 자동 이름으로, 길거나 제어 문자면 거절.
@@ -2040,17 +1841,6 @@ mod tests {
             Err(RenameError::Invalid)
         );
         assert_eq!(b.rename("nope", Some("a")), Err(RenameError::NotFound));
-
-        // observed 세션도 바꿀 수 있다.
-        b.handle_hook(
-            HookKind::SessionStart,
-            &payload("outside", dir.path()),
-            Timestamp::now(),
-        );
-        assert_eq!(
-            b.rename("outside", Some("밖")).unwrap().name.as_deref(),
-            Some("밖")
-        );
     }
 
     /// 세션 그룹: 그 프로젝트 그룹으로만 옮기고, 이름은 그대로 두며, 그룹 풀기·등록 해제는 세션에서 지운다.
@@ -2075,12 +1865,14 @@ mod tests {
         let reloaded = board(dir.path());
         assert_eq!(reloaded.projects()[0].groups, vec![g.clone()]);
 
-        b.handle_hook(
+        hook(
+            &b,
             HookKind::SessionStart,
             &payload("s1", &proj),
             Timestamp::now(),
         );
-        b.handle_hook(
+        hook(
+            &b,
             HookKind::SessionStart,
             &payload("loose", dir.path()),
             Timestamp::now(),
@@ -2198,31 +1990,87 @@ mod tests {
         assert_eq!(b.sessions(None).len(), 1);
     }
 
+    /// pitwall이 띄우지 않은 세션의 hook(tag 없음, 모르는 tag)은 버린다: 카드도 상태도 없다 (DESIGN.md 2장).
     #[test]
-    fn unknown_tag_is_treated_as_observed() {
+    fn hooks_without_owned_session_are_dropped() {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
-        tagged(&b, HookKind::SessionStart, "s1", dir.path(), Uuid::new_v4());
-        let s = &b.sessions(None)[0];
-        assert_eq!(s.origin, Origin::Observed);
-        assert_eq!(b.owned_tag("s1"), None);
+        let mut rx = b.subscribe();
+        let now = Timestamp::now();
+        for kind in [
+            HookKind::SessionStart,
+            HookKind::UserPromptSubmit,
+            HookKind::PreToolUse,
+            HookKind::Notification,
+            HookKind::Stop,
+            HookKind::SessionEnd,
+        ] {
+            let p = payload("outside", dir.path());
+            assert_eq!(b.handle_hook_tagged(kind, &p, None, now), None, "{kind:?}");
+            assert_eq!(
+                b.handle_hook_tagged(kind, &p, Some(Uuid::new_v4()), now),
+                None,
+                "{kind:?}"
+            );
+            assert_eq!(
+                b.handle_hook_agent(kind, &p, None, Agent::Claude, now),
+                None,
+                "{kind:?}"
+            );
+        }
+        assert!(b.sessions(None).is_empty());
+        assert_eq!(b.flush(), 0);
+        assert!(drain(&mut rx).is_empty());
+        assert_eq!(b.owned_tag("outside"), None);
     }
 
+    /// 권한 요청도 같다: 기다릴 핸들 없이 바로 터미널로(서버는 204).
     #[test]
-    fn nested_claude_with_inherited_tag_does_not_steal_live_session() {
+    fn permission_request_without_owned_session_does_not_wait() {
         let dir = tempfile::tempdir().unwrap();
-        let b = board(dir.path());
+        let b = Arc::new(board(dir.path()));
+        let mut p = payload("outside", dir.path());
+        p.tool_name = Some("Bash".into());
+        let now = Timestamp::now();
+        assert!(b.request_permission(&p, None, now).is_none());
+        assert!(
+            b.request_permission(&p, Some(Uuid::new_v4()), now)
+                .is_none()
+        );
+        assert!(b.sessions(None).is_empty());
+        assert!(b.lock().waiters.is_empty());
+    }
+
+    /// 살아 있는 owned 탭 안의 하위 claude(물려받은 tag, 다른 id)는 탭을 가져가지 않고 카드도 만들지 않는다.
+    #[test]
+    fn nested_claude_with_inherited_tag_is_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = Arc::new(board(dir.path()));
         let tag = Uuid::new_v4();
         b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
         tagged(&b, HookKind::SessionStart, "outer", dir.path(), tag);
-        tagged(&b, HookKind::SessionStart, "inner", dir.path(), tag);
-        let inner = b
-            .sessions(None)
-            .into_iter()
-            .find(|s| s.id == "inner")
-            .unwrap();
-        assert_eq!(inner.origin, Origin::Observed);
+        tagged(&b, HookKind::UserPromptSubmit, "outer", dir.path(), tag);
+        let before = session(&b, "outer");
+        let now = Timestamp::now();
+        for kind in [
+            HookKind::SessionStart,
+            HookKind::UserPromptSubmit,
+            HookKind::Stop,
+        ] {
+            assert_eq!(
+                b.handle_hook_tagged(kind, &payload("inner", dir.path()), Some(tag), now),
+                None,
+                "{kind:?}"
+            );
+        }
+        let mut p = payload("inner", dir.path());
+        p.tool_name = Some("Bash".into());
+        assert!(b.request_permission(&p, Some(tag), now).is_none());
+        let list = b.sessions(None);
+        assert_eq!(list.len(), 1, "{list:?}");
         assert_eq!(b.session_id_for_tag(tag).as_deref(), Some("outer"));
+        assert_eq!(session(&b, "outer").status, before.status);
+        assert_eq!(session(&b, "outer").updated_at, before.updated_at);
     }
 
     #[test]
@@ -2269,7 +2117,7 @@ mod tests {
         assert_eq!(b.session_id_for_tag(tag).as_deref(), Some("second"));
     }
 
-    /// 순서대로 온 `/clear` 뒤에 옛 id의 hook이 늦게 와도 observed 카드가 생기지 않는다.
+    /// 순서대로 온 `/clear` 뒤에 옛 id의 hook이 늦게 와도 카드가 생기지 않는다.
     #[test]
     fn late_hook_for_old_id_after_rebind_is_dropped() {
         let dir = tempfile::tempdir().unwrap();
@@ -2574,23 +2422,40 @@ mod tests {
         );
     }
 
-    /// observed 세션을 처음 만들 때 받은 에이전트로 만든다.
+    /// Codex는 hook에 tag 환경 변수를 넘기지 않는다. tag 없는 Codex hook은 같은 폴더의
+    /// 아직 안 묶인 owned Codex 세션이 하나뿐이면 그 세션에 붙는다.
     #[test]
-    fn observed_session_takes_hook_agent() {
+    fn untagged_codex_permission_waits_on_single_unbound_owned_codex() {
         let dir = tempfile::tempdir().unwrap();
-        let b = board(dir.path());
-        b.handle_hook_agent(
-            HookKind::SessionStart,
+        let b = Arc::new(board(dir.path()));
+        let tag = Uuid::new_v4();
+        b.register_owned_as(
+            tag,
+            dir.path().to_owned(),
+            None,
+            Agent::Codex,
+            Timestamp::now(),
+        );
+        // 아직 묶이지 않은 Codex 탭의 첫 권한 요청도 그 탭에서 기다린다 (DESIGN.md 4.8).
+        let wait = b.request_permission_agent(
             &payload("cx", dir.path()),
             None,
             Agent::Codex,
             Timestamp::now(),
         );
-        assert_eq!(b.sessions(None)[0].agent, Agent::Codex);
+        assert!(wait.is_some());
+        assert_eq!(session(&b, "cx").origin.tag(), tag);
+        assert_eq!(session(&b, "cx").status, Status::NeedsPermission);
+        // Claude는 짐작하지 않는다: tag 없으면 버린다.
+        let claude = b.request_permission_agent(
+            &payload("cl", dir.path()),
+            None,
+            Agent::Claude,
+            Timestamp::now(),
+        );
+        assert!(claude.is_none());
     }
 
-    /// Codex는 hook에 tag 환경 변수를 넘기지 않는다. tag 없는 Codex hook은 같은 폴더의
-    /// 아직 안 묶인 owned Codex 세션이 하나뿐이면 그 세션에 붙는다.
     #[test]
     fn untagged_codex_hook_binds_single_unbound_owned_codex() {
         let dir = tempfile::tempdir().unwrap();
@@ -2613,19 +2478,20 @@ mod tests {
         assert_eq!(id.as_deref(), Some("cx"));
         let all = b.sessions(None);
         assert_eq!(all.len(), 1);
-        assert_eq!(all[0].origin.tag(), Some(tag));
-        // 묶인 뒤 같은 폴더에서 따로 켠 Codex는 observed로 남는다.
-        b.handle_hook_agent(
+        assert_eq!(all[0].origin.tag(), tag);
+        // 묶인 뒤 같은 폴더에서 따로 켠 Codex는 버린다.
+        let other = b.handle_hook_agent(
             HookKind::SessionStart,
             &payload("other", dir.path()),
             None,
             Agent::Codex,
             Timestamp::now(),
         );
-        assert_eq!(b.sessions(None).len(), 2);
+        assert_eq!(other, None);
+        assert_eq!(b.sessions(None).len(), 1);
     }
 
-    /// 후보가 둘이면 어느 쪽인지 모르니 붙이지 않는다. Claude hook도 붙이지 않는다.
+    /// 후보가 둘이면 어느 쪽인지 모르니 붙이지 않고 버린다. Claude hook도 짐작하지 않는다.
     #[test]
     fn untagged_hook_does_not_guess_when_ambiguous_or_claude() {
         let dir = tempfile::tempdir().unwrap();
@@ -2644,18 +2510,14 @@ mod tests {
             None,
             Timestamp::now(),
         );
-        b.handle_hook_agent(
+        let cl = b.handle_hook_agent(
             HookKind::SessionStart,
             &payload("cl", dir.path()),
             None,
             Agent::Claude,
             Timestamp::now(),
         );
-        assert!(
-            b.sessions(None)
-                .iter()
-                .any(|s| s.id == "cl" && s.origin.tag().is_none())
-        );
+        assert_eq!(cl, None);
         b.register_owned_as(
             Uuid::new_v4(),
             dir.path().to_owned(),
@@ -2663,17 +2525,19 @@ mod tests {
             Agent::Codex,
             Timestamp::now(),
         );
-        b.handle_hook_agent(
+        let cx = b.handle_hook_agent(
             HookKind::SessionStart,
             &payload("cx", dir.path()),
             None,
             Agent::Codex,
             Timestamp::now(),
         );
+        assert_eq!(cx, None);
+        // 어느 탭도 묶이지 않았다.
         assert!(
             b.sessions(None)
                 .iter()
-                .any(|s| s.id == "cx" && s.origin.tag().is_none())
+                .all(|s| s.id == s.origin.tag().to_string())
         );
     }
 
@@ -2703,17 +2567,19 @@ mod tests {
         );
     }
 
-    /// 고른 대화가 보드에 끝난 observed 세션으로 있으면(바깥에서 쓰다 끝남) 그 카드를 owned로 바꾼다.
+    /// 고른 대화가 보드에 다른 탭의 끝난 세션으로 있으면 그 카드를 빼고 이 탭이 그 id를 가진다.
     #[test]
     fn picker_resume_replaces_ended_session_with_same_id() {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
-        b.handle_hook(
+        hook(
+            &b,
             HookKind::SessionStart,
             &payload("old", dir.path()),
             Timestamp::now(),
         );
-        b.handle_hook(
+        hook(
+            &b,
             HookKind::SessionEnd,
             &payload("old", dir.path()),
             Timestamp::now(),
@@ -2747,7 +2613,8 @@ mod tests {
     fn picker_resume_leaves_live_session_alone() {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
-        b.handle_hook(
+        hook(
+            &b,
             HookKind::SessionStart,
             &payload("old", dir.path()),
             Timestamp::now(),
@@ -2755,14 +2622,14 @@ mod tests {
         let tag = Uuid::new_v4();
         b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
         tagged_start(&b, "old", dir.path(), tag, "resume");
-        assert_eq!(session(&b, "old").origin, Origin::Observed);
+        assert_ne!(session(&b, "old").origin, Origin::Owned { tag });
         assert_eq!(b.session_id_for_tag(tag), Some(tag.to_string()));
     }
 
-    /// 하위 claude가 물려받은 tag로 `startup`·`resume`하면 살아 있는 owned 세션을 가져가지 않는다.
+    /// 하위 claude가 물려받은 tag로 `startup`·`resume`하면 살아 있는 owned 세션을 가져가지 않고 버린다.
     /// 하위 claude는 지시를 받은 세션 안에서만 생긴다.
     #[test]
-    fn nested_start_without_clear_stays_observed() {
+    fn nested_start_without_clear_is_dropped() {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
         let tag = Uuid::new_v4();
@@ -2772,20 +2639,13 @@ mod tests {
         tagged_start(&b, "inner", dir.path(), tag, "startup");
         tagged_start(&b, "inner2", dir.path(), tag, "resume");
         assert_eq!(b.session_id_for_tag(tag).as_deref(), Some("outer"));
-        assert_eq!(session(&b, "inner").origin, Origin::Observed);
-        assert_eq!(session(&b, "inner2").origin, Origin::Observed);
+        assert_eq!(b.sessions(None).len(), 1);
     }
 
     fn terminal_start(b: &Board, session: &str, cwd: &Path, tag: Uuid, source: &str) {
         let mut p = payload(session, cwd);
         p.source = Some(source.into());
-        b.handle_terminal_hook(
-            HookKind::SessionStart,
-            &p,
-            tag,
-            Agent::Claude,
-            Timestamp::now(),
-        );
+        b.handle_terminal_hook(HookKind::SessionStart, &p, tag, Timestamp::now());
     }
 
     /// 세션 hook(그 터미널의 claude)에서 온 시작은 지시를 받은 뒤의 `/resume`·fork여도 탭이 따라간다.
@@ -2812,39 +2672,8 @@ mod tests {
         assert_eq!(b.sessions(None).len(), 1);
     }
 
-    /// 고른 대화가 보드에 observed 카드로 있으면(살아 있어도) 그 카드를 빼고 탭이 그 id를 가진다.
-    #[test]
-    fn terminal_resume_takes_over_observed_card_with_same_id() {
-        let dir = tempfile::tempdir().unwrap();
-        let b = board(dir.path());
-        b.handle_hook(
-            HookKind::SessionStart,
-            &payload("old", dir.path()),
-            Timestamp::now(),
-        );
-        let tag = Uuid::new_v4();
-        b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
-        terminal_start(&b, "first", dir.path(), tag, "startup");
-        tagged(&b, HookKind::UserPromptSubmit, "first", dir.path(), tag);
-        let mut rx = b.subscribe();
-        terminal_start(&b, "old", dir.path(), tag, "resume");
-        let list = b.sessions(None);
-        assert_eq!(list.len(), 1, "{list:?}");
-        assert_eq!(list[0].id, "old");
-        assert_eq!(list[0].origin, Origin::Owned { tag });
-        let seen: Vec<String> = drain(&mut rx)
-            .into_iter()
-            .filter_map(|e| match e {
-                BoardEvent::SessionRemoved { session_id } => Some(format!("-{session_id}")),
-                BoardEvent::SessionUpserted { session } => Some(format!("+{}", session.id)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(seen, vec!["-old", "-first", "+old"]);
-    }
-
-    /// hook 순서는 보장되지 않는다: 새 id의 지시가 `SessionStart`보다 먼저 와 observed가 잠깐 생겨도
-    /// 시작이 오면 탭이 그 카드를 가져간다.
+    /// hook 순서는 보장되지 않는다: 새 id의 지시가 `SessionStart`보다 먼저 오면 그 지시는 버리고,
+    /// 시작이 오면 탭이 그 id로 옮겨 간다.
     #[test]
     fn terminal_resume_absorbs_early_event_for_new_id() {
         let dir = tempfile::tempdir().unwrap();
@@ -2855,13 +2684,9 @@ mod tests {
         tagged(&b, HookKind::UserPromptSubmit, "first", dir.path(), tag);
         let mut p = payload("second", dir.path());
         p.prompt = Some("다음".into());
-        b.handle_terminal_hook(
-            HookKind::UserPromptSubmit,
-            &p,
-            tag,
-            Agent::Claude,
-            Timestamp::now(),
-        );
+        let early = b.handle_terminal_hook(HookKind::UserPromptSubmit, &p, tag, Timestamp::now());
+        assert_eq!(early, None);
+        assert_eq!(b.sessions(None).len(), 1);
         terminal_start(&b, "second", dir.path(), tag, "resume");
         let list = b.sessions(None);
         assert_eq!(list.len(), 1, "{list:?}");
@@ -2875,11 +2700,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
         let now = Timestamp::now();
-        b.handle_hook(HookKind::SessionStart, &payload("gone", dir.path()), now);
-        b.handle_hook(HookKind::SessionEnd, &payload("gone", dir.path()), now);
+        hook(
+            &b,
+            HookKind::SessionStart,
+            &payload("gone", dir.path()),
+            now,
+        );
+        hook(&b, HookKind::SessionEnd, &payload("gone", dir.path()), now);
         b.dismiss("gone").unwrap();
-        b.handle_hook(HookKind::SessionEnd, &payload("gone", dir.path()), now);
-        b.handle_hook(HookKind::SessionEnd, &payload("never", dir.path()), now);
+        hook(&b, HookKind::SessionEnd, &payload("gone", dir.path()), now);
+        hook(&b, HookKind::SessionEnd, &payload("never", dir.path()), now);
         assert!(b.sessions(None).is_empty(), "{:?}", b.sessions(None));
     }
 
@@ -2900,12 +2730,15 @@ mod tests {
     }
 
     #[test]
-    fn stop_only_owned_sessions() {
+    fn stop_live_sessions_only() {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
         let now = Timestamp::now();
-        b.handle_hook(HookKind::SessionStart, &payload("obs", dir.path()), now);
-        assert_eq!(b.stop("obs", now), Err(StopError::NotOwned));
+        hook(&b, HookKind::SessionStart, &payload("obs", dir.path()), now);
+        hook(&b, HookKind::SessionEnd, &payload("obs", dir.path()), now);
+        // 막 끝난 세션의 중지는 오류가 아니다(누르는 사이 끝날 수 있다). 상태는 그대로.
+        assert!(b.stop("obs", now).is_ok());
+        assert_eq!(session(&b, "obs").status, Status::Ended);
         assert_eq!(b.stop("nope", now), Err(StopError::NotFound));
 
         let tag = Uuid::new_v4();
@@ -2947,7 +2780,7 @@ mod tests {
         let status = |t: Uuid| {
             b.sessions(None)
                 .into_iter()
-                .find(|s| s.origin.tag() == Some(t))
+                .find(|s| s.origin.tag() == t)
                 .unwrap()
                 .status
         };
@@ -2963,8 +2796,13 @@ mod tests {
         let b = board(dir.path());
         let now = Timestamp::now();
         // ended (hook), failed/stopped (owned)
-        b.handle_hook(HookKind::SessionStart, &payload("ended", dir.path()), now);
-        b.handle_hook(HookKind::SessionEnd, &payload("ended", dir.path()), now);
+        hook(
+            &b,
+            HookKind::SessionStart,
+            &payload("ended", dir.path()),
+            now,
+        );
+        hook(&b, HookKind::SessionEnd, &payload("ended", dir.path()), now);
         let failed = Uuid::new_v4();
         b.register_owned(failed, dir.path().to_owned(), None, now);
         b.process_exited(failed, false, now);
@@ -3001,12 +2839,12 @@ mod tests {
         ];
         for (kind, status) in cases {
             let id = format!("{status:?}");
-            b.handle_hook(kind, &payload(&id, dir.path()), now);
+            hook(&b, kind, &payload(&id, dir.path()), now);
             assert_eq!(session(&b, &id).status, status);
         }
         let mut p = payload("NeedsInput", dir.path());
         p.notification_type = Some("elicitation_dialog".into());
-        b.handle_hook(HookKind::Notification, &p, now);
+        hook(&b, HookKind::Notification, &p, now);
         assert_eq!(session(&b, "NeedsInput").status, Status::NeedsInput);
         b.flush();
         let mut rx = b.subscribe();
@@ -3018,42 +2856,7 @@ mod tests {
         assert!(drain(&mut rx).is_empty());
     }
 
-    /// 터미널 창을 닫아 SessionEnd가 안 온 observed 세션: stale이 되면 지울 수 있다. 상태는 그대로다.
-    #[test]
-    fn stale_observed_session_can_be_dismissed() {
-        let dir = tempfile::tempdir().unwrap();
-        let b = board(dir.path());
-        let then = Timestamp::now() - jiff::SignedDuration::from_hours(2);
-        b.handle_hook(
-            HookKind::UserPromptSubmit,
-            &payload("gone", dir.path()),
-            then,
-        );
-        b.handle_hook(
-            HookKind::UserPromptSubmit,
-            &payload("fresh", dir.path()),
-            Timestamp::now(),
-        );
-        // stale 표시 전에는 지울 수 없다.
-        assert_eq!(b.dismiss("gone"), Err(DismissError::NotTerminal));
-        b.tick_stale(Timestamp::now());
-        assert!(session(&b, "gone").stale);
-        assert_eq!(session(&b, "gone").status, Status::Working);
-        b.flush();
-        let mut rx = b.subscribe();
-
-        assert_eq!(b.dismiss("fresh"), Err(DismissError::NotTerminal));
-        assert_eq!(b.dismiss("gone"), Ok(()));
-        assert_eq!(
-            drain(&mut rx),
-            vec![BoardEvent::SessionRemoved {
-                session_id: "gone".into()
-            }]
-        );
-        assert_eq!(b.sessions(None).len(), 1);
-    }
-
-    /// owned 세션은 stale이 되지 않는다(PTY가 살아 있다). 끝나기 전에는 지울 수 없다.
+    /// 오래 조용해도 끝나기 전에는 지울 수 없다(PTY가 살아 있다).
     #[test]
     fn live_owned_session_still_cannot_be_dismissed() {
         let dir = tempfile::tempdir().unwrap();
@@ -3061,7 +2864,6 @@ mod tests {
         let tag = Uuid::new_v4();
         let then = Timestamp::now() - jiff::SignedDuration::from_hours(2);
         b.register_owned(tag, dir.path().to_owned(), None, then);
-        b.tick_stale(Timestamp::now());
         assert_eq!(b.dismiss(&tag.to_string()), Err(DismissError::NotTerminal));
     }
 
@@ -3072,20 +2874,20 @@ mod tests {
         assert_eq!(b.dismiss("nope"), Err(DismissError::NotFound));
     }
 
-    /// 지운 뒤 같은 session_id로 hook이 오면 새 세션으로 다시 등록된다.
+    /// 지운 뒤 같은 session_id를 새로 띄운 owned 세션이 쓰면(이어서 하기) 다시 보드에 오른다.
     #[test]
     fn hook_after_dismiss_registers_again() {
         let dir = tempfile::tempdir().unwrap();
         let b = board(dir.path());
         let now = Timestamp::now();
-        b.handle_hook(HookKind::SessionStart, &payload("s1", dir.path()), now);
-        b.handle_hook(HookKind::SessionEnd, &payload("s1", dir.path()), now);
+        hook(&b, HookKind::SessionStart, &payload("s1", dir.path()), now);
+        hook(&b, HookKind::SessionEnd, &payload("s1", dir.path()), now);
         b.dismiss("s1").unwrap();
-        b.handle_hook(HookKind::SessionStart, &payload("s1", dir.path()), now);
+        hook(&b, HookKind::SessionStart, &payload("s1", dir.path()), now);
         assert_eq!(session(&b, "s1").status, Status::Starting);
     }
 
-    /// #72: 중지하고 지운 owned 세션의 늦은 hook은 observed 세션을 새로 만들지 않는다.
+    /// #72: 중지하고 지운 owned 세션의 늦은 hook은 세션을 새로 만들지 않는다.
     #[test]
     fn tagged_hook_after_owned_dismiss_is_dropped() {
         let dir = tempfile::tempdir().unwrap();
@@ -3103,148 +2905,6 @@ mod tests {
         // /clear처럼 새 session_id로 와도 지운 tag면 버린다.
         tagged(&b, HookKind::SessionStart, "c2", dir.path(), tag);
         assert!(b.sessions(None).is_empty(), "{:?}", b.sessions(None));
-    }
-
-    /// 끝난 observed 세션은 최근 [`KEEP_ENDED_OBSERVED`]개만 남긴다 (DESIGN.md 2.1).
-    #[test]
-    fn only_recent_ended_observed_sessions_are_kept() {
-        let dir = tempfile::tempdir().unwrap();
-        let b = board(dir.path());
-        let t0 = Timestamp::now();
-        let at = |s: i64| t0 + jiff::SignedDuration::from_secs(s);
-        // 끝난 owned 세션과 살아 있는 observed 세션은 세지 않는다.
-        let owned = Uuid::new_v4();
-        b.register_owned(owned, dir.path().to_owned(), None, t0);
-        b.process_exited(owned, true, t0);
-        b.handle_hook(HookKind::SessionStart, &payload("live", dir.path()), t0);
-        for i in 0..KEEP_ENDED_OBSERVED {
-            let id = format!("e{i}");
-            b.handle_hook(
-                HookKind::SessionStart,
-                &payload(&id, dir.path()),
-                at(i as i64),
-            );
-            b.handle_hook(
-                HookKind::SessionEnd,
-                &payload(&id, dir.path()),
-                at(i as i64),
-            );
-        }
-        assert_eq!(b.sessions(None).len(), KEEP_ENDED_OBSERVED + 2);
-        b.flush();
-        let mut rx = b.subscribe();
-
-        // 하나 더 끝나면 가장 오래된 것이 빠지고 removed가 나간다.
-        b.handle_hook(HookKind::SessionStart, &payload("new", dir.path()), at(100));
-        b.handle_hook(HookKind::SessionEnd, &payload("new", dir.path()), at(100));
-        assert_eq!(
-            drain(&mut rx),
-            vec![BoardEvent::SessionRemoved {
-                session_id: "e0".into()
-            }]
-        );
-        // 살아 있던 세션이 끝나도 같다.
-        b.handle_hook(HookKind::SessionEnd, &payload("live", dir.path()), at(101));
-        assert_eq!(
-            drain(&mut rx),
-            vec![BoardEvent::SessionRemoved {
-                session_id: "e1".into()
-            }]
-        );
-
-        let list = b.sessions(None);
-        let ids: Vec<&str> = list.iter().map(|s| s.id.as_str()).collect();
-        assert!(!ids.contains(&"e0") && !ids.contains(&"e1"), "{ids:?}");
-        assert!(ids.contains(&"new") && ids.contains(&"live"), "{ids:?}");
-        assert!(list.iter().any(|s| s.origin.tag() == Some(owned)));
-        let ended_observed = list
-            .iter()
-            .filter(|s| s.origin == Origin::Observed && s.status.is_terminal())
-            .count();
-        assert_eq!(ended_observed, KEEP_ENDED_OBSERVED);
-        // 뺀 세션의 upsert는 나가지 않는다.
-        assert_eq!(b.flush(), 2);
-        assert!(
-            drain(&mut rx)
-                .iter()
-                .all(|e| matches!(e, BoardEvent::SessionUpserted { session } if session.id == "new" || session.id == "live"))
-        );
-    }
-
-    /// SessionEnd 없이 사라진 observed 세션은 [`state::PRUNE_AFTER`] 동안 hook이 없으면 보드에서 뺀다 (S8).
-    /// 상태는 바꾸지 않고(지우기와 같음) removed를 보낸다. owned와 끝난 observed는 그대로다.
-    #[test]
-    fn silent_observed_sessions_are_pruned_after_hours() {
-        let dir = tempfile::tempdir().unwrap();
-        let b = board(dir.path());
-        let t0 = Timestamp::now();
-        b.handle_hook(HookKind::SessionStart, &payload("old", dir.path()), t0);
-        b.handle_hook(HookKind::SessionStart, &payload("ended", dir.path()), t0);
-        b.handle_hook(HookKind::SessionEnd, &payload("ended", dir.path()), t0);
-        let owned = Uuid::new_v4();
-        b.register_owned(owned, dir.path().to_owned(), None, t0);
-        let later = t0 + state::PRUNE_AFTER + jiff::SignedDuration::from_mins(1);
-        b.handle_hook(HookKind::SessionStart, &payload("fresh", dir.path()), later);
-        b.flush();
-        let mut rx = b.subscribe();
-
-        b.tick_stale(later);
-        assert_eq!(
-            drain(&mut rx),
-            vec![BoardEvent::SessionRemoved {
-                session_id: "old".into()
-            }]
-        );
-        let mut ids: Vec<String> = b.sessions(None).into_iter().map(|s| s.id).collect();
-        ids.sort();
-        let mut want = vec!["ended".to_owned(), "fresh".into(), owned.to_string()];
-        want.sort();
-        assert_eq!(ids, want);
-        // 다시 hook이 오면 새로 잡힌다.
-        b.handle_hook(
-            HookKind::UserPromptSubmit,
-            &payload("old", dir.path()),
-            later,
-        );
-        assert!(b.sessions(None).iter().any(|s| s.id == "old"));
-    }
-
-    /// 살아 있는 observed 세션도 [`KEEP_LIVE_OBSERVED`]개를 넘으면 오래 조용한 것부터 뺀다.
-    #[test]
-    fn live_observed_sessions_are_capped() {
-        let dir = tempfile::tempdir().unwrap();
-        let b = board(dir.path());
-        let t0 = Timestamp::now();
-        let at = |s: i64| t0 + jiff::SignedDuration::from_secs(s);
-        for i in 0..KEEP_LIVE_OBSERVED + 2 {
-            b.handle_hook(
-                HookKind::SessionStart,
-                &payload(&format!("s{i}"), dir.path()),
-                at(i as i64),
-            );
-        }
-        b.flush();
-        let mut rx = b.subscribe();
-        b.tick_stale(at(1000));
-        let mut removed: Vec<String> = drain(&mut rx)
-            .into_iter()
-            .filter_map(|e| match e {
-                BoardEvent::SessionRemoved { session_id } => Some(session_id),
-                _ => None,
-            })
-            .collect();
-        removed.sort();
-        assert_eq!(removed, vec!["s0".to_owned(), "s1".into()]);
-        assert_eq!(b.sessions(None).len(), KEEP_LIVE_OBSERVED);
-    }
-
-    /// 지우지 않은 owned 세션과 모르는 tag는 그대로 다룬다 (서버 재시작 뒤에도 잡히게).
-    #[test]
-    fn unknown_tag_still_registers_observed() {
-        let dir = tempfile::tempdir().unwrap();
-        let b = board(dir.path());
-        tagged(&b, HookKind::SessionStart, "c1", dir.path(), Uuid::new_v4());
-        assert_eq!(session(&b, "c1").origin, Origin::Observed);
     }
 
     // ---- 권한 대기 (DESIGN.md 4.4, 10장: 응답, 타임아웃, 중복 응답, 터미널에서 먼저 답한 경우) ----
@@ -3267,8 +2927,19 @@ mod tests {
         p
     }
 
+    /// [`hook`]처럼 보드에 없는 세션이면 owned 세션을 먼저 등록하고 그 tag로 권한을 묻는다.
+    fn request(b: &Arc<Board>, p: &HookPayload, now: Timestamp) -> Option<PermissionWait> {
+        let tag = b.owned_tag(&p.session_id).unwrap_or_else(|| {
+            let tag = Uuid::new_v4();
+            let cwd = p.cwd.clone().unwrap_or_else(|| PathBuf::from("."));
+            b.register_owned(tag, cwd, None, now);
+            tag
+        });
+        b.request_permission(p, Some(tag), now)
+    }
+
     fn ask(b: &Arc<Board>, session: &str, cwd: &Path) -> PermissionWait {
-        b.request_permission(&perm_payload(session, cwd), None, Timestamp::now())
+        request(b, &perm_payload(session, cwd), Timestamp::now())
             .expect("session_id가 있으면 대기가 생긴다")
     }
 
@@ -3294,6 +2965,12 @@ mod tests {
     async fn request_sets_pending_with_id_and_announces_it() {
         let dir = tempfile::tempdir().unwrap();
         let b = arc_board(dir.path());
+        hook(
+            &b,
+            HookKind::SessionStart,
+            &payload("s1", dir.path()),
+            Timestamp::now(),
+        );
         let mut rx = b.subscribe();
         let wait = ask(&b, "s1", dir.path());
         let s = session(&b, "s1");
@@ -3413,8 +3090,8 @@ mod tests {
         let mut sub = payload("s1", dir.path());
         sub.agent_id = Some("agent-b".into());
         sub.tool_name = Some("Read".into());
-        b.handle_hook(HookKind::PreToolUse, &sub, Timestamp::now());
-        b.handle_hook(HookKind::PostToolUse, &sub, Timestamp::now());
+        hook(&b, HookKind::PreToolUse, &sub, Timestamp::now());
+        hook(&b, HookKind::PostToolUse, &sub, Timestamp::now());
         let s = session(&b, "s1");
         assert_eq!(s.status, Status::NeedsPermission);
         assert_eq!(state::pending_request_id(&s), Some(id));
@@ -3441,7 +3118,7 @@ mod tests {
             let mut rx = b.subscribe();
             // 도구 이벤트는 요청 1초 뒤여야 터미널 응답으로 본다(state.rs `LATE_TOOL_EVENT`).
             let later = Timestamp::now() + state::LATE_TOOL_EVENT;
-            b.handle_hook(kind, &payload("s1", dir.path()), later);
+            hook(&b, kind, &payload("s1", dir.path()), later);
 
             // 긴 타임아웃이어도 바로 끝난다.
             let got = tokio::time::timeout(Duration::from_secs(5), wait.wait(LONG))
@@ -3523,13 +3200,12 @@ mod tests {
         let mut mcp = perm_payload("s1", dir.path());
         mcp.tool_name = Some("mcp__m365__read_resource".into());
 
-        let wait = b
-            .request_permission(&mcp, None, Timestamp::now())
-            .expect("처음에는 보드에서 기다린다");
+        let wait = request(&b, &mcp, Timestamp::now()).expect("처음에는 보드에서 기다린다");
         b.respond("s1", wait.request_id(), Decision::Allow, Timestamp::now())
             .unwrap();
         assert_eq!(wait.wait(LONG).await, Some(Decision::Allow));
-        b.handle_hook(
+        hook(
+            &b,
             HookKind::Notification,
             &prompt_payload("s1", dir.path()),
             Timestamp::now(),
@@ -3543,31 +3219,30 @@ mod tests {
         ));
 
         // 같은 도구의 다음 요청: 대기 없이 터미널로. 세션은 터미널에서 답할 대기를 보인다.
-        b.handle_hook(
+        hook(
+            &b,
             HookKind::PostToolUse,
             &payload("s1", dir.path()),
             Timestamp::now(),
         );
-        assert!(b.request_permission(&mcp, None, Timestamp::now()).is_none());
+        assert!(request(&b, &mcp, Timestamp::now()).is_none());
         let s = session(&b, "s1");
         assert_eq!(s.status, Status::NeedsPermission);
         assert_eq!(state::pending_request_id(&s), None);
 
         // 다른 세션도 같다. MCP가 아닌 도구는 입력에 따라 다르므로 기억하지 않는다.
         mcp.session_id = "s2".into();
-        assert!(b.request_permission(&mcp, None, Timestamp::now()).is_none());
+        assert!(request(&b, &mcp, Timestamp::now()).is_none());
         let bash = ask(&b, "s3", dir.path());
         b.respond("s3", bash.request_id(), Decision::Allow, Timestamp::now())
             .unwrap();
-        b.handle_hook(
+        hook(
+            &b,
             HookKind::Notification,
             &prompt_payload("s3", dir.path()),
             Timestamp::now(),
         );
-        assert!(
-            b.request_permission(&perm_payload("s4", dir.path()), None, Timestamp::now())
-                .is_some()
-        );
+        assert!(request(&b, &perm_payload("s4", dir.path()), Timestamp::now()).is_some());
     }
 
     #[tokio::test]
@@ -3616,7 +3291,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let b = arc_board(dir.path());
         for kind in [HookKind::SessionStart, HookKind::SessionEnd] {
-            b.handle_hook(kind, &payload("s1", dir.path()), Timestamp::now());
+            hook(&b, kind, &payload("s1", dir.path()), Timestamp::now());
         }
         let wait = ask(&b, "s1", dir.path());
         assert_eq!(wait.wait(LONG).await, None);
@@ -3671,15 +3346,11 @@ mod tests {
             release: Mutex::new(release_rx),
             worktrees: Mutex::new(Vec::new()),
         });
-        let (g1, g2) = (gate.clone(), gate.clone());
+        let g = gate.clone();
         let git = Git {
-            current_branch: Box::new(move |_| {
-                g1.pass("branch");
-                Some("feat".into())
-            }),
             worktree_paths: Box::new(move |_| {
-                g2.pass("worktrees");
-                g2.worktrees.lock().unwrap().clone()
+                g.pass("worktrees");
+                g.worktrees.lock().unwrap().clone()
             }),
         };
         let board = Arc::new(Board::load_with(dir.join("config.toml"), git).unwrap());
@@ -3728,33 +3399,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn new_session_reads_branch_outside_the_lock() {
-        let dir = tempfile::tempdir().unwrap();
-        let g = gated_board(dir.path());
-        let cwd = dir.path().to_owned();
-        let called = g.run(move |b| {
-            b.handle_hook(
-                HookKind::SessionStart,
-                &payload("s1", &cwd),
-                Timestamp::now(),
-            );
-        });
-        assert_eq!(called, vec!["branch"]);
-        assert_eq!(session(&g.board, "s1").branch.as_deref(), Some("feat"));
-
-        // 이미 있는 세션의 hook은 git을 부르지 않는다.
-        let cwd = dir.path().to_owned();
-        let called = g.run(move |b| {
-            b.handle_hook(
-                HookKind::UserPromptSubmit,
-                &payload("s1", &cwd),
-                Timestamp::now(),
-            );
-        });
-        assert!(called.is_empty());
-    }
-
     /// 어느 프로젝트에도 안 맞는 cwd는 worktree 목록을 다시 읽어 새 worktree를 찾는다 (동작은 그대로).
     #[test]
     fn unmatched_cwd_refreshes_worktrees_outside_the_lock() {
@@ -3771,30 +3415,19 @@ mod tests {
 
         let cwd = wt.clone();
         let called = g.run(move |b| {
-            b.handle_hook(
-                HookKind::SessionStart,
-                &payload("s1", &cwd),
-                Timestamp::now(),
-            );
+            b.project_roots_for([cwd.as_path()]);
         });
-        assert_eq!(called, vec!["branch", "worktrees"]);
-        assert_eq!(
-            session(&g.board, "s1").project_id.as_deref(),
-            Some(p.id.as_str())
-        );
+        assert_eq!(called, vec!["worktrees"]);
+        assert_eq!(project_of(&g.board, &wt).as_deref(), Some(p.id.as_str()));
 
         // 프로젝트가 없으면 다시 읽지 않는다 (예전과 같다).
         let other = tempfile::tempdir().unwrap();
         let g = gated_board(other.path());
         let cwd = other.path().to_owned();
         let called = g.run(move |b| {
-            b.handle_hook(
-                HookKind::SessionStart,
-                &payload("s1", &cwd),
-                Timestamp::now(),
-            );
+            b.project_roots_for([cwd.as_path()]);
         });
-        assert_eq!(called, vec!["branch"]);
+        assert!(called.is_empty(), "{called:?}");
     }
 
     /// `dir`을 `main` 저장소의 연결된 worktree처럼 보이게 한다 (`.git` 파일).
@@ -3826,21 +3459,26 @@ mod tests {
         std::fs::create_dir_all(other.join(".git")).unwrap();
         let g = gated_board(dir.path());
         g.board.add_project(&proj).unwrap();
-        for (id, cwd) in [("s1", plain), ("s2", other.join("src"))] {
+        for (id, cwd) in [("plain", plain), ("other", other.join("src"))] {
             let called = g.run(move |b| {
-                b.handle_hook(HookKind::SessionStart, &payload(id, &cwd), Timestamp::now());
+                b.project_roots_for([cwd.as_path()]);
             });
-            assert_eq!(called, vec!["branch"], "{id}");
+            assert!(called.is_empty(), "{id}: {called:?}");
         }
     }
 
-    /// 새 worktree의 hook 한 번: git 질의 이름과 붙은 프로젝트.
-    fn start_in(g: &Gated, id: &'static str, cwd: &Path) -> (Vec<&'static str>, Option<String>) {
-        let cwd = cwd.to_owned();
+    /// 보드가 들고 있는 목록으로 `cwd`가 붙는 프로젝트.
+    fn project_of(b: &Board, cwd: &Path) -> Option<String> {
+        match_project(cwd, &b.lock().roots).map(|p| p.id.clone())
+    }
+
+    /// 새 worktree 폴더 하나를 맞춰 볼 때: git 질의 이름과 붙은 프로젝트.
+    fn start_in(g: &Gated, cwd: &Path) -> (Vec<&'static str>, Option<String>) {
+        let dir = cwd.to_owned();
         let called = g.run(move |b| {
-            b.handle_hook(HookKind::SessionStart, &payload(id, &cwd), Timestamp::now());
+            b.project_roots_for([dir.as_path()]);
         });
-        (called, session(&g.board, id).project_id)
+        (called, project_of(&g.board, cwd))
     }
 
     /// 프로젝트를 정션(별칭) 경로로 등록해도 `.git` 파일의 실제 경로와 맞춰 그 프로젝트만 읽는다.
@@ -3858,8 +3496,8 @@ mod tests {
         let p = g.board.add_project(&alias.join("app")).unwrap();
         g.gate.worktrees.lock().unwrap().push(wt.clone());
         link_to(&wt, &crate::paths::normalize(&proj));
-        let (called, project) = start_in(&g, "s1", &wt);
-        assert_eq!(called, vec!["branch", "worktrees"]);
+        let (called, project) = start_in(&g, &wt);
+        assert_eq!(called, vec!["worktrees"]);
         assert_eq!(project.as_deref(), Some(p.id.as_str()));
     }
 
@@ -3896,8 +3534,8 @@ mod tests {
         let g = gated_board(dir.path());
         let p = g.board.add_project(&proj).unwrap();
         g.gate.worktrees.lock().unwrap().push(wt.clone());
-        let (called, project) = start_in(&g, "s1", &wt);
-        assert_eq!(called, vec!["branch", "worktrees"]);
+        let (called, project) = start_in(&g, &wt);
+        assert_eq!(called, vec!["worktrees"]);
         assert_eq!(project.as_deref(), Some(p.id.as_str()));
     }
 
@@ -3917,33 +3555,21 @@ mod tests {
         // 등록 때 읽었으니 아직 새것이다.
         let cwd = x.clone();
         let called = g.run(move |b| {
-            b.handle_hook(
-                HookKind::SessionStart,
-                &payload("s1", &cwd),
-                Timestamp::now(),
-            );
+            b.project_roots_for([cwd.as_path()]);
         });
-        assert_eq!(called, vec!["branch"]);
+        assert!(called.is_empty(), "{called:?}");
         // 오래되면 다시 읽는다. 그 뒤 곧바로 온 것은 다시 읽지 않는다.
         g.board.lock().roots_at = None;
         let cwd = x.clone();
         let called = g.run(move |b| {
-            b.handle_hook(
-                HookKind::SessionStart,
-                &payload("s2", &cwd),
-                Timestamp::now(),
-            );
+            b.project_roots_for([cwd.as_path()]);
         });
-        assert_eq!(called, vec!["branch", "worktrees"]);
+        assert_eq!(called, vec!["worktrees"]);
         let cwd = y.clone();
         let called = g.run(move |b| {
-            b.handle_hook(
-                HookKind::SessionStart,
-                &payload("s3", &cwd),
-                Timestamp::now(),
-            );
+            b.project_roots_for([cwd.as_path()]);
         });
-        assert_eq!(called, vec!["branch"]);
+        assert!(called.is_empty(), "{called:?}");
     }
 
     #[test]
@@ -4005,7 +3631,6 @@ mod tests {
         let (c, w) = (calls.clone(), new_worktrees.clone());
         let a_key = crate::paths::normalize(&a);
         let git = Git {
-            current_branch: Box::new(|_| None),
             worktree_paths: Box::new(move |p| {
                 *c.lock().unwrap().entry(p.to_owned()).or_default() += 1;
                 if crate::paths::normalize(p) == a_key {
@@ -4048,7 +3673,6 @@ mod tests {
     fn roots_for_reads_projects_in_parallel() {
         const DELAY: Duration = Duration::from_millis(200);
         let git = Git {
-            current_branch: Box::new(|_| None),
             worktree_paths: Box::new(|p| {
                 std::thread::sleep(DELAY);
                 vec![p.join("wt")]

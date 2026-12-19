@@ -110,12 +110,11 @@ Session session(String id, {String? project = 'p1', Status status = Status.worki
   projectId: project,
   workspace: r'C:\git\app',
   branch: 'feat/x',
-  origin: const ObservedOrigin(),
+  origin: OwnedOrigin(id),
   status: status,
   currentActivity: null,
   lastPrompt: null,
   pending: null,
-  stale: false,
   startedAt: null,
   updatedAt: null,
 );

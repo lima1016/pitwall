@@ -87,8 +87,6 @@ class KoStrings extends Strings {
   @override
   String get diagEventExit => '세션 종료';
   @override
-  String get diagEventObserved => '외부 세션';
-  @override
   String get diagEventOutput => '출력 후 프레임 지연';
   @override
   String get diagReplay => '터미널 재현';
@@ -219,12 +217,6 @@ class KoStrings extends Strings {
   final boardEmptyFiltered = '이 프로젝트의 세션이 없습니다.';
 
   @override
-  final cardStale = '30분 넘게 소식 없음';
-  @override
-  final cardLastPrompt = '마지막 지시';
-  @override
-  final cardActivity = '현재';
-  @override
   final cardPermission = '실행하려는 작업';
   @override
   final cardNoBranch = '브랜치 없음';
@@ -240,8 +232,6 @@ class KoStrings extends Strings {
   final prClosed = '닫힘';
   @override
   final prRefresh = '다시 확인';
-  @override
-  final originObserved = 'pitwall 밖에서 시작';
 
   @override
   final focusNewTab = '새 세션 (메인 폴더에서 바로 시작)';
@@ -249,14 +239,8 @@ class KoStrings extends Strings {
   final detailWorkspace = '작업 위치';
   @override
   final detailBranch = '브랜치';
-  @override
-  final detailProject = '프로젝트';
-  @override
-  final detailOrigin = '시작한 곳';
 
   // 크게 보기 (웹 focus.*)
-  @override
-  final focusObserved = 'pitwall 밖에서 시작한 세션이라 여기서 터미널을 볼 수 없습니다.';
   @override
   final focusDisconnected = 'pitwall 연결이 끊겼습니다. 다시 연결될 때까지 터미널 입력이 멈춥니다.';
   @override
@@ -265,8 +249,6 @@ class KoStrings extends Strings {
   final focusInputLost = '입력이 세션에 전달되지 않습니다. 세션을 끝내고 새로 시작하세요.';
   @override
   final focusRestart = '새로 시작';
-  @override
-  final answerInIde = 'IDE 터미널에서 답하세요.';
   @override
   final answerInTerminal = '세션을 열어 터미널에서 답하세요.';
 
@@ -367,8 +349,6 @@ class KoStrings extends Strings {
   final teamTooMany = '프로젝트당 20개까지';
   @override
   final teamInOther = '이미 다른 팀에 있습니다';
-  @override
-  final teamNotOwned = 'pitwall이 띄운 세션만 넣을 수 있습니다';
   @override
   final teamEnded = '끝난 세션입니다';
   @override
@@ -670,8 +650,6 @@ class KoStrings extends Strings {
   @override
   final rpSessionDelete = '세션 삭제';
   @override
-  final rpSessionDeleteObserved = '터미널에서 직접 띄운 세션은 끝난 뒤에 지울 수 있습니다';
-  @override
   String rpCleanupIgnored(List<String> files) => 'git이 무시하는 파일도 지워집니다.\n\n${files.join('\n')}';
   @override
   String rpCleanupLinks(List<String> links) => '링크만 지우고, 링크가 가리키는 폴더는 그대로 둡니다.\n\n${links.join('\n')}';
@@ -963,10 +941,6 @@ class KoStrings extends Strings {
   final tabSleeping = '잠듦';
   @override
   final sleepingWaking = '이어서 여는 중';
-  @override
-  final adopt = 'pitwall로 가져오기';
-  @override
-  String adoptFailed(String error) => '가져오지 못했습니다: $error';
   @override
   final resumeAction = '이어서';
   @override

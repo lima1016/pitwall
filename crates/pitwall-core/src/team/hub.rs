@@ -477,13 +477,15 @@ impl TeamHub {
         team_id: &str,
         id_or_tag: &str,
     ) -> Result<Session, TeamError> {
-        let session = self.board.sessions(None).into_iter().find(|s| {
-            s.id == id_or_tag || s.origin.tag().is_some_and(|t| t.to_string() == id_or_tag)
-        });
+        let session = self
+            .board
+            .sessions(None)
+            .into_iter()
+            .find(|s| s.id == id_or_tag || s.origin.tag().to_string() == id_or_tag);
         // 이름으로 못 부르는 팀원을 들이지 않는다. 이미 팀원이면 그대로 둔다.
         if let Some(s) = &session
             && let Some(name) = s.name.as_deref()
-            && s.origin.tag().and_then(|t| self.team_of(t)).is_none()
+            && self.team_of(s.origin.tag()).is_none()
         {
             check_member_name(name)?;
             if !self.name_free(team_id, name) {
@@ -521,7 +523,7 @@ impl TeamHub {
         known: &[Mate],
     ) -> Result<Session, TeamError> {
         let session = session.ok_or(TeamError::NotFound)?;
-        let tag = session.origin.tag().ok_or(TeamError::NotOwned)?;
+        let tag = session.origin.tag();
         if session.status.is_terminal() {
             return Err(TeamError::Ended);
         }
@@ -842,9 +844,7 @@ impl TeamHub {
 
     /// 세션이 바뀌었다(upsert). 끝났으면 팀에서 빼고, 넣은 차례가 끝났으면 다음 것을 넣는다.
     pub fn on_session(self: &Arc<Self>, s: &Session) {
-        let Some(tag) = s.origin.tag() else {
-            return;
-        };
+        let tag = s.origin.tag();
         if s.status == Status::Ended {
             self.leave_if_still_ended(tag);
             return;
@@ -931,7 +931,7 @@ impl TeamHub {
         let tags: Vec<Uuid> = self.lock().slots.keys().copied().collect();
         let sessions = self.board.sessions(None);
         for tag in tags {
-            if !sessions.iter().any(|s| s.origin.tag() == Some(tag)) {
+            if !sessions.iter().any(|s| s.origin.tag() == tag) {
                 self.leave(tag);
             }
         }
@@ -1098,7 +1098,7 @@ impl TeamHub {
         self.board
             .sessions(None)
             .into_iter()
-            .find(|s| s.origin.tag() == Some(tag))
+            .find(|s| s.origin.tag() == tag)
     }
 
     fn member_sessions(&self, members: &[Uuid]) -> Vec<(Uuid, Session)> {
@@ -1108,7 +1108,7 @@ impl TeamHub {
             .filter_map(|tag| {
                 sessions
                     .iter()
-                    .find(|s| s.origin.tag() == Some(*tag))
+                    .find(|s| s.origin.tag() == *tag)
                     .map(|s| (*tag, s.clone()))
             })
             .collect()
@@ -2021,17 +2021,9 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn add_member_checks_owner_and_end() {
+    async fn add_member_checks_agent_and_end() {
         let e = Env::new();
         let other = e.hub.create(&e.hub.snapshot()[0].project_id, "둘").unwrap();
-        let observed = HookPayload {
-            session_id: "obs".into(),
-            cwd: Some(e.proj.clone()),
-            ..Default::default()
-        };
-        e.board
-            .handle_hook(HookKind::SessionStart, &observed, Timestamp::now());
-        assert_eq!(e.hub.add_member(&e.team, "obs"), Err(TeamError::NotOwned));
         let codex = Uuid::new_v4();
         e.board.register_owned_as(
             codex,

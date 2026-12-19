@@ -37,12 +37,11 @@ Session sess(String id, String? branch, Status status) => Session(
   projectId: 'p1',
   workspace: 'w',
   branch: branch,
-  origin: const ObservedOrigin(),
+  origin: OwnedOrigin(id),
   status: status,
   currentActivity: null,
   lastPrompt: null,
   pending: null,
-  stale: false,
   startedAt: null,
   updatedAt: null,
 );
