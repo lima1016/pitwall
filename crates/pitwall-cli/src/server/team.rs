@@ -11,9 +11,10 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use pitwall_core::launch::{ClaudePermission, LaunchRequest, Launched, Location, TeamLaunch};
+use pitwall_core::permission::Decision;
 use pitwall_core::session::registry::Board;
 use pitwall_core::session::{Session, Status};
-use pitwall_core::team::{MemberSpec, PlanInput, Sender, TeamError, To};
+use pitwall_core::team::{MemberSpec, PlanInput, Sender, TeamError, To, leader_reason};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -358,6 +359,71 @@ pub async fn ask(State(st): State<AppState>, headers: HeaderMap, body: Bytes) ->
         Ok(m) => (StatusCode::CREATED, Json(m)).into_response(),
         Err(TeamError::NotInTeam) if st.teams.team_of(tag).is_none() => not_member(),
         Err(e) => team_error(e),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PermissionDecision {
+    Allow,
+    Deny,
+}
+
+#[derive(Deserialize)]
+struct PermissionBody {
+    /// request_id 앞 8자.
+    request: String,
+    decision: PermissionDecision,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+/// 리더 CLI(`team approve|deny`)가 팀원 권한 요청에 한 번 답한다 → 204 (DESIGN.md 4.4, 4.9, 7장 11).
+/// 사용자와 먼저 답한 쪽이 이긴다(`Board::respond`가 한 번만 받는다). 이유·도구 입력·비밀값은 로그에 남기지 않는다.
+pub async fn permission(State(st): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    let tag = match leader_tag(&st, &headers) {
+        Ok(tag) => tag,
+        Err(d) => return d.into_response(),
+    };
+    if body.len() > PLAN_MAX_BYTES {
+        return team_error(TeamError::TooLarge);
+    }
+    let Ok(b) = serde_json::from_slice::<PermissionBody>(&body) else {
+        return error(StatusCode::BAD_REQUEST, "invalid_body");
+    };
+    let reason = match b.reason.as_deref().map(leader_reason) {
+        Some(Ok(r)) => r,
+        Some(Err(e)) => return team_error(e),
+        None => return team_error(TeamError::InvalidText),
+    };
+    let (request_id, member) = match st.teams.find_permission(tag, &b.request) {
+        Ok(found) => found,
+        Err(TeamError::NotInTeam) => return not_member(),
+        Err(e) => return team_error(e),
+    };
+    let allow = matches!(b.decision, PermissionDecision::Allow);
+    // 허용은 이유를 실을 곳이 없어 채널 줄에만 남긴다.
+    let decision = if allow {
+        Decision::Allow
+    } else {
+        Decision::Deny {
+            message: Some(reason.clone()),
+        }
+    };
+    match st.board.respond(
+        &member.to_string(),
+        request_id,
+        decision,
+        jiff::Timestamp::now(),
+    ) {
+        Ok(()) => {
+            st.teams
+                .permission_answered(request_id, true, allow, Some(&reason));
+            tracing::info!(request = %request_id, allow, "permission answered by leader");
+            StatusCode::NO_CONTENT.into_response()
+        }
+        // 사용자가 먼저 답했거나 요청이 끝났다.
+        Err(_) => team_error(TeamError::NotFound),
     }
 }
 
@@ -2566,6 +2632,466 @@ mod tests {
         let (s, _, out) = send(&st, answer(id, json!({"text": "또"}))).await;
         assert_eq!(s, StatusCode::CONFLICT, "{out}");
         assert_eq!(parse(&out), json!({"error": "already_answered"}));
+        stop_all(&st);
+    }
+
+    // ---- 리더 권한 승인 (4.4, 4.9) ----
+
+    fn perm_req(tag: &str, key: Option<&str>, body: Value) -> Request<Body> {
+        let mut r = authed("POST", "/api/team/permission")
+            .header("content-type", "application/json")
+            .header(super::TAG_HEADER, tag);
+        if let Some(key) = key {
+            r = r.header(super::super::LEADER_HEADER, key);
+        }
+        r.body(Body::from(body.to_string())).unwrap()
+    }
+
+    /// 앱이 붙어 있는 리더 팀: (상태, 팀, 리더, 팀원 api). 리더는 첫 hook 전이라 알림은 큐에 남는다.
+    async fn leader_team(dir: &std::path::Path) -> (AppState, String, Session, Session) {
+        let st = holding_state(dir);
+        st.ws_clients
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let (_, project) = repo_project(&st, dir);
+        let team = new_team(&st, &project, "리뷰").await;
+        let leader = launch_leader(&st, &project, &team).await;
+        let api = launch_member(&st, &project, &team, "api").await;
+        (st, team, leader, api)
+    }
+
+    /// 세션 `sid`의 권한 요청 hook을 띄워 두고, 대기 요청 id가 생기면 (hook 핸들, request_id).
+    async fn ask_permission(
+        st: &AppState,
+        who: &Session,
+        sid: &str,
+        tool: &str,
+        input: Value,
+    ) -> (
+        tokio::task::JoinHandle<(StatusCode, String, String)>,
+        String,
+    ) {
+        let req = hook_req(
+            "PermissionRequest",
+            &tag_of(who),
+            json!({"session_id": sid, "cwd": who.workspace, "hook_event_name": "PermissionRequest",
+                "tool_name": tool, "tool_input": input}),
+        );
+        let s = st.clone();
+        let hook = tokio::spawn(async move { send(&s, req).await });
+        let id = super::super::tests::pending_request_id(st, sid).await;
+        (hook, id)
+    }
+
+    /// 큐에 든 권한 알림들(배치 파일 claude면 소개 메시지도 큐에 있어 뺀다).
+    async fn queue_texts(st: &AppState, team: &str) -> Vec<String> {
+        let (s, _, out) = send(
+            st,
+            authed("GET", &format!("/api/teams/{team}/queue"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        parse(&out)
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w["text"].as_str().unwrap().to_owned())
+            .filter(|t| t.starts_with("[팀 · 권한"))
+            .collect()
+    }
+
+    fn short(id: &str) -> String {
+        id.replace('-', "")[..8].to_owned()
+    }
+
+    #[tokio::test]
+    async fn leader_allows_member_request_with_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, team, leader, api) = leader_team(dir.path()).await;
+        let (hook, id) =
+            ask_permission(&st, &api, "c-api", "Bash", json!({"command": "npm test"})).await;
+        let s8 = short(&id);
+        let q = queue_texts(&st, &team).await;
+        assert_eq!(
+            q,
+            vec![format!(
+                "[팀 · 권한 {s8}] api: Bash\n{{\"command\":\"npm test\"}}\n허용 team approve {s8} 이유 / 거절 team deny {s8} 이유"
+            )]
+        );
+        let msgs = team_messages(&st, &team).await;
+        let m = msgs.iter().find(|m| m["kind"] == "permission").unwrap();
+        assert_eq!(m["text"], "api · Bash");
+        assert!(!msgs.iter().any(|m| m.to_string().contains("npm test")));
+        let (s, _, out) = send(
+            &st,
+            perm_req(
+                &tag_of(&leader),
+                Some(&key()),
+                json!({"request": s8, "decision": "allow", "reason": "테스트만 돈다"}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NO_CONTENT, "{out}");
+        let (s, _, body) = hook.await.unwrap();
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(
+            parse(&body)["hookSpecificOutput"]["decision"]["behavior"],
+            "allow"
+        );
+        let last = team_messages(&st, &team).await.pop().unwrap();
+        assert_eq!(last["kind"], "permission");
+        assert_eq!(last["text"], "대장가 허용: api · Bash · 테스트만 돈다");
+        // 답한 요청의 알림은 큐에서 빠지고, 두 번째 답은 404.
+        assert!(queue_texts(&st, &team).await.is_empty());
+        let (s, _, _) = send(
+            &st,
+            perm_req(
+                &tag_of(&leader),
+                Some(&key()),
+                json!({"request": s8, "decision": "deny", "reason": "다시"}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        stop_all(&st);
+    }
+
+    #[tokio::test]
+    async fn user_and_leader_first_answer_wins() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, team, leader, api) = leader_team(dir.path()).await;
+        let lt = tag_of(&leader);
+        // 사용자가 먼저 → 리더 404.
+        let (hook, id) = ask_permission(&st, &api, "c-api", "Bash", json!({"command": "ls"})).await;
+        let (s, _, _) = send(
+            &st,
+            json_req(
+                "POST",
+                "/api/sessions/c-api/permission",
+                json!({"request_id": id, "decision": "deny", "message": "아니"}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        let (s, _, out) = send(
+            &st,
+            perm_req(
+                &lt,
+                Some(&key()),
+                json!({"request": short(&id), "decision": "allow", "reason": "된다"}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{out}");
+        let (_, _, body) = hook.await.unwrap();
+        assert_eq!(
+            parse(&body)["hookSpecificOutput"]["decision"]["behavior"],
+            "deny"
+        );
+        let texts: Vec<String> = team_messages(&st, &team)
+            .await
+            .iter()
+            .map(|m| m["text"].as_str().unwrap().to_owned())
+            .collect();
+        assert!(
+            texts.contains(&"나가 거절: api · Bash · 아니".to_owned()),
+            "{texts:?}"
+        );
+        assert!(!texts.iter().any(|t| t.starts_with("대장가")));
+        // 리더가 먼저 → 사용자 404. 거절 이유가 Claude에게 간다.
+        let (hook, id) = ask_permission(&st, &api, "c-api", "Bash", json!({"command": "ls"})).await;
+        let (s, _, _) = send(
+            &st,
+            perm_req(
+                &lt,
+                Some(&key()),
+                json!({"request": short(&id), "decision": "deny", "reason": "npm ci로 해"}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        let (s, _, _) = send(
+            &st,
+            json_req(
+                "POST",
+                "/api/sessions/c-api/permission",
+                json!({"request_id": id, "decision": "allow"}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        let (_, _, body) = hook.await.unwrap();
+        let d = &parse(&body)["hookSpecificOutput"]["decision"];
+        assert_eq!(d["behavior"], "deny");
+        assert_eq!(d["message"], "npm ci로 해");
+        let last = team_messages(&st, &team).await.pop().unwrap();
+        assert_eq!(last["text"], "대장가 거절: api · Bash · npm ci로 해");
+        stop_all(&st);
+    }
+
+    #[tokio::test]
+    async fn allow_without_reason_is_400() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, _team, leader, api) = leader_team(dir.path()).await;
+        let (hook, id) = ask_permission(&st, &api, "c-api", "Bash", json!({"command": "ls"})).await;
+        let (lt, at, s8) = (tag_of(&leader), tag_of(&api), short(&id));
+        let allow = |reason: Value| json!({"request": s8, "decision": "allow", "reason": reason});
+        for (tag, k, body, status, code) in [
+            (
+                &lt,
+                Some(key()),
+                json!({"request": s8, "decision": "allow"}),
+                StatusCode::BAD_REQUEST,
+                "invalid_text",
+            ),
+            (
+                &lt,
+                Some(key()),
+                allow(json!("")),
+                StatusCode::BAD_REQUEST,
+                "invalid_text",
+            ),
+            (
+                &lt,
+                Some(key()),
+                allow(json!(" \n\t ")),
+                StatusCode::BAD_REQUEST,
+                "invalid_text",
+            ),
+            (
+                &lt,
+                Some(key()),
+                allow(json!("가".repeat(501))),
+                StatusCode::BAD_REQUEST,
+                "invalid_text",
+            ),
+            (
+                &lt,
+                Some(key()),
+                json!({"request": s8, "decision": "maybe", "reason": "x"}),
+                StatusCode::BAD_REQUEST,
+                "invalid_body",
+            ),
+            (
+                &lt,
+                Some(key()),
+                json!({"request": "00000000", "decision": "allow", "reason": "x"}),
+                StatusCode::NOT_FOUND,
+                "not_found",
+            ),
+            (
+                &lt,
+                None,
+                allow(json!("x")),
+                StatusCode::FORBIDDEN,
+                "not_leader",
+            ),
+            (
+                &lt,
+                Some("cd".repeat(32)),
+                allow(json!("x")),
+                StatusCode::FORBIDDEN,
+                "not_leader",
+            ),
+            (
+                &at,
+                Some(key()),
+                allow(json!("x")),
+                StatusCode::FORBIDDEN,
+                "not_leader",
+            ),
+        ] {
+            let (s, _, out) = send(&st, perm_req(tag, k.as_deref(), body)).await;
+            assert_eq!(s, status, "{out}");
+            assert_eq!(parse(&out), json!({"error": code}));
+        }
+        // 아무것도 결정되지 않았다: 줄바꿈 섞인 이유는 한 줄로 받는다.
+        let (s, _, out) = send(&st, perm_req(&lt, Some(&key()), allow(json!("빌드\n확인")))).await;
+        assert_eq!(s, StatusCode::NO_CONTENT, "{out}");
+        assert_eq!(hook.await.unwrap().0, StatusCode::OK);
+        stop_all(&st);
+    }
+
+    #[tokio::test]
+    async fn large_input_only_user() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, team, leader, api) = leader_team(dir.path()).await;
+        let big = json!({"file_path": "a.txt", "content": "x".repeat(9000)});
+        let (hook, id) = ask_permission(&st, &api, "c-api", "Write", big).await;
+        let s8 = short(&id);
+        assert_eq!(
+            queue_texts(&st, &team).await,
+            vec![format!(
+                "[팀 · 권한 {s8}] api: Write — 입력이 길어 사용자만 답할 수 있음"
+            )]
+        );
+        let (s, _, out) = send(
+            &st,
+            perm_req(
+                &tag_of(&leader),
+                Some(&key()),
+                json!({"request": s8, "decision": "allow", "reason": "된다"}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        assert_eq!(parse(&out), json!({"error": "too_large"}));
+        let (s, _, _) = send(
+            &st,
+            json_req(
+                "POST",
+                "/api/sessions/c-api/permission",
+                json!({"request_id": id, "decision": "allow"}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        assert_eq!(hook.await.unwrap().0, StatusCode::OK);
+        let last = team_messages(&st, &team).await.pop().unwrap();
+        assert_eq!(last["text"], "나가 허용: api · Write");
+        stop_all(&st);
+    }
+
+    #[tokio::test]
+    async fn leader_own_request_is_not_sent_to_leader() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, team, leader, _api) = leader_team(dir.path()).await;
+        st.permission_timeout = Duration::from_millis(200);
+        st.leader_permission_timeout = Duration::from_secs(30);
+        let started = std::time::Instant::now();
+        let (hook, id) = ask_permission(
+            &st,
+            &leader,
+            "c-lead",
+            "Bash",
+            json!({"command": "git push"}),
+        )
+        .await;
+        assert!(queue_texts(&st, &team).await.is_empty());
+        let (s, _, out) = send(
+            &st,
+            perm_req(
+                &tag_of(&leader),
+                Some(&key()),
+                json!({"request": short(&id), "decision": "allow", "reason": "내 것"}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{out}");
+        assert_eq!(hook.await.unwrap().0, StatusCode::NO_CONTENT);
+        // 사용자만 답하니 보통 대기 시간에 끝난다.
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(
+            team_messages(&st, &team)
+                .await
+                .iter()
+                .all(|m| m["kind"] != "permission")
+        );
+        stop_all(&st);
+    }
+
+    #[tokio::test]
+    async fn member_wait_is_longer_only_in_leader_team() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, team, _leader, api) = leader_team(dir.path()).await;
+        st.permission_timeout = Duration::from_millis(100);
+        st.leader_permission_timeout = Duration::from_millis(1500);
+        // 리더 없는 팀의 팀원.
+        let project = api.project_id.clone().unwrap();
+        let plain = new_team(&st, &project, "보통").await;
+        let solo = launch_member(&st, &project, &plain, "solo").await;
+        let t = std::time::Instant::now();
+        let (hook, _) =
+            ask_permission(&st, &solo, "c-solo", "Bash", json!({"command": "ls"})).await;
+        assert_eq!(hook.await.unwrap().0, StatusCode::NO_CONTENT);
+        let plain_wait = t.elapsed();
+        assert!(plain_wait < Duration::from_millis(1000), "{plain_wait:?}");
+        // 리더 팀의 팀원은 더 오래 기다린다. 끝나면 아직 안 넣은 알림은 취소된다.
+        let t = std::time::Instant::now();
+        let (hook, _) = ask_permission(&st, &api, "c-api", "Bash", json!({"command": "ls"})).await;
+        assert_eq!(queue_texts(&st, &team).await.len(), 1);
+        assert_eq!(hook.await.unwrap().0, StatusCode::NO_CONTENT);
+        let lead_wait = t.elapsed();
+        assert!(lead_wait >= Duration::from_millis(1400), "{lead_wait:?}");
+        assert!(queue_texts(&st, &team).await.is_empty());
+        let msgs = team_messages(&st, &team).await;
+        let notice = msgs.iter().find(|m| m["kind"] == "permission").unwrap();
+        assert!(
+            notice["deliveries"]
+                .as_object()
+                .unwrap()
+                .values()
+                .all(|v| v == "cancelled"),
+            "{notice}"
+        );
+        stop_all(&st);
+    }
+
+    #[tokio::test]
+    async fn no_app_means_no_leader_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, team, _leader, api) = leader_team(dir.path()).await;
+        st.ws_clients
+            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        let req = hook_req(
+            "PermissionRequest",
+            &tag_of(&api),
+            json!({"session_id": "c-api", "cwd": api.workspace, "hook_event_name": "PermissionRequest",
+                "tool_name": "Bash", "tool_input": {"command": "ls"}}),
+        );
+        let (s, _, body) = tokio::time::timeout(Duration::from_secs(5), send(&st, req))
+            .await
+            .expect("앱이 없으면 기다리지 않는다");
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        assert!(body.is_empty());
+        assert!(queue_texts(&st, &team).await.is_empty());
+        assert!(
+            team_messages(&st, &team)
+                .await
+                .iter()
+                .all(|m| m["kind"] != "permission")
+        );
+        stop_all(&st);
+    }
+
+    #[tokio::test]
+    async fn leader_key_never_in_hook_or_channel_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, team, leader, api) = leader_team(dir.path()).await;
+        let (hook, id) = ask_permission(&st, &api, "c-api", "Bash", json!({"command": "ls"})).await;
+        let (s, _, out) = send(
+            &st,
+            perm_req(
+                &tag_of(&leader),
+                Some(&key()),
+                json!({"request": short(&id), "decision": "deny", "reason": "안 된다"}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        assert!(!out.contains(&key()));
+        let (_, _, hook_out) = hook.await.unwrap();
+        let (_, _, teams) = send(
+            &st,
+            authed(
+                "GET",
+                &format!("/api/projects/{}/teams", api.project_id.as_deref().unwrap()),
+            )
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+        let channel = serde_json::to_string(&team_messages(&st, &team).await).unwrap();
+        let queue = queue_texts(&st, &team).await.join("\n");
+        for text in [&hook_out, &teams, &channel, &queue] {
+            assert!(!text.contains(&key()), "{text}");
+            assert!(!text.contains("abababab"), "{text}");
+        }
+        assert_eq!(
+            parse(&hook_out)["hookSpecificOutput"]["decision"]["message"],
+            "안 된다"
+        );
         stop_all(&st);
     }
 }

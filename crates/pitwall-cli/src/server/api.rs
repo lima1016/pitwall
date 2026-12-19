@@ -1312,13 +1312,27 @@ pub async fn receive_statusline(
 /// - `/ws` 클라이언트(앱)가 하나도 없으면 기다리지 않고 바로 204. 보드에서 답할 사람이 없다.
 ///   세션 상태(`needs_permission`, 보드에서 답할 수 없는 요청)는 그대로 반영한다.
 ///
-/// 결정은 `answer_permission`(사용자 응답)에서만 온다. 여기서 결정을 만들지 않는다.
+/// - 리더 있는 팀의 리더 아닌 팀원(Claude)이면 리더 큐 맨 앞에 알리고 [`LEADER_WAIT_TIMEOUT`]까지 기다린다
+///   (DESIGN.md 4.4, 4.9). 결정 없이 끝나면 아직 넣지 않은 리더 알림을 취소한다.
+///
+/// 결정은 `answer_permission`(사용자 응답)이나 `team::permission`(리더 응답)에서만 온다. 여기서 결정을 만들지 않는다.
+///
+/// [`LEADER_WAIT_TIMEOUT`]: pitwall_core::permission::LEADER_WAIT_TIMEOUT
 async fn wait_for_permission(
     st: AppState,
     payload: HookPayload,
     tag: Option<Uuid>,
     agent: Agent,
 ) -> Response {
+    // 리더 알림에 쓴다. 도구 입력은 로그에 남기지 않는다.
+    let tool = match (tag, agent) {
+        (Some(tag), Agent::Claude) => Some((
+            tag,
+            payload.tool_name.clone().unwrap_or_default(),
+            payload.tool_input.clone().unwrap_or_default(),
+        )),
+        _ => None,
+    };
     let board = st.board.clone();
     if !has_ui(&st) {
         return match blocking(move || {
@@ -1351,10 +1365,52 @@ async fn wait_for_permission(
         drop(wait);
         return StatusCode::NO_CONTENT.into_response();
     }
-    // hook 연결이 끊기면 이 future가 버려지고, wait의 Drop이 요청을 만료시킨다.
-    match wait.wait(st.permission_timeout).await {
-        Some(decision) => (StatusCode::OK, Json(decision.hook_output())).into_response(),
+    let request_id = wait.request_id();
+    // 알림을 넣기 전에 잡는다: 그 사이 hook이 끊겨도 넣은 알림을 취소한다(없으면 아무것도 안 한다).
+    let mut notice = tool.is_some().then(|| LeaderNotice {
+        teams: st.teams.clone(),
+        request_id,
+        decided: false,
+    });
+    let teams = st.teams.clone();
+    let to_leader = match tool {
+        Some((tag, name, input)) => {
+            blocking(move || teams.permission_requested(tag, request_id, &name, &input))
+                .await
+                .unwrap_or(false)
+        }
+        None => false,
+    };
+    let timeout = if to_leader {
+        st.leader_permission_timeout
+    } else {
+        st.permission_timeout
+    };
+    // hook 연결이 끊기면 이 future가 버려지고, wait의 Drop이 요청을 만료시킨다(리더 알림은 `LeaderNotice`가 취소).
+    match wait.wait(timeout).await {
+        Some(decision) => {
+            // 답한 쪽(`permission_answered`)이 알림을 정리한다.
+            if let Some(n) = notice.as_mut() {
+                n.decided = true;
+            }
+            (StatusCode::OK, Json(decision.hook_output())).into_response()
+        }
         None => StatusCode::NO_CONTENT.into_response(),
+    }
+}
+
+/// 리더에게 알린 요청이 결정 없이 끝나면(타임아웃·정리·hook 끊김) 아직 넣지 않은 알림을 취소한다.
+struct LeaderNotice {
+    teams: Arc<pitwall_core::team::TeamHub>,
+    request_id: Uuid,
+    decided: bool,
+}
+
+impl Drop for LeaderNotice {
+    fn drop(&mut self) {
+        if !self.decided {
+            self.teams.permission_closed(self.request_id);
+        }
     }
 }
 
@@ -1392,11 +1448,22 @@ pub async fn answer_permission(
         },
     };
     let resolution = decision.resolution();
+    // 리더 팀 팀원의 요청이면 채널 줄에 쓴다(거절 사유만).
+    let reason = match &decision {
+        Decision::Deny { message } => message.clone(),
+        Decision::Allow => None,
+    };
     match st
         .board
         .respond(&id, body.request_id, decision, jiff::Timestamp::now())
     {
         Ok(()) => {
+            st.teams.permission_answered(
+                body.request_id,
+                false,
+                resolution == pitwall_core::permission::Resolution::Allow,
+                reason.as_deref(),
+            );
             tracing::info!(session = %id, request = %body.request_id, ?resolution, "permission answered");
             StatusCode::NO_CONTENT.into_response()
         }

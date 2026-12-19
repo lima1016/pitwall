@@ -43,6 +43,10 @@ const INTRO_FROM: &str = "pitwall";
 const MEMBER_GONE: &str = "팀원이 끝남";
 /// 큐에서 취소·버려져 넣지 못한 배정의 결과.
 const DISPATCH_CANCELLED: &str = "배정 취소";
+/// 리더에게 보이는 도구 입력(compact JSON)의 최대 바이트. 넘으면 사용자만 답한다(DESIGN.md 7장 11).
+const PERMISSION_INPUT_MAX: usize = 8192;
+/// 리더의 허용·거절 이유 최대 글자 수.
+const PERMISSION_REASON_MAX: usize = 500;
 
 /// 세션 PTY 입력. 서버는 기존 PTY 입력 큐(DESIGN.md 4.5)로 구현한다.
 pub trait Input: Send + Sync {
@@ -148,6 +152,23 @@ struct State {
     all_told: HashSet<TeamId>,
     /// 리더에게 아직 알리지 않은 취소된 배정 (팀, 리더, 작업 번호). [`TeamHub::flush_cancels`]가 잠금 밖에서 알린다.
     cancelled: Vec<(TeamId, Uuid, u32)>,
+    /// 리더에게 알린 팀원 권한 요청(request_id마다). 답·타임아웃·정리·팀원 빠짐에 지운다. 도구 입력은 두지 않는다.
+    perms: HashMap<Uuid, Perm>,
+}
+
+/// 리더에게 알린 권한 요청 하나.
+struct Perm {
+    team: TeamId,
+    /// 요청한 팀원 tag.
+    member: Uuid,
+    leader: Uuid,
+    /// 팀원 이름·도구 이름(채널 줄에 쓴다).
+    name: String,
+    tool: String,
+    /// 도구 입력이 커서 사용자만 답한다.
+    large: bool,
+    /// 리더 알림의 채널 메시지 id.
+    msg: u64,
 }
 
 impl State {
@@ -257,6 +278,22 @@ impl State {
             self.drop_task(bus, &old);
         }
         message
+    }
+
+    /// 권한 요청을 잊고, 아직 리더 큐에 있는 알림은 `cancelled`로 뺀다(이미 넣었으면 그대로, 늦은 답은 404).
+    fn drop_perm(&mut self, bus: &EventBus, request_id: Uuid) -> Option<Perm> {
+        let p = self.perms.remove(&request_id)?;
+        let item = self.slots.get_mut(&p.leader).and_then(|slot| {
+            let i = slot
+                .queue
+                .iter()
+                .position(|i| i.team == p.team && i.msg == p.msg)?;
+            slot.queue.remove(i)
+        });
+        if let Some(item) = item {
+            self.set_delivery(bus, &p.team, p.msg, &item.sid, DeliveryState::Cancelled);
+        }
+        Some(p)
     }
 
     /// 큐에서 빠진 것이 배정이고 그 작업이 아직 `running`이면 `failed`("배정 취소")로 둔다.
@@ -931,6 +968,204 @@ impl TeamHub {
         Ok(answered)
     }
 
+    // ---- 리더 권한 승인 (DESIGN.md 4.4, 4.9) ----
+
+    /// 팀원의 권한 요청(이미 보드에 대기 중)을 리더 큐 맨 앞에 알린다. 리더 있는 팀의 리더 아닌 팀원이고 리더가
+    /// 살아 있으면 true(서버가 더 오래 기다린다). 채널에는 `{이름} · {도구}`만 남기고 도구 입력은 리더 붙여넣기에만
+    /// 넣는다. 반복 방지에 안 세고 로그에 남기지 않는다.
+    pub fn permission_requested(
+        self: &Arc<Self>,
+        tag: Uuid,
+        request_id: Uuid,
+        tool_name: &str,
+        tool_input: &serde_json::Value,
+    ) -> bool {
+        let Some(team) = self.team_of(tag) else {
+            return false;
+        };
+        let Some(leader) = team.leader.filter(|l| *l != tag) else {
+            return false;
+        };
+        let Some(lead) = self.session_of(leader).filter(|s| !s.status.is_terminal()) else {
+            return false;
+        };
+        let Some(me) = self.session_of(tag) else {
+            return false;
+        };
+        let name = me.name.clone().unwrap_or_else(|| me.id.clone());
+        let tool: String = tool_name.chars().filter(|c| !c.is_control()).collect();
+        let input = serde_json::to_string(tool_input).unwrap_or_default();
+        let large = input.len() > PERMISSION_INPUT_MAX;
+        let short = short_id(request_id);
+        let notice = if large {
+            format!("[팀 · 권한 {short}] {name}: {tool} — 입력이 길어 사용자만 답할 수 있음")
+        } else {
+            format!(
+                "[팀 · 권한 {short}] {name}: {tool}\n{input}\n허용 team approve {short} 이유 / 거절 team deny {short} 이유"
+            )
+        };
+        {
+            let mut st = self.lock();
+            let st = &mut *st;
+            if st
+                .book
+                .get(&team.id)
+                .is_none_or(|t| t.leader != Some(leader) || !t.members.contains(&tag))
+            {
+                return false;
+            }
+            let typing = st.slots.get(&leader).is_some_and(|s| s.typing);
+            let state = match action_for(leader, &lead, typing) {
+                Action::Drop => DeliveryState::Dropped,
+                Action::Hold => DeliveryState::Held,
+                Action::Queue | Action::Deliver => DeliveryState::Queued,
+            };
+            let id = st.log.next_id();
+            let message = TeamMessage {
+                id,
+                reply_to: None,
+                team_id: team.id.clone(),
+                at: Timestamp::now(),
+                kind: MessageKind::Permission,
+                options: None,
+                task: None,
+                from: Some(me.id.clone()),
+                from_name: Some(name.clone()),
+                to: vec![lead.id.clone()],
+                text: format!("{name} · {tool}"),
+                answer: None,
+                deliveries: BTreeMap::from([(lead.id.clone(), state)]),
+            };
+            st.log.push(message.clone());
+            self.bus.publish(BoardEvent::TeamMessage {
+                message: Box::new(message),
+            });
+            if state != DeliveryState::Dropped {
+                let slot = st.slots.entry(leader).or_default();
+                slot.queue.push_front(Item {
+                    team: team.id.clone(),
+                    msg: id,
+                    sid: lead.id.clone(),
+                    from_name: None,
+                    text: notice,
+                    task: None,
+                });
+                // 넘치면 맨 뒤(가장 늦게 온 것)를 버린다. 알림은 맨 앞이라 남는다.
+                let mut overflow = Vec::new();
+                while slot.queue.len() > MAX_QUEUE {
+                    overflow.extend(slot.queue.pop_back());
+                }
+                for old in overflow {
+                    st.set_delivery(
+                        &self.bus,
+                        &old.team,
+                        old.msg,
+                        &old.sid,
+                        DeliveryState::Dropped,
+                    );
+                    st.drop_task(&self.bus, &old);
+                }
+            }
+            st.perms.insert(
+                request_id,
+                Perm {
+                    team: team.id.clone(),
+                    member: tag,
+                    leader,
+                    name,
+                    tool,
+                    large,
+                    msg: id,
+                },
+            );
+        }
+        self.pump(leader);
+        true
+    }
+
+    /// 리더(`leader`)가 `short`(request_id 앞 8자)로 답할 요청을 찾는다 → (request_id, 요청한 팀원 tag).
+    /// 그 팀의 대기 요청만 보고, 없거나 둘 이상이면 `NotFound`, 입력이 큰 요청이면 `TooLarge`.
+    pub fn find_permission(&self, leader: Uuid, short: &str) -> Result<(Uuid, Uuid), TeamError> {
+        let short = short.trim().to_ascii_lowercase();
+        let st = self.lock();
+        let team = st.book.team_of(leader).ok_or(TeamError::NotInTeam)?;
+        if team.leader != Some(leader) {
+            return Err(TeamError::NotLeader);
+        }
+        if short.len() != 8 {
+            return Err(TeamError::NotFound);
+        }
+        let mut hits = st
+            .perms
+            .iter()
+            .filter(|(id, p)| p.team == team.id && short_id(**id) == short);
+        let (id, p) = hits.next().ok_or(TeamError::NotFound)?;
+        if hits.next().is_some() {
+            return Err(TeamError::NotFound);
+        }
+        if p.large {
+            return Err(TeamError::TooLarge);
+        }
+        Ok((*id, p.member))
+    }
+
+    /// 요청이 답을 받았다(`Board::respond` 성공 뒤, 이긴 쪽만 부른다). 채널에
+    /// `{누가}가 허용|거절: {이름} · {도구} · {이유}` 한 줄(누가 = 리더 이름, 사용자면 "나")을 남기고 요청을 잊는다.
+    /// 리더에게 알린 요청이 아니면 아무것도 하지 않는다.
+    pub fn permission_answered(
+        &self,
+        request_id: Uuid,
+        by_leader: bool,
+        allow: bool,
+        reason: Option<&str>,
+    ) {
+        let Some(leader) = self.lock().perms.get(&request_id).map(|p| p.leader) else {
+            return;
+        };
+        // 잠금 밖에서 리더 세션을 읽는다.
+        let lead = by_leader.then(|| self.session_of(leader)).flatten();
+        let mut st = self.lock();
+        let Some(p) = st.drop_perm(&self.bus, request_id) else {
+            return;
+        };
+        let by = match &lead {
+            Some(s) => s.name.clone().unwrap_or_else(|| s.id.clone()),
+            None => "나".to_owned(),
+        };
+        let verb = if allow { "허용" } else { "거절" };
+        let mut text = format!("{by}가 {verb}: {} · {}", p.name, p.tool);
+        if let Some(r) = reason.and_then(|r| ask_line(r, PERMISSION_REASON_MAX).ok()) {
+            text = format!("{text} · {r}");
+        }
+        let message = TeamMessage {
+            id: st.log.next_id(),
+            reply_to: None,
+            team_id: p.team.clone(),
+            at: Timestamp::now(),
+            kind: MessageKind::Permission,
+            options: None,
+            task: None,
+            from: lead.as_ref().map(|s| s.id.clone()),
+            from_name: lead.as_ref().map(|_| by.clone()),
+            to: Vec::new(),
+            text,
+            answer: None,
+            deliveries: BTreeMap::new(),
+        };
+        st.log.push(message.clone());
+        self.bus.publish(BoardEvent::TeamMessage {
+            message: Box::new(message),
+        });
+    }
+
+    /// 요청이 결정 없이 끝났다(타임아웃·정리·hook 끊김). 아직 넣지 않은 리더 알림은 취소한다.
+    pub fn permission_closed(&self, request_id: Uuid) {
+        let mut st = self.lock();
+        if st.perms.contains_key(&request_id) {
+            st.drop_perm(&self.bus, request_id);
+        }
+    }
+
     /// 그 작업의 담당이 `tag` 본인인지. 아니면 리더 비밀값이 필요하다(서버가 본다).
     pub fn owns_task(&self, tag: Uuid, task: u32) -> Result<bool, TeamError> {
         let team = self.team_of(tag).ok_or(TeamError::NotInTeam)?;
@@ -1417,6 +1652,16 @@ impl TeamHub {
         }
         let team_id = st.book.remove_member(tag);
         st.leader_keys.remove(&tag);
+        // 빠진 팀원의 권한 요청은 리더가 답하지 못한다(리더가 빠지면 비밀값이 없어 어차피 못 답한다).
+        let gone: Vec<Uuid> = st
+            .perms
+            .iter()
+            .filter(|(_, p)| p.member == tag || p.leader == tag)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in gone {
+            st.drop_perm(&self.bus, id);
+        }
         for slot in st.slots.values_mut() {
             slot.duties.remove(&tag);
             slot.news.retain(|m| m.tag != tag);
@@ -2028,6 +2273,16 @@ fn ask_line(text: &str, max: usize) -> Result<String, TeamError> {
         return Err(TeamError::InvalidText);
     }
     Ok(line.to_owned())
+}
+
+/// 권한 요청의 짧은 id: request_id(simple 16진)의 앞 8자.
+fn short_id(request_id: Uuid) -> String {
+    request_id.simple().to_string()[..8].to_owned()
+}
+
+/// 리더의 허용·거절 이유: 한 줄(줄바꿈·탭은 공백, 제어 문자 제거), 1~500자가 아니면 `InvalidText`.
+pub fn leader_reason(text: &str) -> Result<String, TeamError> {
+    ask_line(text, PERMISSION_REASON_MAX)
 }
 
 /// 보고 글을 한 줄로: 줄바꿈·탭 묶음은 공백 하나, 앞뒤 공백은 뺀다.
@@ -4125,5 +4380,169 @@ mod tests {
         assert_eq!(a.answer.as_deref(), Some("ok"));
         assert!(e.writes().is_empty());
         assert!(e.said().iter().all(|x| x.text != "ok"));
+    }
+
+    // ---- 리더 권한 승인 (4.9) ----
+
+    fn bash_input() -> serde_json::Value {
+        serde_json::json!({"command": "npm test"})
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn permission_notice_goes_first_to_leader_without_input_in_channel() {
+        let e = Env::new();
+        e.leader();
+        let api = e.member("sa", "api");
+        // 리더가 치다 만 줄이 있어 큐에서 기다린다. 먼저 든 사용자 메시지보다 앞에 선다.
+        e.hub.on_user_input("sl", b"x");
+        e.user(&["대장"], "먼저 온 말").unwrap();
+        let chain = e.chain();
+        let rid = Uuid::from_u128(0x1234_5678_9abc_def0_1234_5678_9abc_def0);
+        assert!(e.hub.permission_requested(api, rid, "Bash", &bash_input()));
+        // 반복 방지에 안 센다.
+        assert_eq!(e.chain(), chain);
+        let q = e.hub.queue(&e.team).unwrap();
+        assert_eq!(q.len(), 2);
+        let notice = q.iter().find(|w| w.text.starts_with("[팀 · 권한")).unwrap();
+        assert_eq!(
+            notice.text,
+            "[팀 · 권한 12345678] api: Bash\n{\"command\":\"npm test\"}\n허용 team approve 12345678 이유 / 거절 team deny 12345678 이유"
+        );
+        // 채널에는 도구 입력이 없다.
+        let m = e
+            .said()
+            .into_iter()
+            .find(|m| m.kind == MessageKind::Permission)
+            .unwrap();
+        assert_eq!(m.text, "api · Bash");
+        assert_eq!(m.to, vec!["sl".to_owned()]);
+        // 입력 줄이 비면 알림부터 넣는다.
+        e.hub.on_user_input("sl", b"\x03");
+        let first = e.writes().into_iter().find(|(s, _)| s == "sl").unwrap();
+        assert!(first.1.contains("[팀 · 권한 12345678]"), "{}", first.1);
+        assert!(!first.1.contains("먼저 온 말"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn leader_own_request_and_leaderless_team_are_not_sent() {
+        let e = Env::new();
+        let api = e.member("sa", "api");
+        // 리더 없는 팀.
+        assert!(
+            !e.hub
+                .permission_requested(api, Uuid::new_v4(), "Bash", &bash_input())
+        );
+        let lead = e.leader();
+        assert!(
+            !e.hub
+                .permission_requested(lead, Uuid::new_v4(), "Bash", &bash_input())
+        );
+        assert!(e.hub.queue(&e.team).unwrap().is_empty());
+        assert!(e.said().iter().all(|m| m.kind != MessageKind::Permission));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn large_permission_input_is_for_the_user_only() {
+        let e = Env::new();
+        let lead = e.leader();
+        let api = e.member("sa", "api");
+        e.hub.on_user_input("sl", b"x");
+        let rid = Uuid::from_u128(0xabcd_ef01 << 96);
+        let big = serde_json::json!({"content": "가".repeat(3000)});
+        assert!(e.hub.permission_requested(api, rid, "Write", &big));
+        let q = e.hub.queue(&e.team).unwrap();
+        assert_eq!(
+            q[0].text,
+            "[팀 · 권한 abcdef01] api: Write — 입력이 길어 사용자만 답할 수 있음"
+        );
+        assert_eq!(
+            e.hub.find_permission(lead, "abcdef01"),
+            Err(TeamError::TooLarge)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn find_permission_matches_only_one_request_of_the_team() {
+        let e = Env::new();
+        let lead = e.leader();
+        let api = e.member("sa", "api");
+        let ui = e.member("sb", "ui");
+        let a = Uuid::from_u128(0x1111_1111 << 96 | 1);
+        let b = Uuid::from_u128(0x1111_1111 << 96 | 2);
+        let c = Uuid::from_u128(0x2222_2222 << 96);
+        e.hub.permission_requested(api, a, "Bash", &bash_input());
+        assert_eq!(e.hub.find_permission(lead, "11111111"), Ok((a, api)));
+        assert_eq!(e.hub.find_permission(lead, " 11111111 "), Ok((a, api)));
+        // 같은 앞 8자가 둘이면 누구인지 모른다.
+        e.hub.permission_requested(ui, b, "Bash", &bash_input());
+        assert_eq!(
+            e.hub.find_permission(lead, "11111111"),
+            Err(TeamError::NotFound)
+        );
+        e.hub.permission_requested(ui, c, "Bash", &bash_input());
+        assert_eq!(
+            e.hub.find_permission(lead, "2222222"),
+            Err(TeamError::NotFound)
+        );
+        assert_eq!(e.hub.find_permission(lead, "22222222"), Ok((c, ui)));
+        // 리더가 아닌 팀원은 찾지 못한다.
+        assert_eq!(
+            e.hub.find_permission(api, "22222222"),
+            Err(TeamError::NotLeader)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn answered_or_closed_request_cancels_queued_notice_and_is_gone() {
+        let e = Env::new();
+        let lead = e.leader();
+        let api = e.member("sa", "api");
+        e.hub.on_user_input("sl", b"x");
+        let (a, b) = (Uuid::from_u128(1 << 100), Uuid::from_u128(2 << 100));
+        e.hub.permission_requested(api, a, "Bash", &bash_input());
+        e.hub.permission_answered(a, true, true, Some("테스트만"));
+        assert!(e.hub.queue(&e.team).unwrap().is_empty());
+        assert_eq!(
+            e.hub.find_permission(lead, &a.simple().to_string()[..8]),
+            Err(TeamError::NotFound)
+        );
+        let line = e.said().last().unwrap().clone();
+        assert_eq!(line.kind, MessageKind::Permission);
+        assert_eq!(line.text, "대장가 허용: api · Bash · 테스트만");
+        // 타임아웃·정리.
+        e.hub.permission_requested(api, b, "Bash", &bash_input());
+        let notice = e.said().last().unwrap().id;
+        e.hub.permission_closed(b);
+        assert!(e.hub.queue(&e.team).unwrap().is_empty());
+        assert_eq!(e.state(notice, "sl"), DeliveryState::Cancelled);
+        assert_eq!(
+            e.hub.find_permission(lead, &b.simple().to_string()[..8]),
+            Err(TeamError::NotFound)
+        );
+        // 사용자 답(이유 없음).
+        let c = Uuid::from_u128(3 << 100);
+        e.hub.permission_requested(api, c, "Bash", &bash_input());
+        e.hub.permission_answered(c, false, false, None);
+        assert_eq!(e.said().last().unwrap().text, "나가 거절: api · Bash");
+        // 팀 요청이 아니면 아무것도 남기지 않는다.
+        let n = e.said().len();
+        e.hub.permission_answered(Uuid::new_v4(), false, true, None);
+        assert_eq!(e.said().len(), n);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn member_leaving_drops_its_permission_requests() {
+        let e = Env::new();
+        let lead = e.leader();
+        let api = e.member("sa", "api");
+        e.hub.on_user_input("sl", b"x");
+        let a = Uuid::from_u128(5 << 100);
+        e.hub.permission_requested(api, a, "Bash", &bash_input());
+        e.hub.remove_member(&e.team, "sa").unwrap();
+        assert!(e.hub.queue(&e.team).unwrap().is_empty());
+        assert_eq!(
+            e.hub.find_permission(lead, &a.simple().to_string()[..8]),
+            Err(TeamError::NotFound)
+        );
     }
 }

@@ -15,7 +15,7 @@ pub use book::{
     DUTY_MAX_CHARS, FACES, MemberSpec, Profile, Team, TeamBook, TeamError, TeamId, validate_text,
 };
 pub use delivery::{Action, decide, render_input, typing_after};
-pub use hub::{Input, TeamHub, To, new_leader_key};
+pub use hub::{Input, TeamHub, To, leader_reason, new_leader_key};
 pub use limit::{Limiter, Sender};
 pub use log::{DeliveryState, MessageKind, MessageLog, TeamMessage};
 pub use plan::*;
