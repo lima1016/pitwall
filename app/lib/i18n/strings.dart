@@ -300,6 +300,8 @@ abstract class Strings {
   String get reviewWaiting;
   String get reviewStarting;
   String get reviewNoSession;
+  String get reviewChooseTarget;
+  String get reviewSendFailed;
   String get reviewBinary;
   String get reviewTooLarge;
   String get reviewSendTo;

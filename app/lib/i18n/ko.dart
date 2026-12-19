@@ -640,6 +640,10 @@ class KoStrings extends Strings {
   @override
   final reviewNoSession = '보낼 세션 없음';
   @override
+  final reviewChooseTarget = '보낼 세션을 다시 선택하세요';
+  @override
+  final reviewSendFailed = '전송을 확인하지 못했습니다. 터미널을 확인하세요.';
+  @override
   final reviewBinary = '바이너리 파일';
   @override
   final reviewTooLarge = '너무 커서 못 보여요';

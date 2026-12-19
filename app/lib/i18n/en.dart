@@ -647,6 +647,10 @@ class EnStrings extends Strings {
   @override
   final reviewNoSession = 'No session to send to';
   @override
+  final reviewChooseTarget = 'Select a session again';
+  @override
+  final reviewSendFailed = 'Could not confirm delivery. Check the terminal.';
+  @override
   final reviewBinary = 'Binary file';
   @override
   final reviewTooLarge = 'Too large to show';
