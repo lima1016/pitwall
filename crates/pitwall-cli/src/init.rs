@@ -65,7 +65,7 @@ pub fn hook_command_for(exe: &Path, kind: HookKind, agent: Agent) -> String {
     }
 }
 
-/// Claude Code가 끝나기를 기다리지 않는 hook: 도구 전·후·실패(세션·전역 모두, DESIGN.md 4.1·4.5).
+/// Claude Code가 끝나기를 기다리지 않는 전역 hook: 도구 전·후·실패(DESIGN.md 4.1). 세션 hook은 http라 async가 없다.
 /// 도구마다 기다렸다. 늦게 와도 state.rs가 거른다. Codex는 기다리지 않는 hook이 없다.
 fn is_async(kind: HookKind, agent: Agent) -> bool {
     agent == Agent::Claude
@@ -91,18 +91,38 @@ pub fn statusline_command(exe: &Path) -> String {
     format!("\"{exe}\" statusline")
 }
 
-/// owned 세션에 `claude --settings`로 넘기는 설정. 모든 hook을 `--session` 표시와 함께 넣고(도구 전·후는 async),
-/// 상태 줄은 `pitwall statusline`(컨텍스트 사용률을 보내고 사용자 상태 줄을 이어 실행)으로 둔다.
-/// 사용자 `settings.json`에는 쓰지 않는다.
-pub fn session_settings(exe: &Path) -> Value {
+/// http 세션 hook 응답 한도(초). Claude Code가 응답을 기다리므로 짧게. 권한 요청은 서버 대기(리더 팀 300초)보다 조금 길게.
+const HTTP_HOOK_TIMEOUT: u64 = 2;
+const HTTP_PERMISSION_TIMEOUT: u64 = 310;
+
+/// owned 세션에 `claude --settings`로 넘기는 설정. `SessionStart`는 `--session` 표시를 단 command(http를 받지 않는다),
+/// 나머지는 이 서버로 바로 보내는 http hook(이벤트마다 프로세스를 띄우지 않는다, 인증은 tag별 hook 비밀값).
+/// 상태 줄은 `pitwall statusline`(컨텍스트 사용률을 보내고 사용자 상태 줄을 이어 실행). 사용자 `settings.json`에는 쓰지 않는다.
+pub fn session_settings(exe: &Path, port: u16) -> Value {
     let hooks: Map<String, Value> = HookKind::ALL
         .into_iter()
         .map(|kind| {
-            let command = format!("{} {SESSION_FLAG}", hook_command(exe, kind));
-            let mut hook = json!({ "type": "command", "command": command });
-            if is_async(kind, Agent::Claude) {
-                hook["async"] = json!(true);
-            }
+            let hook = if kind == HookKind::SessionStart {
+                let command = format!("{} {SESSION_FLAG}", hook_command(exe, kind));
+                json!({ "type": "command", "command": command })
+            } else {
+                let timeout = if kind == HookKind::PermissionRequest {
+                    HTTP_PERMISSION_TIMEOUT
+                } else {
+                    HTTP_HOOK_TIMEOUT
+                };
+                json!({
+                    "type": "http",
+                    "url": format!("http://127.0.0.1:{port}/hooks/{}", kind.as_str()),
+                    "headers": {
+                        "Authorization": format!("Bearer ${}", pitwall_core::pty::HOOK_KEY_ENV),
+                        "X-Pitwall-Session-Tag": format!("${}", pitwall_core::pty::SESSION_TAG_ENV),
+                        "X-Pitwall-Hook-Source": "session",
+                    },
+                    "allowedEnvVars": [pitwall_core::pty::HOOK_KEY_ENV, pitwall_core::pty::SESSION_TAG_ENV],
+                    "timeout": timeout,
+                })
+            };
             (kind.as_str().to_owned(), json!([{ "hooks": [hook] }]))
         })
         .collect();
@@ -114,8 +134,8 @@ pub fn session_settings(exe: &Path) -> Value {
 
 /// [`session_settings`]를 파일로 쓴다(폴더가 없으면 만든다). 같은 내용이면 다시 써도 된다.
 /// 원자적으로 쓴다: 쓰는 도중에 Claude가 읽어도 반쯤 쓴 JSON을 보지 않는다.
-pub fn write_session_settings(path: &Path, exe: &Path) -> Result<(), InitError> {
-    let text = serde_json::to_string_pretty(&session_settings(exe)).expect("json");
+pub fn write_session_settings(path: &Path, exe: &Path, port: u16) -> Result<(), InitError> {
+    let text = serde_json::to_string_pretty(&session_settings(exe, port)).expect("json");
     pitwall_core::atomic_file::write_atomic(path, text.as_bytes()).map_err(|source| InitError::Io {
         path: path.to_path_buf(),
         source,
@@ -889,46 +909,60 @@ mod tests {
         PathBuf::from(EXE)
     }
 
+    const PORT: u16 = 7311;
+
+    /// `SessionStart`만 command(http를 받지 않는다), 나머지는 프로세스를 띄우지 않는 http (DESIGN.md 4.5).
     #[test]
-    fn session_settings_have_every_hook_with_the_session_flag() {
-        let v = session_settings(&exe());
+    fn session_settings_use_http_except_session_start() {
+        let v = session_settings(&exe(), PORT);
         let hooks = v["hooks"].as_object().unwrap();
         assert_eq!(hooks.len(), HookKind::ALL.len());
-        for kind in HookKind::ALL {
-            let cmd = hooks[kind.as_str()][0]["hooks"][0]["command"]
-                .as_str()
-                .unwrap();
+        let start = &hooks["SessionStart"][0]["hooks"][0];
+        assert_eq!(start["type"], "command");
+        assert_eq!(
+            start["command"],
+            format!(
+                "{} {SESSION_FLAG}",
+                hook_command(&exe(), HookKind::SessionStart)
+            )
+        );
+        for kind in HookKind::ALL
+            .into_iter()
+            .filter(|k| *k != HookKind::SessionStart)
+        {
+            let hook = &hooks[kind.as_str()][0]["hooks"][0];
+            assert_eq!(hook["type"], "http", "{kind:?}");
             assert_eq!(
-                cmd,
-                format!("{} {SESSION_FLAG}", hook_command(&exe(), kind))
-            );
-            assert_eq!(hooks[kind.as_str()][0]["hooks"][0]["type"], "command");
-        }
-    }
-
-    /// 도구 전·후 hook만 async: Claude Code가 도구마다 hook 끝을 기다리지 않는다(렉 개선 2026-12-09, DESIGN.md 4.5).
-    /// 권한 요청은 결정을 기다려야 하고, 나머지는 상태 순서가 중요해 그대로 둔다.
-    #[test]
-    fn only_tool_hooks_are_async_in_session_settings() {
-        let v = session_settings(&exe());
-        for kind in HookKind::ALL {
-            let hook = &v["hooks"][kind.as_str()][0]["hooks"][0];
-            let tool = matches!(
-                kind,
-                HookKind::PreToolUse | HookKind::PostToolUse | HookKind::PostToolUseFailure
+                hook["url"],
+                format!("http://127.0.0.1:{PORT}/hooks/{}", kind.as_str())
             );
             assert_eq!(
-                hook.get("async").and_then(Value::as_bool),
-                tool.then_some(true),
-                "{kind:?}"
+                hook["headers"],
+                json!({
+                    "Authorization": "Bearer $PITWALL_HOOK_KEY",
+                    "X-Pitwall-Session-Tag": "$PITWALL_SESSION_TAG",
+                    "X-Pitwall-Hook-Source": "session",
+                })
             );
+            assert_eq!(
+                hook["allowedEnvVars"],
+                json!(["PITWALL_HOOK_KEY", "PITWALL_SESSION_TAG"])
+            );
+            // http hook에는 async가 없다. 응답을 기다리니 짧게, 권한 요청만 길게.
+            assert!(hook.get("async").is_none());
+            let timeout = if kind == HookKind::PermissionRequest {
+                310
+            } else {
+                2
+            };
+            assert_eq!(hook["timeout"], timeout, "{kind:?}");
         }
     }
 
     /// owned 세션의 상태 줄은 `pitwall statusline`.
     #[test]
     fn session_settings_set_the_statusline_command() {
-        let v = session_settings(&exe());
+        let v = session_settings(&exe(), PORT);
         assert_eq!(v["statusLine"]["type"], "command");
         assert_eq!(v["statusLine"]["command"], statusline_command(&exe()));
         assert_eq!(v["statusLine"]["padding"], 0);
@@ -958,9 +992,9 @@ mod tests {
     fn write_session_settings_creates_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested").join("session-hooks.json");
-        write_session_settings(&path, &exe()).unwrap();
+        write_session_settings(&path, &exe(), PORT).unwrap();
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(v, session_settings(&exe()));
+        assert_eq!(v, session_settings(&exe(), PORT));
     }
 
     fn opts(settings: PathBuf, yes: bool, uninstall: bool) -> Options {

@@ -48,12 +48,13 @@ fn session_hooked(
     launcher: Launcher,
     dir: Option<&std::path::Path>,
     exe: Option<&std::path::Path>,
+    port: u16,
 ) -> Launcher {
     let (Some(dir), Some(exe)) = (dir, exe) else {
         return launcher;
     };
     let path = dir.join(SESSION_HOOKS_FILE);
-    if let Err(e) = crate::init::write_session_settings(&path, exe) {
+    if let Err(e) = crate::init::write_session_settings(&path, exe, port) {
         tracing::warn!("session hooks are disabled: {e}");
         return launcher;
     }
@@ -517,6 +518,7 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
         Launcher::new(board.clone()),
         home.as_deref(),
         hook_exe.as_deref(),
+        port,
     );
     let mut state = AppState::new(board.clone(), launcher, token, port);
     state.hook_exe = hook_exe;
@@ -989,10 +991,15 @@ mod tests {
             Launcher::with_program(board.clone(), TEST_PROGRAM),
             Some(dir.path()),
             Some(std::path::Path::new(r"C:\tools\pitwall.exe")),
+            7311,
         );
         assert!(launcher.uses_session_hooks());
         let written = std::fs::read_to_string(dir.path().join(SESSION_HOOKS_FILE)).unwrap();
-        assert!(written.contains("hook Stop --session"), "{written}");
+        assert!(written.contains("hook SessionStart --session"), "{written}");
+        assert!(
+            written.contains("http://127.0.0.1:7311/hooks/Stop"),
+            "{written}"
+        );
         let st = AppState::new(board, launcher, TOKEN.into(), 7311);
         let tag = uuid::Uuid::new_v4();
         st.board
@@ -1046,6 +1053,52 @@ mod tests {
         assert_eq!(v.as_array().unwrap().len(), 1);
     }
 
+    /// http 세션 hook은 서버 토큰 대신 tag의 hook 비밀값으로 들어온다. 그 tag의 `/hooks/*`에만 통한다 (DESIGN.md 4.5, 7장 2).
+    #[tokio::test]
+    async fn hook_key_opens_only_hooks_of_its_tag() {
+        let dir = tempfile::tempdir().unwrap();
+        let board = Arc::new(Board::load(dir.path().join("config.toml")).unwrap());
+        let launcher = Launcher::with_program(board.clone(), TEST_PROGRAM);
+        let st = AppState::new(board, launcher, TOKEN.into(), 7311);
+        let tag = uuid::Uuid::new_v4();
+        let other = uuid::Uuid::new_v4();
+        st.board
+            .register_owned(tag, dir.path().to_owned(), None, jiff::Timestamp::now());
+        let key = st.launcher.hook_key(tag);
+        let hook = |path: &str, bearer: &str, claimed: uuid::Uuid| {
+            req("POST", path)
+                .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+                .header(TAG_HEADER, claimed.to_string())
+                .header(SOURCE_HEADER, SOURCE_SESSION)
+                .body(json_body(
+                    json!({"session_id": "c1", "cwd": dir.path(), "prompt": "hi"}),
+                ))
+                .unwrap()
+        };
+        assert_eq!(
+            send(&st, hook("/hooks/UserPromptSubmit", &key, tag))
+                .await
+                .0,
+            StatusCode::NO_CONTENT
+        );
+        let (_, _, body) = send(
+            &st,
+            authed("GET", "/api/sessions").body(Body::empty()).unwrap(),
+        )
+        .await;
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v[0]["status"], "working", "{v}");
+        // 다른 tag라고 하거나, 틀린 값이거나, hook 밖의 경로면 401.
+        for r in [
+            hook("/hooks/UserPromptSubmit", &key, other),
+            hook("/hooks/UserPromptSubmit", &"0".repeat(64), tag),
+            hook("/statusline", &key, tag),
+            hook("/api/sessions", &key, tag),
+        ] {
+            assert_eq!(send(&st, r).await.0, StatusCode::UNAUTHORIZED);
+        }
+    }
+
     /// 지시를 받은 owned 탭에서 `/resume`으로 다른 대화를 고르면(세션 hook) 탭이 새 id를 따라간다.
     /// 카드를 새로 만들지 않는다 (DESIGN.md 4.5).
     #[tokio::test]
@@ -1056,6 +1109,7 @@ mod tests {
             Launcher::with_program(board.clone(), TEST_PROGRAM),
             Some(dir.path()),
             Some(std::path::Path::new(r"C:\tools\pitwall.exe")),
+            7311,
         );
         let st = AppState::new(board, launcher, TOKEN.into(), 7311);
         let tag = uuid::Uuid::new_v4();
@@ -1113,12 +1167,14 @@ mod tests {
             Launcher::with_program(board.clone(), TEST_PROGRAM),
             Some(dir.path()),
             None,
+            7311,
         );
         assert!(!off.uses_session_hooks());
         let off = session_hooked(
             Launcher::with_program(board.clone(), TEST_PROGRAM),
             None,
             Some(dir.path()),
+            7311,
         );
         assert!(!off.uses_session_hooks());
         // 폴더 자리에 파일이 있으면 쓸 수 없다.
@@ -1128,6 +1184,7 @@ mod tests {
             Launcher::with_program(board, TEST_PROGRAM),
             Some(&blocker),
             Some(std::path::Path::new("pitwall.exe")),
+            7311,
         );
         assert!(!off.uses_session_hooks());
     }
@@ -3143,6 +3200,7 @@ mod tests {
             Launcher::with_program(board.clone(), TEST_PROGRAM),
             Some(dir.path()),
             Some(std::path::Path::new(r"C:\tools\pitwall.exe")),
+            7311,
         );
         assert!(launcher.uses_session_hooks());
         let st = AppState::new(board, launcher, TOKEN.into(), 7311);
