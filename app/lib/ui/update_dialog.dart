@@ -59,8 +59,6 @@ Future<void> confirmApply(BuildContext context, UpdateController update, BoardCo
         release: version?.tag,
         ending: _ending(board.board.sessions).toList(),
         body: version != null ? L.updateConfirmBody(version.tag) : L.updateZipConfirmBody(staged.zipName ?? ''),
-        // 맞는 서명(.sig) 없이 고른 zip은 한 줄 경고를 따로 보인다.
-        warning: staged.verified ? null : L.updateZipUnverified,
         liveSessions: liveOwnedSessions(board.board.sessions),
       ),
     ),
@@ -84,8 +82,10 @@ String updateFailText(UpdateFailReason r) => switch (r) {
   UpdateFailReason.download => L.updateFailDownload,
   UpdateFailReason.checksum => L.updateFailChecksum,
   UpdateFailReason.signature => L.updateFailSignature,
+  UpdateFailReason.unsigned => L.updateFailUnsigned,
   UpdateFailReason.archive => L.updateFailArchive,
   UpdateFailReason.version => L.updateFailVersion,
+  UpdateFailReason.older => L.updateFailOlder,
   UpdateFailReason.files => L.updateFailFiles,
   UpdateFailReason.launch => L.updateFailLaunch,
   UpdateFailReason.stop => L.updateFailStop,
@@ -116,13 +116,12 @@ class UpdateConfirmDialog extends StatelessWidget {
     super.key,
     required this.body,
     required this.liveSessions,
-    this.warning,
     this.versions,
     this.release,
     this.ending = const [],
   });
   final String body;
-  final String? warning, versions, release;
+  final String? versions, release;
   final List<Session> ending;
   final int liveSessions;
 
@@ -166,27 +165,22 @@ class UpdateConfirmDialog extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const SizedBox(height: 16),
-            if (warning == null)
-              Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 6,
-                children: [
-                  Icon(Icons.verified_outlined, color: p.ok, size: 17),
-                  Text(L.updateVerified, style: F.text(size: 13, color: p.ok)),
-                  if (release != null)
-                    TextButton(
-                      onPressed: () => openInBrowser(
-                        'https://github.com/lima1016/pitwall/releases/tag/${Uri.encodeComponent(release!)}',
-                      ),
-                      child: Text(L.updateChanges),
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 6,
+              children: [
+                Icon(Icons.verified_outlined, color: p.ok, size: 17),
+                Text(L.updateVerified, style: F.text(size: 13, color: p.ok)),
+                if (release != null)
+                  TextButton(
+                    onPressed: () => openInBrowser(
+                      'https://github.com/lima1016/pitwall/releases/tag/${Uri.encodeComponent(release!)}',
                     ),
-                ],
-              ),
+                    child: Text(L.updateChanges),
+                  ),
+              ],
+            ),
             Text(body, style: F.text(size: 13, color: p.fg2, height: 1.5)),
-            if (warning case final w?) ...[
-              const SizedBox(height: 8),
-              Text(w, style: F.text(size: 13, weight: 550, color: p.bad, height: 1.5)),
-            ],
             if (liveSessions > 0) ...[
               const SizedBox(height: 14),
               Container(

@@ -32,11 +32,17 @@ enum UpdateFailReason {
   /// ed25519 서명이 맞지 않거나 `.sig` 내용이 이상하다 (DESIGN.md "코드 서명"의 "업데이트 서명").
   signature,
 
+  /// 고른 zip 옆에 `.zip.sig`가 없다. 서명 없는 zip은 설치하지 않는다.
+  unsigned,
+
   /// zip이 깨졌거나 위험한 경로가 있거나 필요한 파일이 없다.
   archive,
 
   /// zip 안 앱의 버전이 릴리스 태그와 다르거나 지금 버전보다 높지 않다(서명된 옛 zip 되올리기).
   version,
+
+  /// 고른 zip 안 앱의 버전이 지금 버전보다 낮다(옛 릴리스로 되돌리기). 같은 버전은 허용한다.
+  older,
 
   /// 작업 폴더를 만들거나 쓰지 못했다.
   files,
@@ -272,8 +278,23 @@ bool clearWorkDir(String installDir) {
   }
 }
 
+/// 푼 앱의 버전 [built]를 확인한다. 릴리스([tag] 있음)는 태그와 같고 [current]보다 높아야 한다([UpdateFailReason.version]).
+/// 고른 zip([tag] 없음)은 읽을 수 있어야 하고([UpdateFailReason.version]) [current]보다 낮으면 안 된다([UpdateFailReason.older]).
+void checkBuiltVersion(ReleaseVersion? built, {ReleaseVersion? tag, ReleaseVersion? current}) {
+  if (tag != null) {
+    if (built == null || built != tag || (current != null && !(built > current))) {
+      throw UpdateFailure(UpdateFailReason.version, 'inside=${built ?? '-'} tag=$tag');
+    }
+    return;
+  }
+  if (built == null) throw const UpdateFailure(UpdateFailReason.version, 'inside=-');
+  if (current != null && current > built) {
+    throw UpdateFailure(UpdateFailReason.older, 'inside=$built current=$current');
+  }
+}
+
 /// [zip]을 `<installDir>.update\new`에 풀고 `uninstall.ps1`, `apply.exe`(지금 설치된 `pitwall.exe`), `pending.json`을 둔다.
-/// [version](릴리스 태그)이 있으면 푼 `pitwall_app.exe`의 버전이 그것과 같고 [current]보다 높아야 한다.
+/// 푼 `pitwall_app.exe`의 버전은 [checkBuiltVersion]으로 본다. [version](릴리스 태그)과 [current]가 모두 없으면 보지 않는다.
 /// 실패하면 작업 폴더를 지우고 [UpdateFailure]를 던진다. 설치 폴더는 건드리지 않는다.
 Future<void> stageUpdate({
   required String installDir,
@@ -288,16 +309,14 @@ Future<void> stageUpdate({
     final newDir = '$work${sep}new';
     // 수십 MB를 풀고 쓰므로 UI 스레드를 막지 않게 따로 돈다.
     await Isolate.run(() => unpackZip(zip, newDir));
-    if (version != null) {
+    if (version != null || current != null) {
       final ReleaseVersion? built;
       try {
         built = exeFileVersion(await File('$newDir${sep}pitwall_app.exe').readAsBytes());
       } catch (_) {
         throw const UpdateFailure(UpdateFailReason.version);
       }
-      if (built == null || built != version || (current != null && !(built > current))) {
-        throw UpdateFailure(UpdateFailReason.version, 'inside=${built ?? '-'} tag=$version');
-      }
+      checkBuiltVersion(built, tag: version, current: current);
     }
     try {
       final uninstall = File('$installDir${sep}uninstall.ps1');

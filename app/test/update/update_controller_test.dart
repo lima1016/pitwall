@@ -403,7 +403,15 @@ void main() {
     setUp(() {
       zipPath = '${dir.path}${sep}pitwall-windows-x64.zip';
       File(zipPath).writeAsBytesSync(zip);
+      File('$zipPath.sig').writeAsStringSync(sig);
     });
+
+    /// 안의 앱 버전이 [version]인 zip과 맞는 `.sig`를 둔다.
+    Future<void> placeZip(String version) async {
+      final z = releaseZip(version: version);
+      File(zipPath).writeAsBytesSync(z);
+      File('$zipPath.sig').writeAsStringSync((await testSign(z)).sig);
+    }
 
     test('고른 zip을 적용하지 않고 종료해도 실패로 알리거나 자동 적용하지 않는다', () async {
       final c = make();
@@ -417,26 +425,35 @@ void main() {
       expect(launched, isEmpty);
     });
 
-    test('.sha256이 옆에 없으면 검증 없이 준비하고, 적용할 때 버전 인자를 넣지 않는다', () async {
+    test('.sig가 맞으면 네트워크 없이 준비하고, 적용할 때 버전 인자를 넣지 않는다', () async {
       final c = make();
       await c.prepareZip(zipPath);
       expect(downloads, isEmpty, reason: '네트워크를 쓰지 않는다');
       expect(c.phase, UpdatePhase.ready);
       expect(c.staged?.version, isNull);
       expect(c.staged?.zipName, 'pitwall-windows-x64.zip');
-      expect(c.staged?.verified, isFalse);
       expect(quits, 0);
       await c.apply();
       expect(launched.single.args, ['update-apply', '--target', install, '--lang', 'ko']);
       expect(quits, 1);
     });
 
-    test('.sha256이 맞으면 준비(서명이 없어 검증 안 됨), 다르면 거부', () async {
+    test('옆에 .sig가 없으면 거부하고 아무것도 풀지 않는다(.sha256이 맞아도)', () async {
+      File('$zipPath.sig').deleteSync();
+      File('$zipPath.sha256').writeAsStringSync(sum);
+      final c = make();
+      await c.prepareZip(zipPath);
+      expect(c.installError, UpdateFailReason.unsigned);
+      expect(c.staged, isNull);
+      expect(Directory('$install.update').existsSync(), isFalse);
+      expect(logFile.readAsStringSync(), contains('prepare failed reason=unsigned'));
+    });
+
+    test('.sha256은 있으면 확인한다: 맞으면 준비, 다르면 거부', () async {
       File('$zipPath.sha256').writeAsStringSync(sum);
       final ok = make();
       await ok.prepareZip(zipPath);
       expect(ok.phase, UpdatePhase.ready);
-      expect(ok.staged?.verified, isFalse, reason: '같은 곳의 .sha256은 무결성만 확인한다');
       Directory('$install.update').deleteSync(recursive: true);
 
       File('$zipPath.sha256').writeAsStringSync('${'1' * 64}  x');
@@ -446,14 +463,7 @@ void main() {
       expect(c.staged, isNull);
     });
 
-    test('옆에 .sig가 있으면 확인한다: 맞으면 검증됨, 틀리거나 깨졌으면 거부', () async {
-      File('$zipPath.sig').writeAsStringSync('$sig\r\n');
-      final ok = make();
-      await ok.prepareZip(zipPath);
-      expect(ok.phase, UpdatePhase.ready);
-      expect(ok.staged?.verified, isTrue, reason: '.sha256 없이 .sig만 있어도 검증됨');
-      Directory('$install.update').deleteSync(recursive: true);
-
+    test('.sig가 틀리거나 깨졌으면 거부', () async {
       final otherSig = (await testSign([9])).sig;
       for (final bad in [otherSig, 'broken']) {
         File('$zipPath.sig').writeAsStringSync(bad);
@@ -465,13 +475,11 @@ void main() {
       }
     });
 
-    test('.sha256과 .sig가 모두 맞으면 검증됨', () async {
-      File('$zipPath.sha256').writeAsStringSync(sum);
-      File('$zipPath.sig').writeAsStringSync(sig);
+    test('.sig 끝의 줄바꿈은 무시한다', () async {
+      File('$zipPath.sig').writeAsStringSync('$sig\r\n');
       final c = make();
       await c.prepareZip(zipPath);
       expect(c.phase, UpdatePhase.ready);
-      expect(c.staged?.verified, isTrue);
     });
 
     test('.sha256이 맞아도 .sig가 틀리면 거부', () async {
@@ -482,9 +490,31 @@ void main() {
       expect(c.installError, UpdateFailReason.signature);
     });
 
+    // 지금 버전은 0.2.1. 서명된 옛 릴리스로 되돌리지 못하게 한다. 같은 버전은 복구용으로 허용한다.
+    test('안의 버전이 지금보다 낮으면 거부, 같거나 높으면 준비', () async {
+      await placeZip('0.2.0');
+      final old = make();
+      await old.prepareZip(zipPath);
+      expect(old.installError, UpdateFailReason.older);
+      expect(old.staged, isNull);
+      expect(Directory('$install.update').existsSync(), isFalse);
+      expect(logFile.readAsStringSync(), contains('prepare failed reason=older'));
+
+      for (final v in ['0.2.1', '0.4.0']) {
+        await placeZip(v);
+        final c = make();
+        await c.prepareZip(zipPath);
+        expect(c.phase, UpdatePhase.ready, reason: v);
+        expect(c.installError, isNull, reason: v);
+        Directory('$install.update').deleteSync(recursive: true);
+      }
+    });
+
     test('필요한 파일이 없는 zip은 거부', () async {
       final a = Archive()..add(ArchiveFile('readme.txt', 1, [65]));
-      File(zipPath).writeAsBytesSync(ZipEncoder().encode(a));
+      final bad = Uint8List.fromList(ZipEncoder().encode(a));
+      File(zipPath).writeAsBytesSync(bad);
+      File('$zipPath.sig').writeAsStringSync((await testSign(bad)).sig);
       final c = make();
       await c.prepareZip(zipPath);
       expect(c.installError, UpdateFailReason.archive);
@@ -613,6 +643,7 @@ void main() {
     gate = Completer<void>();
     final pending = c.checkNow();
     final f = File('${dir.path}/local.zip')..writeAsBytesSync(zip);
+    File('${f.path}.sig').writeAsStringSync(sig);
     await c.prepareZip(f.path);
     expect(c.phase, UpdatePhase.ready);
     gate!.complete();

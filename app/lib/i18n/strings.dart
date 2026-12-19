@@ -1258,8 +1258,10 @@ abstract class Strings {
   String get updateFailDownload;
   String get updateFailChecksum;
   String get updateFailSignature;
+  String get updateFailUnsigned;
   String get updateFailArchive;
   String get updateFailVersion;
+  String get updateFailOlder;
   String get updateFailFiles;
   String get updateFailLaunch;
   String get updateFailStop;
@@ -1280,7 +1282,6 @@ abstract class Strings {
   String whatsNewFeatures(int n);
   String get updateZipFilter;
   String updateZipConfirmBody(String name);
-  String get updateZipUnverified;
   String updateDone(String tag);
   String get updateNotFinished;
   String get updateNotFinishedInUse;
