@@ -186,6 +186,8 @@ pub struct Launcher {
     shutting_down: Arc<AtomicBool>,
     /// 팀원에게 `PITWALL_EXE`로 알려 줄 이 서버의 exe. 없으면 `current_exe()`.
     exe: Option<PathBuf>,
+    /// 세션 hook 비밀값의 바탕(256비트, 메모리만). tag와 섞어 [`Launcher::hook_key`]를 만든다 (DESIGN.md 4.5).
+    hook_secret: [u8; 32],
 }
 
 impl Launcher {
@@ -215,7 +217,28 @@ impl Launcher {
             worktree_add: Mutex::new(()),
             shutting_down: Arc::new(AtomicBool::new(false)),
             exe: None,
+            hook_secret: new_hook_secret(),
         }
+    }
+
+    /// tag의 세션 hook 비밀값(`PITWALL_HOOK_KEY`, 64자 hex). 그 tag의 `/hooks/*`에만 통한다.
+    pub fn hook_key(&self, tag: Uuid) -> String {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        h.update(self.hook_secret);
+        h.update(tag.as_bytes());
+        h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// `key`가 tag의 세션 hook 비밀값인지. 맞는 앞부분의 길이를 시간으로 알리지 않는다.
+    pub fn is_hook_key(&self, tag: Uuid, key: &str) -> bool {
+        let want = self.hook_key(tag);
+        want.len() == key.len()
+            && want
+                .bytes()
+                .zip(key.bytes())
+                .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+                == 0
     }
 
     /// 팀원 안내·환경에 쓸 exe 경로를 정한다(테스트용). 기본은 `std::env::current_exe()`.
@@ -506,7 +529,7 @@ impl Launcher {
             codex_context = Some(self.codex_context.clone());
         }
         let started = Instant::now();
-        let spec = agent_spec(
+        let mut spec = agent_spec(
             agent,
             program,
             pre,
@@ -515,6 +538,7 @@ impl Launcher {
             args,
             env,
         );
+        add_hook_key(&mut spec, self.hook_key(tag));
         let exit_gate = gate.clone();
         self.ptys
             .spawn_with_context(
@@ -854,6 +878,23 @@ fn codex_args(prompt: Option<&str>, resume: bool, reviewer: Option<CodexReviewer
 
 /// 에이전트별 실행 명령. Codex는 세션 hook이 없어 `settings`를 쓰지 않는다(전역 hook + tag로 묶는다).
 /// `pre`(npm 심을 푼 스크립트)는 맨 앞에 둔다.
+/// 서버마다 새 256비트 비밀값. 운영체제 난수로 만드는 UUID v4 두 개(무작위 244비트)를 섞는다.
+fn new_hook_secret() -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(Uuid::new_v4().as_bytes());
+    h.update(Uuid::new_v4().as_bytes());
+    h.update(Uuid::new_v4().as_bytes());
+    h.finalize().into()
+}
+
+/// 세션 hook을 켠 Claude 세션([`pty::SESSION_HOOKS_ENV`]가 있는 것)에만 hook 비밀값을 넣는다.
+fn add_hook_key(spec: &mut SpawnSpec, key: String) {
+    if spec.env.iter().any(|(k, _)| k == pty::SESSION_HOOKS_ENV) {
+        spec.env.push((pty::HOOK_KEY_ENV.to_owned(), key));
+    }
+}
+
 fn agent_spec(
     agent: Agent,
     program: PathBuf,
@@ -2173,6 +2214,39 @@ mod tests {
             vec![(pty::SESSION_HOOKS_ENV.to_owned(), "1".to_owned())]
         );
         let off = spawn_spec("claude".into(), "/w".into(), None, Some("go"));
+        assert!(off.env.is_empty());
+    }
+
+    /// hook 비밀값: tag마다 다르고, 같은 서버에서는 늘 같으며, 다른 서버(비밀값)와는 다르다.
+    #[test]
+    fn hook_key_is_per_tag_and_per_server() {
+        let f = fixture("claude");
+        let a = Uuid::new_v4();
+        let b = Uuid::new_v4();
+        let key = f.launcher.hook_key(a);
+        assert_eq!(key.len(), 64);
+        assert!(key.bytes().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(f.launcher.hook_key(a), key);
+        assert_ne!(f.launcher.hook_key(b), key);
+        assert!(f.launcher.is_hook_key(a, &key));
+        assert!(!f.launcher.is_hook_key(b, &key));
+        assert!(!f.launcher.is_hook_key(a, ""));
+        let other = fixture("claude");
+        assert!(!other.launcher.is_hook_key(a, &key));
+    }
+
+    /// 비밀값은 세션 hook으로 띄우는 Claude 세션에만 간다.
+    #[test]
+    fn hook_key_env_only_with_session_hooks() {
+        let settings = Path::new("/home/me/.pitwall/session-hooks.json");
+        let mut on = spawn_spec("claude".into(), "/w".into(), Some(settings), None);
+        add_hook_key(&mut on, "k".repeat(64));
+        assert!(
+            on.env
+                .contains(&(pty::HOOK_KEY_ENV.to_owned(), "k".repeat(64)))
+        );
+        let mut off = spawn_spec("claude".into(), "/w".into(), None, None);
+        add_hook_key(&mut off, "k".repeat(64));
         assert!(off.env.is_empty());
     }
 

@@ -20,6 +20,8 @@ use crate::term_screen::TermScreen;
 
 /// spawn한 프로세스에 심는 환경 변수. `pitwall hook`이 읽어서 서버로 보낸다.
 pub const SESSION_TAG_ENV: &str = "PITWALL_SESSION_TAG";
+/// 세션 hook 비밀값 (DESIGN.md 4.5). 물려받은 값은 빼고 세션 hook을 켠 Claude 세션에만 새로 넣는다.
+pub const HOOK_KEY_ENV: &str = "PITWALL_HOOK_KEY";
 /// 세션 hook(`claude --settings`)으로 띄웠을 때만 `1`로 심는 환경 변수 (DESIGN.md 4.5 "세션 hook").
 /// 전역 hook으로 실행된 `pitwall hook`은 이 값과 tag가 있으면 서버가 어차피 버릴 이벤트이므로
 /// 아무것도 보내지 않고 끝낸다. 부모 환경에서 물려받은 값은 spawn 때 늘 지운다.
@@ -75,6 +77,7 @@ fn command(tag: Uuid, spec: &SpawnSpec) -> CommandBuilder {
     cmd.cwd(spec.cwd.as_os_str());
     scrub_parent_session(&mut cmd);
     cmd.env_remove(SESSION_HOOKS_ENV);
+    cmd.env_remove(HOOK_KEY_ENV);
     cmd.env(SESSION_TAG_ENV, tag.to_string());
     // 클라이언트(앱) 터미널은 xterm2다.
     cmd.env("TERM", "xterm-256color");
