@@ -379,6 +379,7 @@ mod tests {
                 team: None,
                 member: None,
                 codex_reviewer: None,
+                claude_permission: None,
                 agent: Default::default(),
             })
         })

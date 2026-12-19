@@ -1032,6 +1032,12 @@ abstract class Strings {
   String get codexReviewAuto;
   String get codexReviewHint;
   String get codexReviewScope;
+  String get claudePermTitle;
+  String get claudePermCli;
+  String get claudePermEdits;
+  String get claudePermAuto;
+  String get claudePermBypass;
+  String get claudePermHint;
   String get settingsClaudeDesc;
   String settingsVersionFooter(String version);
   String get settingsDeveloper;

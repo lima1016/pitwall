@@ -1229,8 +1229,27 @@ class BoardController extends ChangeNotifier {
     await reviewStore?.saveReviews(_reviews);
   }
 
-  CreateSessionRequest reviewedRequest(CreateSessionRequest req) =>
-      req.agent == Agent.codex ? req.withReviewer(reviewFor(req.projectId)) : req;
+  // 새 Claude 세션의 권한 모드. 프로젝트 지정이 없으면 전체 기본값(auto)을 따른다 (DESIGN.md 4.5).
+  ClaudePermissionStore? permissionStore;
+  late final Map<String, ClaudePermission> _permissions = permissionStore?.loadPermissions() ?? {};
+  ClaudePermission? permissionOverride(String id) => _permissions[id];
+  ClaudePermission permissionFor(String id) => _permissions[id] ?? _permissions[''] ?? ClaudePermission.auto;
+
+  Future<void> setPermission(String? projectId, ClaudePermission? mode) async {
+    final key = projectId ?? '';
+    if (mode == null) {
+      if (_permissions.remove(key) == null) return;
+    } else {
+      _permissions[key] = mode;
+    }
+    await permissionStore?.savePermissions(_permissions);
+  }
+
+  /// 새 세션 요청에 에이전트별 실행 방식(Codex 검토·Claude 권한 모드)을 붙인다.
+  CreateSessionRequest reviewedRequest(CreateSessionRequest req) => switch (req.agent) {
+    Agent.codex => req.withModes(reviewer: reviewFor(req.projectId)),
+    Agent.claude => req.withModes(permission: permissionFor(req.projectId)),
+  };
 
   // ---- 마지막에 고른 에이전트 (`last_agent`, DESIGN.md 4.8) ----
 

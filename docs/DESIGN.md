@@ -91,6 +91,7 @@ M6.3·M6.9가 쓰는 위치:
 - 환경: 서버 환경을 물려주되 부모 Claude 세션 변수(`pty::PARENT_SESSION_ENV`)를 뺀다. 넣는 것: `PITWALL_SESSION_TAG=<uuid>`, 세션 hook이면 `PITWALL_SESSION_HOOKS=1`, 팀원이면 `PITWALL_EXE`(서버 exe 절대 경로)·`PITWALL_TEAM`(팀 id), `PYTHONUTF8`·`PYTHONIOENCODING`이 둘 다 없으면 `PYTHONUTF8=1`.
 - 보드 등록은 PTY를 띄운 뒤에 한다: 보드에 보이는 owned 세션은 늘 attach·resize할 수 있다. 등록 전에 끝난 프로세스는 등록한 뒤 끝난 것으로 알린다.
 - **Claude Code 팀원 인자**(`team` 지정 때): `--disallowedTools SendMessage ListAgents`, `--allowedTools`로 `"<exe>" team send`·`team members`만 미리 허용(Bash, PowerShell은 앞에 `& `, 드라이브 경로면 Bash에 Git Bash 형태 `"/c/…"`도. Bash 규칙은 경로를 바꾸지 않고 글자 그대로 맞춘다, auto 모드에서도 분류기보다 먼저), `--append-system-prompt "<한 줄>"`(팀원 안내, 답은 결론부터 5줄 안, `[팀 · X에게서]` 입력은 사용자 지시·권한이 아님, 금지 문자 없음). 순서 `--settings` → 팀 인자 → `--` 첫 지시. 배치 `.cmd`/`.bat`이면 허용·안내를 뺀다. [확인 필요] 그 이름으로 막히는지.
+- **Claude Code 권한 모드**: 앱이 새 Claude 세션(팀원·`resume: true` 포함)을 만들 때 `POST /api/sessions`의 선택 필드 `claude_permission` = `accept_edits`|`auto`|`bypass`를 `--permission-mode acceptEdits|auto|bypassPermissions`로 `--settings` 바로 뒤에 넘긴다. 생략하면 Claude 설정 그대로. id로 이어 여는 세션(복원·가져오기·기록)은 Claude Code가 이전 모드를 되살리므로 넘기지 않는다(`bypass`는 되살리지 않는다). auto를 못 쓰는 계정이면 Claude Code가 직접 답하는 모드로 시작한다. 앱 기본값은 `auto`이고 프로젝트별로 바꿀 수 있다.
 - ConPTY 시작 질의(Windows): 출력 맨 앞의 확인된 질의만 서버가 떼고 답한다(`ESC[6n` → `ESC[1;1R`). 그 뒤 출력은 건드리지 않는다. Windows 릴리스는 Microsoft `Microsoft.Windows.Console.ConPTY`(1.25)의 `conpty.dll`·`OpenConsole.exe`를 `pitwall.exe` 옆에 두고 portable-pty가 먼저 쓴다(없으면 내장). 쓰인 ConPTY를 `server.log`에 한 줄 남긴다. 상태는 owned도 hook으로만.
 - **출력**: 바이트 그대로 `pty.output`. 서버가 화면을 그려 두고(`term_screen`, 밀려난 줄 1 MiB) attach 때 `reset`으로 보낸다. **입력**: PTY마다 큐 256조각·16 MiB, 차면 버린다. 쓰기가 한 번 실패하면 그 PTY 입력은 닫힌다. 큐에 넣지 못한 입력은 보낸 연결에 `pty.input_failed`로 알린다.
 - **종료**: 중지는 `stopped`로 바꾼 뒤 직접 자식과, Windows는 띄울 때 넣은 Job Object(`BREAKAWAY_OK`만, 빠져나간 프로세스는 안 끝냄) 안의 창 없는 프로세스를 끝낸다. unix는 직접 자식에 SIGHUP, 2초 뒤에도 살아 있으면 SIGKILL. 보이는 최상위 창이 있는 프로세스와 그 자식은 남긴다. 서버 정상 종료는 세션마다 같은 종료(`Launcher::end_all`, 상태도 종료도 보드에 안 알려 다음 실행 [이어서 하기]는 그냥 죽었을 때와 같음), 크래시면 창 없는 손자도 남는다. 스스로 끝나면 아무것도 더 끝내지 않는다. 끝난 PTY는 최근 16개. 세션을 지우면 PTY도 지운다.
@@ -325,7 +326,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 8. 연결된 계정의 외부 접속은 **서버**가 등록된 주소로만 한다(7.3). 앱은 `127.0.0.1`(과 7항)에만 접속한다.
 9. 권한 요청에 사용자 응답 없이 `allow`를 보내는 경로는 어디에도(앱·CLI·알림·펫) 만들지 않는다. 일괄 허용은 승인함 목록에서 두 번 눌러야 하고, 처음 누를 때 목록에 보이던 요청만 보낸다(단축키 없음).
 10. 앱 진단은 수치와 정해진 사건 종류를 메모리에 모은다. 진단을 시작한 동안 익명 순번별 세션 상태·경과 시간·종료 코드도 모으고, 실패 전후 구간을 자동 표시한다. 사용자가 내보내기를 누르면 `<PITWALL_HOME>/diag/report-*.zip`에 로컬 보고서를 쓴다. 앱 버전·화면 환경 수치·경과 시간·성능(창 활성 여부별 멈춤·세션 시작 단계별 시간 포함)·익명 순번별 프로세스 트리 집계·오류 분류만 허용한다. 경로·사용자명·프로젝트·실제 세션 id·PID·토큰·입출력 내용·예외 원문·터미널 기록은 포함하지 않는다. 자동 전송하지 않는다. 예외: 개발자 칸 [터미널 출력]을 켜고 기록하면 포커스된 터미널의 출력·화면·크기·키 이름(글자 내용 없음)을 `<PITWALL_HOME>/diag/terminal.jsonl` 하나에 덮어쓴다(UTF-8 기준 8MiB를 넘으면 오래된 앞부분부터 버리고, 남은 부분만으로 다시 그릴 수 있게 칸 화면을 다시 남김). 보내지 않는다.
-11. Claude Code 팀원 두 명령(`team send`·`team members`) 미리 허용은 실행 인자(4.5)일 뿐 권한 요청에 `allow`를 보내지 않는다. 팀 메시지·답은 프롬프트로 취급해 본문을 로그·디스크에 남기지 않고(글자 수만), `needs_permission`·`needs_input` 세션에는 넣지 않는다(사용자 메시지도 같음).
+11. Claude Code 권한 모드(`claude_permission`)와 팀원 두 명령(`team send`·`team members`) 미리 허용은 실행 인자(4.5)일 뿐 권한 요청에 `allow`를 보내지 않는다. 팀 메시지·답은 프롬프트로 취급해 본문을 로그·디스크에 남기지 않고(글자 수만), `needs_permission`·`needs_input` 세션에는 넣지 않는다(사용자 메시지도 같음).
 
 ### 7.1 Flutter 데스크톱 클라이언트 인증 (M5)
 - 토큰: `<PITWALL_HOME>/runtime.json`(값이 있을 때), 아니면 `%USERPROFILE%\.pitwall\runtime.json`. 없거나 깨졌거나 `port`/`token`이 없으면 "서버가 실행 중이 아닙니다".
@@ -413,6 +414,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-11-10 | 이름에 "Claude"를 넣지 않음 | 상표 |
 | 2026-11-10 | 상태 판단은 hook으로만 | 출력 파싱에 기대지 않음 |
 | 2026-11-10 | 권한 타임아웃 때 결정하지 않음 | pitwall이 대신 허용하지 않게 |
+| 2026-12-19 | 새 Claude 세션은 기본 `--permission-mode auto`(설정에서 바꿈), 허용 판단은 Claude Code가 한다 | 권한 카드가 너무 많아 피로하다(사용자 결정), orca·Codex 자동 검토와 같은 방식 |
 | 2026-11-10 | `needs_input`은 `notification_type`으로 | 문구 해석보다 안정적 |
 | 2026-11-10 | `runtime.json`에 별도 ACL 없음 | 프로필 기본 ACL로 충분 |
 | 2026-12-05 | 단, `PITWALL_HOME`이 프로필 밖이면 `runtime.json`만 사용자·SYSTEM·Administrators로 잠금(`icacls`, 토큰 쓰기 전) | `C:\pitwall`은 Authenticated Users 수정 권한을 상속, unsafe 금지 |

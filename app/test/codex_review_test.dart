@@ -24,7 +24,7 @@ void main() {
     );
     expect(c.reviewedRequest(req).toJson(), {...req.toJson(), 'codex_reviewer': 'auto_review'});
     const claude = CreateSessionRequest(projectId: 'p1', location: LaunchLocation.mainFolder);
-    expect(c.reviewedRequest(claude).toJson(), claude.toJson());
+    expect(c.reviewedRequest(claude).toJson(), {...claude.toJson(), 'claude_permission': 'auto'});
     await c.setReview('p1', CodexReview.user);
     await c.setReview('p2', CodexReview.codex);
     final restored = FakeController()..reviewStore = SettingsStore(file);
