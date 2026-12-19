@@ -20,6 +20,26 @@ pub fn write_atomic_checked(
     bytes: &[u8],
     check: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
+    write_replacing(path, bytes, true, check)
+}
+
+/// `write_atomic`과 같되 디스크에 내리지 않는다(fsync 없음). 전원이 나가면 잃어도 되는 작은 파일용
+/// (`jobs.json`): 이름 바꾸기라 반쯤 쓴 파일은 남지 않는다.
+pub fn write_replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_replacing(path, bytes, false, || Ok(()))
+}
+
+/// 끊긴 쓰기가 `path`에 남긴 1분 넘은 임시 파일을 지운다. 실패는 무시한다.
+pub fn remove_leftover_temps(path: &Path) {
+    remove_leftovers(path);
+}
+
+fn write_replacing(
+    path: &Path,
+    bytes: &[u8],
+    sync: bool,
+    check: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir)?;
     }
@@ -29,7 +49,9 @@ pub fn write_atomic_checked(
             let mut file = std::fs::File::create(&tmp)?;
             file.write_all(bytes)?;
             // 이름을 바꾸기 전에 디스크에 내려 둔다.
-            file.sync_all()?;
+            if sync {
+                file.sync_all()?;
+            }
         }
         check()?;
         std::fs::rename(&tmp, path)
@@ -120,6 +142,17 @@ mod tests {
             .map(|e| e.file_name())
             .collect();
         assert_eq!(names, vec![std::ffi::OsString::from("a.toml")]);
+    }
+
+    /// fsync 없는 쓰기도 바꿔 끼우고 임시 파일을 남기지 않는다.
+    #[test]
+    fn write_replace_replaces_without_temp_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("jobs.json");
+        write_replace(&path, b"one").unwrap();
+        write_replace(&path, b"two").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"two");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     /// 쓰기에 실패하면 원래 파일은 그대로고 임시 파일도 남지 않는다.

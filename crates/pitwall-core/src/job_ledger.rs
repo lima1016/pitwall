@@ -16,6 +16,8 @@ pub const FILE: &str = "jobs.json";
 /// 세션 Job 안 프로세스를 읽는 간격. 두 번 연달아 보인(이만큼 넘게 산) 프로세스만 적는다:
 /// 잠깐 뜨는 Bash 명령마다 파일을 쓰지 않는다.
 pub(crate) const TICK: Duration = Duration::from_secs(20);
+/// 이보다 오래된 목록은 끝내지 않고 지우기만 한다: 서버 없이 지낸 동안 사용자가 그 프로세스를 계속 썼을 수 있다.
+const STALE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// 프로세스 id와 시작 시각(FILETIME, 100ns).
 pub(crate) type Proc = (u32, u64);
@@ -32,8 +34,12 @@ struct State {
     seen: HashMap<Uuid, HashSet<Proc>>,
     /// 두 번 연달아 보인 세션별 프로세스(파일에 적는 것).
     kept: HashMap<Uuid, HashSet<Proc>>,
-    /// 파일에 적힌 것.
-    written: BTreeSet<Proc>,
+    /// 파일에 적힌 것. None이면 모름(처음): 다음 쓰기는 비교 없이 쓰거나 지운다.
+    written: Option<BTreeSet<Proc>>,
+    /// 끝나서 뺀 세션. 그 전에 읽어 둔 목록이 늦게 와도 되살리지 않는다(tag는 다시 쓰이지 않는다).
+    forgotten: HashSet<Uuid>,
+    /// 정상 종료로 비웠다. 그 뒤 오는 목록은 버린다.
+    closed: bool,
 }
 
 impl Ledger {
@@ -47,6 +53,11 @@ impl Ledger {
     /// 지금 살아 있는 세션별 Job 안 프로세스. 여기 없는 세션은 잊는다.
     pub(crate) fn observe(&self, now: HashMap<Uuid, HashSet<Proc>>) {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if st.closed {
+            return;
+        }
+        let mut now = now;
+        now.retain(|tag, _| !st.forgotten.contains(tag));
         let mut kept = HashMap::new();
         for (tag, procs) in &now {
             let before = st.seen.get(tag);
@@ -67,6 +78,7 @@ impl Ledger {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.seen.remove(&tag);
         st.kept.remove(&tag);
+        st.forgotten.insert(tag);
         self.flush(&mut st);
     }
 
@@ -75,12 +87,13 @@ impl Ledger {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.seen.clear();
         st.kept.clear();
+        st.closed = true;
         self.flush(&mut st);
     }
 
     fn flush(&self, st: &mut State) {
         let all: BTreeSet<Proc> = st.kept.values().flatten().copied().collect();
-        if all == st.written {
+        if st.written.as_ref() == Some(&all) {
             return;
         }
         let done = if all.is_empty() {
@@ -92,22 +105,33 @@ impl Ledger {
             let list: Vec<Proc> = all.iter().copied().collect();
             serde_json::to_vec(&list)
                 .map_err(std::io::Error::other)
-                .and_then(|bytes| crate::atomic_file::write_atomic(&self.path, &bytes))
+                .and_then(|bytes| crate::atomic_file::write_replace(&self.path, &bytes))
         };
         // 못 쓰면 다음에 다시 쓴다. 경로는 로그에 남기지 않는다.
         match done {
-            Ok(()) => st.written = all,
+            Ok(()) => st.written = Some(all),
             Err(e) => tracing::debug!(kind = ?e.kind(), "jobs.json write failed"),
         }
     }
 }
 
-/// 지난 서버가 남긴 목록을 읽고 파일을 지운다. 없거나 깨졌으면 빈 목록.
+/// 지난 서버가 남긴 목록을 읽고 파일(과 끊긴 쓰기의 임시 파일)을 지운다.
+/// 없거나 깨졌거나 [`STALE`]보다 오래됐으면 빈 목록.
 pub fn take(path: &Path) -> Vec<Proc> {
+    crate::atomic_file::remove_leftover_temps(path);
     let Ok(bytes) = std::fs::read(path) else {
         return Vec::new();
     };
-    let _ = std::fs::remove_file(path);
+    let stale = std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .is_ok_and(|m| m.elapsed().is_ok_and(|age| age > STALE));
+    // 못 지워도 새 서버의 첫 쓰기가 덮거나 지운다([`State::written`]이 None).
+    if let Err(e) = std::fs::remove_file(path) {
+        tracing::debug!(kind = ?e.kind(), "jobs.json remove failed");
+    }
+    if stale {
+        return Vec::new();
+    }
     serde_json::from_slice(&bytes).unwrap_or_default()
 }
 
@@ -220,6 +244,70 @@ mod tests {
         assert!(take(&path).is_empty());
         assert!(!path.exists());
         assert!(other_path.exists(), "다른 홈의 파일");
+    }
+
+    /// 읽어 둔 목록이 세션을 뺀(또는 정상 종료로 비운) 뒤에 늦게 와도 되살리지 않는다.
+    #[test]
+    fn late_snapshot_does_not_resurrect_forgotten_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        let ledger = Ledger::new(path.clone());
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let snapshot = || -> HashMap<Uuid, HashSet<Proc>> {
+            [(a, set(&[(10, 1)])), (b, set(&[(20, 2)]))].into()
+        };
+        ledger.observe(snapshot());
+        ledger.observe(snapshot());
+        assert_eq!(read(&path).unwrap(), [(10, 1), (20, 2)]);
+
+        let late = snapshot();
+        ledger.forget(a);
+        ledger.observe(late);
+        ledger.observe(snapshot());
+        assert_eq!(read(&path).unwrap(), [(20, 2)]);
+
+        let late = snapshot();
+        ledger.clear();
+        ledger.observe(late);
+        ledger.observe(snapshot());
+        assert!(!path.exists());
+    }
+
+    /// 지우지 못하고 남은 지난 목록은 새 목록의 첫 쓰기가 덮거나 지운다.
+    #[test]
+    fn first_flush_replaces_a_stale_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        std::fs::write(&path, "[[1,2]]").unwrap();
+        let ledger = Ledger::new(path.clone());
+        ledger.observe([(Uuid::new_v4(), set(&[(10, 1)]))].into());
+        assert!(!path.exists());
+    }
+
+    fn age(path: &Path, by: Duration) {
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(std::time::SystemTime::now() - by)
+            .unwrap();
+    }
+
+    /// 하루 넘은 목록은 끝내지 않고 지우기만 하고, 끊긴 쓰기의 오래된 임시 파일도 지운다.
+    #[test]
+    fn take_skips_old_lists_and_removes_temp_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        let temp = dir.path().join(format!("{FILE}.123-4.tmp"));
+        std::fs::write(&temp, "[[").unwrap();
+        age(&temp, Duration::from_secs(120));
+        std::fs::write(&path, "[[1,2]]").unwrap();
+        age(&path, STALE + Duration::from_secs(60));
+
+        assert!(take(&path).is_empty());
+        assert!(!path.exists());
+        assert!(!temp.exists());
+
+        std::fs::write(&path, "[[1,2]]").unwrap();
+        age(&path, STALE - Duration::from_secs(60));
+        assert_eq!(take(&path), [(1, 2)]);
     }
 
     /// 창 없는 ping. 이 테스트가 띄운 프로세스만 다룬다.
