@@ -200,6 +200,7 @@ class _DiffReviewState extends State<DiffReview> {
   }
 
   void _editComment(ReviewComment r) {
+    if (_sending) return;
     _text.text = r.text;
     setState(() => _draft = _Draft(r.side, r.start, r.end, r.quoted, r));
     _textFocus.requestFocus();
@@ -246,6 +247,7 @@ class _DiffReviewState extends State<DiffReview> {
     final message = _message(comments);
     final current = c.board.byKey(target.key);
     if (_sending ||
+        _draft != null ||
         current == null ||
         current.id != target.id ||
         current.conversationEnded ||
@@ -384,7 +386,9 @@ class _DiffReviewState extends State<DiffReview> {
       body = const Center(child: RunSpinner());
     }
 
-    final reason = _sendFailed
+    final reason = _draft != null
+        ? L.reviewFinishEdit
+        : _sendFailed
         ? L.reviewSendFailed
         : switch (sendState) {
             ReviewSend.typing => L.reviewTyping,
@@ -400,68 +404,68 @@ class _DiffReviewState extends State<DiffReview> {
       overflow: TextOverflow.ellipsis,
       style: F.text(size: 12, color: p.fg2),
     );
-    final hint = reason == null
+    Widget? hint({int lines = 2}) => reason == null
         ? null
         : Tooltip(
             message: reason,
             child: Text(
               reason,
               key: const ValueKey('review-reason'),
-              maxLines: 2,
+              maxLines: lines,
               overflow: TextOverflow.ellipsis,
               style: F.text(size: 12, color: p.hot),
             ),
           );
-    final actions = <Widget>[
-      if (targets.length > 1 || (target == null && targets.isNotEmpty))
-        MenuAnchor(
-          style: pwMenuStyle(context, minWidth: 180),
-          menuChildren: [
-            for (final s in targets)
-              MenuItemButton(
-                style: pwMenuItemStyle(context),
-                onPressed: _sending
-                    ? null
-                    : () => setState(() {
-                        _sendTo = (s.key, s.id);
-                        _sendFailed = false;
-                      }),
-                child: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-              ),
-          ],
-          builder: (context, menu, _) => HoverSurface(
-            key: const ValueKey('review-send-to'),
-            onTap: _sending ? null : () => menu.isOpen ? menu.close() : menu.open(),
-            radius: R.sm,
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Flexible(
-                  child: Text(
-                    '${L.reviewSendTo} ${target?.name ?? ''}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: F.text(size: 12, color: p.fg2),
-                  ),
+    final busy = _sending || _draft != null;
+    final clear = busy || comments.isEmpty ? null : () => c.review.clear(_root);
+    final send = !busy && sendState == ReviewSend.ready && target != null ? () => unawaited(_send(target)) : null;
+    final picker = targets.length > 1 || (target == null && targets.isNotEmpty)
+        ? MenuAnchor(
+            style: pwMenuStyle(context, minWidth: 180),
+            menuChildren: [
+              for (final s in targets)
+                MenuItemButton(
+                  style: pwMenuItemStyle(context),
+                  onPressed: _sending
+                      ? null
+                      : () => setState(() {
+                          _sendTo = (s.key, s.id);
+                          _sendFailed = false;
+                        }),
+                  child: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                 ),
-                Icon(Icons.arrow_drop_down, size: 16, color: p.muted),
-              ],
+            ],
+            builder: (context, menu, _) => HoverSurface(
+              key: const ValueKey('review-send-to'),
+              onTap: _sending ? null : () => menu.isOpen ? menu.close() : menu.open(),
+              radius: R.sm,
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: Text(
+                      '${L.reviewSendTo} ${target?.name ?? ''}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: F.text(size: 12, color: p.fg2),
+                    ),
+                  ),
+                  Icon(Icons.arrow_drop_down, size: 16, color: p.muted),
+                ],
+              ),
             ),
-          ),
-        ),
+          )
+        : null;
+    final actions = <Widget>[
+      ?picker,
       PwButton(
         key: const ValueKey('review-clear'),
         label: L.reviewClearAll,
         kind: ButtonKind.secondary,
-        onPressed: comments.isEmpty || _sending ? null : () => c.review.clear(_root),
+        onPressed: clear,
       ),
-      PwButton(
-        key: const ValueKey('review-send'),
-        label: L.reviewSend,
-        icon: Icons.send,
-        onPressed: sendState == ReviewSend.ready && !_sending && target != null ? () => unawaited(_send(target)) : null,
-      ),
+      PwButton(key: const ValueKey('review-send'), label: L.reviewSend, icon: Icons.send, onPressed: send),
     ];
     final tray = Container(
       padding: const EdgeInsets.symmetric(horizontal: S.s3, vertical: S.s2),
@@ -471,19 +475,50 @@ class _DiffReviewState extends State<DiffReview> {
       ),
       child: LayoutBuilder(
         builder: (context, box) {
+          // 낮은 분할 칸에서도 대상 선택과 두 버튼은 한 줄에 둔다.
+          if (box.maxWidth < 660 && box.maxHeight < 170) {
+            return SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (reason != null || picker != null) hint(lines: 1) ?? count,
+                  Row(
+                    spacing: S.s2,
+                    children: [
+                      Expanded(child: picker ?? count),
+                      PwIconButton(
+                        key: const ValueKey('review-clear'),
+                        icon: Icons.delete_outline,
+                        tooltip: L.reviewClearAll,
+                        onPressed: clear,
+                      ),
+                      PwIconButton(
+                        key: const ValueKey('review-send'),
+                        icon: Icons.send,
+                        tooltip: L.reviewSend,
+                        onPressed: send,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          }
           if (box.maxWidth < 660) {
-            return Wrap(
-              spacing: S.s2,
-              runSpacing: S.s1,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [count, ?hint, ...actions],
+            return SingleChildScrollView(
+              child: Wrap(
+                spacing: S.s2,
+                runSpacing: S.s1,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [count, ?hint(), ...actions],
+              ),
             );
           }
           return Row(
             spacing: S.s2,
             children: [
               Flexible(child: count),
-              Expanded(child: hint ?? const SizedBox.shrink()),
+              Expanded(child: hint() ?? const SizedBox.shrink()),
               for (final action in actions) Flexible(child: action),
             ],
           );
@@ -558,7 +593,10 @@ class _DiffReviewState extends State<DiffReview> {
                     children: [
                       head,
                       Expanded(child: body),
-                      tray,
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxHeight: box.maxHeight / 2),
+                        child: tray,
+                      ),
                     ],
                   ),
                 ),

@@ -1,6 +1,6 @@
 // 가운데 diff 리뷰 (M6.2): 줄 표시, 줄 댓글, 범위, 보내기 막힘·보내기, 닫기, 터미널 유지.
 
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/services.dart' show FontLoader, LogicalKeyboardKey, rootBundle;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/diff_types.dart';
@@ -98,6 +98,52 @@ void main() {
     await tester.tap(save);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('댓글 수정 중에는 전송과 전체 삭제를 막고 저장한 뒤 새 문구를 보낸다', (tester) async {
+    await pump(tester);
+    await comment(tester, 'new', 41, '저장한 원문');
+    await tester.tap(find.byKey(const ValueKey('diff-comment-edit')));
+    await tester.pumpAndSettle();
+    await tester.enterText(input, '수정 중인 내용');
+    await tester.pump();
+    expect(find.text(ko.reviewFinishEdit), findsOneWidget);
+    expect(tester.widget<PwButton>(find.byKey(const ValueKey('review-clear'))).onPressed, isNull);
+    await tester.tap(send);
+    await tester.pumpAndSettle();
+    expect(c.sent, isEmpty);
+    expect(tester.widget<TextField>(input).controller!.text, '수정 중인 내용');
+    expect(c.review.count(root), 1);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    await tester.tap(send);
+    await tester.pumpAndSettle();
+    expect(c.sent.single.$3, contains('수정 중인 내용'));
+    expect(c.sent.single.$3, isNot(contains('저장한 원문')));
+  });
+
+  testWidgets('분할 최소 크기에서 두 대상과 입력 중 안내를 표시해도 넘치지 않는다', (tester) async {
+    await tester.runAsync(() async {
+      final loader = FontLoader('Pitwall Sans');
+      for (final weight in ['Regular', 'Medium', 'SemiBold']) {
+        loader.addFont(rootBundle.load('assets/fonts/PitwallSans-$weight.otf'));
+      }
+      await loader.load();
+      await (FontLoader('JetBrains Mono')..addFont(rootBundle.load('assets/fonts/JetBrainsMono-Regular.ttf'))).load();
+    });
+    await pump(tester);
+    c.board.replace(const [], [
+      s,
+      session('tagb2222', tag: 'tagb2222', name: '동료', status: Status.idle, workspace: root),
+    ]);
+    c.pty.input(s.key, 'a');
+    tester.view.physicalSize = const Size(240, 140);
+    c.review.add(root, ReviewComment(path: 'src/a.rs', start: 41, end: 41, side: Side.added, text: '내용', quoted: '줄'));
+    await tester.pumpAndSettle();
+    expectClean(tester);
+    expect(find.byKey(const ValueKey('review-send-to')).hitTestable(), findsOneWidget);
+    expect(find.byKey(const ValueKey('review-reason')).hitTestable(), findsOneWidget);
+    expect(send.hitTestable(), findsOneWidget);
+  });
 
   testWidgets('좁은 분할 칸에서도 같은 작업 폴더의 두 세션 중에서 선택할 수 있다', (tester) async {
     await pump(tester);

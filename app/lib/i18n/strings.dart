@@ -297,6 +297,7 @@ abstract class Strings {
   String get reviewDelete;
   String get reviewStale;
   String get reviewTyping;
+  String get reviewFinishEdit;
   String get reviewWaiting;
   String get reviewStarting;
   String get reviewNoSession;

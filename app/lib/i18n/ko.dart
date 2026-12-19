@@ -634,6 +634,8 @@ class KoStrings extends Strings {
   @override
   final reviewTyping = '입력칸에 쓰던 글이 있어요';
   @override
+  final reviewFinishEdit = '댓글을 먼저 저장하거나 취소해 주세요';
+  @override
   final reviewWaiting = '응답을 기다리는 중';
   @override
   final reviewStarting = '시작 중';
