@@ -660,12 +660,7 @@ class _RightPanelState extends State<RightPanel> {
                             onChanged: c.setRightPanelTab,
                             options: [
                               SegmentOption(RightPanelTab.files, L.rpTabFiles, id: 'files'),
-                              SegmentOption(
-                                RightPanelTab.worktrees,
-                                L.gitWorktrees,
-                                id: 'worktrees',
-                                count: pr == null || _gits[pr.id] == null ? null : _trees(pr).length,
-                              ),
+                              SegmentOption(RightPanelTab.worktrees, L.gitWorktrees, id: 'worktrees'),
                               SegmentOption(RightPanelTab.history, L.rpTabHistory, id: 'history'),
                             ],
                           ),
