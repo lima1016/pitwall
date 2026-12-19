@@ -341,7 +341,7 @@ pub async fn tasks(State(st): State<AppState>, headers: HeaderMap) -> Response {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct StartBody {
     #[serde(default)]
     claude_permission: Option<ClaudePermission>,
@@ -351,10 +351,19 @@ pub struct StartBody {
 pub async fn start_plan(
     State(st): State<AppState>,
     Path(team_id): Path<String>,
-    Json(body): Json<StartBody>,
+    body: Bytes,
 ) -> Response {
-    let specs = match st.teams.start_plan(&team_id) {
-        Ok(specs) => specs,
+    // 본문은 없어도 된다(기본값).
+    let body = if body.iter().all(u8::is_ascii_whitespace) {
+        StartBody::default()
+    } else {
+        match serde_json::from_slice::<StartBody>(&body) {
+            Ok(b) => b,
+            Err(_) => return error(StatusCode::BAD_REQUEST, "invalid_body"),
+        }
+    };
+    let (generation, specs) = match st.teams.start_plan(&team_id) {
+        Ok(started) => started,
         Err(e) => return team_error(e),
     };
     let Some(team) = st.teams.snapshot().into_iter().find(|t| t.id == team_id) else {
@@ -364,6 +373,7 @@ pub async fn start_plan(
         tokio::spawn(spawn_members(
             st.clone(),
             team_id,
+            generation,
             specs,
             body.claude_permission,
         ));
@@ -380,17 +390,21 @@ pub async fn cancel_plan(State(st): State<AppState>, Path(team_id): Path<String>
 }
 
 /// 새 팀원을 하나씩 띄운다. 다음 팀원은 앞 세션의 첫 hook 뒤(최대 [`FIRST_HOOK_WAIT`])에 띄운다.
-/// 팀이 멈췄거나 계획이 취소됐거나 리더가 없으면 남은 팀원은 띄우지 않는다.
+/// 띄우기 전과 합류 전에 허브에 묻는다([`TeamHub::spawn_ok`](pitwall_core::team::TeamHub::spawn_ok)):
+/// 멈춤·취소·다시 시작·계획에서 빠진 이름이면 띄우지 않는다. 리더가 없으면 멈춘다.
 async fn spawn_members(
     st: AppState,
     team_id: String,
+    generation: u64,
     specs: Vec<MemberSpec>,
     permission: Option<ClaudePermission>,
 ) {
     for spec in specs {
-        if !st.teams.spawn_ok(&team_id) {
-            tracing::info!(team = %team_id, "plan members not spawned: team paused or plan gone");
-            return;
+        let name = spec.name.clone().unwrap_or_default();
+        let ok = || st.teams.spawn_ok(&team_id, generation, &name);
+        if !ok() {
+            tracing::info!(team = %team_id, "plan member not spawned: plan or start changed");
+            continue;
         }
         let Some(req) = member_request(&st, &team_id, spec, permission) else {
             tracing::info!(team = %team_id, "plan members not spawned: no leader");
@@ -412,6 +426,11 @@ async fn spawn_members(
             }
             Err(_) => continue,
         };
+        if !ok() {
+            // 띄우는 사이 계획이 바뀌었다: 팀 밖에 남기지 않는다.
+            st.launcher.end_and_dismiss(&[launched.session.id]);
+            continue;
+        }
         let tag = launched.session.origin.tag();
         if join_launched(&st, &tl, launched).is_err() {
             continue;
@@ -2062,6 +2081,91 @@ mod tests {
         // 시작한 계획: 대기·준비 작업만 지운다(여기서는 전부라 계획이 없어진다).
         assert_eq!(send(&st, cancel()).await.0, StatusCode::NO_CONTENT);
         assert!(team_json(&st, &project, &team).await["plan"].is_null());
+        stop_all(&st);
+    }
+
+    #[tokio::test]
+    async fn cancel_during_spawn_stops_further_members() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = holding_state(dir.path());
+        let (_, project) = repo_project(&st, dir.path());
+        let team = new_team(&st, &project, "리뷰").await;
+        let leader = bind(&st, &launch_leader(&st, &project, &team).await, "c-lead");
+        let (s, _) = submit(
+            &st,
+            &leader,
+            json!({"tasks": [task("화면", "ui", &[]), task("저장", "db", &[])],
+                "new_members": [{"name": "ui"}, {"name": "db"}]}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED);
+        // 본문 없는 [시작]도 받는다.
+        let (s, _, out) = send(
+            &st,
+            authed("POST", &format!("/api/teams/{team}/plan/start"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{out}");
+        let all = wait_sessions(&st, 2).await;
+        let first = all
+            .iter()
+            .find(|s| s.origin.tag() != leader.origin.tag())
+            .unwrap()
+            .clone();
+        let (s, _, _) = send(
+            &st,
+            json_req("POST", &format!("/api/teams/{team}/plan/cancel"), json!({})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        bind(&st, &first, "c-ui");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(st.board.sessions(None).len(), 2);
+        stop_all(&st);
+    }
+
+    #[tokio::test]
+    async fn paused_team_cannot_start_and_bad_start_body_is_400() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = holding_state(dir.path());
+        let (_, project) = repo_project(&st, dir.path());
+        let team = new_team(&st, &project, "리뷰").await;
+        let leader = launch_leader(&st, &project, &team).await;
+        let plan = json!({"tasks": [task("화면", "ui", &[])], "new_members": [{"name": "ui"}]});
+        let (s, out) = start(&st, &team).await;
+        assert_eq!(
+            (s, out),
+            (StatusCode::CONFLICT, json!({"error": "no_plan"}))
+        );
+        // 반복 방지: 21번째 계획에서 멈춘다.
+        for _ in 0..21 {
+            assert_eq!(
+                submit(&st, &leader, plan.clone()).await.0,
+                StatusCode::CREATED
+            );
+        }
+        let (s, out) = start(&st, &team).await;
+        assert_eq!(s, StatusCode::CONFLICT);
+        assert_eq!(out, json!({"error": "team_paused"}));
+        assert_eq!(
+            team_json(&st, &project, &team).await["plan"]["state"],
+            "proposed"
+        );
+        let (s, _, out) = send(
+            &st,
+            json_req(
+                "POST",
+                &format!("/api/teams/{team}/plan/start"),
+                json!({"claude_permission": "nope"}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        assert_eq!(parse(&out), json!({"error": "invalid_body"}));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(st.board.sessions(None).len(), 1);
         stop_all(&st);
     }
 

@@ -126,6 +126,8 @@ struct State {
     blocked: HashMap<Uuid, SessionId>,
     /// 리더 tag마다 비밀값. 메모리에만 두고 로그·직렬화·응답에 내지 않는다. 리더가 빠지면 버린다.
     leader_keys: HashMap<Uuid, String>,
+    /// 팀마다 [시작] 차례. 시작할 때마다 늘고, 앞 차례의 띄우기는 멈춘다. 메모리만, 직렬화하지 않는다.
+    starts: HashMap<TeamId, u64>,
 }
 
 impl State {
@@ -356,6 +358,7 @@ impl TeamHub {
                 self.board.set_team(*m, None);
             }
             st.log.drop_team(team_id);
+            st.starts.remove(team_id);
             st.limiter.reset(team_id);
             self.bus.publish(BoardEvent::TeamRemoved {
                 team_id: team_id.to_owned(),
@@ -620,17 +623,23 @@ impl TeamHub {
         ))
     }
 
-    /// 사용자가 [시작]했다. 제안을 시작하고 띄울 새 팀원(이미 팀에 있는 이름은 뺀다)을 돌려준다.
-    /// 이미 시작한 계획이면 아무것도 안 하고 빈 목록.
-    pub fn start_plan(&self, team_id: &str) -> Result<Vec<MemberSpec>, TeamError> {
+    /// 사용자가 [시작]했다. 제안을 시작하고 (시작 차례, 띄울 새 팀원)을 돌려준다(이미 팀에 있는 이름은 뺀다).
+    /// 멈춘 팀은 `Paused`(계획은 제안 그대로). 이미 시작한 계획이면 지금 차례와 빈 목록.
+    pub fn start_plan(&self, team_id: &str) -> Result<(u64, Vec<MemberSpec>), TeamError> {
         let names = self.member_names(team_id);
         let mut st = self.lock();
+        let st = &mut *st;
         let t = st.book.get_mut(team_id).ok_or(TeamError::NotFound)?;
         let plan = t.plan.as_mut().ok_or(TeamError::NoPlan)?;
+        let generation = st.starts.entry(team_id.to_owned()).or_default();
         if plan.state == super::PlanState::Started {
-            return Ok(Vec::new());
+            return Ok((*generation, Vec::new()));
+        }
+        if t.paused {
+            return Err(TeamError::Paused);
         }
         plan.start();
+        *generation += 1;
         let specs = plan
             .new_members
             .iter()
@@ -642,9 +651,10 @@ impl TeamHub {
                 ..Default::default()
             })
             .collect();
+        let generation = *generation;
         let t = t.clone();
         self.publish_team(&t);
-        Ok(specs)
+        Ok((generation, specs))
     }
 
     /// 사용자가 취소했다. 진행 중·질문 중·끝난·실패한 작업만 남기고, 남은 것이 없으면 계획을 지운다.
@@ -666,14 +676,20 @@ impl TeamHub {
         Ok(team.plan.map(|p| p.tasks).unwrap_or_default())
     }
 
-    /// 계획을 시작한 상태로 새 팀원을 더 띄워도 되는지: 팀이 있고, 멈추지 않았고, 시작한 계획이 있다.
-    pub fn spawn_ok(&self, team_id: &str) -> bool {
-        self.lock().book.get(team_id).is_some_and(|t| {
-            !t.paused
-                && t.plan
-                    .as_ref()
-                    .is_some_and(|p| p.state == super::PlanState::Started)
-        })
+    /// 그 시작 차례의 새 팀원 `name`을 지금 띄워도 되는지: 팀이 멈추지 않았고, 계획이 시작 상태이고, 그 뒤 다시
+    /// [시작]하지 않았고(`generation`), 이름이 지금 계획의 새 팀원에 있고, 아직 팀원이 아니다.
+    pub fn spawn_ok(&self, team_id: &str, generation: u64, name: &str) -> bool {
+        let taken = self.member_names(team_id).iter().any(|n| n == name);
+        let st = self.lock();
+        let Some(t) = st.book.get(team_id) else {
+            return false;
+        };
+        !taken
+            && !t.paused
+            && st.starts.get(team_id) == Some(&generation)
+            && t.plan.as_ref().is_some_and(|p| {
+                p.state == super::PlanState::Started && p.new_members.iter().any(|m| m.name == name)
+            })
     }
 
     fn join(
@@ -2355,20 +2371,79 @@ mod tests {
             e.hub.submit_plan(lead, plan()).unwrap_err(),
             TeamError::Paused
         );
+        // 멈춘 팀은 시작하지 않고 계획은 제안 그대로다.
+        assert_eq!(e.hub.start_plan(&e.team), Err(TeamError::Paused));
+        let state = |e: &Env| e.hub.team_of(lead).unwrap().plan.unwrap().state;
+        assert_eq!(state(&e), super::super::PlanState::Proposed);
         e.hub.resume(&e.team).unwrap();
-        // 새 팀원 이름이 이미 팀에 있으면 띄울 목록에서 뺀다(그 사이 들어온 경우).
-        let specs = e.hub.start_plan(&e.team).unwrap();
+        let (generation, specs) = e.hub.start_plan(&e.team).unwrap();
         assert_eq!(specs.len(), 1);
         assert_eq!(specs[0].name.as_deref(), Some("ui"));
         assert_eq!(specs[0].face, Some(2));
-        assert!(e.hub.spawn_ok(&e.team));
+        assert!(e.hub.spawn_ok(&e.team, generation, "ui"));
+        assert!(!e.hub.spawn_ok(&e.team, generation, "db"));
+        // 이미 팀원이 된 이름은 띄우지 않는다.
         e.member("su", "ui");
-        assert!(e.hub.start_plan(&e.team).unwrap().is_empty());
+        assert!(!e.hub.spawn_ok(&e.team, generation, "ui"));
+        assert_eq!(e.hub.start_plan(&e.team).unwrap(), (generation, vec![]));
         e.hub.cancel_plan(&e.team).unwrap();
-        assert!(!e.hub.spawn_ok(&e.team));
         assert_eq!(e.hub.cancel_plan(&e.team), Err(TeamError::NoPlan));
         assert_eq!(e.hub.start_plan(&e.team), Err(TeamError::NoPlan));
         assert!(e.hub.tasks(api).unwrap().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn spawning_follows_current_start_and_plan() {
+        let e = Env::new();
+        let lead = e.session("sl", Some("대장"));
+        e.hub
+            .join_spawned(
+                &e.team,
+                lead,
+                false,
+                &MemberSpec::default(),
+                &[],
+                Some("ab".repeat(32)),
+            )
+            .unwrap();
+        e.member("sa", "api");
+        let plan = |names: &[&str]| {
+            let mut tasks = vec![serde_json::json!({"title": "t", "spec": "s", "assignee": "api"})];
+            for n in names {
+                tasks.push(serde_json::json!({"title": "t", "spec": "s", "assignee": n}));
+            }
+            let new: Vec<_> = names
+                .iter()
+                .map(|n| serde_json::json!({"name": n}))
+                .collect();
+            plan_input(serde_json::json!({"tasks": tasks, "new_members": new}))
+        };
+        e.hub.submit_plan(lead, plan(&["ui", "db"])).unwrap();
+        let (first, _) = e.hub.start_plan(&e.team).unwrap();
+        assert!(e.hub.spawn_ok(&e.team, first, "db"));
+        // 작업 1이 돈다. 다시 제안(새 팀원 qa만) → 다시 시작: 앞 차례와 빠진 이름은 띄우지 않는다.
+        e.hub
+            .lock()
+            .book
+            .get_mut(&e.team)
+            .unwrap()
+            .plan
+            .as_mut()
+            .unwrap()
+            .run(1);
+        e.hub.submit_plan(lead, plan(&["qa"])).unwrap();
+        assert!(!e.hub.spawn_ok(&e.team, first, "db"));
+        let (second, specs) = e.hub.start_plan(&e.team).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(specs.len(), 1);
+        assert!(!e.hub.spawn_ok(&e.team, first, "qa"));
+        assert!(!e.hub.spawn_ok(&e.team, second, "db"));
+        assert!(e.hub.spawn_ok(&e.team, second, "qa"));
+        // 돌고 있는 작업이 남는 취소: 계획은 시작 상태로 남아도 더 띄우지 않는다.
+        e.hub.cancel_plan(&e.team).unwrap();
+        let p = e.hub.team_of(lead).unwrap().plan.unwrap();
+        assert_eq!(p.state, super::super::PlanState::Started);
+        assert!(!e.hub.spawn_ok(&e.team, second, "qa"));
     }
 
     #[tokio::test(start_paused = true)]
