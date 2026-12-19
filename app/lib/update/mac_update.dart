@@ -100,16 +100,13 @@ Future<void> stageMacUpdate({
     await package.delete();
     final staged = macStagedBundle(installDir);
     await must(UpdateFailReason.archive, '/usr/bin/codesign', ['--verify', '--deep', '--strict', staged]);
-    if (version != null) {
+    if (version != null || current != null) {
       final text = await must(UpdateFailReason.version, '/usr/libexec/PlistBuddy', [
         '-c',
         'Print :CFBundleShortVersionString',
         '$staged/Contents/Info.plist',
       ]);
-      final built = ReleaseVersion.parse(text);
-      if (built == null || built != version || (current != null && !(built > current))) {
-        throw UpdateFailure(UpdateFailReason.version, 'inside=${built ?? '-'} tag=$version');
-      }
+      checkBuiltVersion(ReleaseVersion.parse(text), tag: version, current: current);
     }
     await File('$work/pending.json').writeAsString(jsonEncode({'version': version?.toString()}), flush: true);
   } catch (e) {

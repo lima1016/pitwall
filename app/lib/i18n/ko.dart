@@ -2317,9 +2317,13 @@ class KoStrings extends Strings {
   @override
   final updateFailSignature = '서명이 맞지 않습니다. 같은 릴리스의 zip과 서명 파일을 다시 받으세요';
   @override
+  final updateFailUnsigned = '서명 파일(.zip.sig)이 없습니다. 릴리스에서 zip과 .zip.sig를 같은 폴더에 받으세요';
+  @override
   final updateFailArchive = 'zip 파일이 올바르지 않습니다';
   @override
   final updateFailVersion = 'zip 안 버전이 맞지 않습니다';
+  @override
+  final updateFailOlder = '지금보다 낮은 버전은 설치할 수 없습니다';
   @override
   final updateFailFiles = '디스크 여유 공간과 설치 폴더 옆 .update 폴더에 다른 파일이 있는지 확인하세요';
   @override
@@ -2336,7 +2340,7 @@ class KoStrings extends Strings {
   final updateZipTitle = 'zip 파일로 설치';
   @override
   String get updateZipHint =>
-      'github.com/lima1016/pitwall/releases에서 ${isMac ? 'pitwall-macos-arm64.zip' : 'pitwall-windows-x64.zip'}을 받아 고릅니다';
+      'github.com/lima1016/pitwall/releases에서 ${isMac ? 'pitwall-macos-arm64.zip' : 'pitwall-windows-x64.zip'}과 .zip.sig를 같은 폴더에 받아 zip을 고릅니다';
   @override
   final updateZipPick = 'zip 고르기…';
   @override
@@ -2361,8 +2365,6 @@ class KoStrings extends Strings {
   final updateZipFilter = 'pitwall zip';
   @override
   String updateZipConfirmBody(String name) => 'pitwall을 닫고 $name 파일의 버전으로 바꾼 뒤 다시 켭니다.';
-  @override
-  final updateZipUnverified = '확인 안 됨: 옆에 .sig 파일이 없습니다';
   @override
   String updateDone(String tag) => '$tag 버전으로 업데이트했습니다';
   @override

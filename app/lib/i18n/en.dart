@@ -2359,9 +2359,13 @@ class EnStrings extends Strings {
   @override
   final updateFailSignature = 'signature mismatch. Download the zip and signature from the same release';
   @override
+  final updateFailUnsigned = 'no signature file (.zip.sig). Download the zip and its .zip.sig from the release into the same folder';
+  @override
   final updateFailArchive = 'the zip file is not valid';
   @override
   final updateFailVersion = 'the version inside the zip does not match';
+  @override
+  final updateFailOlder = "can't install a version older than the current one";
   @override
   final updateFailFiles = 'check free disk space and look for unrelated files in the adjacent .update folder';
   @override
@@ -2378,7 +2382,7 @@ class EnStrings extends Strings {
   final updateZipTitle = 'Install from zip';
   @override
   String get updateZipHint =>
-      'Download ${isMac ? 'pitwall-macos-arm64.zip' : 'pitwall-windows-x64.zip'} from github.com/lima1016/pitwall/releases and pick it';
+      'Download ${isMac ? 'pitwall-macos-arm64.zip' : 'pitwall-windows-x64.zip'} and its .zip.sig from github.com/lima1016/pitwall/releases into the same folder, then pick the zip';
   @override
   final updateZipPick = 'Choose zip…';
   @override
@@ -2403,8 +2407,6 @@ class EnStrings extends Strings {
   final updateZipFilter = 'pitwall zip';
   @override
   String updateZipConfirmBody(String name) => 'pitwall will close, switch to the version in $name, and start again.';
-  @override
-  final updateZipUnverified = 'Not verified: no .sig file next to it';
   @override
   String updateDone(String tag) => 'Updated to $tag';
   @override

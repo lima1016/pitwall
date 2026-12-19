@@ -175,6 +175,25 @@ void main() {
       }
     });
 
+    // 고른 zip(태그 없음): 지금보다 낮으면 older, 같거나 높으면 준비. 지금 버전을 모르면 버전을 보지 않는다.
+    test('태그 없이 지금 버전만 있으면 낮은 버전만 거부한다', () async {
+      final current = ReleaseVersion.parse('0.2.1');
+      await expectLater(
+        stageUpdate(installDir: install, zip: releaseZip(version: '0.2.0'), current: current),
+        throwsA(isA<UpdateFailure>().having((e) => e.reason, 'reason', UpdateFailReason.older)),
+      );
+      expect(Directory(work).existsSync(), isFalse);
+      for (final inside in ['0.2.1', '0.3.0']) {
+        await stageUpdate(installDir: install, zip: releaseZip(version: inside), current: current);
+        expect(File('$work${sep}new${sep}pitwall_app.exe').readAsBytesSync(), fakeAppExe(inside));
+      }
+      await expectLater(
+        stageUpdate(installDir: install, zip: releaseZip(), current: current),
+        throwsA(isA<UpdateFailure>().having((e) => e.reason, 'reason', UpdateFailReason.version)),
+        reason: '안의 버전을 못 읽으면 거부',
+      );
+    });
+
     test('버전 리소스가 없는 앱이면 태그가 있을 때 거부', () async {
       await expectLater(
         stageUpdate(installDir: install, zip: releaseZip(), version: ReleaseVersion.parse('0.3.0')),
