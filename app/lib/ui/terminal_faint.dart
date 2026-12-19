@@ -6,7 +6,8 @@
 //
 // Windows 10 기본 ConPTY는 빈 입력칸에 첫 글자를 칠 때 SI(0x0F)를 보내고, 그것이 한 칸을 차지한 것으로 보고
 // 다음 출력에서 Backspace로 돌아와 글자를 쓴다. SI에서 커서가 그대로면 한 칸 더 돌아가 앞 공백을 덮는다
-// (회사 PC에서 띄어쓰기가 사라져 보임). Windows에서는 SI에 커서를 한 칸 옮겨 ConPTY와 자리를 맞춘다.
+// (회사 PC에서 띄어쓰기가 사라져 보임). Windows에서는 홀로 온 SI에 커서를 한 칸 옮겨 ConPTY와 자리를 맞춘다.
+// `ESC ( B` 바로 뒤 SI는 프로그램이 보낸 것이라 옮기지 않는다(새 ConPTY, 옮기면 입력칸 커서가 밀린다).
 
 import 'dart:async';
 
@@ -35,11 +36,20 @@ class FaintTerminal extends Terminal {
       _column = buffer.cursorX;
       _row = buffer.cursorY;
     }
+    if (windowsPtyMode) {
+      if (data.contains('\x0f')) {
+        _noteShiftIns(data);
+      } else {
+        _tail = _designateStart(_tail.isEmpty ? data : _tail + data);
+      }
+    }
     _reading = true;
     try {
       super.write(data);
     } finally {
       _reading = false;
+      // SI는 한 글자라 조각 안에서 끝난다. 해석기가 SI로 처리하지 않은 것(문자열 안)이 남아 다음 조각과 어긋나지 않게.
+      _siAfterDesignate.clear();
     }
   }
 
@@ -241,9 +251,32 @@ class FaintTerminal extends Terminal {
     _dim = false;
   }
 
+  // 프로그램이 보낸 글자 집합 되돌리기(ESC ( B 바로 뒤 SI)는 새 ConPTY가 그대로 넘긴다. 칸을 차지하지 않는다.
+  // 받은 바이트에서 SI마다 바로 앞이 ESC ( B인지 적어 두고, 해석기가 SI를 부를 때 차례로 꺼낸다.
+  static const _designate = '\x1b(B';
+  String _tail = '';
+  final _siAfterDesignate = <bool>[];
+
+  void _noteShiftIns(String data) {
+    final s = _tail + data;
+    for (var i = s.indexOf('\x0f', _tail.length); i >= 0; i = s.indexOf('\x0f', i + 1)) {
+      _siAfterDesignate.add(i >= _designate.length && s.startsWith(_designate, i - _designate.length));
+    }
+    _tail = _designateStart(s);
+  }
+
+  /// 끝이 ESC ( B(또는 그 앞부분)로 끝나면 그 부분. 다음 조각 첫 SI의 앞을 볼 때 쓴다.
+  static String _designateStart(String s) {
+    for (var n = _designate.length; n > 0; n--) {
+      if (s.endsWith(_designate.substring(0, n))) return _designate.substring(0, n);
+    }
+    return '';
+  }
+
   @override
   void shiftIn() {
     super.shiftIn();
-    if (windowsPtyMode) moveCursorX(1);
+    final fromProgram = _siAfterDesignate.isNotEmpty && _siAfterDesignate.removeAt(0);
+    if (windowsPtyMode && !fromProgram) moveCursorX(1);
   }
 }

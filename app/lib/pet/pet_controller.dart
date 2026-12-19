@@ -202,7 +202,7 @@ class PetController extends ChangeNotifier {
 
   void setBubble(bool v) => _update(_settings.copyWith(bubble: v));
 
-  /// null이면 기본 랙돌.
+  /// null이면 기본 펫(몽이).
   Future<void> select(String? id) async {
     if (BuiltinPet.find(id) == null && !_settings.pets.any((p) => p.id == id)) return;
     _update(_settings.copyWith(selected: () => id));

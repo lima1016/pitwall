@@ -125,6 +125,8 @@ pub enum TeamError {
     LeaderTaken,
     #[error("only the team leader can do this")]
     NotLeader,
+    #[error("leader approvals are off")]
+    ApprovalsOff,
     #[error("team has no plan")]
     NoPlan,
     #[error("unknown task")]

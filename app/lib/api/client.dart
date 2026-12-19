@@ -793,6 +793,17 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
       JiraNotifySettings.parse(await _json('PUT', '/api/jira/notify-settings', s.toJson())) ??
       (throw const FormatException('jira settings'));
 
+  /// 리더가 팀원 권한 요청에 답하는가 (`GET|PUT /api/team-settings`, DESIGN.md 4.9).
+  Future<bool> leaderApprovals() async => _leaderApprovals(await _json('GET', '/api/team-settings'));
+
+  Future<bool> setLeaderApprovals(bool on) async =>
+      _leaderApprovals(await _json('PUT', '/api/team-settings', {'leader_approvals': on}));
+
+  static bool _leaderApprovals(Object? json) => switch (json) {
+    {'leader_approvals': final bool on} => on,
+    _ => throw const FormatException('team settings'),
+  };
+
   @override
   Future<bool> hasJiraAccount() async =>
       (await accounts()).accounts.any((a) => a.provider == AccountProvider.jira);
