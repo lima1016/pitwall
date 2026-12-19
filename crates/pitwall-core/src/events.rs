@@ -114,6 +114,8 @@ mod tests {
             name: "리뷰".into(),
             members: vec![Uuid::nil()],
             profiles: Default::default(),
+            leader: None,
+            plan: None,
             paused: false,
             created_at: jiff::Timestamp::UNIX_EPOCH,
         };

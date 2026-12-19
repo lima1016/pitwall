@@ -123,6 +123,8 @@ struct State {
     slots: HashMap<Uuid, Slot>,
     // 탈퇴해도 터미널 입력 줄은 남는다. 다른 팀에 들어가면 보호를 이어 간다.
     blocked: HashMap<Uuid, SessionId>,
+    /// 리더 tag마다 비밀값. 메모리에만 두고 로그·직렬화·응답에 내지 않는다. 리더가 빠지면 버린다.
+    leader_keys: HashMap<Uuid, String>,
 }
 
 impl State {
@@ -236,6 +238,16 @@ impl State {
     }
 }
 
+/// 리더 비밀값: 무작위 128비트 두 개(simple 16진 32자씩)를 이어 64자.
+pub fn new_leader_key() -> String {
+    format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+}
+
+/// 길이가 같을 때만 모든 바이트를 XOR로 모아 비교한다(맞는 앞부분의 길이를 시간으로 알리지 않는다).
+fn same_bytes(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
 pub struct TeamHub {
     board: Arc<Board>,
     input: Arc<dyn Input>,
@@ -330,6 +342,7 @@ impl TeamHub {
             let mut st = self.lock();
             let team = st.book.delete(team_id)?;
             for m in &team.members {
+                st.leader_keys.remove(m);
                 if let Some(slot) = st.slots.remove(m)
                     && (slot.paste.is_some() || slot.typing)
                 {
@@ -492,7 +505,7 @@ impl TeamHub {
                 return Err(TeamError::DuplicateName);
             }
         }
-        self.join(team_id, session, true, &MemberSpec::default(), &[])
+        self.join(team_id, session, true, &MemberSpec::default(), &[], None)
     }
 
     /// 팀과 함께 띄운 세션을 넣는다. 안내를 실행 인자로 이미 넘겼으면 소개 메시지는 없다. 못 넘겼으면
@@ -505,13 +518,28 @@ impl TeamHub {
         intro: bool,
         spec: &MemberSpec,
         known: &[Mate],
+        leader_key: Option<String>,
     ) -> Result<Session, TeamError> {
         let session = self.session_of(tag);
         let spec = MemberSpec {
             spawned: true,
             ..spec.clone()
         };
-        self.join(team_id, session, intro, &spec, known)
+        self.join(team_id, session, intro, &spec, known, leader_key)
+    }
+
+    /// 리더 비밀값이 맞는지. 길이를 확인한 뒤 모든 바이트를 훑는 상수 시간 비교다.
+    pub fn leader_ok(&self, tag: Uuid, key: &str) -> bool {
+        let st = self.lock();
+        match st.leader_keys.get(&tag) {
+            Some(real) => same_bytes(real.as_bytes(), key.as_bytes()),
+            None => false,
+        }
+    }
+
+    /// 그 팀의 리더 tag.
+    pub fn leader_of(&self, team_id: &str) -> Option<Uuid> {
+        self.lock().book.get(team_id)?.leader
     }
 
     fn join(
@@ -521,6 +549,7 @@ impl TeamHub {
         intro: bool,
         spec: &MemberSpec,
         known: &[Mate],
+        leader_key: Option<String>,
     ) -> Result<Session, TeamError> {
         let session = session.ok_or(TeamError::NotFound)?;
         let tag = session.origin.tag();
@@ -538,7 +567,16 @@ impl TeamHub {
                 return Err(TeamError::NotInTeam);
             }
             let already = st.book.team_of(tag).is_some_and(|t| t.id == team_id);
+            // 이미 팀원인 세션은 리더로 올리지 않는다(리더는 띄울 때만 정해진다).
+            let leader_key = leader_key.filter(|_| !already);
+            if leader_key.is_some() && group.leader.is_some() {
+                return Err(TeamError::LeaderTaken);
+            }
             st.book.add_member(team_id, tag, spec)?;
+            if let Some(key) = leader_key {
+                st.book.set_leader(team_id, tag)?;
+                st.leader_keys.insert(tag, key);
+            }
             let blocked = st.blocked.remove(&tag).is_some();
             let slot = st.slots.entry(tag).or_default();
             slot.sid = session.id.clone();
@@ -715,6 +753,7 @@ impl TeamHub {
             }
         }
         let team_id = st.book.remove_member(tag);
+        st.leader_keys.remove(&tag);
         for slot in st.slots.values_mut() {
             slot.duties.remove(&tag);
             slot.news.retain(|m| m.tag != tag);
@@ -1377,7 +1416,7 @@ mod tests {
         fn member(&self, sid: &str, name: &str) -> Uuid {
             let tag = self.session(sid, Some(name));
             self.hub
-                .join_spawned(&self.team, tag, false, &MemberSpec::default(), &[])
+                .join_spawned(&self.team, tag, false, &MemberSpec::default(), &[], None)
                 .unwrap();
             // 새 팀원 알림은 따로 시험한다.
             for slot in self.hub.lock().slots.values_mut() {
@@ -1543,7 +1582,7 @@ mod tests {
                 ..MemberSpec::default()
             };
             e.hub
-                .join_spawned(&e.team, tag, false, &spec, known)
+                .join_spawned(&e.team, tag, false, &spec, known, None)
                 .unwrap();
             tag
         };
@@ -1585,7 +1624,7 @@ mod tests {
         // 안내를 만들 때는 spa만 있었다.
         let known = &e.hub.mates(&e.team)[..1];
         e.hub
-            .join_spawned(&e.team, tag, false, &MemberSpec::default(), known)
+            .join_spawned(&e.team, tag, false, &MemberSpec::default(), known, None)
             .unwrap();
         e.user(&["sc"], "hi").unwrap();
         let told = "hi\n\n(pitwall 알림: 새 팀원 monza)";
@@ -2126,12 +2165,86 @@ mod tests {
         e.hub.on_session(&s);
         e.hub.on_user_input("sb", b"\r");
         e.hub
-            .join_spawned(&e.team, b, false, &MemberSpec::default(), &[])
+            .join_spawned(&e.team, b, false, &MemberSpec::default(), &[], None)
             .unwrap();
         e.board.set_team(b, Some(&e.team));
         e.hub.rename(&e.team, "리뷰").unwrap();
         e.hub.resume(&e.team).unwrap();
         assert!(drain(&mut rx).is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn leader_leaving_clears_leader_and_key() {
+        let e = Env::new();
+        let key = "ab".repeat(32);
+        let a = e.session("sa", Some("리더"));
+        e.hub
+            .join_spawned(
+                &e.team,
+                a,
+                false,
+                &MemberSpec::default(),
+                &[],
+                Some(key.clone()),
+            )
+            .unwrap();
+        assert_eq!(e.hub.leader_of(&e.team), Some(a));
+        assert!(e.hub.leader_ok(a, &key));
+        assert!(!e.hub.leader_ok(a, &"cd".repeat(32)));
+        assert!(!e.hub.leader_ok(a, &key[..63]));
+        assert!(!e.hub.leader_ok(Uuid::new_v4(), &key));
+        // 리더가 있으면 또 못 들어온다. 키는 그대로.
+        let b = e.session("sb", Some("둘째"));
+        let second = "ef".repeat(32);
+        assert_eq!(
+            e.hub
+                .join_spawned(
+                    &e.team,
+                    b,
+                    false,
+                    &MemberSpec::default(),
+                    &[],
+                    Some(second.clone())
+                )
+                .map(|_| ()),
+            Err(TeamError::LeaderTaken)
+        );
+        assert!(!e.hub.leader_ok(b, &second));
+        assert!(e.hub.snapshot()[0].plan.is_none());
+        e.hub.remove_member(&e.team, "sa").unwrap();
+        assert_eq!(e.hub.leader_of(&e.team), None);
+        assert!(!e.hub.leader_ok(a, &key));
+        assert!(e.hub.snapshot()[0].leader.is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn deleting_team_drops_leader_key() {
+        let e = Env::new();
+        let key = "ab".repeat(32);
+        let a = e.session("sa", Some("리더"));
+        e.hub
+            .join_spawned(
+                &e.team,
+                a,
+                false,
+                &MemberSpec::default(),
+                &[],
+                Some(key.clone()),
+            )
+            .unwrap();
+        e.hub.delete(&e.team).unwrap();
+        assert!(!e.hub.leader_ok(a, &key));
+    }
+
+    #[test]
+    fn leader_key_is_64_hex_and_unique() {
+        let (a, b) = (new_leader_key(), new_leader_key());
+        assert_eq!(a.len(), 64);
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, b);
+        assert!(same_bytes(a.as_bytes(), a.as_bytes()));
+        assert!(!same_bytes(a.as_bytes(), b.as_bytes()));
+        assert!(!same_bytes(b"ab", b"abc"));
     }
 
     #[tokio::test(start_paused = true)]
@@ -2187,13 +2300,13 @@ mod tests {
         let e = Env::new();
         let a = e.session("sa", Some("monza"));
         e.hub
-            .join_spawned(&e.team, a, false, &MemberSpec::default(), &[])
+            .join_spawned(&e.team, a, false, &MemberSpec::default(), &[], None)
             .unwrap();
         assert!(e.writes().is_empty());
         // claude가 .cmd/.bat이라 안내를 실행 인자로 못 넘겼다: 소개 한 통을 넣는다.
         let b = e.session("sb", Some("spa"));
         e.hub
-            .join_spawned(&e.team, b, true, &MemberSpec::default(), &[])
+            .join_spawned(&e.team, b, true, &MemberSpec::default(), &[], None)
             .unwrap();
         let brief = team_brief(
             &std::env::current_exe().unwrap(),
@@ -2216,7 +2329,7 @@ mod tests {
         e.board
             .register_owned(b, e.proj.clone(), None, Timestamp::now());
         e.hub
-            .join_spawned(&e.team, b, true, &MemberSpec::default(), &[])
+            .join_spawned(&e.team, b, true, &MemberSpec::default(), &[], None)
             .unwrap();
         let m = e.user(&[&b.to_string()], "hi").unwrap();
         assert_eq!(m.deliveries[&b.to_string()], DeliveryState::Queued);
@@ -2543,7 +2656,7 @@ mod tests {
         e.channel_task(b).await;
         e.hub.remove_member(&e.team, "sb").unwrap();
         e.hub
-            .join_spawned(&e.team, b, false, &MemberSpec::default(), &[])
+            .join_spawned(&e.team, b, false, &MemberSpec::default(), &[], None)
             .unwrap();
         e.stop("sb", b, Some("x"), 0);
         assert!(e.replies().is_empty());

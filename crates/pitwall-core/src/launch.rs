@@ -19,7 +19,7 @@ use crate::project::Project;
 use crate::pty::{self, Attachment, PtyError, PtyManager, SpawnSpec};
 use crate::session::Session;
 use crate::session::registry::{Board, DismissError, StopError};
-use crate::team::team_brief;
+use crate::team::{leader_brief, team_brief};
 
 /// 처음 띄울 때 터미널 크기. 클라이언트가 붙으면 resize로 맞춘다.
 const INITIAL_COLS: u16 = 120;
@@ -97,13 +97,28 @@ pub struct LaunchRequest {
 }
 
 /// 서버가 확인한 팀. 새 세션을 팀원으로 띄울 때 [`Launcher::launch_with_team`]에 넘긴다.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct TeamLaunch {
     pub id: String,
     pub name: String,
     pub member: crate::team::MemberSpec,
     /// 이미 있는 팀원. 안내에 넣는다.
     pub mates: Vec<crate::team::Mate>,
+    /// 리더로 띄울 때만: 서버가 만든 비밀값. 리더 세션 환경(`PITWALL_LEADER_KEY`)에만 간다.
+    pub leader_key: Option<String>,
+}
+
+// 비밀값이 로그에 새지 않게 값은 찍지 않는다.
+impl std::fmt::Debug for TeamLaunch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TeamLaunch")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("member", &self.member)
+            .field("mates", &self.mates)
+            .field("leader", &self.leader_key.is_some())
+            .finish()
+    }
 }
 
 /// [`Launcher::launch_with_team`] 결과.
@@ -387,7 +402,7 @@ impl Launcher {
         let (mut args, mut env, mut brief_in_args) = (Vec::new(), Vec::new(), false);
         let mut first = None;
         if let Some(team) = member {
-            env = team_env(&exe, &team.id);
+            env = team_env(&exe, &team.id, team.leader_key.as_deref());
             match req.agent {
                 Agent::Claude => {
                     (args, brief_in_args) = team_launch_args(&program, &exe, team, name.as_deref());
@@ -743,22 +758,27 @@ fn team_launch_args(
     name: Option<&str>,
 ) -> (Vec<String>, bool) {
     let allow_rules = !is_batch(program);
-    let brief = if allow_rules {
-        team_brief(
+    let leader = team.leader_key.is_some();
+    let brief = match (allow_rules, leader) {
+        (false, _) => String::new(),
+        (true, true) => leader_brief(exe, &team.name, name, &team.mates),
+        (true, false) => team_brief(
             exe,
             &team.name,
             name,
             team.member.duty.as_deref(),
             &team.mates,
-        )
-    } else {
-        String::new()
+        ),
     };
-    (team_args(exe, &brief, allow_rules), allow_rules)
+    (team_args(exe, &brief, allow_rules, leader), allow_rules)
 }
 
-/// 팀원 인자: 기본 팀 도구 막기, 허용 규칙(`team send`·`team members`만), 안내 덧붙이기.
-fn team_args(exe: &Path, brief: &str, allow_rules: bool) -> Vec<String> {
+/// 팀원이 미리 허용받는 팀 명령. 리더는 `LEADER_ONLY`도 받는다.
+const MEMBER_CMDS: [&str; 5] = ["send:*", "members", "tasks", "done:*", "failed:*"];
+const LEADER_ONLY: [&str; 5] = ["plan:*", "task:*", "ask:*", "approve:*", "deny:*"];
+
+/// 팀원 인자: 기본 팀 도구 막기, 허용 규칙(팀 명령만), 안내 덧붙이기.
+fn team_args(exe: &Path, brief: &str, allow_rules: bool, leader: bool) -> Vec<String> {
     let mut args = vec![
         "--disallowedTools".to_owned(),
         "SendMessage".to_owned(),
@@ -767,16 +787,23 @@ fn team_args(exe: &Path, brief: &str, allow_rules: bool) -> Vec<String> {
     if allow_rules {
         let posix = paths::git_bash_form(exe);
         let exe = exe.display();
+        let cmds: Vec<&str> = MEMBER_CMDS
+            .into_iter()
+            .chain(LEADER_ONLY.into_iter().filter(|_| leader))
+            .collect();
         args.push("--allowedTools".to_owned());
-        args.push(format!("Bash(\"{exe}\" team send:*)"));
-        args.push(format!("Bash(\"{exe}\" team members)"));
-        // Windows의 Claude Code는 PowerShell로도 실행한다. 같은 두 명령만 허용한다.
-        args.push(format!("PowerShell(& \"{exe}\" team send:*)"));
-        args.push(format!("PowerShell(& \"{exe}\" team members)"));
+        for cmd in &cmds {
+            args.push(format!("Bash(\"{exe}\" team {cmd})"));
+        }
+        // Windows의 Claude Code는 PowerShell로도 실행한다. 같은 명령만 허용한다.
+        for cmd in &cmds {
+            args.push(format!("PowerShell(& \"{exe}\" team {cmd})"));
+        }
         // Git Bash에서는 `/c/…`로 바꿔 쓴다. Bash 규칙은 글자 그대로 맞춘다 (DESIGN.md 4.5).
         if let Some(posix) = posix {
-            args.push(format!("Bash(\"{posix}\" team send:*)"));
-            args.push(format!("Bash(\"{posix}\" team members)"));
+            for cmd in &cmds {
+                args.push(format!("Bash(\"{posix}\" team {cmd})"));
+            }
         }
         args.push("--append-system-prompt".to_owned());
         args.push(brief.to_owned());
@@ -784,12 +811,16 @@ fn team_args(exe: &Path, brief: &str, allow_rules: bool) -> Vec<String> {
     args
 }
 
-/// 팀원에게만 심는 환경.
-fn team_env(exe: &Path, team_id: &str) -> Vec<(String, String)> {
-    vec![
+/// 팀원에게만 심는 환경. 리더에게는 비밀값이 더해진다.
+fn team_env(exe: &Path, team_id: &str, leader_key: Option<&str>) -> Vec<(String, String)> {
+    let mut env = vec![
         ("PITWALL_EXE".to_owned(), exe.to_string_lossy().into_owned()),
         ("PITWALL_TEAM".to_owned(), team_id.to_owned()),
-    ]
+    ];
+    if let Some(key) = leader_key {
+        env.push(("PITWALL_LEADER_KEY".to_owned(), key.to_owned()));
+    }
+    env
 }
 
 /// Codex가 터미널 제목에 컨텍스트 사용률(`Context N% used`)만 쓰게 하는 인자 (DESIGN.md 4.8).
@@ -1158,6 +1189,7 @@ mod tests {
             name: name.into(),
             member: Default::default(),
             mates: Vec::new(),
+            leader_key: None,
         }
     }
 
@@ -1946,7 +1978,7 @@ mod tests {
             "/w".into(),
             settings,
             args,
-            team_env(exe, "t1"),
+            team_env(exe, "t1", None),
         )
     }
 
@@ -1975,9 +2007,9 @@ mod tests {
         assert_eq!(&a[..2], ["--settings", "/h/s.json"]);
         assert_eq!(&a[2..5], ["--disallowedTools", "SendMessage", "ListAgents"]);
         assert_eq!(a[5], "--allowedTools");
-        assert_eq!(a[10], "--append-system-prompt");
-        assert_eq!(&a[12..], ["--", "go"]);
-        assert_eq!(a.len(), 14);
+        assert_eq!(a[16], "--append-system-prompt");
+        assert_eq!(&a[18..], ["--", "go"]);
+        assert_eq!(a.len(), 20);
     }
 
     #[test]
@@ -1995,38 +2027,22 @@ mod tests {
     #[test]
     fn exe_path_with_space_and_parens_is_quoted_in_both_rules() {
         let exe = Path::new(r"C:\Users\홍 길동\Program Files (x86)\pitwall.exe");
-        let args = team_args(exe, "b", true);
-        assert_eq!(
-            args[4],
-            r#"Bash("C:\Users\홍 길동\Program Files (x86)\pitwall.exe" team send:*)"#
-        );
-        assert_eq!(
-            args[5],
-            r#"Bash("C:\Users\홍 길동\Program Files (x86)\pitwall.exe" team members)"#
-        );
-        assert_eq!(
-            args[6],
-            r#"PowerShell(& "C:\Users\홍 길동\Program Files (x86)\pitwall.exe" team send:*)"#
-        );
-        assert_eq!(
-            args[7],
-            r#"PowerShell(& "C:\Users\홍 길동\Program Files (x86)\pitwall.exe" team members)"#
-        );
-        assert_eq!(
-            args[8],
-            r#"Bash("/c/Users/홍 길동/Program Files (x86)/pitwall.exe" team send:*)"#
-        );
-        assert_eq!(
-            args[9],
-            r#"Bash("/c/Users/홍 길동/Program Files (x86)/pitwall.exe" team members)"#
-        );
-        assert_eq!(args[10], "--append-system-prompt");
-        assert_eq!(args[11], "b");
+        let args = team_args(exe, "b", true, false);
+        let win = r"C:\Users\홍 길동\Program Files (x86)\pitwall.exe";
+        let posix = "/c/Users/홍 길동/Program Files (x86)/pitwall.exe";
+        let cmds = ["send:*", "members", "tasks", "done:*", "failed:*"];
+        for (i, cmd) in cmds.iter().enumerate() {
+            assert_eq!(args[4 + i], format!(r#"Bash("{win}" team {cmd})"#));
+            assert_eq!(args[9 + i], format!(r#"PowerShell(& "{win}" team {cmd})"#));
+            assert_eq!(args[14 + i], format!(r#"Bash("{posix}" team {cmd})"#));
+        }
+        assert_eq!(args[19], "--append-system-prompt");
+        assert_eq!(args[20], "b");
     }
 
     #[test]
     fn without_allow_rules_only_disallowed_tools_remain() {
-        let args = team_args(Path::new("/x/pitwall"), "b", false);
+        let args = team_args(Path::new("/x/pitwall"), "b", false, false);
         assert_eq!(args, ["--disallowedTools", "SendMessage", "ListAgents"]);
     }
 
@@ -2042,6 +2058,47 @@ mod tests {
             team_launch_args(Path::new(r"C:\n\claude.exe"), exe, &team_named("팀"), None);
         assert!(in_args);
         assert!(args.iter().any(|a| a == "--allowedTools"));
+    }
+
+    #[test]
+    fn leader_args_allow_leader_commands_and_env_has_key() {
+        let exe = Path::new("/x/pitwall");
+        let key = "k".repeat(64);
+        let leader = TeamLaunch {
+            leader_key: Some(key.clone()),
+            ..team_named("팀")
+        };
+        let (l, in_args) = team_launch_args(Path::new("claude.exe"), exe, &leader, Some("리더"));
+        let (m, _) = team_launch_args(Path::new("claude.exe"), exe, &team_named("팀"), None);
+        assert!(in_args);
+        for cmd in ["plan:*", "tasks", "task:*", "ask:*", "approve:*", "deny:*"] {
+            for form in [
+                format!("Bash(\"/x/pitwall\" team {cmd})"),
+                format!("PowerShell(& \"/x/pitwall\" team {cmd})"),
+            ] {
+                assert!(l.contains(&form), "{form} missing in {l:?}");
+            }
+        }
+        for cmd in ["approve:*", "deny:*", "plan:*", "task:*", "ask:*"] {
+            assert!(!m.iter().any(|a| a.contains(&format!("team {cmd}"))));
+        }
+        for cmd in ["tasks", "done:*", "failed:*"] {
+            assert!(
+                m.contains(&format!("Bash(\"/x/pitwall\" team {cmd})")),
+                "{cmd}"
+            );
+        }
+        // 안내에도 키가 없다.
+        assert!(!l.iter().any(|a| a.contains(&key)));
+        let env = team_env(exe, "t1", Some(&key));
+        assert!(env.contains(&("PITWALL_LEADER_KEY".to_owned(), key)));
+        assert!(
+            !team_env(exe, "t1", None)
+                .iter()
+                .any(|(k, _)| k == "PITWALL_LEADER_KEY")
+        );
+        let dbg = format!("{leader:?}");
+        assert!(!dbg.contains(&"k".repeat(64)), "{dbg}");
     }
 
     #[test]
@@ -2072,6 +2129,7 @@ mod tests {
             name: "팀".into(),
             member: Default::default(),
             mates: Vec::new(),
+            leader_key: None,
         };
         let l = f.launcher.launch_with_team(&r, Some(&team)).unwrap();
         assert!(!l.brief_in_args);

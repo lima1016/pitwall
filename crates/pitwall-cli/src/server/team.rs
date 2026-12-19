@@ -30,6 +30,14 @@ pub(super) fn team_error(e: TeamError) -> Response {
         TeamError::TooMany => (StatusCode::CONFLICT, "too_many"),
         TeamError::InOtherTeam => (StatusCode::CONFLICT, "in_other_team"),
         TeamError::Paused => (StatusCode::CONFLICT, "team_paused"),
+        TeamError::LeaderUnsupported => (StatusCode::BAD_REQUEST, "leader_unsupported"),
+        TeamError::LeaderTaken => (StatusCode::CONFLICT, "leader_taken"),
+        TeamError::NotLeader => (StatusCode::FORBIDDEN, "not_leader"),
+        TeamError::NoPlan => (StatusCode::CONFLICT, "no_plan"),
+        TeamError::UnknownTask => (StatusCode::NOT_FOUND, "unknown_task"),
+        TeamError::TooLarge => (StatusCode::BAD_REQUEST, "too_large"),
+        // 계획 오류 코드를 그대로 돌려준다.
+        TeamError::InvalidPlan(code) => (StatusCode::BAD_REQUEST, code),
     };
     error(status, code)
 }
@@ -289,6 +297,18 @@ pub(super) fn team_for_launch(
         .unwrap_or_default()
         .checked()
         .map_err(BadTeamLaunch::Member)?;
+    // 리더는 Claude 팀에만, 한 팀에 한 명. 비밀값은 여기서 만든다.
+    let leader_key = if member.leader {
+        if team.agent != pitwall_core::agent::Agent::Claude {
+            return Err(BadTeamLaunch::Member(TeamError::LeaderUnsupported));
+        }
+        if team.leader.is_some() {
+            return Err(BadTeamLaunch::Member(TeamError::LeaderTaken));
+        }
+        Some(pitwall_core::team::new_leader_key())
+    } else {
+        None
+    };
     if member
         .name
         .as_deref()
@@ -301,6 +321,7 @@ pub(super) fn team_for_launch(
         id: team.id,
         name: team.name,
         member,
+        leader_key,
     }))
 }
 
@@ -315,6 +336,7 @@ pub(super) fn join_launched(st: &AppState, team: &TeamLaunch, launched: Launched
         !launched.brief_in_args,
         &team.member,
         &team.mates,
+        team.leader_key.clone(),
     ) {
         Ok(s) => s,
         Err(e) => {
@@ -959,7 +981,7 @@ mod tests {
         // 소개 메시지 없이 넣는다(소개를 넣은 뒤의 기다림과 섞이지 않게).
         for s in [&b, &c] {
             st.teams
-                .join_spawned(&team, s.origin.tag(), false, &Default::default(), &[])
+                .join_spawned(&team, s.origin.tag(), false, &Default::default(), &[], None)
                 .unwrap();
         }
         let mut ws = connect_ws(port).await;
@@ -1139,6 +1161,64 @@ mod tests {
         let tag = session["origin"]["tag"].as_str().unwrap().parse().unwrap();
         assert_eq!(st.teams.team_of(tag).unwrap().id, team);
         stop_all(&st);
+    }
+
+    #[tokio::test]
+    async fn leader_launch_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = lasting_state(dir.path());
+        let (_, project) = repo_project(&st, dir.path());
+        let team = new_team(&st, &project, "리뷰").await;
+        let leader = |name: &str| {
+            create(
+                json!({"project_id": project, "location": "main_folder", "team": team,
+                "member": {"name": name, "leader": true}}),
+            )
+        };
+        let (s, _, out) = send(&st, leader("대장")).await;
+        assert_eq!(s, StatusCode::CREATED, "{out}");
+        let tag = parse(&out)["origin"]["tag"].as_str().unwrap().to_owned();
+        let (s, _, out) = send(&st, leader("둘째")).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{out}");
+        assert_eq!(parse(&out), json!({"error": "leader_taken"}));
+        let (s, _, out) = send(
+            &st,
+            authed("GET", &format!("/api/projects/{project}/teams"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let teams = parse(&out);
+        assert_eq!(teams[0]["leader"], tag.as_str());
+        assert!(teams[0]["plan"].is_null());
+        let uuid = tag.parse().unwrap();
+        // 키는 허브 메모리에만 있다: 응답에 64자 16진 값이 없고, 맞지 않는 값은 거절한다.
+        assert!(!st.teams.leader_ok(uuid, &"0".repeat(64)));
+        let hex_run = out
+            .as_bytes()
+            .split(|b| !b.is_ascii_hexdigit())
+            .map(<[u8]>::len)
+            .max();
+        assert!(hex_run < Some(64), "{out}");
+        assert!(!out.contains("key"), "{out}");
+        stop_all(&st);
+
+        // Codex 팀은 리더를 못 둔다.
+        let codex = st
+            .teams
+            .create_for_agent(&project, "코덱스", pitwall_core::agent::Agent::Codex)
+            .unwrap();
+        let (s, _, out) = send(
+            &st,
+            create(
+                json!({"project_id": project, "location": "main_folder", "team": codex.id,
+                "agent": "codex", "member": {"leader": true}}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{out}");
+        assert_eq!(parse(&out), json!({"error": "leader_unsupported"}));
     }
 
     #[tokio::test]

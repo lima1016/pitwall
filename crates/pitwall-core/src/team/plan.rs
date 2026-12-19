@@ -121,6 +121,7 @@ fn check_new_members(list: &[NewMember], members: &[&str]) -> Result<Vec<NewMemb
             name: Some(m.name.clone()),
             duty: m.duty.clone(),
             face: m.face,
+            leader: false,
             spawned: false,
         };
         let Ok(spec) = spec.checked() else {

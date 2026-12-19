@@ -614,7 +614,14 @@ fn team_message_reaches_shell_intact() {
     let team = st.teams.create(&project, "리뷰").unwrap().id;
     for tag in [&a, &b] {
         st.teams
-            .join_spawned(&team, tag.parse().unwrap(), false, &Default::default(), &[])
+            .join_spawned(
+                &team,
+                tag.parse().unwrap(),
+                false,
+                &Default::default(),
+                &[],
+                None,
+            )
             .unwrap();
     }
 
