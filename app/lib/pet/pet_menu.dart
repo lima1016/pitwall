@@ -132,7 +132,6 @@ class _PetSettingsPaneState extends State<PetSettingsPane> {
                   name: switch (option) {
                     BuiltinPet.pit => L.petBuiltinName,
                     BuiltinPet.mong => L.petMong,
-                    BuiltinPet.bunny => L.petBunny,
                     BuiltinPet.somi => L.petSomi,
                   },
                   selected: s.builtin == option,

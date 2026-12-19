@@ -1498,8 +1498,6 @@ class EnStrings extends Strings {
   @override
   final petSomi = 'Somi';
   @override
-  final petBunny = 'Coni';
-  @override
   final petInUse = 'In use';
   @override
   final petUse = 'Use this pet';

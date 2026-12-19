@@ -65,19 +65,6 @@ void main() {
     expect(debugPetClocksRunning, 0);
   });
 
-  testWidgets('쉬는 코니의 양쪽 귀와 뺨 사이에 투명한 틈이 없다', (tester) async {
-    await showPet(tester, BuiltinPet.bunny, PetMood.idle);
-    for (final ms in [0, 1460, 3240]) {
-      await tester.pump(Duration(milliseconds: ms));
-      final rgba = await pixels(tester);
-      for (var y = 61; y < 77; y++) {
-        for (var x = 30; x < 105; x++) {
-          expect(rgba[(136 * y + x) * 4 + 3], greaterThan(240), reason: '($x, $y)');
-        }
-      }
-    }
-  });
-
   // 시안과 같은 24fps 시계에서 볼 아래, 꼬리, 깃발 뒤쪽을 확인한다.
   for (final (pet, frame, x, y) in [(BuiltinPet.pit, 16, 310, 228)]) {
     testWidgets('${pet.name} 작업 중 볼과 꼬리의 원화를 보존하고 깃발 잔상을 남기지 않는다', (tester) async {
@@ -99,51 +86,6 @@ void main() {
           picture.dispose();
         }
       });
-    });
-  }
-
-  testWidgets('코니는 두 번 작게 뛰고 마지막에 높이 뛰며 별이 나타난다', (tester) async {
-    await showPet(tester, BuiltinPet.bunny, PetMood.working);
-    Future<int> top(int ms) async {
-      await tester.pump(Duration(milliseconds: ms));
-      final data = await pixels(tester);
-      for (var y = 0; y < 136; y++) {
-        if (data[(y * 136 + 68) * 4 + 3] > 160) return y;
-      }
-      return 136;
-    }
-
-    final start = await top(0);
-    final first = await top(380);
-    final second = await top(950);
-    final high = await top(1145);
-    expect(first, lessThan(start));
-    expect(second, lessThanOrEqualTo(first));
-    expect(high, lessThan(second - 3));
-    expect((await pixels(tester))[(31 * 136 + 111) * 4 + 3], greaterThan(60));
-    expect(await top(2025), start);
-  });
-
-  testWidgets('승인 대기 코니가 오른쪽 위를 보고 앞발을 든다', (tester) async {
-    await showPet(tester, BuiltinPet.bunny, PetMood.waiting);
-    final data = await pixels(tester);
-    int channel(int x, int y, int i) => data[(136 * y + x) * 4 + i];
-    // 양쪽 눈과 분홍색 발바닥을 확인한다.
-    for (final (x, y) in [(66, 54), (84, 49)]) {
-      expect(channel(x, y, 3), greaterThan(220));
-      expect(channel(x, y, 1), lessThan(130));
-    }
-    expect(channel(83, 74, 0) - channel(83, 74, 1), greaterThan(50));
-  });
-
-  for (final mood in [PetMood.waiting, PetMood.working]) {
-    testWidgets('코니 ${mood.name} 동작 줄이기에서도 한 마리만 정지해 있다', (tester) async {
-      await showPet(tester, BuiltinPet.bunny, mood, reduce: true);
-      final data = await pixels(tester);
-      expect(data[(66 * 136 + 68) * 4 + 3], greaterThan(230));
-      expect(data[(12 * 136 + 12) * 4 + 3], 0);
-      await tester.pump(const Duration(seconds: 1));
-      expect(await pixels(tester), equals(data));
     });
   }
 

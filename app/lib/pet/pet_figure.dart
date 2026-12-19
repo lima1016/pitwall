@@ -45,12 +45,12 @@ Widget crewPicture(
     width: size,
     height: size,
     // 원화 묶음이 바뀔 때 이전 그림을 새 좌표로 잘라 그리지 않는다.
-    key: CrewPainter.usesSheet(pet, mood) ? ValueKey(asset) : null,
+    key: CrewPainter.usesSheet(pet) ? ValueKey(asset) : null,
     gaplessPlayback: true,
     excludeFromSemantics: true,
     frameBuilder: (context, child, frame, sync) {
       if (frame == null || child is! RawImage || child.image == null) return child;
-      if (clock == null && mood != PetMood.working && !CrewPainter.usesSheet(pet, mood)) return child;
+      if (clock == null && mood != PetMood.working && !CrewPainter.usesSheet(pet)) return child;
       return CustomPaint(
         size: Size.square(size),
         painter: CrewPainter(image: child.image!, pet: pet, mood: mood, clock: clock, start: start, mongMotion: motion),
