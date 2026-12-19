@@ -36,6 +36,8 @@ const FLUSH_EVERY: Duration = Duration::from_millis(250);
 /// `pitwall hook`이 보내는 헤더: owned 세션 tag, 세션 hook 표시 (DESIGN.md 4.5). 값은 hook과 같은 것 하나.
 pub use pitwall_hook::{AGENT_HEADER, PID_HEADER, SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
 
+/// 커밋 메시지·PR 본문(64 KiB) + 경로 2,000개가 들어가는 내보내기 요청 상한.
+const SHIP_MAX_BODY: usize = 1024 * 1024;
 /// 세션 hook 설정 파일 이름. `runtime.json`과 같은 폴더에 둔다.
 const SESSION_HOOKS_FILE: &str = "session-hooks.json";
 
@@ -326,6 +328,16 @@ pub fn router(state: AppState) -> Router {
         .route("/api/projects/{id}/files/raw", get(api::get_file_raw))
         .route("/api/projects/{id}/diff", get(api::get_diff))
         .route("/api/projects/{id}/diff/file", get(api::get_file_diff))
+        .route("/api/projects/{id}/ship", get(api::get_ship))
+        .route(
+            "/api/projects/{id}/ship/commit",
+            post(api::post_commit).layer(DefaultBodyLimit::max(SHIP_MAX_BODY)),
+        )
+        .route("/api/projects/{id}/ship/push", post(api::post_push))
+        .route(
+            "/api/projects/{id}/ship/pr",
+            post(api::post_pr).layer(DefaultBodyLimit::max(SHIP_MAX_BODY)),
+        )
         .route(
             "/api/sessions",
             get(api::list_sessions).post(api::create_session),
@@ -3922,6 +3934,114 @@ trusted_hash = \"sha256:x\"
         let plain_dir = tempfile::tempdir().unwrap();
         let (root, pid) = plain_project(&st, plain_dir.path());
         let (s, _, _) = send(&st, get(&diff_url(&pid, &root, ""))).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    fn ship_url(id: &str, root: &std::path::Path) -> String {
+        format!(
+            "/api/projects/{id}/ship?root={}",
+            enc(&root.to_string_lossy())
+        )
+    }
+
+    #[tokio::test]
+    async fn ship_commits_chosen_files_and_reports_codes() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (repo, id) = repo_project(&st, dir.path());
+        for (k, v) in [
+            ("user.name", "t"),
+            ("user.email", "t@example.com"),
+            ("commit.gpgsign", "false"),
+        ] {
+            let ok = pitwall_core::process::command("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(["config", k, v])
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok);
+        }
+        std::fs::write(repo.join("a.rs"), "one\n").unwrap();
+        let root = repo.to_string_lossy().to_string();
+
+        let (s, _, body) = send(&st, get(&ship_url(&id, &repo))).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let v = parse(&body);
+        assert_eq!(
+            (
+                v["remote"].clone(),
+                v["pushed"].clone(),
+                v["operation"].clone()
+            ),
+            (json!(null), json!(false), json!(null))
+        );
+        assert_eq!(v["conflicts"], json!([]));
+
+        let commit = |paths: serde_json::Value, message: &str| {
+            json_req(
+                "POST",
+                &format!("/api/projects/{id}/ship/commit"),
+                json!({ "root": root, "paths": paths, "message": message }),
+            )
+        };
+        let (s, _, body) = send(&st, commit(json!(["a.rs"]), "feat: a")).await;
+        assert_eq!(s, StatusCode::CREATED, "{body}");
+        assert_eq!(parse(&body)["short_hash"].as_str().unwrap().len(), 7);
+        let (s, _, body) = send(&st, commit(json!(["a.rs"]), "again")).await;
+        assert_eq!(
+            (s, parse(&body)["error"].clone()),
+            (StatusCode::BAD_REQUEST, json!("not_changed"))
+        );
+
+        let (s, _, body) = send(
+            &st,
+            json_req(
+                "POST",
+                &format!("/api/projects/{id}/ship/push"),
+                json!({ "root": root }),
+            ),
+        )
+        .await;
+        assert_eq!(
+            (s, parse(&body)["error"].clone()),
+            (StatusCode::CONFLICT, json!("no_remote"))
+        );
+        let pr = json!({ "root": root, "base": "main", "title": "t" });
+        let (s, _, body) = send(
+            &st,
+            json_req("POST", &format!("/api/projects/{id}/ship/pr"), pr),
+        )
+        .await;
+        assert_eq!(
+            (s, parse(&body)["error"].clone()),
+            (StatusCode::CONFLICT, json!("not_github"))
+        );
+    }
+
+    #[tokio::test]
+    async fn ship_rejects_bad_root_and_non_git() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (_repo, id) = repo_project(&st, dir.path());
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        let (s, _, _) = send(&st, get(&ship_url(&id, &outside))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        let body = json!({ "root": outside, "paths": ["a"], "message": "m" });
+        let (s, _, _) = send(
+            &st,
+            json_req("POST", &format!("/api/projects/{id}/ship/commit"), body),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        let (s, _, _) = send(&st, get("/api/projects/nope/ship?root=x")).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+
+        let plain_dir = tempfile::tempdir().unwrap();
+        let (root, pid) = plain_project(&st, plain_dir.path());
+        let (s, _, _) = send(&st, get(&ship_url(&pid, &root))).await;
         assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
     }
 

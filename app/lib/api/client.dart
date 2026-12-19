@@ -11,6 +11,7 @@ import 'dart:typed_data' show BytesBuilder, Uint8List;
 import '../diag/diag_recorder.dart';
 import 'accounts_types.dart';
 import 'diff_types.dart';
+import 'ship_types.dart';
 import 'file_types.dart';
 import 'hooks_types.dart';
 import 'jira_types.dart';
@@ -173,7 +174,7 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
         return null;
       }
     }
-    throw ApiException(status, _errorMessage(text));
+    throw ApiException(status, _errorMessage(text), _errorBody(text));
   }
 
   /// 응답 JSON 풀기. 진단 기록 중이면 걸린 시간을 센다(멈춤 원인).
@@ -188,6 +189,15 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
       // 본문이 JSON이 아니다.
     }
     return null;
+  }
+
+  /// 오류 본문 JSON 전체(예: 내보내기의 `detail`). JSON이 아니면 null.
+  static Object? _errorBody(String text) {
+    try {
+      return jsonDecode(text);
+    } on FormatException {
+      return null;
+    }
   }
 
   static String _seg(String id) => Uri.encodeComponent(id);
@@ -468,6 +478,35 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
           'old_path': ?oldPath,
         }),
       );
+
+  // ---- 내보내기 (M6.2-2): 사용자가 누를 때만 ----
+
+  /// 브랜치·올릴 원격·앞섬·진행 중인 merge와 충돌·커밋 안 된 파일.
+  Future<ShipState> ship(String projectId, String root) async =>
+      ShipState.parse(await _json('GET', '/api/projects/${_seg(projectId)}/ship', null, {'root': root}));
+
+  /// 고른 파일만 커밋. 실패 코드는 [ApiException.serverMessage](`not_changed`·`in_progress`·`failed` 등).
+  /// commit hook을 기다리므로 길게 둔다.
+  Future<void> shipCommit(String projectId, String root, List<String> paths, String message) =>
+      _send('POST', '/api/projects/${_seg(projectId)}/ship/commit', {
+        'root': root,
+        'paths': paths,
+        'message': message,
+      }, const Duration(seconds: 130));
+
+  Future<void> shipPush(String projectId, String root) =>
+      _send('POST', '/api/projects/${_seg(projectId)}/ship/push', {'root': root}, const Duration(seconds: 130));
+
+  /// 만든 PR 주소.
+  Future<String?> shipPr(String projectId, String root, {required String base, required String title, bool draft = false}) async {
+    final json = await _send('POST', '/api/projects/${_seg(projectId)}/ship/pr', {
+      'root': root,
+      'base': base,
+      'title': title,
+      'draft': draft,
+    }, const Duration(seconds: 40));
+    return json is Map && json['url'] is String ? json['url'] as String : null;
+  }
 
   /// 그림 파일 원본(png·jpg·gif·webp·bmp). 다른 종류 415, 10 MiB 초과 413 [ApiException].
   Future<Uint8List> fileRaw(String projectId, String root, String path) async {

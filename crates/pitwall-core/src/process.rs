@@ -152,12 +152,32 @@ const POLL_EVERY: Duration = Duration::from_millis(20);
 /// stdout/stderr는 따로 스레드에서 읽는다(파이프가 차서 서로 기다리는 일이 없게).
 /// 죽인 프로세스의 손자가 파이프를 쥐고 있어도 기다리지 않는다(읽는 스레드는 그냥 놓아 둔다).
 pub fn output_with_timeout(cmd: &mut Command, timeout: Duration) -> io::Result<Output> {
+    output_with_timeout_input(cmd, timeout, None)
+}
+
+/// [`output_with_timeout`]에 stdin으로 `input`을 넣는다(따로 스레드에서 쓰고 닫는다).
+/// 커밋 메시지·PR 본문처럼 명령줄에 싣지 않을 값에 쓴다.
+pub fn output_with_timeout_input(
+    cmd: &mut Command,
+    timeout: Duration,
+    input: Option<Vec<u8>>,
+) -> io::Result<Output> {
     let deadline = Instant::now() + timeout;
     let mut child = cmd
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
+    if let (Some(bytes), Some(mut stdin)) = (input, child.stdin.take()) {
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let _ = stdin.write_all(&bytes);
+        });
+    }
     let read_all = |pipe: Option<Box<dyn Read + Send>>| {
         let (tx, rx) = mpsc::channel();
         if let Some(mut pipe) = pipe {

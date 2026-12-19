@@ -22,7 +22,9 @@ import '../api/jira_types.dart' show JiraWorkspaceApi;
 import '../api/launch_types.dart';
 import '../api/project_types.dart' show CleanableReport, GitSummary, WorktreeRemoved;
 import '../api/pty.dart';
+import '../api/pr_types.dart' show PrChip;
 import '../api/restore_types.dart';
+import '../api/ship_types.dart';
 import '../api/runtime.dart';
 import '../api/team_types.dart' show Team, TeamMessage, QueueEntry;
 import '../api/types.dart';
@@ -40,7 +42,7 @@ import 'maintenance_loader.dart';
 import 'memory_revisions.dart';
 import 'project_nav.dart';
 import 'review.dart';
-import 'review.dart' as review_lib show sendReview;
+import 'review.dart' as review_lib show sendReview, sendReviewText;
 import 'split_layout.dart';
 import 'status_groups.dart';
 import 'team_state.dart';
@@ -765,6 +767,50 @@ class BoardController extends ChangeNotifier {
       conversationId: s.id,
       stillReady: ready,
     );
+    if (ok) pty.focus(s.key);
+    return ok;
+  }
+
+  /// 내보내기 상태 (M6.2-2). 연결이 없으면 [StateError].
+  Future<ShipState> fetchShip(String projectId, String root) {
+    final api = _api;
+    if (api == null) return Future.error(StateError('not connected'));
+    return api.ship(projectId, root);
+  }
+
+  Future<void> shipCommit(String projectId, String root, List<String> paths, String message) {
+    final api = _api;
+    if (api == null) return Future.error(StateError('not connected'));
+    return api.shipCommit(projectId, root, paths, message);
+  }
+
+  Future<void> shipPush(String projectId, String root) {
+    final api = _api;
+    if (api == null) return Future.error(StateError('not connected'));
+    return api.shipPush(projectId, root);
+  }
+
+  Future<String?> shipPr(String projectId, String root, {required String base, required String title, bool draft = false}) {
+    final api = _api;
+    if (api == null) return Future.error(StateError('not connected'));
+    return api.shipPr(projectId, root, base: base, title: title, draft: draft);
+  }
+
+  /// 세션 브랜치의 PR (M6.5-3). 없거나 연결이 없으면 null.
+  Future<PrChip?> fetchPr(String sessionId, {bool refresh = false}) async =>
+      await _api?.sessionPr(sessionId, refresh: refresh);
+
+  /// [세션에 맡기기] (M6.2-2): 상황 글을 [세션에 보내기]와 같은 길로 보낸다. 댓글은 지우지 않는다.
+  Future<bool> sendToSession(Session s, String root, String message) async {
+    bool ready() {
+      final current = board.byKey(s.key);
+      if (current == null || current.id != s.id || current.conversationEnded) return false;
+      return switch (mentionState(current, root, '')) {
+        MentionState.ready || MentionState.space => true,
+        _ => false,
+      };
+    }
+    final ok = await review_lib.sendReviewText(pty, s.key, message, conversationId: s.id, stillReady: ready);
     if (ok) pty.focus(s.key);
     return ok;
   }
