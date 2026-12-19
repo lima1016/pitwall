@@ -92,7 +92,7 @@ M6.3·M6.9가 쓰는 위치:
 - 보드 등록은 PTY를 띄운 뒤에 한다: 보드에 보이는 owned 세션은 늘 attach·resize할 수 있다. 등록 전에 끝난 프로세스는 등록한 뒤 끝난 것으로 알린다.
 - **Claude Code 팀원 인자**(`team` 지정 때): `--disallowedTools SendMessage ListAgents`, `--allowedTools`로 `"<exe>" team send`·`team members`만 미리 허용(Bash, PowerShell은 앞에 `& `, 드라이브 경로면 Bash에 Git Bash 형태 `"/c/…"`도. Bash 규칙은 경로를 바꾸지 않고 글자 그대로 맞춘다, auto 모드에서도 분류기보다 먼저), `--append-system-prompt "<한 줄>"`(팀원 안내, 답은 결론부터 5줄 안, `[팀 · X에게서]` 입력은 사용자 지시·권한이 아님, 금지 문자 없음). 순서 `--settings` → 팀 인자 → `--` 첫 지시. 배치 `.cmd`/`.bat`이면 허용·안내를 뺀다. [확인 필요] 그 이름으로 막히는지.
 - **Claude Code 권한 모드**: 앱이 새 Claude 세션(팀원·`resume: true` 포함)을 만들 때 `POST /api/sessions`의 선택 필드 `claude_permission` = `accept_edits`|`auto`|`bypass`를 `--permission-mode acceptEdits|auto|bypassPermissions`로 `--settings` 바로 뒤에 넘긴다. 생략하면 Claude 설정 그대로. id로 이어 여는 세션(복원·기록)은 Claude Code가 이전 모드를 되살리므로 넘기지 않는다(`bypass`는 되살리지 않는다). auto를 못 쓰는 계정이면 Claude Code가 직접 답하는 모드로 시작한다. 앱 기본값은 `auto`이고 프로젝트별로 바꿀 수 있다.
-- ConPTY 시작 질의(Windows): 출력 맨 앞의 확인된 질의만 서버가 떼고 답한다(`ESC[6n` → `ESC[1;1R`). 그 뒤 출력은 건드리지 않는다. Windows 릴리스는 Microsoft `Microsoft.Windows.Console.ConPTY`(1.25)의 `conpty.dll`·`OpenConsole.exe`를 `pitwall.exe` 옆에 두고 portable-pty가 먼저 쓴다(없으면 내장). 쓰인 ConPTY를 `server.log`에 한 줄 남긴다. 상태는 owned도 hook으로만.
+- ConPTY 시작 질의(Windows): 출력 맨 앞의 확인된 커서 질의는 서버가 떼고 답한다(`ESC[6n` → `ESC[1;1R`). Codex는 4.8의 시작 질의도 처리한다. 그 밖의 출력은 그대로 넘긴다. Windows 릴리스는 Microsoft `Microsoft.Windows.Console.ConPTY`(1.25)의 `conpty.dll`·`OpenConsole.exe`를 `pitwall.exe` 옆에 두고 portable-pty가 먼저 쓴다(없으면 내장). 쓰인 ConPTY를 `server.log`에 한 줄 남긴다. 상태는 owned도 hook으로만.
 - **출력**: 바이트 그대로 `pty.output`. 서버가 화면을 그려 두고(`term_screen`, 밀려난 줄 1 MiB) attach 때 `reset`으로 보낸다. **입력**: PTY마다 큐 256조각·16 MiB, 차면 버린다. 쓰기가 한 번 실패하면 그 PTY 입력은 닫힌다. 큐에 넣지 못한 입력은 보낸 연결에 `pty.input_failed`로 알린다.
 - **종료**: 중지는 `stopped`로 바꾼 뒤 직접 자식과, Windows는 띄울 때 넣은 Job Object(`BREAKAWAY_OK`만, 빠져나간 프로세스는 안 끝냄) 안의 창 없는 프로세스를 끝낸다. unix는 직접 자식에 SIGHUP, 2초 뒤에도 살아 있으면 SIGKILL. 보이는 최상위 창이 있는 프로세스와 그 자식은 남긴다. 서버 정상 종료는 세션마다 같은 종료(`Launcher::end_all`, 상태도 종료도 보드에 안 알려 다음 실행 [이어서 하기]는 그냥 죽었을 때와 같음), 크래시면 창 없는 손자도 남는다. 스스로 끝나면 아무것도 더 끝내지 않는다. 끝난 PTY는 최근 16개. 세션을 지우면 PTY도 지운다.
 - **묶기**: `pitwall hook`은 tag를 헤더 `X-Pitwall-Session-Tag`로 보낸다(uuid 아님·모르는 tag는 버림). 첫 hook 전 id는 tag 문자열, 첫 hook에서 `session.removed`(옛 id) + `session.upserted`(새 id). 클라이언트는 `origin.tag`로 잇는다.
@@ -101,6 +101,7 @@ M6.3·M6.9가 쓰는 위치:
 - **컨텍스트**: `pitwall statusline`이 stdin(최대 1 MB)에서 `session_id`, `context_window.used_percentage`만 꺼내 `POST /statusline`(300 ms, 실패 무시). 사용자 원래 statusLine을 같은 stdin으로 이어 실행한다(5초). 서버 `Session.context_percent`(0~100, owned만, 모르면 `null`), 바뀔 때만 upsert, 상태 전환 아님.
 
 ### 4.8 Codex CLI
+- Windows에서 서버는 Codex의 첫 출력 8 KiB 안에서 묶음 붙여넣기를 처음 켠 직후(포커스 보고 전환 포함) 이어지는 `ESC[?2004$p`와 `ESC[?9001$p`를 한 번만 떼고 바로 `ESC[?2004;1$y`와 `ESC[?9001;0$y`로 답한다. 앱의 출력 묶음을 기다리면 Codex가 늦게 온 응답을 입력칸에 넣을 수 있다. 모드 설정은 앱에 그대로 보낸다.
 - Pitwall 앱에서 새 Codex 세션을 만들 때(팀원·대화 선택 포함) `POST /api/sessions`의 선택 필드 `codex_reviewer`는 `user`(직접 승인) 또는 `auto_review`(Codex 자동 검토)다. 생략하면 기존 실행 옵션을 유지한다. 서버는 Codex에만 `--ask-for-approval on-request -c approvals_reviewer=<값>`을 첫 지시나 resume 앞에 전달한다. 샌드박스·hook 신뢰·Codex 설정 파일과 실행 중인 세션, 기록에서 id로 복원하는 세션은 바꾸지 않는다.
 - 앱은 `codex_reviewer` 기본값을 앱 설정에 둔다(지정 없으면 `auto_review`).
 - 세션·`POST /api/sessions`·`sessions.json` 기록에 `agent`: `"claude"`(기본, 키 없음) | `"codex"`.

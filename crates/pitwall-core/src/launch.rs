@@ -828,7 +828,7 @@ fn agent_spec(
     env: Vec<(String, String)>,
 ) -> SpawnSpec {
     let settings = settings.filter(|_| agent == Agent::Claude);
-    let mut spec = owned_spec(program, cwd, settings, args, env);
+    let mut spec = owned_spec(agent, program, cwd, settings, args, env);
     if !pre.is_empty() {
         spec.args.splice(0..0, pre);
     }
@@ -851,6 +851,7 @@ fn with_settings(settings: Option<&Path>, rest: Vec<String>) -> Vec<String> {
 /// [`pty::SESSION_HOOKS_ENV`]`=1`을 심는다. 전역 hook은 이 값을 보고 바로 끝난다
 /// (DESIGN.md 4.5 "세션 hook"). 둘은 늘 함께 간다.
 fn owned_spec(
+    agent: Agent,
     program: PathBuf,
     cwd: PathBuf,
     settings: Option<&Path>,
@@ -864,6 +865,7 @@ fn owned_spec(
     };
     env.extend(extra_env);
     SpawnSpec {
+        agent,
         program,
         args: with_settings(settings, args),
         cwd,
@@ -882,6 +884,7 @@ fn spawn_spec(
 ) -> SpawnSpec {
     // 첫 지시는 `claude -- "<prompt>"` 실행 인자로 넘긴다 (13장).
     owned_spec(
+        Agent::Claude,
         program,
         cwd,
         settings,
@@ -1206,6 +1209,7 @@ mod tests {
             Vec::new(),
         );
         assert_eq!(spec.args, vec!["codex.js", "--", "go"]);
+        assert_eq!(spec.agent, Agent::Codex);
         assert!(spec.env.is_empty(), "{:?}", spec.env);
         let claude = agent_spec(
             crate::agent::Agent::Claude,
@@ -1217,6 +1221,7 @@ mod tests {
             Vec::new(),
         );
         assert_eq!(claude.args[0], "--settings");
+        assert_eq!(claude.agent, Agent::Claude);
         assert!(!claude.env.is_empty());
     }
 
@@ -1942,6 +1947,7 @@ mod tests {
         );
         args.extend(claude_args(prompt, false));
         owned_spec(
+            Agent::Claude,
             "claude.exe".into(),
             "/w".into(),
             settings,
