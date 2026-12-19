@@ -565,7 +565,9 @@ pub fn team_plan_input(source: &str, stdin: &mut dyn Read) -> CliResult<Value> {
     if buf.len() as u64 > TEAM_PLAN_MAX {
         return Err(CliError::new(Exit::Usage, "plan is too large"));
     }
-    serde_json::from_slice(&buf)
+    // Windows PowerShell·리다이렉트가 붙이는 UTF-8 BOM은 벗긴다.
+    let json = buf.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&buf);
+    serde_json::from_slice(json)
         .map_err(|_| CliError::new(Exit::Usage, "the plan from stdin is not valid JSON"))
 }
 

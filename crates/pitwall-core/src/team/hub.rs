@@ -46,12 +46,22 @@ const DISPATCH_CANCELLED: &str = "배정 취소";
 /// 리더에게 보이는 도구 입력(compact JSON)의 최대 바이트. 넘으면 사용자만 답한다(DESIGN.md 7장 11).
 const PERMISSION_INPUT_MAX: usize = 8192;
 
-/// 붙여넣을 글에서 제어 문자(C1 포함)와 방향 제어(U+200E·200F·202A~202E·2066~2069)를 `\u{0085}` 꼴로 바꾼다.
+/// 붙여넣을 글에서 제어 문자(C1 포함)와 방향·보이지 않는 글자(U+061C·200B·200E·200F·2028·2029·202A~202E·2060·2066~2069·FEFF)를 `\u{0085}` 꼴로 바꾼다.
 /// 보이지 않는 글자로 알림을 속이지 못하게 한다.
 fn escape_invisible(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
-        let bidi = matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
+        let bidi = matches!(c, '\u{061C}'
+                | '\u{200B}'
+                | '\u{200E}'
+                | '\u{200F}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{FEFF}'
+        );
         if c.is_control() || bidi {
             out.push_str(&format!("\\u{{{:04X}}}", c as u32));
         } else {
@@ -1007,8 +1017,8 @@ impl TeamHub {
         let Some(me) = self.session_of(tag) else {
             return false;
         };
-        let name = me.name.clone().unwrap_or_else(|| me.id.clone());
-        let tool: String = tool_name.chars().filter(|c| !c.is_control()).collect();
+        let name = escape_invisible(&me.name.clone().unwrap_or_else(|| me.id.clone()));
+        let tool = escape_invisible(tool_name);
         let input = escape_invisible(&serde_json::to_string(tool_input).unwrap_or_default());
         let large = input.len() > PERMISSION_INPUT_MAX;
         let short = short_id(request_id);
@@ -4409,6 +4419,10 @@ mod tests {
             escape_invisible("a\u{85}b\u{202E}c\u{2066}d\u{200F}"),
             "a\\u{0085}b\\u{202E}c\\u{2066}d\\u{200F}"
         );
+        assert_eq!(
+            escape_invisible("\u{61C}\u{200B}\u{2028}\u{2029}\u{2060}\u{FEFF}"),
+            "\\u{061C}\\u{200B}\\u{2028}\\u{2029}\\u{2060}\\u{FEFF}"
+        );
         assert_eq!(escape_invisible("한글 {\"a\":1}"), "한글 {\"a\":1}");
     }
 
@@ -4422,12 +4436,18 @@ mod tests {
         let input = serde_json::json!({"command": "ls\u{202E}\u{85}x"});
         assert!(
             e.hub
-                .permission_requested(api, Uuid::from_u128(1), "Bash", &input)
+                .permission_requested(api, Uuid::from_u128(1), "Ba\u{200B}sh\u{85}", &input)
         );
         let q = e.hub.queue(&e.team).unwrap();
         let notice = q.iter().find(|w| w.text.starts_with("[팀 · 권한")).unwrap();
         assert!(
             notice.text.contains("ls\\u{202E}\\u{0085}x"),
+            "{}",
+            notice.text
+        );
+        assert!(
+            notice.text.contains("Ba\\u{200B}sh\\u{0085}:")
+                || notice.text.contains("Ba\\u{200B}sh\\u{0085}\n"),
             "{}",
             notice.text
         );

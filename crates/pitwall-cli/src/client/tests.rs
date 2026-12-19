@@ -1053,6 +1053,13 @@ fn plan_reads_json_from_stdin() {
         (e.exit, e.message.as_str()),
         (Exit::Usage, "plan is too large")
     );
+    // UTF-8 BOM은 벗고 읽는다.
+    assert_eq!(
+        team_plan_input("-", &mut b"\xEF\xBB\xBF{\"a\":1}".as_slice())
+            .unwrap()
+            .to_string(),
+        "{\"a\":1}"
+    );
     let e = team_plan_input("-", &mut "not json".as_bytes()).unwrap_err();
     assert_eq!(e.exit, Exit::Usage);
     let e = team_plan_input("plan.json", &mut std::io::empty()).unwrap_err();
