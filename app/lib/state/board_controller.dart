@@ -205,10 +205,7 @@ class BoardController extends ChangeNotifier {
 
   void setFilter(BoardFilter f) {
     _filter = f;
-    _focusKey = null;
-    _projectHome = null;
-    _teamChannel = null;
-    _channelBack = null;
+    _clearFocus();
     _view = AppView.board;
     _notify();
   }
@@ -229,11 +226,8 @@ class BoardController extends ChangeNotifier {
       return openSession(target);
     }
     _filter = ProjectFilter(projectId);
-    _focusKey = null;
-    _lastFocused = null;
+    _clearFocus();
     _projectHome = projectId;
-    _teamChannel = null;
-    _channelBack = null;
     _view = AppView.board;
     _notify();
   }
@@ -886,6 +880,11 @@ class BoardController extends ChangeNotifier {
 
   /// 크게 보기를 닫고 보드로 ([← 전체 보기]). 분할 배치는 남는다(프로젝트마다).
   void closeSession() {
+    _clearFocus();
+    _notify();
+  }
+
+  void _clearFocus() {
     _rememberFocusProject(null);
     _focusKey = null;
     _teamChannel = null;
@@ -895,7 +894,6 @@ class BoardController extends ChangeNotifier {
     _answeredKey = null;
     _lastFocused = null;
     _projectHome = null;
-    _notify();
   }
 
   /// 크게 보기 중인 세션. owned 세션은 id가 바뀌는 틈(removed → upserted)에 잠깐 목록에 없으므로
@@ -1090,6 +1088,7 @@ class BoardController extends ChangeNotifier {
     }
     // 끊긴 사이 지워진 세션의 기억은 버린다 (오래 켜 두어도 쌓이지 않게).
     pty.retainSessions({for (final s in board.sessions) s.id});
+    pty.replaceAsking(board.sessions);
     _closedTabs.removeWhere((key) => board.byKey(key) == null);
     // 이어서 하기 목록이 오기 전에는 끊긴 탭을 지우지 않는다(잠든 탭일 수 있다).
     _resumableReady = false;
@@ -1325,6 +1324,7 @@ class BoardController extends ChangeNotifier {
         pty.forgetSession(gone.id);
         _applyLive(SessionRemoved(gone.id));
       }
+      pty.replaceAsking(board.sessions);
     } finally {
       _batching = false;
     }
@@ -1362,6 +1362,9 @@ class BoardController extends ChangeNotifier {
     }
     // 칸 탭 세션의 마지막 모습: owned id 교체 틈에 탭을 남기고 대신 보여 준다.
     if (e case SessionRemoved(:final sessionId)) {
+      if (board.byId(sessionId) case final gone? when gone.isOwned) {
+        pty.setAsking(gone.key, false);
+      }
       if (board.byId(sessionId) case final gone? when _layouts.values.any((l) => l.paneOf(gone.key) != null)) {
         _tabSeen[gone.key] = gone;
       }
@@ -1381,7 +1384,7 @@ class BoardController extends ChangeNotifier {
       }
       _trackDone(prevStatus, e.session);
       // 권한·질문 메뉴에서 고르는 키는 입력칸 글로 치지 않는다(M6.2 [세션에 보내기]).
-      if (e.session.isOwned && (prevStatus?.isWaiting ?? false) != e.session.status.isWaiting) {
+      if (e.session.isOwned && prevStatus?.isWaiting != e.session.status.isWaiting) {
         pty.setAsking(e.session.key, e.session.status.isWaiting);
       }
       _maybeOfferCleanup(prevStatus, e.session);
@@ -1893,6 +1896,13 @@ class BoardController extends ChangeNotifier {
   bool isResuming(String sessionId) => _resuming.contains(sessionId);
 
   Timer? _resumableReload;
+  int _resumableEpoch = 0;
+
+  void _removeResumable(String id) {
+    // 실행 전에 읽기 시작한 목록이 늦게 도착해 잠든 탭을 되살리지 못하게 한다.
+    _resumableEpoch++;
+    _resumable = [for (final r in _resumable) if (r.sessionId != id) r];
+  }
 
   /// owned 세션이 끝나거나 지워지면 잠깐 뒤 한 번 다시 받는다. 서버가 기록을 쓸 틈을 두고, 몰리면 한 번으로 묶는다.
   void _scheduleResumableReload() {
@@ -1904,13 +1914,14 @@ class BoardController extends ChangeNotifier {
   Future<void> _loadResumable() async {
     final api = _api;
     if (api == null) return;
+    final epoch = ++_resumableEpoch;
     List<Resumable> list;
     try {
       list = await api.resumable();
     } on Object {
       list = const [];
     }
-    if (_disposed || !identical(api, _api)) return;
+    if (_disposed || !identical(api, _api) || epoch != _resumableEpoch) return;
     _resumable = list;
     _resumableReady = true;
     _syncLayouts();
@@ -1926,7 +1937,8 @@ class BoardController extends ChangeNotifier {
   Future<String?> resumeSession(Resumable r) async {
     if (_resuming.contains(r.sessionId)) return null;
     // 분할 배치에 잠든 탭으로 있으면 그 자리에서 깨운다.
-    if (r.tag case final tag? when _layouts[r.projectId]?.paneOf(tag) != null) {
+    if (r.tag case final tag?
+        when sleeping(tag)?.sessionId == r.sessionId && _layouts[r.projectId]?.paneOf(tag) != null) {
       _wakeErrors.remove(tag);
       _openSession(_sleepingSession(r));
       return null;
@@ -1936,11 +1948,8 @@ class BoardController extends ChangeNotifier {
     String? error;
     try {
       final s = await _launched(() => _requireApi().resumeSession(r.sessionId));
-      _resumable = [
-        for (final x in _resumable)
-          if (x.sessionId != r.sessionId) x,
-      ];
-      _sessionCreated(s, null);
+      _removeResumable(r.sessionId);
+      _sessionCreated(s, r.tag == null ? null : split?.paneOf(r.tag!));
     } on Object catch (e) {
       error = L.resumeFailed(_failure(e));
     } finally {
@@ -2000,6 +2009,7 @@ class BoardController extends ChangeNotifier {
     _notify();
     try {
       final created = await _launched(() => _requireApi().resumeHistory(id, s.workspace));
+      _removeResumable(id);
       _sessionCreated(created, split?.paneOf(s.key));
     } on ApiException catch (e) {
       final text = e.statusCode == HttpStatus.notFound ? L.resumeNoConversation : L.resumeFailed(_failure(e));
@@ -2045,31 +2055,41 @@ class BoardController extends ChangeNotifier {
   /// 기록에서 [이어서 하기]: 그 폴더에서 `claude --resume <id>`. 성공하면 크게 보기하고 null,
   /// 실패하면 한 줄 오류 문구. 던지지 않는다.
   Future<String?> resumeFromHistory(HistoryEntry e) async {
+    if (!_resuming.add(e.sessionId)) return null;
+    _notify();
     try {
       final s = await _launched(() => _requireApi().resumeHistory(e.sessionId, e.cwd));
+      _removeResumable(e.sessionId);
       _sessionCreated(s, null);
       return null;
     } on Object catch (err) {
       return L.resumeFailed(_failure(err));
+    } finally {
+      _resuming.remove(e.sessionId);
+      _notify();
+      unawaited(_loadResumable());
     }
   }
 
   /// [pitwall로 가져오기]: 성공하면 받은 세션 크게 보기, 실패하면 [adoptError], 크게 보고 있지 않으면 [actionError]. 던지지 않는다.
   Future<void> adoptSession(Session s) async {
     final id = s.id;
-    if (_adopting.contains(id)) return;
+    if (!_resuming.add(id)) return;
     _adopting.add(id);
     _adoptErrors.remove(id);
     actionError = null;
     _notify();
     try {
       final created = await _launched(() => _requireApi().adoptSession(id));
+      _removeResumable(id);
       _sessionCreated(created, null);
     } on Object catch (e) {
       _reportFor(s, _adoptErrors, L.adoptFailed(_failure(e)));
     } finally {
       _adopting.remove(id);
+      _resuming.remove(id);
       _notify();
+      unawaited(_loadResumable());
     }
   }
 
@@ -2085,10 +2105,7 @@ class BoardController extends ChangeNotifier {
       error = L.resumeFailed(_failure(e));
     }
     if (error == null) {
-      _resumable = [
-        for (final x in _resumable)
-          if (x.sessionId != r.sessionId) x,
-      ];
+      _removeResumable(r.sessionId);
     }
     _notify();
     unawaited(_loadResumable());
@@ -2278,7 +2295,7 @@ class BoardController extends ChangeNotifier {
 
   void _wakeVisible() {
     final layout = split;
-    if (layout == null || _view != AppView.board || _status != ConnectionStatus.open) return;
+    if (layout == null || !_resumableReady || _view != AppView.board || _status != ConnectionStatus.open) return;
     for (final key in layout.visibleKeys) {
       if (!_waking.containsKey(key) && !_wakeErrors.containsKey(key)) {
         if (sleeping(key) case final r?) unawaited(_wake(key, r));
@@ -2288,6 +2305,7 @@ class BoardController extends ChangeNotifier {
 
   /// 같은 폴더에서 이어서 띄우고, 성공하면 그 탭 자리에 새 세션을 넣는다. 던지지 않는다.
   Future<void> _wake(String key, Resumable r) async {
+    if (!_resuming.add(r.sessionId)) return;
     _waking[key] = r;
     _notify();
     try {
@@ -2295,10 +2313,7 @@ class BoardController extends ChangeNotifier {
       if (_disposed) return;
       pty.noteSession(created);
       if (board.byKey(created.key) == null) board.apply(SessionUpserted(created));
-      _resumable = [
-        for (final x in _resumable)
-          if (x.sessionId != r.sessionId) x,
-      ];
+      _removeResumable(r.sessionId);
       _tabSeen.remove(key);
       _tabSeen[created.key] = created;
       for (final layout in _layouts.values) {
@@ -2311,6 +2326,7 @@ class BoardController extends ChangeNotifier {
       _wakeErrors[key] = L.resumeFailed(_failure(e));
     } finally {
       _waking.remove(key);
+      _resuming.remove(r.sessionId);
       _notify();
     }
   }
@@ -2318,7 +2334,12 @@ class BoardController extends ChangeNotifier {
   /// 크게 보기 프로젝트를 기억한다(앱을 다시 켜면 그 배치로 연다). 바뀔 때만 쓴다.
   void _rememberFocusProject(String? key) {
     final store = splitStore;
-    if (store == null || key == _rememberedProject) return;
+    if (store == null) return;
+    if (!_lastViewRestored) {
+      _rememberedProject = store.loadLastFocusProject();
+      _lastViewRestored = true;
+    }
+    if (key == _rememberedProject) return;
     _rememberedProject = key;
     unawaited(store.saveLastFocusProject(key));
   }

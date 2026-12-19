@@ -689,6 +689,14 @@ class PtyHub {
   /// 세션이 권한·질문 메뉴를 띄우고 있는지. 그동안 고르는 키(숫자·화살표)는 글로 치지 않는다.
   void setAsking(String tag, bool asking) => asking ? _asking.add(tag) : _asking.remove(tag);
 
+  /// 처음 연결하거나 재연결하면 끊긴 동안 바뀐 메뉴 상태까지 맞춘다.
+  void replaceAsking(Iterable<Session> sessions) {
+    _asking.clear();
+    for (final s in sessions) {
+      if (s.isOwned && s.status.isWaiting) _asking.add(s.key);
+    }
+  }
+
   /// 세션이 메뉴를 띄우고 있는지([setAsking]).
   bool asking(String tag) => _asking.contains(tag);
 
