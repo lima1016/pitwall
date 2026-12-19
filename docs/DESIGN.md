@@ -95,7 +95,7 @@ M6.3·M6.9가 쓰는 위치:
 - **출력**: 바이트 그대로 `pty.output`. 서버가 화면을 그려 두고(`term_screen`, 밀려난 줄 1 MiB) attach 때 `reset`으로 보낸다. **입력**: PTY마다 큐 256조각·16 MiB, 차면 버린다. 쓰기가 한 번 실패하면 그 PTY 입력은 닫힌다. 큐에 넣지 못한 입력은 보낸 연결에 `pty.input_failed`로 알린다.
 - **종료**: 중지는 `stopped`로 바꾼 뒤 직접 자식과, Windows는 띄울 때 넣은 Job Object(`BREAKAWAY_OK`만, 빠져나간 프로세스는 안 끝냄) 안의 창 없는 프로세스를 끝낸다. unix는 직접 자식에 SIGHUP, 2초 뒤에도 살아 있으면 SIGKILL. 보이는 최상위 창이 있는 프로세스와 그 자식은 남긴다. 서버 정상 종료는 세션마다 같은 종료(`Launcher::end_all`, 상태도 종료도 보드에 안 알려 다음 실행 [이어서 하기]는 그냥 죽었을 때와 같음), 크래시면 창 없는 손자도 남는다. 스스로 끝나면 아무것도 더 끝내지 않는다. 끝난 PTY는 최근 16개. 세션을 지우면 PTY도 지운다.
 - **묶기**: `pitwall hook`은 tag를 헤더 `X-Pitwall-Session-Tag`로 보낸다(uuid 아님·모르는 tag는 observed). 첫 hook 전 id는 tag 문자열, 첫 hook에서 `session.removed`(옛 id) + `session.upserted`(새 id). 클라이언트는 `origin.tag`로 잇는다.
-  - 세션의 기준은 터미널이다: 세션 hook의 새 id `SessionStart`는 늘 다시 묶는다. 다시 묶는 조건과 버리는 hook은 `session` 모듈 테스트가 기준이다.
+  - 세션의 기준은 터미널이다. 살아 있는 터미널에서 새 대화 id로 바뀌면 이전 지시와 컨텍스트 사용률을 비운다. 프로세스 종료가 확인된 탭은 늦은 시작 hook으로 되살리지 않는다. 다시 묶는 조건과 버리는 hook은 `session` 모듈 테스트가 기준이다.
 - **세션 hook**: `--session` hook은 `X-Pitwall-Hook-Source: session`을 붙이고, owned tag가 있는데 이 헤더가 없는 hook은 204로 버린다. `PITWALL_SESSION_HOOKS=1` + tag면 `--session` 없는 `pitwall hook`은 접속 없이 exit 0. 파일을 못 쓰면 세션 hook을 끄고 전역 hook에 기댄다. 세션 hook의 `PreToolUse`·`PostToolUse`는 `"async": true`(Claude Code가 끝나기를 기다리지 않는다, 출력도 없다).
 - **컨텍스트**: `pitwall statusline`이 stdin(최대 1 MB)에서 `session_id`, `context_window.used_percentage`만 꺼내 `POST /statusline`(300 ms, 실패 무시). 사용자 원래 statusLine을 같은 stdin으로 이어 실행한다(5초). 서버 `Session.context_percent`(0~100, owned만, 모르면 `null`), 바뀔 때만 upsert, 상태 전환 아님.
 
@@ -105,7 +105,7 @@ M6.3·M6.9가 쓰는 위치:
 - 세션·`POST /api/sessions`·`sessions.json` 기록에 `agent`: `"claude"`(기본, 키 없음) | `"codex"`.
 - owned Codex: `PATH`의 `codex`를 `codex [-- "<첫 지시>"]`, 이전 대화 열기 `codex resume`, [이어서] `codex resume <id>`. Windows npm 심 `codex.cmd`는 옆 `node_modules/@openai/codex/bin/codex.js`를 node로 바로 띄운다. 세션 hook(`--settings`, `PITWALL_SESSION_HOOKS`)은 없고 전역 hook으로 묶는다. Codex는 hook에 `PITWALL_SESSION_TAG`를 넘기지 않아서, tag 없는 Codex hook은 hook 프로세스의 조상 중 pitwall이 띄운 owned Codex 프로세스가 있고 hook `cwd`가 그 세션 폴더 안이면 그 세션에 붙인다(부모가 자식보다 늦게 만들어졌거나 만든 시각을 모르면 거기서 멈춘다: Windows는 끝난 부모의 pid를 남긴다). 실행 중인 탭에 이미 묶인 `session_id`면 목록을 읽지 않는다. 못 찾으면 같은 폴더에 안 묶인 owned Codex 세션이 하나뿐일 때만 그 세션에 붙인다(둘 이상이면 observed). Codex [이어서]는 대화 파일을 보지 않는다. 기록 읽기는 예외 4(`rollout-*.jsonl` 첫 줄 `session_meta`와 첫 `user_message`, 하위 에이전트 제외).
 - hook: `--agent codex`면 헤더 `X-Pitwall-Agent: codex`와 hook 자신의 pid `X-Pitwall-Pid`(서버가 부모를 따라 최대 16단계 올라간다, 숫자가 아니면 무시). 서버는 이 헤더나 본문 `turn_id`가 있으면 Codex로 보고, 세션 hook 헤더 없는 owned 이벤트도 버리지 않는다. 본문이 비었는데 tag가 있으면 그 owned 세션에 이벤트만 반영한다(한글 프롬프트에서 Codex가 빈 본문을 보낸 적이 있다). `SessionStart`는 첫 입력 때 오고, `source: fork`는 `resume`처럼 묶는다.
-- owned Codex 탭으로 식별된 hook이 다른 대화 id를 보내면: `SessionEnd` 직후 새 `SessionStart`만 다시 묶고, 그 밖에는 카드를 만들거나 탭 상태를 바꾸지 않는다(권한 요청은 결정 없이 204). 끝나거나 중지한 탭은 되살리지 않는다.
+- owned Codex 탭은 `SessionEnd` 때 대화의 입력·권한 대기를 결정 없이 정리한다. 그 뒤 새 `SessionStart`는 같은 탭에 묶는다. 늦게 온 이전 대화의 도구 이벤트는 전환을 취소하지 않고, 이전 대화에 새 지시가 오면 전환을 취소한다. 다른 실행 중인 탭의 대화 id와 태그가 엇갈리는 hook은 두 탭 모두 바꾸지 않는다(권한 요청은 결정 없이 204). 끝나거나 중지한 탭은 되살리지 않는다.
 - 컨텍스트: owned Codex를 `-c 'tui.terminal_title=["context-used"]'`로 띄우고, 서버 화면 해석기가 받은 터미널 제목 `Context N% used`를 `context_percent`로 넣는다(값이 바뀔 때만). 서버가 켜진 뒤 첫 Codex 세션에서 `codex -c … --version`으로 옵션을 받는지 보고, 안 받거나 `.cmd` 심 그대로 띄우면 옵션 없이 띄운다. 바깥에서 띄운 Codex는 값이 없다.
 - 신뢰: Codex는 새 hook을 CLI의 `/hooks` 또는 데스크톱 앱의 설정 → Hooks에서 사람이 승인해야 돌린다. pitwall은 사용자 요청으로 로컬 `codex://settings`만 열고 신뢰 설정은 쓰지 않는다. `config.toml`의 `hooks.state`에서 pitwall hook 자리마다 비어 있지 않은 `trusted_hash`가 있고 비활성화되지 않았는지 읽는다. 없거나 읽지 못하면 `needs_trust`로 알린다. 해시 일치 여부와 실제 실행 판단은 Codex가 한다.
 
@@ -195,7 +195,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 |---|---|---|
 | GET | `/api/projects` | 목록, 세션 수, 대기 수, `groups: [{ id, name }]` |
 | POST | `/api/projects` | `{ path }` |
-| DELETE | `/api/projects/:id` | 해제(파일 그대로). 그 프로젝트의 owned 세션은 중지하고 보드에서 지운다(끝난 것 포함). observed 세션은 끌 수 없어 미분류로. 그룹과 세션 `group`도 지움 |
+| DELETE | `/api/projects/:id` | 해제(파일 그대로). 그 프로젝트의 owned 세션은 중지하고 보드에서 지운다(끝난 것 포함). 해제와 겹쳐 아직 등록되지 않은 생성·복원은 프로젝트 없음으로 실패한다. observed 세션은 끌 수 없어 미분류로. 그룹과 세션 `group`도 지움 |
 | GET | `/api/discover` | `[{ path, name }]`. 서버가 정한 홈 아래 루트에서 깊이 2, `.git` 디렉터리, 등록된 것 제외, 최대 100 |
 | POST | `/api/projects/:id/groups` | `{ name }` 1~40자 → 201 `{ id, name }`(16진 8자). 제어 문자·중복·20개 초과 400, 404 |
 | PATCH | `/api/projects/:id/groups/:group_id` | `{ name?, position? }`(둘 다 없으면 400) → 200 `{ id, name }`, 404 |
@@ -207,7 +207,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | PATCH | `/api/sessions/:id` | `{ name?: string\|null, group?: string\|null }`. 키 없음 = 그대로, `null` = 지움. 이름 40자·제어 문자 400, 그 프로젝트 그룹만. 전부 아니면 무. 팀원 이름은 비우기·쉼표·`all` 400 `invalid_name`, 팀 안에서 겹치면 409 `duplicate_name`. 200 + `Session`, `updated_at` 그대로. id 또는 tag |
 | POST | `/api/sessions/:id/permission` | `{ request_id, decision: "allow"\|"deny", message? }`. 없거나 끝난 요청 404 |
 | GET | `/api/sessions/resumable` | `[{ session_id, tag, project_id, workspace, location, branch, started_at, last_at, last_status, name }]`. `tag`은 끊긴 owned 세션의 tag(앱 분할 배치의 탭 key) |
-| POST | `/api/sessions/resumable/:session_id/resume` | 201 + 세션. 형식·폴더 400, 없음 404, 실행 중 409, 500 |
+| POST | `/api/sessions/resumable/:session_id/resume` | 201 + 세션. 형식·폴더 400, 없음 404, 실행 중 409, 500. 기록·가져오기도 첫 hook 전까지 살아 있는 복원 탭의 원래 대화 id를 실행 중으로 본다. |
 | DELETE | `/api/sessions/resumable/:session_id` | 그 id 기록 모두 지움. 형식 400, 404, 204 |
 | POST | `/api/sessions/:id/adopt` | 끝난 observed → owned(`--resume`), 201. 400·404·409·500은 resume과 같음 |
 | GET | `/api/history?project_id=&path=` | `[{ session_id, project_id, cwd, branch, title, first_prompt, last_at, resumable, agent }]`. 404 |
@@ -306,6 +306,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - `team.upserted`(팀 전체), `team.removed` `{ team_id }`, `team.message`(메시지 전체, 새 것 또는 전달 상태 변경), `team.paused` `{ team_id }`.
 - `pty.output` `{ session_id, data(base64), reset?, sizes? }`. `sizes`는 attach·`reset` 때만. `reset: true`면 화면과 보관 출력을 지우고 `data`부터 그린다.
 - `pty.input_failed` `{ session_id }`: 그 연결이 보낸 `pty.input`을 버렸다(입력이 닫힘·프로세스 끝남·큐가 참). `session_id`는 보낸 값 그대로. 실패한 입력마다 온다.
+- 리뷰 전송은 `pty.review_input` `{ session_id, conversation_id, input_id, data }`로 붙여넣기와 Enter를 따로 보낸다. `session_id`는 터미널 태그, `conversation_id`는 선택한 대화 id, `input_id`는 연결 안에서 겹치지 않는 양의 정수다. 서버는 보낸 연결에만 `pty.review_result` `{ session_id, input_id, accepted }`로 PTY 입력 큐에 넣었는지 답한다. 태그와 대화가 일치해야 하며 `starting`이면 첫 hook으로 대화 id가 연결된 뒤에만 받는다. 권한·질문 메뉴가 뜨거나 대화가 끝나면 거절한다. 붙여넣기가 거절되거나 응답이 없으면 Enter를 보내지 않는다. 두 입력의 성공을 모두 확인해야 댓글을 지운다. 응답이 없어도 자동 재전송하지 않는다.
 - 출력 모아 보내기: 서버는 연결·터미널마다 출력을 모아 보낸다. 못 보낸 출력이 256KB를 넘으면 버리고 자리가 날 때 `reset` 화면을 한 번 보낸다.
 
 클라이언트 → 서버: `pty.input` `{ session_id, data }`, `pty.resize` `{ session_id, cols, rows }`(1000×500까지로 자름. 같은 PTY를 여러 연결이 보고 있으면 첫 크기를 적용한 뒤 마지막 입력 연결의 크기를 우선한다. 다른 연결의 크기는 기억했다가 그 연결의 입력 직전에 적용한다. 우선 연결이 떨어지면 다음 크기 요청을 받는다), `pty.attach` `{ session_id }`, `pty.detach` `{ session_id }`(그 연결 출력 멈춤). 메시지 최대 8 MiB, 넘으면 연결을 닫는다. 서버는 15초마다 Ping을 보내고, Ping 뒤 30초 동안 아무것도(Pong 포함) 안 오거나(절전 등으로 틱이 크게 벌어지면 다시 잰다) 보내기 하나가 10초를 넘으면 연결을 닫는다.
