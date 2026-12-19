@@ -978,18 +978,19 @@ pub async fn create_session(
             }
             let include_skipped = t.include_skipped;
             let session = match &team {
-                Some(team) => super::team::join_launched(&st, team, launched),
+                Some(team) => super::team::join_launched(&st, team, launched)?,
                 None => launched.session,
             };
-            CreatedSession {
+            Ok::<_, pitwall_core::team::TeamError>(CreatedSession {
                 session,
                 launch_ms,
                 include_skipped,
-            }
+            })
         })
     });
     match result {
-        Some(Ok(created)) => {
+        Some(Ok(Err(e))) => super::team::team_error(e),
+        Some(Ok(Ok(created))) => {
             tracing::info!(session = %created.session.id, "owned session started");
             (StatusCode::CREATED, Json(created)).into_response()
         }

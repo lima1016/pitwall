@@ -170,7 +170,7 @@ impl Screen {
 }
 
 /// 실행할 명령.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct SpawnSpec {
     pub program: PathBuf,
     pub args: Vec<String>,
@@ -179,6 +179,41 @@ pub struct SpawnSpec {
     pub rows: u16,
     /// 더 넣을 환경 변수 (예: [`SESSION_HOOKS_ENV`]).
     pub env: Vec<(String, String)>,
+}
+
+// 환경에는 리더 비밀값 같은 것이 있어 값은 찍지 않는다(이름만).
+impl std::fmt::Debug for SpawnSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let keys: Vec<&str> = self.env.iter().map(|(k, _)| k.as_str()).collect();
+        f.debug_struct("SpawnSpec")
+            .field("program", &self.program)
+            .field("args", &self.args)
+            .field("cwd", &self.cwd)
+            .field("cols", &self.cols)
+            .field("rows", &self.rows)
+            .field("env_keys", &keys)
+            .finish()
+    }
+}
+
+#[cfg(test)]
+mod spec_debug_tests {
+    use super::*;
+
+    #[test]
+    fn spawn_spec_debug_hides_env_values() {
+        let spec = SpawnSpec {
+            program: "claude".into(),
+            args: vec![],
+            cwd: "/w".into(),
+            cols: 80,
+            rows: 24,
+            env: vec![("PITWALL_LEADER_KEY".into(), "s3cr3t-value".into())],
+        };
+        let dbg = format!("{spec:?}");
+        assert!(dbg.contains("PITWALL_LEADER_KEY"), "{dbg}");
+        assert!(!dbg.contains("s3cr3t-value"), "{dbg}");
+    }
 }
 
 #[derive(Debug, thiserror::Error)]

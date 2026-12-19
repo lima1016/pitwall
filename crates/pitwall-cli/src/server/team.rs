@@ -326,8 +326,13 @@ pub(super) fn team_for_launch(
 }
 
 /// 팀과 함께 띄운 세션을 팀에 넣는다. 안내를 실행 인자로 못 넘겼으면 소개 메시지를 넣는다.
-/// 넣지 못해도(그 사이 팀이 지워짐 등) 세션은 그대로 돌려준다.
-pub(super) fn join_launched(st: &AppState, team: &TeamLaunch, launched: Launched) -> Session {
+/// 넣지 못해도(그 사이 팀이 지워짐 등) 세션은 그대로 돌려준다. 리더는 예외다: 자리를 못 얻으면
+/// (확인과 합류 사이에 다른 리더가 생김) 리더 키·허용 규칙을 가진 세션이 팀 밖에 남지 않게 끝내고 오류를 돌려준다.
+pub(super) fn join_launched(
+    st: &AppState,
+    team: &TeamLaunch,
+    launched: Launched,
+) -> Result<Session, TeamError> {
     let session = launched.session;
     let tag = session.origin.tag();
     match st.teams.join_spawned(
@@ -338,10 +343,15 @@ pub(super) fn join_launched(st: &AppState, team: &TeamLaunch, launched: Launched
         &team.mates,
         team.leader_key.clone(),
     ) {
-        Ok(s) => s,
+        Ok(s) => Ok(s),
+        Err(e) if team.leader_key.is_some() => {
+            tracing::warn!(team = %team.id, "leader could not join its team: {e}");
+            st.launcher.end_and_dismiss(&[session.id]);
+            Err(e)
+        }
         Err(e) => {
             tracing::warn!(team = %team.id, "spawned session could not join its team: {e}");
-            session
+            Ok(session)
         }
     }
 }
@@ -1219,6 +1229,62 @@ mod tests {
         .await;
         assert_eq!(s, StatusCode::BAD_REQUEST, "{out}");
         assert_eq!(parse(&out), json!({"error": "leader_unsupported"}));
+    }
+
+    #[tokio::test]
+    async fn leader_losing_the_seat_is_ended_and_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = lasting_state(dir.path());
+        let (_, project) = repo_project(&st, dir.path());
+        let team = new_team(&st, &project, "리뷰").await;
+        let req = LaunchRequest {
+            project_id: project.clone(),
+            location: Location::MainFolder,
+            branch: None,
+            base: None,
+            worktree: None,
+            prompt: None,
+            resume: false,
+            team: Some(team.clone()),
+            member: Some(pitwall_core::team::MemberSpec {
+                leader: true,
+                ..Default::default()
+            }),
+            codex_reviewer: None,
+            claude_permission: None,
+            agent: Default::default(),
+        };
+        // 확인은 통과한다(자리 비어 있음).
+        let tl = super::team_for_launch(&st, &req).ok().flatten().unwrap();
+        assert!(tl.leader_key.is_some());
+        let launcher = st.launcher.clone();
+        let (r, t) = (req.clone(), tl.clone());
+        let launched = tokio::task::spawn_blocking(move || launcher.launch_with_team(&r, Some(&t)))
+            .await
+            .unwrap()
+            .unwrap();
+        let id = launched.session.id.clone();
+        // 그 사이 다른 세션이 리더가 된다.
+        let other = bind(&st, &launch(&st, &project).await, "c-other");
+        st.teams
+            .join_spawned(
+                &team,
+                other.origin.tag(),
+                false,
+                &Default::default(),
+                &[],
+                Some("ab".repeat(32)),
+            )
+            .unwrap();
+        let err = super::join_launched(&st, &tl, launched).unwrap_err();
+        // 시험용 프로그램이 Windows에서 바로 끝나면 Ended가 먼저 나온다. 어느 쪽이든 세션은 끝난다.
+        assert!(
+            matches!(err, super::TeamError::LeaderTaken | super::TeamError::Ended),
+            "{err:?}"
+        );
+        assert!(st.board.sessions(None).iter().all(|s| s.id != id));
+        assert_eq!(st.teams.leader_of(&team), Some(other.origin.tag()));
+        stop_all(&st);
     }
 
     #[tokio::test]

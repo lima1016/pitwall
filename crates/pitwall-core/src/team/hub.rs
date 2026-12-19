@@ -22,8 +22,8 @@ use super::delivery::is_dialog_key;
 use super::reply::ReplyWait;
 use super::{
     Action, DeliveryState, ENTER_DELAY, Limiter, Mate, MemberSpec, MessageKind, MessageLog, Sender,
-    Team, TeamBook, TeamError, TeamId, TeamMessage, decide, mates_text, render_input, reply_text,
-    team_brief, typing_after, validate_text,
+    Team, TeamBook, TeamError, TeamId, TeamMessage, decide, leader_brief, mates_text, render_input,
+    reply_text, team_brief, typing_after, validate_text,
 };
 use crate::events::{BoardEvent, EventBus};
 use crate::hooks::{HookKind, HookPayload};
@@ -632,13 +632,18 @@ impl TeamHub {
             }
         }
         if intro {
-            let text = team_brief(
-                &self.exe,
-                &team.name,
-                session.name.as_deref(),
-                spec.duty.as_deref(),
-                &others,
-            );
+            // 배치 파일 경로: 리더에게는 리더 안내를 보낸다.
+            let text = if team.leader == Some(tag) {
+                leader_brief(&self.exe, &team.name, session.name.as_deref(), &others)
+            } else {
+                team_brief(
+                    &self.exe,
+                    &team.name,
+                    session.name.as_deref(),
+                    spec.duty.as_deref(),
+                    &others,
+                )
+            };
             let mut st = self.lock();
             if st.book.team_of(tag).is_none_or(|t| t.id != team.id) {
                 return Err(TeamError::NotInTeam);
@@ -2319,6 +2324,33 @@ mod tests {
             e.writes(),
             vec![("sb".into(), pasted(Some("pitwall"), &brief))]
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn leader_intro_on_batch_path_is_the_leader_brief() {
+        let e = Env::new();
+        let a = e.session("sa", Some("대장"));
+        e.hub
+            .join_spawned(
+                &e.team,
+                a,
+                true,
+                &MemberSpec::default(),
+                &[],
+                Some("ab".repeat(32)),
+            )
+            .unwrap();
+        let brief = crate::team::leader_brief(
+            &std::env::current_exe().unwrap(),
+            "리뷰",
+            e.get("sa").name.as_deref(),
+            &[],
+        );
+        assert_eq!(
+            e.writes(),
+            vec![("sa".into(), pasted(Some("pitwall"), &brief))]
+        );
+        assert!(brief.contains("team plan"));
     }
 
     #[tokio::test(start_paused = true)]
