@@ -7,6 +7,7 @@
 // 서버는 읽기 전용 `GET /api/projects/:id/files`만 쓴다. 파일 감시는 없다([새로고침]이나 root가 바뀔 때 다시 읽는다).
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart' show Clipboard, ClipboardData, LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
@@ -14,16 +15,19 @@ import 'package:material_ui/material_ui.dart';
 import '../api/client.dart' show ApiException;
 import '../api/diff_types.dart';
 import '../api/file_types.dart';
+import '../api/ship_types.dart';
 import '../api/launch_types.dart' show lastSegment, pathKey;
 import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../state/file_tree.dart';
 import '../state/memory_editor.dart' show describeApiError;
+import '../state/ship.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'file_sheet.dart';
 import 'new_session_dialog.dart' show pwMenuItemStyle, pwMenuStyle;
+import 'ship_card.dart';
 
 /// 줄 높이. 많은 줄은 보이는 것만 그린다.
 const _rowHeight = 24.0;
@@ -92,6 +96,13 @@ class _FilesTabState extends State<FilesTab> {
 
   int get _changedCount => _diff?.files.length ?? _changed.length;
 
+  /// 내보내기 상태(M6.2-2). 못 읽으면(옛 서버·git 아님) null이고 묶음·카드를 그리지 않는다.
+  ShipState? _ship;
+
+  /// worktree별 커밋 고르기. 탭을 닫아도 앱이 켜져 있는 동안은 기억한다.
+  static final _picks = <String, ShipPicks>{};
+  ShipPicks _picksFor(String root) => _picks[pathKey(root)] ??= ShipPicks();
+
   /// 사용자가 비교 기준을 골랐다. 0개여도 [바뀐 것만]과 기준 메뉴를 남긴다(자동으로 돌아갈 길).
   bool get _basePicked {
     final d = _diff;
@@ -157,6 +168,7 @@ class _FilesTabState extends State<FilesTab> {
       _listing = null;
       _tree = null;
       _diff = null;
+      _ship = null;
       _dropDerived();
       // 다른 worktree로 바뀌면 검색어도 지운다.
       _search.clear();
@@ -195,13 +207,22 @@ class _FilesTabState extends State<FilesTab> {
     final root = _listing?.root;
     if (root == null) return;
     final gen = ++_diffGen;
+    final ship = c.fetchShip(widget.projectId, root).then<ShipState?>((s) => s, onError: (_) => null);
     try {
       final d = await c.fetchDiff(widget.projectId, root, base: c.review.baseOverride(root));
+      final st = await ship;
       if (!mounted || gen != _diffGen) return;
-      setState(() => _diff = d);
+      setState(() {
+        _diff = d;
+        _ship = st;
+      });
     } on Object {
+      await ship;
       if (!mounted || gen != _diffGen) return;
-      setState(() => _diff = null);
+      setState(() {
+        _diff = null;
+        _ship = null;
+      });
     }
   }
 
@@ -412,7 +433,8 @@ class _FilesTabState extends State<FilesTab> {
         Expanded(
           child: files.isEmpty
               ? _line(context, L.filesNoMatch, p.muted)
-              : ListView.builder(
+              : _ship == null
+              ? ListView.builder(
                   key: const ValueKey('diff-files'),
                   padding: const EdgeInsets.only(bottom: S.s2),
                   itemExtent: _rowHeight,
@@ -427,9 +449,86 @@ class _FilesTabState extends State<FilesTab> {
                       onTap: () => c.openReview(widget.session, root, f.path, oldPath: f.oldPath),
                     );
                   },
-                ),
+                )
+              : _shipList(context, d, files, root, _ship!),
         ),
+        if (_ship case final ship?) _shipCard(d, root, ship),
       ],
+    );
+  }
+
+  /// 커밋할 줄: 충돌이 아니고 커밋 안 된 변경이 있는 줄. 검색과 상관없이 전체 목록에서.
+  List<DiffEntry> _uncommitted(DiffList d, ShipState ship) {
+    final changed = ship.changed.toSet();
+    final conflicts = ship.conflicts.toSet();
+    return [
+      for (final f in d.files)
+        if (!conflicts.contains(f.path) && isUncommitted(f, changed)) f,
+    ];
+  }
+
+  Widget _shipCard(DiffList d, String root, ShipState ship) {
+    final picks = _picksFor(root);
+    final unc = _uncommitted(d, ship);
+    picks.see(unc);
+    return ShipCard(
+      controller: c,
+      projectId: widget.projectId,
+      session: widget.session,
+      root: root,
+      state: ship,
+      picked: commitPaths(unc.where((f) => picks.picked(f.path)), ship.changed.toSet()),
+      base: d.base,
+      reload: _load,
+      onCommitted: picks.reset,
+    );
+  }
+
+  /// 묶음 목록 (M6.2-2): 충돌 → 커밋 안 함(고르는 칸) → 커밋함.
+  Widget _shipList(BuildContext context, DiffList d, List<DiffEntry> files, String root, ShipState ship) {
+    final p = context.pal;
+    final picks = _picksFor(root);
+    final conflicts = ship.conflicts.toSet();
+    final changed = ship.changed.toSet();
+    final bad = [for (final f in files) if (conflicts.contains(f.path)) f];
+    final unc = [for (final f in files) if (!conflicts.contains(f.path) && isUncommitted(f, changed)) f];
+    final done = [for (final f in files) if (!conflicts.contains(f.path) && !isUncommitted(f, changed)) f];
+    picks.see(unc);
+    final items = <Widget>[];
+    void section(String title, List<DiffEntry> list, _RowKind kind) {
+      if (list.isEmpty) return;
+      final paths = [for (final f in list) f.path];
+      items.add(_SectionHeader(
+        key: ValueKey('ship-section-${kind.name}'),
+        title: title,
+        count: list.length,
+        bad: kind == _RowKind.conflict,
+        pick: kind == _RowKind.uncommitted ? allPicked(picks, paths) : false,
+        showPick: kind == _RowKind.uncommitted,
+        onPick: () => setState(() => picks.toggleAll(paths)),
+      ));
+      for (final f in list) {
+        items.add(_DiffRowTile(
+          key: ValueKey('diff-file-${f.path}'),
+          entry: f,
+          comments: c.review.count(root, path: f.path),
+          onTap: () => c.openReview(widget.session, root, f.path, oldPath: f.oldPath),
+          kind: kind,
+          picked: picks.picked(f.path),
+          onPick: kind == _RowKind.uncommitted ? () => setState(() => picks.toggle(f.path)) : null,
+        ));
+      }
+    }
+
+    section(L.shipConflicts, bad, _RowKind.conflict);
+    section(L.shipUncommitted, unc, _RowKind.uncommitted);
+    section(L.shipCommitted, done, _RowKind.committed);
+    if (d.truncated) items.add(_line(context, L.filesTruncated, p.muted));
+    return ListView(
+      key: const ValueKey('diff-files'),
+      padding: const EdgeInsets.only(bottom: S.s2),
+      itemExtent: _rowHeight,
+      children: items,
     );
   }
 
@@ -630,11 +729,24 @@ class _FileRowTileState extends State<_FileRowTile> {
 }
 
 /// 기준 대비 바뀐 파일 한 줄: 이름, 폴더, +N −M, 댓글 수.
+enum _RowKind { plain, conflict, uncommitted, committed }
+
 class _DiffRowTile extends StatelessWidget {
-  const _DiffRowTile({super.key, required this.entry, required this.comments, required this.onTap});
+  const _DiffRowTile({
+    super.key,
+    required this.entry,
+    required this.comments,
+    required this.onTap,
+    this.kind = _RowKind.plain,
+    this.picked = false,
+    this.onPick,
+  });
   final DiffEntry entry;
   final int comments;
   final VoidCallback onTap;
+  final _RowKind kind;
+  final bool picked;
+  final VoidCallback? onPick;
 
   @override
   Widget build(BuildContext context) {
@@ -642,18 +754,26 @@ class _DiffRowTile extends StatelessWidget {
     final path = entry.path;
     final cut = path.lastIndexOf('/');
     final num = F.code(size: 10.5, color: p.muted);
+    final off = kind == _RowKind.uncommitted && !picked;
     return HoverSurface(
       onTap: onTap,
-      padding: const EdgeInsets.symmetric(horizontal: S.s3),
+      padding: EdgeInsets.only(left: kind == _RowKind.plain ? S.s3 : S.s2, right: S.s3),
       child: Row(
         children: [
+          switch (kind) {
+            _RowKind.plain => const SizedBox.shrink(),
+            _RowKind.uncommitted => PickBox(key: ValueKey('ship-pick-$path'), value: picked, onTap: onPick),
+            _RowKind.conflict => SizedBox(width: 18, child: Icon(Icons.error, size: 13, color: p.bad)),
+            _RowKind.committed => SizedBox(width: 18, child: Icon(Icons.check, size: 12, color: p.faint)),
+          },
+          if (kind != _RowKind.plain) const SizedBox(width: S.s1 + 2),
           Expanded(
             child: Text.rich(
               TextSpan(
                 children: [
                   TextSpan(
                     text: path.substring(cut + 1),
-                    style: F.text(size: 12.5, color: p.fg2),
+                    style: F.text(size: 12.5, color: off ? p.faint : p.fg2),
                   ),
                   if (cut > 0)
                     TextSpan(
@@ -672,7 +792,13 @@ class _DiffRowTile extends StatelessWidget {
             Text('$comments', style: F.text(size: 10.5, color: p.accent)),
             const SizedBox(width: S.s1 + 2),
           ],
-          if (entry.binary)
+          if (kind == _RowKind.uncommitted && entry.status == 'added') ...[
+            Text(L.shipNewFile, style: F.text(size: 10.5, color: p.ready)),
+            const SizedBox(width: S.s1 + 2),
+          ],
+          if (kind == _RowKind.conflict)
+            const SizedBox.shrink()
+          else if (entry.binary)
             Text('bin', style: num)
           else ...[
             if (entry.added > 0) Text('+${entry.added}', style: num.copyWith(color: p.ready)),
@@ -745,6 +871,83 @@ class _ChangedOnlyToggle extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 묶음 머리: 이름, 개수, 커밋 안 함이면 모두 고르는 칸.
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader({
+    super.key,
+    required this.title,
+    required this.count,
+    required this.bad,
+    required this.pick,
+    required this.showPick,
+    required this.onPick,
+  });
+  final String title;
+  final int count;
+  final bool bad;
+  final bool? pick;
+  final bool showPick;
+  final VoidCallback onPick;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Padding(
+      padding: const EdgeInsets.only(left: S.s2, right: S.s3, top: 4),
+      child: Row(
+        children: [
+          if (showPick) PickBox(key: const ValueKey('ship-pick-all'), value: pick, onTap: onPick) else const SizedBox(width: 18),
+          const SizedBox(width: S.s1 + 2),
+          Text(title, style: F.title(size: 12, color: bad ? p.bad : p.fg2)),
+          const SizedBox(width: 5),
+          Text('$count', style: F.text(size: 11.5, color: p.faint)),
+        ],
+      ),
+    );
+  }
+}
+
+/// 작은 고르는 칸. [value] null = 일부만.
+class PickBox extends StatelessWidget {
+  const PickBox({super.key, required this.value, required this.onTap});
+  final bool? value;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final on = value != false;
+    return Semantics(
+      checked: value == true,
+      mixed: value == null,
+      button: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: SizedBox(
+            width: 18,
+            height: 18,
+            child: Center(
+              child: Container(
+                width: 13,
+                height: 13,
+                decoration: BoxDecoration(
+                  color: on ? p.accent : null,
+                  borderRadius: BorderRadius.circular(math.min(R.xs, 4)),
+                  border: Border.all(color: on ? p.accent : p.faint, width: 1.4),
+                ),
+                child: on ? Icon(value == null ? Icons.remove : Icons.check, size: 10, color: p.onBrand) : null,
+              ),
+            ),
+          ),
         ),
       ),
     );

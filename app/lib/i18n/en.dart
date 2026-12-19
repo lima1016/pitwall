@@ -4,6 +4,7 @@
 import '../api/accounts_types.dart';
 import '../api/maintenance.dart';
 import '../api/project_types.dart' show CleanBlock;
+import '../api/ship_types.dart' show ShipOperation;
 import '../api/team_types.dart' show DeliveryState;
 import '../api/types.dart';
 import '../platform.dart';
@@ -596,6 +597,98 @@ class EnStrings extends Strings {
   final diffCompareWith = 'Compare with';
   @override
   final diffAuto = 'auto';
+  @override
+  final shipStepCommit = 'Commit';
+  @override
+  final shipStepPush = 'Push';
+  @override
+  final shipStepPr = 'PR';
+  @override
+  final shipStepCi = 'CI';
+  @override
+  final shipUncommitted = 'Uncommitted';
+  @override
+  final shipCommitted = 'Committed';
+  @override
+  final shipConflicts = 'Conflicts';
+  @override
+  final shipNewFile = 'new';
+  @override
+  final shipMessageHint = 'Commit message';
+  @override
+  String shipFiles(int n) => n == 1 ? '1 file' : '$n files';
+  @override
+  final shipCommit = 'Commit';
+  @override
+  final shipCommitAndPush = 'Commit and push';
+  @override
+  final shipPush = 'Push';
+  @override
+  String shipPushAsk(String target) => 'Push to $target?';
+  @override
+  final shipCancel = 'Cancel';
+  @override
+  final shipPrTitle = 'Title';
+  @override
+  String shipPrBase(String base) => 'into $base';
+  @override
+  final shipDraft = 'Draft';
+  @override
+  final shipCreatePr = 'Create PR';
+  @override
+  final shipCiPending = 'Checks running';
+  @override
+  final shipCiPass = 'Checks passed';
+  @override
+  String shipCiFail(int n) => '$n checks failed';
+  @override
+  final shipHandOff = 'Hand to session';
+  @override
+  String shipInProgress(ShipOperation? op, int conflicts) =>
+      '${_op(op)} in progress${conflicts > 0 ? ' · $conflicts conflicts' : ''}';
+  @override
+  String shipBehind(int behind) =>
+      behind > 0 ? 'Push rejected: $behind new commits on the remote' : 'Push rejected: the remote is ahead';
+  @override
+  String shipFailed(String action, String? code, String? detail) {
+    final what = switch (action) {
+      'commit' => 'Commit failed',
+      'push' => 'Push failed',
+      _ => 'PR not created',
+    };
+    final why = switch (code) {
+      'not_changed' => 'files changed, reload',
+      'in_progress' => 'merge in progress',
+      'nothing' => 'nothing to commit',
+      'busy' => 'another git command is running',
+      'detached' => 'no branch',
+      'no_remote' => 'no remote',
+      'auth' => 'authentication failed',
+      'network' => 'cannot reach the remote',
+      'no_gh' => 'gh is not installed',
+      'not_github' => 'not a GitHub repository',
+      'exists' => 'a PR already exists',
+      'not_pushed' => 'push first',
+      _ => detail?.split('\n').lastWhere((l) => l.trim().isNotEmpty, orElse: () => '') ?? '',
+    };
+    return why.isEmpty ? what : '$what: $why';
+  }
+
+  @override
+  String shipHandOffConflict(ShipOperation? op, List<String> files) => [
+    'The ${_op(op).toLowerCase()} stopped with conflicts. Please resolve them and continue.',
+    for (final f in files) '- $f',
+  ].join('\n');
+  @override
+  String shipHandOffBehind(String target) =>
+      'The push was rejected: $target has commits this branch does not. Please bring them in and tell me (no force push).';
+
+  String _op(ShipOperation? op) => switch (op) {
+    ShipOperation.rebase => 'Rebase',
+    ShipOperation.cherryPick => 'Cherry-pick',
+    ShipOperation.revert => 'Revert',
+    _ => 'Merge',
+  };
   @override
   String includeSkipped(int n) => "Couldn't copy $n .worktreeinclude ${n == 1 ? 'item' : 'items'}";
   @override

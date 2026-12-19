@@ -4,6 +4,7 @@
 import '../api/accounts_types.dart';
 import '../api/maintenance.dart';
 import '../api/project_types.dart' show CleanBlock;
+import '../api/ship_types.dart' show ShipOperation;
 import '../api/team_types.dart' show DeliveryState;
 import '../api/types.dart';
 import '../platform.dart';
@@ -589,6 +590,96 @@ class KoStrings extends Strings {
   final diffCompareWith = '비교 기준';
   @override
   final diffAuto = '자동';
+  @override
+  final shipStepCommit = '커밋';
+  @override
+  final shipStepPush = '푸시';
+  @override
+  final shipStepPr = 'PR';
+  @override
+  final shipStepCi = 'CI';
+  @override
+  final shipUncommitted = '커밋 안 함';
+  @override
+  final shipCommitted = '커밋함';
+  @override
+  final shipConflicts = '충돌';
+  @override
+  final shipNewFile = '새 파일';
+  @override
+  final shipMessageHint = '커밋 메시지';
+  @override
+  String shipFiles(int n) => '$n개 파일';
+  @override
+  final shipCommit = '커밋';
+  @override
+  final shipCommitAndPush = '커밋하고 푸시';
+  @override
+  final shipPush = '푸시';
+  @override
+  String shipPushAsk(String target) => '$target에 올릴까요?';
+  @override
+  final shipCancel = '취소';
+  @override
+  final shipPrTitle = '제목';
+  @override
+  String shipPrBase(String base) => '기준 $base';
+  @override
+  final shipDraft = '초안';
+  @override
+  final shipCreatePr = 'PR 만들기';
+  @override
+  final shipCiPending = '검사 중';
+  @override
+  final shipCiPass = '검사 통과';
+  @override
+  String shipCiFail(int n) => '검사 실패 $n';
+  @override
+  final shipHandOff = '세션에 맡기기';
+  @override
+  String shipInProgress(ShipOperation? op, int conflicts) =>
+      '${_op(op)} 중${conflicts > 0 ? ' · 충돌 $conflicts' : ''}';
+  @override
+  String shipBehind(int behind) => behind > 0 ? '푸시 못 함: 원격에 받지 않은 커밋 $behind개' : '푸시 못 함: 원격이 앞서 있음';
+  @override
+  String shipFailed(String action, String? code, String? detail) {
+    final what = switch (action) {
+      'commit' => '커밋 못 함',
+      'push' => '푸시 못 함',
+      _ => 'PR 못 만듦',
+    };
+    final why = switch (code) {
+      'not_changed' => '목록이 바뀜, 다시 읽기',
+      'in_progress' => '합치는 중',
+      'nothing' => '커밋할 변경 없음',
+      'busy' => '다른 git 작업 중',
+      'detached' => '브랜치 없음',
+      'no_remote' => '원격 없음',
+      'auth' => '인증 실패',
+      'network' => '연결 실패',
+      'no_gh' => 'gh 없음',
+      'not_github' => 'GitHub 저장소 아님',
+      'exists' => 'PR이 이미 있음',
+      'not_pushed' => '먼저 푸시',
+      _ => detail?.split('\n').lastWhere((l) => l.trim().isNotEmpty, orElse: () => '') ?? '',
+    };
+    return why.isEmpty ? what : '$what: $why';
+  }
+
+  @override
+  String shipHandOffConflict(ShipOperation? op, List<String> files) => [
+    '${_op(op)} 중 충돌이 났어. 충돌을 풀고 계속해 줘.',
+    for (final f in files) '- $f',
+  ].join('\n');
+  @override
+  String shipHandOffBehind(String target) => '푸시가 거절됐어: $target에 받지 않은 커밋이 있어. 받아서 합친 뒤 알려 줘(force 푸시는 하지 마).';
+
+  String _op(ShipOperation? op) => switch (op) {
+    ShipOperation.rebase => '리베이스',
+    ShipOperation.cherryPick => '체리픽',
+    ShipOperation.revert => '되돌리기',
+    _ => '합치기',
+  };
   @override
   String includeSkipped(int n) => '.worktreeinclude 항목 $n개를 복사하지 못함';
   @override

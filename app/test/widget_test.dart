@@ -12,7 +12,9 @@ import 'package:pitwall_app/api/file_types.dart';
 import 'package:pitwall_app/api/hooks_types.dart';
 import 'package:pitwall_app/api/launch_types.dart';
 import 'package:pitwall_app/api/project_types.dart' show CleanableReport, GitSummary, WorktreeRemoved;
+import 'package:pitwall_app/api/pr_types.dart' show PrChip;
 import 'package:pitwall_app/api/restore_types.dart' show HistoryEntry, Resumable;
+import 'package:pitwall_app/api/ship_types.dart';
 import 'package:pitwall_app/api/runtime.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
@@ -136,6 +138,49 @@ class FakeController extends BoardController {
     return f == null
         ? super.fetchFileDiff(projectId, root, path, base: base, oldPath: oldPath)
         : f(root, path, base);
+  }
+
+  /// 있으면 내보내기(M6.2-2)를 서버 대신 한다. [onShip]이 없으면 상태 읽기가 실패해 묶음·카드가 없다.
+  Future<ShipState> Function(String root)? onShip;
+  final shipCommits = <(String root, List<String> paths, String message)>[];
+  final shipPushes = <String>[];
+  final shipPrs = <({String base, String title, bool draft})>[];
+  Object? shipCommitError;
+  Object? shipPushError;
+  PrChip? pr;
+  final handOffs = <(String key, String text)>[];
+
+  @override
+  Future<ShipState> fetchShip(String projectId, String root) {
+    final f = onShip;
+    return f == null ? super.fetchShip(projectId, root) : f(root);
+  }
+
+  @override
+  Future<void> shipCommit(String projectId, String root, List<String> paths, String message) async {
+    shipCommits.add((root, paths, message));
+    if (shipCommitError case final e?) throw e;
+  }
+
+  @override
+  Future<void> shipPush(String projectId, String root) async {
+    shipPushes.add(root);
+    if (shipPushError case final e?) throw e;
+  }
+
+  @override
+  Future<String?> shipPr(String projectId, String root, {required String base, required String title, bool draft = false}) async {
+    shipPrs.add((base: base, title: title, draft: draft));
+    return 'https://github.com/o/r/pull/1';
+  }
+
+  @override
+  Future<PrChip?> fetchPr(String sessionId, {bool refresh = false}) async => pr;
+
+  @override
+  Future<bool> sendToSession(Session s, String root, String message) async {
+    handOffs.add((s.key, message));
+    return true;
   }
 
   /// 있으면 그림 원본을 서버 대신 준다.
