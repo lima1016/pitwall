@@ -7,7 +7,7 @@
 // 권한 응답은 칸 안 버튼을 눌렀을 때만 보낸다.
 // 앱 자체 단축키는 두지 않는다. 키는 모두 Claude Code(터미널)로 간다 (13장 2026-12-01).
 
-import 'dart:async' show Timer;
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart' show GestureBinding, PointerScrollEvent, PointerSignalEvent;
@@ -34,7 +34,8 @@ import 'session_card.dart' show promptSnippet;
 import 'session_rename_dialog.dart';
 import 'slop_draggable.dart';
 import 'terminal_keep.dart' show TerminalKeep;
-import 'terminal_pane.dart' show TerminalSlack, TerminalSlackScope, tabShortcutDigit;
+import 'stop_confirm.dart' show confirmTabStop;
+import 'terminal_pane.dart' show TerminalFontScope, TerminalSlack, TerminalSlackScope, tabShortcutDigit;
 import 'title_bar.dart' show WindowDragArea;
 import 'top_bar.dart' show WindowStripScope, WindowStripTrailing;
 
@@ -875,13 +876,20 @@ class _PaneDropTargetState extends State<_PaneDropTarget> {
 }
 
 /// 탭 닫기. 탭 ×, 가운데 버튼, 메뉴의 닫기가 부르는 한 곳.
-/// owned 살아 있음 = 확인 없이 바로 중지(orca처럼, 2026-12-03), 끝남 = 보드에서 지우기, 그 밖(모르는 origin) = 탭만 닫기.
+/// owned 살아 있음 = 확인 뒤 중지(orca, [다시 묻지 않기]로 끄면 바로), 끝남 = 보드에서 지우기, 그 밖(모르는 origin) = 탭만 닫기.
 /// 닫은 탭은 다시 열 때([BoardController.openSession])까지 칸에 다시 붙지 않는다. 권한 응답은 보내지 않는다.
 Future<void> closeFocusTab(BuildContext context, BoardController c, Session s) async {
   // 잠든 탭: 서버에 없는 세션이다. 탭만 닫고 [기록] 탭 [끊김] 줄에는 남긴다.
   if (c.isSleeping(s.key)) return c.hideTab(s.key);
   if (s.canStop) {
     if (c.isStopping(s)) return;
+    final settings = TerminalFontScope.maybeOf(context);
+    if (settings == null || settings.confirmTabStop) {
+      final answer = await confirmTabStop(context, s);
+      if (answer == null) return;
+      if (answer.dontAsk) unawaited(settings?.setConfirmTabStop(false));
+      if (c.isStopping(s)) return;
+    }
     // stop이 실패했으면(오류 배너, 연결 없음 포함) 탭을 남겨 다시 시도할 수 있게 한다.
     if (await c.stopSession(s)) c.hideTab(s.key);
     return;
@@ -1018,7 +1026,6 @@ class _TabState extends State<_Tab> {
     final p = context.pal;
     final s = widget.session;
     final current = widget.current;
-    final waiting = s.status.isWaiting;
     final asleep = _asleep;
     final statusText = asleep ? L.tabSleeping : L.status(s.status);
     // 다른 탭의 ×는 자리만 차지한다(올렸을 때 탭 폭이 흔들리지 않게).
@@ -1066,7 +1073,15 @@ class _TabState extends State<_Tab> {
                 if (asleep)
                   Icon(Icons.bedtime_outlined, key: ValueKey('focus-tab-asleep-${s.key}'), size: 12, color: p.muted)
                 else
-                  StatusGlyph(key: ValueKey('focus-tab-status-${s.key}'), s.status, size: 12),
+                  // 안 본 점은 상태 아이콘 위에 얹는다(orca): 생기고 사라져도 탭 폭이 그대로다.
+                  Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      StatusGlyph(key: ValueKey('focus-tab-status-${s.key}'), s.status, size: 12),
+                      if (widget.unseen)
+                        Positioned(right: -3, top: -3, child: UnseenDot(key: ValueKey('unseen-tab-${s.key}'))),
+                    ],
+                  ),
                 const SizedBox(width: S.s1 + 2),
                 AgentLogo(s.agent, key: ValueKey('agent-logo-${s.key}'), size: 12),
                 const SizedBox(width: S.s1 + 1),
@@ -1076,22 +1091,11 @@ class _TabState extends State<_Tab> {
                     s.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: F.text(
-                      size: 12.5,
-                      weight: current ? 590 : 510,
-                      color: current ? p.fg : p.muted,
-                    ),
+                    // 굵기는 하나로: 고를 때 글자 폭이 바뀌면 옆 탭이 밀린다. 고른 탭은 배경·밑줄로 구분한다.
+                    style: F.text(size: 12.5, weight: 510, color: current ? p.fg : p.muted),
                   ),
                 ),
-                if (widget.unseen) ...[
-                  const SizedBox(width: S.s1 + 1),
-                  UnseenDot(key: ValueKey('unseen-tab-${s.key}')),
-                ],
-                // 대기 상태는 색만으로 구분하지 않게 라벨도 붙인다.
-                if (waiting) ...[
-                  const SizedBox(width: S.s1 + 2),
-                  Text(L.status(s.status), style: F.text(size: 11, weight: 590, color: p.hot)),
-                ],
+                // 상태 글자는 붙이지 않는다(모양 아이콘 + 툴팁, orca·herdr). 폭이 바뀌면 옆 탭이 밀린다.
                 const SizedBox(width: S.s1),
                 close,
               ],

@@ -717,7 +717,9 @@ void main() {
 
     testWidgets('탭을 닫으면 숨은 터미널을 뗀다', (tester) async {
       windows();
-      final c = await pumpApp(tester, sessions: [owned('taga1111'), owned('tagc3333')]);
+      final theme = ThemeController(SettingsStore(null));
+      await theme.setConfirmTabStop(false);
+      final c = await pumpApp(tester, theme: theme, sessions: [owned('taga1111'), owned('tagc3333')]);
       connectFakeSocket(c);
       c.openSession(c.board.byKey('taga1111')!);
       await tester.pump();
@@ -1230,6 +1232,26 @@ void main() {
       expect(find.byTooltip(ko.tabCloseDismiss), findsOneWidget);
     });
 
+    testWidgets('상태·선택이 바뀌어도 탭 폭이 그대로다 (orca·herdr: 상태는 아이콘만)', (tester) async {
+      windows();
+      final a = owned('taga1111');
+      final b = owned('tagb2222');
+      final c = await pumpApp(tester, sessions: [a, b]);
+      connectFakeSocket(c);
+      await open(tester, b.key);
+      await open(tester, a.key);
+      final width = tester.getSize(tabOf(b.key)).width;
+      for (final status in [Status.needsPermission, Status.needsInput, Status.idle]) {
+        c.board.replace(projects, [a, owned(b.key, status: status)]);
+        c.debugSet(status: ConnectionStatus.open);
+        await tester.pump();
+        expect(tester.getSize(tabOf(b.key)).width, width, reason: '$status');
+        expect(find.descendant(of: tabOf(b.key), matching: find.text(ko.status(status))), findsNothing);
+      }
+      await open(tester, b.key);
+      expect(tester.getSize(tabOf(b.key)).width, width, reason: '고른 탭도 같은 폭');
+    });
+
     testWidgets('마우스를 올린 탭에도 ×가 보인다', (tester) async {
       await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
       await open(tester, 'obsa1111');
@@ -1241,16 +1263,51 @@ void main() {
       expect(closeOf('obsb2222'), findsOneWidget);
     });
 
-    testWidgets('owned 살아 있음: × → 확인창 없이 바로 중지 1건 (orca처럼)', (tester) async {
+    Future<void> confirmStop(WidgetTester tester, {bool dontAsk = false}) async {
+      expect(find.text(ko.stopConfirmButton), findsOneWidget, reason: '확인창');
+      if (dontAsk) await tester.tap(find.byKey(const ValueKey('stop-dont-ask')));
+      await tester.pump();
+      await tester.tap(find.text(ko.stopConfirmButton));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('owned 살아 있음: × → 확인창, [중지]를 눌러야 중지 1건 (orca처럼)', (tester) async {
       windows();
       final c = await pumpApp(tester, sessions: [owned('taga1111'), session('obsb2222')]);
       connectFakeSocket(c);
       await open(tester, 'taga1111');
       await tester.tap(closeOf('taga1111'));
       await tester.pumpAndSettle();
-      expect(find.text(ko.stopConfirmButton), findsNothing, reason: '확인창은 없다');
+      expect(c.stops, isEmpty, reason: '묻기 전에는 중지하지 않는다');
+      await tester.tap(find.text(ko.permCancel));
+      await tester.pumpAndSettle();
+      expect(c.stops, isEmpty);
+      expect(tabOf('taga1111'), findsOneWidget, reason: '취소하면 탭이 그대로');
+
+      await tester.tap(closeOf('taga1111'));
+      await tester.pumpAndSettle();
+      await confirmStop(tester);
       expect(c.stops, ['taga1111']);
       expect(c.answers, isEmpty);
+    });
+
+    testWidgets('다시 묻지 않기: 저장하고 다음부터 확인창 없이 바로 중지', (tester) async {
+      windows();
+      final theme = ThemeController(SettingsStore(null));
+      final c = await pumpApp(tester, theme: theme, sessions: [owned('taga1111'), owned('tagb2222')]);
+      connectFakeSocket(c);
+      await open(tester, 'taga1111');
+      await tester.tap(closeOf('taga1111'));
+      await tester.pumpAndSettle();
+      await confirmStop(tester, dontAsk: true);
+      expect(c.stops, ['taga1111']);
+      expect(theme.confirmTabStop, isFalse);
+
+      await open(tester, 'tagb2222');
+      await tester.tap(closeOf('tagb2222'));
+      await tester.pumpAndSettle();
+      expect(find.text(ko.stopConfirmButton), findsNothing);
+      expect(c.stops, ['taga1111', 'tagb2222']);
     });
 
     testWidgets('중지가 실패하면 탭은 남는다', (tester) async {
@@ -1261,16 +1318,18 @@ void main() {
       await open(tester, 'taga1111');
       await tester.tap(closeOf('taga1111'));
       await tester.pumpAndSettle();
+      await confirmStop(tester);
       expect(c.stops, ['taga1111']);
       expect(tabOf('taga1111'), findsOneWidget);
     });
 
-    testWidgets('가운데 버튼 = ×: owned면 바로 중지', (tester) async {
+    testWidgets('가운데 버튼 = ×: owned면 확인 뒤 중지', (tester) async {
       windows();
       final c = await pumpApp(tester, sessions: [session('obsa1111'), owned('tagb2222')]);
       connectFakeSocket(c);
       await open(tester, 'obsa1111');
       await middleClick(tester, 'tagb2222');
+      await confirmStop(tester);
       expect(c.stops, ['tagb2222']);
       expect(c.focused?.key, 'obsa1111', reason: '지금 탭이 아니면 지금 세션은 그대로');
     });
@@ -1290,6 +1349,7 @@ void main() {
       await open(tester, 'obsa1111');
       await tester.tap(closeOf('obsa1111'));
       await tester.pumpAndSettle();
+      await confirmStop(tester);
       expect(c.focused, isNull);
       expect(find.byKey(const ValueKey('card-obsa1111')), findsOneWidget);
     });
@@ -1300,6 +1360,7 @@ void main() {
       await moveToSplit(tester, 'obsb2222', ko.splitRight);
       await tester.tap(closeOf('obsb2222'));
       await tester.pumpAndSettle();
+      await confirmStop(tester);
       expect(panes, findsOneWidget);
       expect(c.focused?.key, 'obsa1111');
     });

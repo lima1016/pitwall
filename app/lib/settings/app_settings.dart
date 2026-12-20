@@ -203,6 +203,7 @@ class SettingsStore
   Future<void> savePalette(PaletteChoice choice) => _save('palette', choice.wire);
 
   bool get confirmExit => _read()?['confirm_exit'] != false;
+  bool get confirmTabStop => _read()?['confirm_tab_stop'] != false;
   bool get restoreTabs => _read()?['restore_tabs'] != false;
   int? get terminalTransparency => switch (_read()?['terminal_transparency']) {
     final int v when v >= 0 && v <= 100 => v,
@@ -661,10 +662,22 @@ class ThemeController extends ChangeNotifier {
       _performance = _store.performance,
       _showArt = _store.showArt,
       _restoreTabs = _store.restoreTabs,
-      _confirmExit = _store.confirmExit;
+      _confirmExit = _store.confirmExit,
+      _confirmTabStop = _store.confirmTabStop;
 
   bool _confirmExit;
   bool get confirmExit => _confirmExit;
+
+  /// 탭 ×·가운데 버튼으로 살아 있는 세션을 닫을 때 묻는다(orca, 확인창의 [다시 묻지 않기]로 끈다).
+  bool _confirmTabStop;
+  bool get confirmTabStop => _confirmTabStop;
+
+  Future<void> setConfirmTabStop(bool v) async {
+    if (_confirmTabStop == v) return;
+    _confirmTabStop = v;
+    notifyListeners();
+    await _store._save('confirm_tab_stop', v);
+  }
   bool _restoreTabs;
   bool get restoreTabs => _restoreTabs;
 

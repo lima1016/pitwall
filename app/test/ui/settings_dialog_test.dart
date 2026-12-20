@@ -630,6 +630,7 @@ void main() {
   testWidgets('여러 낱말 검색과 일반 기본값 복원은 다른 메뉴를 유지한다', (tester) async {
     final theme = ThemeController(SettingsStore(null));
     await theme.setConfirmExit(false);
+    await theme.setConfirmTabStop(false);
     await theme.setSpacing(LineSpacing.wide);
     await pumpApp(tester, theme: theme);
     await openSettings(tester);
@@ -641,10 +642,12 @@ void main() {
     await tester.tap(find.text(ko.resetDefaults));
     await tester.pumpAndSettle();
     expect(theme.confirmExit, isTrue);
+    expect(theme.confirmTabStop, isTrue);
     expect(tester.widget<PwButton>(find.byKey(const ValueKey('settings-reset'))).onPressed, isNull);
     await tester.tap(find.byKey(const ValueKey('settings-undo')));
     await tester.pumpAndSettle();
     expect(theme.confirmExit, isFalse);
+    expect(theme.confirmTabStop, isFalse);
     expect(find.byKey(const ValueKey('settings-undo')), findsNothing);
     expect(theme.spacing, LineSpacing.wide);
   });

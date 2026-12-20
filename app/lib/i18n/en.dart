@@ -301,6 +301,8 @@ class EnStrings extends Strings {
   @override
   final stopConfirmButton = 'Stop';
   @override
+  final dontAskAgain = "Don't ask again";
+  @override
   String stopFailed(String m) => 'Could not stop the session: $m';
   @override
   final sessionDismiss = 'Remove from board';
@@ -2156,6 +2158,10 @@ class EnStrings extends Strings {
   final confirmExit = 'Confirm before closing';
   @override
   final confirmHint = 'When off, closing the window leaves active sessions and their server running.';
+  @override
+  final confirmTabStop = 'Confirm before closing a tab';
+  @override
+  final confirmTabStopHint = 'When off, a tab\'s × stops its session right away.';
   @override
   final appearance = 'Appearance';
   @override
