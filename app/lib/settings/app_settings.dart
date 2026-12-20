@@ -31,6 +31,7 @@ import '../state/jira_query.dart';
 import '../state/jira_team.dart';
 import '../state/jira_workspace.dart';
 import '../state/split_layout.dart';
+import '../state/view_prefs.dart';
 import '../update/release_notes.dart' show WhatsNewStore;
 import 'app_dir.dart';
 
@@ -111,7 +112,7 @@ File? settingsFile(Map<String, String> env, {bool? macos}) {
 }
 
 class SettingsStore
-    implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore, WhatsNewStore, AgentStore, CodexReviewStore, ClaudePermissionStore {
+    implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore, WhatsNewStore, AgentStore, CodexReviewStore, ClaudePermissionStore, ViewPrefsStore {
   SettingsStore(this.file);
   final saveFailed = ValueNotifier(false);
 
@@ -302,6 +303,33 @@ class SettingsStore
         if (e.key.isNotEmpty) e.key: e.value.wire,
     },
   });
+
+  @override
+  bool loadBoardList() => _read()?['board_list'] == true;
+
+  @override
+  Future<void> saveBoardList(bool v) => _updateAll(
+    (old) => {
+      for (final e in (old ?? const <String, Object?>{}).entries)
+        if (e.key != 'board_list') e.key: e.value,
+      if (v) 'board_list': true,
+    },
+  );
+
+  @override
+  bool? loadRightPanel() => switch (_read()?['right_panel']) {
+    final bool v => v,
+    _ => null,
+  };
+
+  @override
+  Future<void> saveRightPanel(bool? v) => _updateAll(
+    (old) => {
+      for (final e in (old ?? const <String, Object?>{}).entries)
+        if (e.key != 'right_panel') e.key: e.value,
+      'right_panel': ?v,
+    },
+  );
 
   @override
   Agent loadLastAgent() => Agent.parse(_read()?['last_agent']);

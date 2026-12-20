@@ -77,7 +77,7 @@ void main() {
     expect(c.projectHome, isNull);
   });
 
-  test('분할 중: 다른 프로젝트는 그 프로젝트 배치로. 같은 프로젝트로 돌아오면 나눈 그대로, 이미 칸에 있으면 그 칸을 활성', () {
+  test('분할 중: 다른 프로젝트는 그 프로젝트 배치로. 같은 프로젝트로 돌아오면 나눈 그대로, 보던 칸이 활성', () {
     final c = controller([
       s('a'),
       s('b', status: Status.needsInput),
@@ -98,7 +98,8 @@ void main() {
     c.openProject('p1');
     expect(c.split, same(layout));
     expect(c.split!.visibleKeys, ['a', 'b']);
-    expect(c.split!.activeId, second, reason: 'b(입력 대기)가 이미 열린 칸을 활성');
+    expect(c.split!.activeId, first, reason: '대기 세션(b)이 있어도 보던 칸(a)으로 돌아온다 (orca)');
+    expect(second, isNot(first));
   });
 
   test('분할 중 살아 있는 세션이 없는 프로젝트를 누르면 빈 화면', () {
@@ -110,5 +111,25 @@ void main() {
     expect(c.projectHome, 'p2');
     c.openSession(c.board.byKey('b')!);
     expect(c.split!.paneIds.length, 2, reason: '배치는 프로젝트마다 남는다 (2026-12-03)');
+  });
+
+  test('프로젝트로 돌아오면 최근 갱신된 탭이 아니라 보던 탭을 연다 (orca)', () {
+    final c = controller([s('a'), s('b'), s('w', project: 'p2')]);
+    c.openSession(c.board.byKey('a')!);
+    c.openSession(c.board.byKey('b')!);
+    c.openProject('p2');
+    c.board.apply(SessionUpserted(s('a', status: Status.needsPermission)));
+    c.openProject('p1');
+    expect(c.focused?.key, 'b');
+  });
+
+  test('보던 탭이 끝났으면 지금 규칙(대기 > 최근 활동)으로 고른다', () {
+    final c = controller([s('a'), s('b'), s('w', project: 'p2')]);
+    c.openSession(c.board.byKey('b')!);
+    c.openProject('p2');
+    c.board.apply(SessionUpserted(s('b', status: Status.ended)));
+    c.board.apply(SessionUpserted(s('a', status: Status.needsInput)));
+    c.openProject('p1');
+    expect(c.focused?.key, 'a');
   });
 }

@@ -46,6 +46,7 @@ import 'review.dart' as review_lib show sendReview, sendReviewText;
 import 'split_layout.dart';
 import 'status_groups.dart';
 import 'team_state.dart';
+import 'view_prefs.dart';
 
 enum ConnectionStatus { connecting, open, reconnecting, serverDown }
 
@@ -225,7 +226,10 @@ class BoardController extends ChangeNotifier {
   /// 고르는 규칙은 [pickProjectSession](승인 대기 > 입력 대기 > 최근 활동). 분할 중이면 [openSession] 규칙.
   /// 살아 있는 세션이 없으면 크게 보기를 닫고 프로젝트 빈 화면(거르기는 그 프로젝트).
   void openProject(String projectId) {
-    final target = pickProjectSession(board.sessions, projectId);
+    // 보던 탭이 살아 있으면 그 탭(orca). 대기 세션으로 가는 길은 인박스·[다음 대기] 칩.
+    final last = _layouts[projectId]?.activeKey;
+    final kept = last == null ? null : board.byKey(last);
+    final target = kept != null && !kept.status.isFinished ? kept : pickProjectSession(board.sessions, projectId);
     if (target != null) {
       _projectHome = null;
       _filter = const AllFilter();
@@ -665,7 +669,16 @@ class BoardController extends ChangeNotifier {
     _notify();
   }
 
-  // ---- 보드 필터와 보기. 크게 보기를 다녀와도 남는다. 저장하지 않는다. ----
+  // ---- 보드 필터와 보기. 크게 보기를 다녀와도 남는다. 보기(카드/목록)만 저장한다. ----
+
+  /// 보기·오른쪽 패널 저장소. 없으면(테스트) 저장하지 않는다.
+  ViewPrefsStore? get viewPrefs => _viewPrefs;
+  ViewPrefsStore? _viewPrefs;
+  set viewPrefs(ViewPrefsStore? store) {
+    _viewPrefs = store;
+    _boardList = store?.loadBoardList() ?? false;
+    _rightPanel = store?.loadRightPanel();
+  }
 
   StatusGroup? _boardGroup;
   bool _boardList = false;
@@ -685,10 +698,11 @@ class BoardController extends ChangeNotifier {
   void setBoardList(bool v) {
     if (v == _boardList) return;
     _boardList = v;
+    unawaited(_viewPrefs?.saveBoardList(v));
     _notify();
   }
 
-  // ---- 크게 보기 오른쪽 패널. 저장하지 않는다. ----
+  // ---- 크게 보기 오른쪽 패널. 열림만 저장한다(탭은 저장하지 않는다). ----
 
   bool? _rightPanel;
 
@@ -698,6 +712,7 @@ class BoardController extends ChangeNotifier {
   void setRightPanel(bool open) {
     if (open == _rightPanel) return;
     _rightPanel = open;
+    unawaited(_viewPrefs?.saveRightPanel(open));
     _notify();
   }
 
