@@ -526,7 +526,6 @@ abstract class Strings {
   String get stopAllTitle;
   String get stopAllBody;
   String get stopAllFailed;
-  String get stopAllNoServer;
   String get stopAllRunning;
 
   // Windows 알림

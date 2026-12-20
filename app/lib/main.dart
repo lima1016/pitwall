@@ -265,16 +265,12 @@ class PitwallApp extends StatelessWidget {
           expandVersions: expand,
           onStopAll: sup != null && sup.ownsServer
               ? () async {
-                  final title = switch (await sup.stopAll()) {
-                    StopAllResult.stopped => null,
-                    StopAllResult.noServer => L.stopAllNoServer,
-                    StopAllResult.listFailed => L.stopAllFailed,
-                  };
-                  if (title == null) {
+                  // 서버가 이미 꺼졌으면(noServer) 끌 세션도 없다: 평소처럼 닫는다.
+                  if (await sup.stopAll() != StopAllResult.listFailed) {
                     await ServicesBinding.instance.exitApplication(AppExitType.required);
                   } else if (context.mounted) {
                     NoticeScope.read(context)?.show(
-                      AppNotice(id: 'stop-all-failed', title: title, tone: NoticeTone.bad),
+                      AppNotice(id: 'stop-all-failed', title: L.stopAllFailed, tone: NoticeTone.bad),
                     );
                   }
                 }

@@ -1077,8 +1077,6 @@ class KoStrings extends Strings {
   @override
   final stopAllFailed = '세션 목록을 읽지 못해 아무것도 끄지 않았습니다.';
   @override
-  final stopAllNoServer = '앱이 띄운 서버가 이미 꺼졌습니다.';
-  @override
   final stopAllRunning = '종료하는 중…';
 
   // Windows 알림. 세션 이름과 상태만 쓴다. 프롬프트·도구 입력은 넣지 않는다.

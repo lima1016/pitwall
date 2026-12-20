@@ -31,6 +31,7 @@ import 'codex_review_settings.dart';
 import 'diag_controls.dart';
 import 'hooks_connect.dart';
 import 'sketchbook.dart';
+import 'terminal_keep.dart' show TerminalKeep;
 import 'terminal_pane.dart' show TerminalPane;
 import 'theme_art.dart' show PanoramaArt, lakeAsset;
 import 'update_dialog.dart';
@@ -676,7 +677,8 @@ class _SettingsDialogState extends State<SettingsDialog> {
         first: true,
         title: L.hiddenTabs,
         hint: L.performanceHint(
-          widget.theme.performance.keep,
+          // 스크롤백이 길면 실제로 붙여 두는 수가 준다.
+          TerminalKeep.capacityFor(widget.theme.performance.keep, widget.theme.terminalScrollback),
           widget.theme.performance.seconds,
           slowOutput: widget.theme.performance != PerformanceMode.smooth,
         ),

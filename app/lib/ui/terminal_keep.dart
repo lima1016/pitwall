@@ -175,7 +175,11 @@ class TerminalKeep {
 
   /// 붙여 둘 숨은 탭 수(칸마다 화면 뒤에 붙여 두는 탭 수도 이 값을 따른다). 스크롤백이 기본보다 길면
   /// 줄 수 × 탭 수가 기본 스크롤백일 때와 비슷하게 줄인다(최소 1). 50k 줄이면 터미널 하나가 100MB 가깝다.
-  int get capacity => (_capacity * terminalScrollbackDefault ~/ _scrollback).clamp(1, _capacity < 1 ? 1 : _capacity);
+  int get capacity => capacityFor(_capacity, _scrollback);
+
+  /// 성능 모드의 [keep]개를 [scrollback] 줄에 맞춰 줄인 수. 설정 화면 안내도 이 값을 보인다.
+  static int capacityFor(int keep, int scrollback) =>
+      (keep * terminalScrollbackDefault ~/ scrollback).clamp(1, keep < 1 ? 1 : keep);
 
   /// 탭이 닫힌 tag를 뗀다.
   void retain(bool Function(String tag) open) {

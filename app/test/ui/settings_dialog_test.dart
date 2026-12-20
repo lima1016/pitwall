@@ -791,6 +791,22 @@ void main() {
     expect(find.byIcon(Icons.timer_outlined), findsNothing);
   });
 
+  testWidgets('스크롤백이 길면 성능 모드 안내의 숨은 탭 수도 실제로 붙여 두는 수로 준다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    await theme.setPerformance(PerformanceMode.smooth);
+    await theme.setTerminalScrollback(10000);
+    await pumpApp(tester, theme: theme);
+    await openSettings(tester);
+    await section(tester, SettingsSection.performance);
+    expect(find.text(ko.performanceHint(4, 60, slowOutput: false)), findsOneWidget);
+    await theme.setTerminalScrollback(50000);
+    await tester.pumpAndSettle();
+    expect(find.text(ko.performanceHint(1, 60, slowOutput: false)), findsOneWidget);
+    await theme.setTerminalScrollback(terminalScrollbackDefault);
+    await tester.pumpAndSettle();
+    expect(find.text(ko.performanceHint(8, 60, slowOutput: false)), findsOneWidget);
+  });
+
   testWidgets('외형과 성능은 각 칸을 열기 전 값으로 따로 되돌린다', (tester) async {
     final theme = ThemeController(SettingsStore(null));
     await pumpApp(tester, theme: theme);
