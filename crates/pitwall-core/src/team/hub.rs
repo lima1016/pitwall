@@ -148,6 +148,8 @@ struct Slot {
     asking: bool,
     /// 바로 앞 입력이 Esc 하나였던 때. 곧이어 한 번 더 오면 입력 줄이 비워진다.
     esc_at: Option<Instant>,
+    /// 채널에 들어옴 줄을 남겼다. 빠질 때 나감 줄은 이때만 남긴다.
+    joined: bool,
 }
 
 impl Slot {
@@ -1650,6 +1652,9 @@ impl TeamHub {
                 return Err(TeamError::NotInTeam);
             }
             let name = session.name.clone().unwrap_or_else(|| session.id.clone());
+            if let Some(slot) = st.slots.get_mut(&tag) {
+                slot.joined = true;
+            }
             st.push_note(
                 &self.bus,
                 team_id,
@@ -1888,6 +1893,27 @@ impl TeamHub {
                 let text = format!("{name} 끝남 · 작업 {} 실패", ids.join(", "));
                 failed = Some((id.clone(), leader, text));
             }
+        }
+        let left = st.slots.get(&tag).filter(|s| s.joined).map(|s| {
+            (
+                s.sid.clone(),
+                s.name.clone().unwrap_or_else(|| s.sid.clone()),
+            )
+        });
+        if let (Some(id), Some((sid, name))) = (&team_id, left) {
+            let why = if expected.is_some() {
+                "removed"
+            } else {
+                "ended"
+            };
+            st.push_note(
+                &self.bus,
+                id,
+                (MessageKind::Leave, None),
+                sid,
+                name,
+                why.into(),
+            );
         }
         if let Some(slot) = st.slots.remove(&tag) {
             if (slot.paste.is_some() || slot.typing)
@@ -2653,7 +2679,7 @@ mod tests {
         /// 들어옴 줄을 뺀 채널 기록.
         fn said(&self) -> Vec<TeamMessage> {
             let mut log = self.hub.messages(&self.team).unwrap();
-            log.retain(|m| m.kind != MessageKind::Join);
+            log.retain(|m| !matches!(m.kind, MessageKind::Join | MessageKind::Leave));
             log
         }
 
@@ -2806,6 +2832,69 @@ mod tests {
         assert_eq!(log[0].from_name.as_deref(), Some("spa"));
         assert!(log[0].to.is_empty() && log[0].deliveries.is_empty());
         assert!(e.writes().is_empty());
+    }
+
+    fn last_leave(e: &Env) -> Option<TeamMessage> {
+        e.hub
+            .messages(&e.team)
+            .unwrap()
+            .into_iter()
+            .rfind(|m| m.kind == MessageKind::Leave)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn removed_member_leaves_removed_note() {
+        let e = Env::new();
+        e.member("sb", "spa");
+        e.hub.remove_member(&e.team, "sb").unwrap();
+        let m = last_leave(&e).expect("나감 줄");
+        assert_eq!(m.text, "removed");
+        assert_eq!(m.from.as_deref(), Some("sb"));
+        assert_eq!(m.from_name.as_deref(), Some("spa"));
+        assert!(m.to.is_empty() && m.deliveries.is_empty());
+        assert!(e.writes().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ended_member_leaves_ended_note() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.status("sb", b, Status::Ended);
+        tokio::time::sleep(END_GRACE * 2).await;
+        assert!(e.hub.team_of(b).is_none());
+        assert_eq!(last_leave(&e).expect("끝남 줄").text, "ended");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn deleted_team_leaves_no_note() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        let mut rx = e.board.subscribe();
+        e.hub.delete(&e.team).unwrap();
+        e.status("sb", b, Status::Ended);
+        tokio::time::sleep(END_GRACE * 2).await;
+        while let Ok(ev) = rx.try_recv() {
+            if let BoardEvent::TeamMessage { message } = ev {
+                assert_ne!(message.kind, MessageKind::Leave);
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn failed_join_leaves_no_note() {
+        let e = Env::new();
+        let b = e.session("sb", Some("spa"));
+        // 들어온 적 없는(들어옴 줄 전) 슬롯이 빠지는 경우.
+        {
+            let mut st = e.hub.lock();
+            st.book
+                .add_member(&e.team, b, &MemberSpec::default())
+                .unwrap();
+            st.slots.entry(b).or_default().sid = "sb".into();
+        }
+        e.hub.leave(b);
+        assert!(e.hub.team_of(b).is_none());
+        assert!(last_leave(&e).is_none());
     }
 
     #[tokio::test(start_paused = true)]
