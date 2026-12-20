@@ -14,111 +14,115 @@ extension _TerminalSection on _SettingsDialogState {
     );
     final opacity = theme.terminalOpacity(p.terminalOpacity);
     final prompt = Text('> ', style: style.copyWith(color: terminal.cyan));
+    // 터미널이 보이면 바꾼 값이 그 터미널에 바로 보이니 미리보기는 터미널이 없을 때만 둔다.
+    final preview = !TerminalPane.anyShown;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Container(
-          decoration: BoxDecoration(
-            color: p.panel,
-            border: Border.all(color: p.lineStrong),
-            borderRadius: BorderRadius.circular(R.md),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                child: Row(
-                  children: [
-                    Icon(Icons.terminal, size: 16, color: p.muted),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(L.terminalExample, style: F.text(size: 12, weight: 590, color: p.fg2)),
-                    ),
-                  ],
+        if (preview) ...[
+          Container(
+            decoration: BoxDecoration(
+              color: p.panel,
+              border: Border.all(color: p.lineStrong),
+              borderRadius: BorderRadius.circular(R.md),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  child: Row(
+                    children: [
+                      Icon(Icons.terminal, size: 16, color: p.muted),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(L.terminalExample, style: F.text(size: 12, weight: 590, color: p.fg2)),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              Stack(
-                children: [
-                  if (opacity < 1) Positioned.fill(child: _art(theme.palette)),
-                  ColoredBox(
-                    key: const ValueKey('terminal-preview-background'),
-                    color: terminal.background.withValues(alpha: opacity),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (_sampleVisible && _previewLines.isEmpty) ...[
+                Stack(
+                  children: [
+                    if (opacity < 1) Positioned.fill(child: _art(theme.palette)),
+                    ColoredBox(
+                      key: const ValueKey('terminal-preview-background'),
+                      color: terminal.background.withValues(alpha: opacity),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (_sampleVisible && _previewLines.isEmpty) ...[
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  prompt,
+                                  Expanded(child: Text('flutter test', style: style)),
+                                ],
+                              ),
+                              Text('✓ ${L.terminalSamplePassed}', style: style.copyWith(color: terminal.green)),
+                            ],
+                            for (final line in _previewLines) ...[
+                              Text(
+                                '> $line',
+                                style: style.copyWith(color: terminal.cyan),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              Text(line, style: style, maxLines: 2, overflow: TextOverflow.ellipsis),
+                            ],
+                            const SizedBox(height: 14),
                             Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 prompt,
-                                Expanded(child: Text('flutter test', style: style)),
-                              ],
-                            ),
-                            Text('✓ ${L.terminalSamplePassed}', style: style.copyWith(color: terminal.green)),
-                          ],
-                          for (final line in _previewLines) ...[
-                            Text(
-                              '> $line',
-                              style: style.copyWith(color: terminal.cyan),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            Text(line, style: style, maxLines: 2, overflow: TextOverflow.ellipsis),
-                          ],
-                          const SizedBox(height: 14),
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              prompt,
-                              Expanded(
-                                child: Focus(
-                                  canRequestFocus: false,
-                                  onKeyEvent: (_, event) {
-                                    if (event is! KeyDownEvent ||
-                                        (event.logicalKey != LogicalKeyboardKey.enter &&
-                                            event.logicalKey != LogicalKeyboardKey.numpadEnter) ||
-                                        !_previewInput.value.composing.isCollapsed) {
-                                      return KeyEventResult.ignored;
-                                    }
-                                    _submitPreview(_previewInput.text);
-                                    return KeyEventResult.handled;
-                                  },
-                                  child: TextField(
-                                    key: const ValueKey('terminal-preview-input'),
-                                    controller: _previewInput,
-                                    style: style,
-                                    cursorColor: terminal.cursor,
-                                    textInputAction: TextInputAction.done,
-                                    onEditingComplete: () {},
-                                    onSubmitted: _submitPreview,
-                                    autocorrect: false,
-                                    enableSuggestions: false,
-                                    enableIMEPersonalizedLearning: false,
-                                    decoration: InputDecoration.collapsed(
-                                      hintText: L.terminalSampleHint,
-                                      hintStyle: style.copyWith(color: terminal.foreground.withValues(alpha: .65)),
+                                Expanded(
+                                  child: Focus(
+                                    canRequestFocus: false,
+                                    onKeyEvent: (_, event) {
+                                      if (event is! KeyDownEvent ||
+                                          (event.logicalKey != LogicalKeyboardKey.enter &&
+                                              event.logicalKey != LogicalKeyboardKey.numpadEnter) ||
+                                          !_previewInput.value.composing.isCollapsed) {
+                                        return KeyEventResult.ignored;
+                                      }
+                                      _submitPreview(_previewInput.text);
+                                      return KeyEventResult.handled;
+                                    },
+                                    child: TextField(
+                                      key: const ValueKey('terminal-preview-input'),
+                                      controller: _previewInput,
+                                      style: style,
+                                      cursorColor: terminal.cursor,
+                                      textInputAction: TextInputAction.done,
+                                      onEditingComplete: () {},
+                                      onSubmitted: _submitPreview,
+                                      autocorrect: false,
+                                      enableSuggestions: false,
+                                      enableIMEPersonalizedLearning: false,
+                                      decoration: InputDecoration.collapsed(
+                                        hintText: L.terminalSampleHint,
+                                        hintStyle: style.copyWith(color: terminal.foreground.withValues(alpha: .65)),
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                            ],
-                          ),
-                        ],
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                ],
-              ),
-            ],
+                  ],
+                ),
+              ],
+            ),
           ),
-        ),
-        const SizedBox(height: 8),
-        Text(L.terminalSampleNotice, style: F.text(size: 12, color: p.muted)),
-        const SizedBox(height: 20),
+          const SizedBox(height: 8),
+          Text(L.terminalSampleNotice, style: F.text(size: 12, color: p.muted)),
+          const SizedBox(height: 20),
+        ],
         _TerminalControls(theme: theme),
       ],
     );

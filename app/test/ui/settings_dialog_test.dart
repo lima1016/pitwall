@@ -256,14 +256,28 @@ void main() {
     expect(art, findsNothing);
   });
 
+  testWidgets('터미널이 보이면 미리보기 없이 조절만 보이고, 바꾼 값은 그 터미널에 바로 간다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    final session = owned('preview');
+    final c = await pumpApp(tester, theme: theme, sessions: [session], size: const Size(540, 960));
+    connectFakeSocket(c);
+    c.openSession(session);
+    await tester.pumpAndSettle();
+    await openSettings(tester);
+    await section(tester, SettingsSection.terminal);
+    expect(find.byKey(const ValueKey('terminal-preview-input')), findsNothing);
+    expect(find.text(L.terminalExample), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('terminal-font-up')));
+    await tester.pumpAndSettle();
+    expect(theme.terminalFontSize, 14);
+  });
+
   testWidgets('터미널 설정에서 창과 메뉴를 유지하고 미리보기 입력을 세션에 보내지 않는다', (tester) async {
     final theme = ThemeController(SettingsStore(null));
     await theme.setPalette(PaletteChoice.grandPrix);
     final session = owned('preview');
     final c = await pumpApp(tester, theme: theme, sessions: [session], size: const Size(540, 960));
     final sent = connectFakeSocket(c);
-    c.openSession(session);
-    await tester.pumpAndSettle();
     await openSettings(tester);
     final nav = find.byKey(const ValueKey('settings-nav'));
     final before = tester.getRect(nav);

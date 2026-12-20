@@ -30,6 +30,7 @@ import 'codex_review_settings.dart';
 import 'diag_controls.dart';
 import 'hooks_connect.dart';
 import 'sketchbook.dart';
+import 'terminal_pane.dart' show TerminalPane;
 import 'theme_art.dart' show PanoramaArt, lakeAsset;
 import 'update_dialog.dart';
 import 'whats_new.dart';
@@ -542,7 +543,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
       SettingsSection.claude => _claude(),
       SettingsSection.notify => _notify(),
       SettingsSection.appearance => _appearance(),
-      SettingsSection.terminal => _terminal(),
+      SettingsSection.terminal => ValueListenableBuilder<int>(valueListenable: TerminalPane.shownCount, builder: (_, _, _) => _terminal()),
       SettingsSection.performance => _performance(),
       SettingsSection.update => _updateSection(widget.update!),
       SettingsSection.developer => _developer(),

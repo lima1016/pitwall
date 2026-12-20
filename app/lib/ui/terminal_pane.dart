@@ -154,6 +154,25 @@ class _HistoryPosition extends ScrollPositionWithSingleContext {
 }
 
 class TerminalPane extends StatefulWidget {
+  /// 화면에 보이는(숨은 탭이 아닌) 터미널 칸 수. 설정 창은 이것이 0일 때만 미리보기를 보인다.
+  /// 빌드 중에 바뀌므로 프레임이 끝난 뒤 알린다.
+  static final shownCount = ValueNotifier<int>(0);
+  static int _shown = 0;
+  static bool _shownScheduled = false;
+
+  static bool get anyShown => _shown > 0;
+
+  static void _countShown(int delta) {
+    _shown += delta;
+    if (_shownScheduled) return;
+    _shownScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _shownScheduled = false;
+      shownCount.value = _shown;
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
   const TerminalPane({
     super.key,
     required this.hub,
@@ -237,6 +256,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   @override
   void initState() {
     super.initState();
+    if (!widget.hidden) TerminalPane._countShown(1);
     _open();
     _lifecycle = AppLifecycleListener(onResume: () => _checkSizeOnInput = true);
     _focus.addListener(_syncInput);
@@ -620,6 +640,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     if (old.agent != widget.agent || old.readOnly != widget.readOnly) {
       _terminal.preferAppScroll = widget.agent == Agent.codex && !widget.readOnly;
     }
+    if (old.hidden != widget.hidden) TerminalPane._countShown(widget.hidden ? -1 : 1);
     if (old.tag != widget.tag || old.hub != widget.hub) {
       _close(old.hub, old.tag);
       _open();
@@ -642,6 +663,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   @override
   void dispose() {
+    if (!widget.hidden) TerminalPane._countShown(-1);
     _lifecycle.dispose();
     _scroll.dispose();
     _drag.reset();
