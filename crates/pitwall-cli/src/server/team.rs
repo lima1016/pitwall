@@ -1960,6 +1960,19 @@ mod tests {
 
     /// 리더를 메인 폴더에 띄워 팀에 넣는다. 비밀값은 [`key`]로 바꿔 둔다.
     async fn launch_leader(st: &AppState, project: &str, team: &str) -> Session {
+        let (tl, launched) = launch_leader_unjoined(st, project, team).await;
+        super::join_launched(st, &tl, launched).unwrap()
+    }
+
+    /// 리더로 띄우고 아직 팀에 넣지 않은 세션(보드에는 있고 리더는 아직 아니다).
+    async fn launch_leader_unjoined(
+        st: &AppState,
+        project: &str,
+        team: &str,
+    ) -> (
+        pitwall_core::launch::TeamLaunch,
+        pitwall_core::launch::Launched,
+    ) {
         let req = LaunchRequest {
             project_id: project.to_owned(),
             location: Location::MainFolder,
@@ -1987,7 +2000,7 @@ mod tests {
                 .await
                 .unwrap()
                 .unwrap();
-        super::join_launched(st, &tl, launched).unwrap()
+        (tl, launched)
     }
 
     /// 이름 있는 팀원을 메인 폴더에 띄운다.
@@ -2915,6 +2928,80 @@ mod tests {
                 );
             } else {
                 assert_ne!(first["type"], "pty.attach_failed", "{caller:?}");
+            }
+        }
+        stop_all(&st);
+    }
+
+    /// 리더는 세션을 보드에 넣은 뒤 정해진다. 그 사이 세션 안 `/ws`가 attach했어도 리더가 되면 떼고 알린다.
+    #[tokio::test]
+    async fn session_ws_loses_terminal_that_becomes_another_leader() {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        static CALLER: std::sync::Mutex<Option<uuid::Uuid>> = std::sync::Mutex::new(None);
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = holding_state(dir.path());
+        st.ws_clients
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let (_, project) = repo_project(&st, dir.path());
+        let team = new_team(&st, &project, "리뷰").await;
+        let api = launch_member(&st, &project, &team, "api").await;
+        let (tl, launched) = launch_leader_unjoined(&st, &project, &team).await;
+        let leader_id = launched.session.id.clone();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        st.port = port;
+        *CALLER.lock().unwrap() = Some(tag_of(&api).parse().unwrap());
+        st.caller_in_session = |_, _| *CALLER.lock().unwrap();
+        let app = super::super::router(st.clone())
+            .into_make_service_with_connect_info::<crate::server::auth::Peer>();
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let mut request = format!("ws://127.0.0.1:{port}/ws")
+            .into_client_request()
+            .unwrap();
+        request.headers_mut().insert(
+            axum::http::header::AUTHORIZATION,
+            format!("Bearer {TOKEN}").parse().unwrap(),
+        );
+        let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        super::super::tests::read_snapshot(&mut ws).await;
+        type Ws = tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >;
+        async fn next(ws: &mut Ws) -> Value {
+            let msg = tokio::time::timeout(Duration::from_secs(5), ws.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            serde_json::from_str(msg.to_text().unwrap()).unwrap()
+        }
+        ws_send(
+            &mut ws,
+            json!({"type": "pty.attach", "session_id": leader_id}),
+        )
+        .await;
+        // 서버는 차례로 처리한다: 이 표시가 오면 attach는 받아들여졌다(아직 리더가 아니다).
+        ws_send(
+            &mut ws,
+            json!({"type": "pty.input", "session_id": "nope", "data": ""}),
+        )
+        .await;
+        loop {
+            let v = next(&mut ws).await;
+            assert_ne!(v["type"], "pty.attach_failed", "{v}");
+            if v["type"] == "pty.input_failed" {
+                break;
+            }
+        }
+        super::join_launched(&st, &tl, launched).unwrap();
+        loop {
+            let v = next(&mut ws).await;
+            if v["type"] == "pty.attach_failed" {
+                assert_eq!(
+                    v,
+                    json!({"type": "pty.attach_failed", "session_id": leader_id, "error": "from_session"})
+                );
+                break;
             }
         }
         stop_all(&st);
