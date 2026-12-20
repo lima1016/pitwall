@@ -20,19 +20,18 @@ void main() {
     return calls;
   }
 
-  test('보내는 값: 제목, 깜빡임, 앞으로, 알림(key, title, body)', () async {
+  test('보내는 값: 제목, 앞으로, 알림(key, title, body)', () async {
     final calls = mockRunner(foreground: true);
     final shell = ChannelDesktopShell();
     expect(await shell.isForeground(), isTrue);
     await shell.setTitle('pitwall (2)');
-    await shell.flash();
     await shell.bringToFront();
     await shell.notify(const ToastSpec(key: 'tag-1', title: 'app · tag-1', body: '입력을 기다립니다'));
     await shell.notify(const ToastSpec(key: null, title: '세션 2개를 확인하세요', body: 'a, b'));
-    expect(calls.map((c) => c.method), ['isForeground', 'setTitle', 'flash', 'bringToFront', 'notify', 'notify']);
+    expect(calls.map((c) => c.method), ['isForeground', 'setTitle', 'bringToFront', 'notify', 'notify']);
     expect(calls[1].arguments, {'title': 'pitwall (2)'});
-    expect(calls[4].arguments, {'key': 'tag-1', 'title': 'app · tag-1', 'body': '입력을 기다립니다'});
-    expect(calls[5].arguments, {'key': null, 'title': '세션 2개를 확인하세요', 'body': 'a, b'});
+    expect(calls[3].arguments, {'key': 'tag-1', 'title': 'app · tag-1', 'body': '입력을 기다립니다'});
+    expect(calls[4].arguments, {'key': null, 'title': '세션 2개를 확인하세요', 'body': 'a, b'});
   });
 
   test('런너에 채널이 없거나 오류를 내도 던지지 않는다. 앞에 있는지 모르면 false(알린다)', () async {
@@ -43,7 +42,6 @@ void main() {
 
     messenger.setMockMethodCallHandler(channel, (call) async => throw PlatformException(code: 'boom'));
     expect(await shell.isForeground(), isFalse);
-    await shell.flash();
   });
 
   test('트레이 메뉴: 글자·체크를 보내고, 런너가 보낸 trayMuteToggled를 넘긴다. 알림 클릭 처리기와 같이 산다 (#271)', () async {

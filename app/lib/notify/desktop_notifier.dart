@@ -150,12 +150,7 @@ class DesktopNotifier {
       return planNotifications(current.toList(), prefs, view);
     }
 
-    var plan = latest();
-    if (plan.flash) {
-      await shell.flash();
-      if (_disposed || _muted) return;
-      plan = latest();
-    }
+    final plan = latest();
     if (plan.toast case final toast?) {
       final now = _now();
       _lastToast.removeWhere((_, at) => now.difference(at) >= cooldown);
