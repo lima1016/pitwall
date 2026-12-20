@@ -2485,10 +2485,6 @@ class KoStrings extends Strings {
   @override
   final clearFinished = '끝난 세션 지우기';
   @override
-  final clearFinishedTitle = '끝난 세션을 지울까요?';
-  @override
-  String clearFinishedBody(int n) => '종료·실패·중지된 세션 $n개를 보드에서 지웁니다.';
-  @override
   String treeEnded(int n) => '끝난 $n개';
 
   @override

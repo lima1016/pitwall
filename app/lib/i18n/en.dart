@@ -2525,11 +2525,6 @@ class EnStrings extends Strings {
   @override
   final clearFinished = 'Clear finished';
   @override
-  final clearFinishedTitle = 'Clear finished sessions?';
-  @override
-  String clearFinishedBody(int n) =>
-      'Remove $n ended, failed or stopped session${n == 1 ? '' : 's'} from the board.';
-  @override
   String treeEnded(int n) => '$n finished';
 
   @override

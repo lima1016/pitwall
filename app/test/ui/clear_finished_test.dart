@@ -11,7 +11,7 @@ import '../widget_test.dart' show pumpApp, session;
 const _clear = ValueKey('clear-finished');
 
 void main() {
-  testWidgets('[끝난 세션 지우기]: 확인 창에서 눌러야만 끝난 세션(ended/failed/stopped)만 하나씩 지운다', (tester) async {
+  testWidgets('[끝난 세션 지우기]: 확인 창 없이 끝난 세션(ended/failed/stopped)만 하나씩 지운다 (카드 [×]와 같게)', (tester) async {
     final c = await pumpApp(
       tester,
       sessions: [
@@ -24,15 +24,7 @@ void main() {
     );
     await tester.tap(find.byKey(_clear));
     await tester.pumpAndSettle();
-    expect(find.text(ko.clearFinishedBody(3)), findsOneWidget);
-    await tester.tap(find.text(ko.permCancel));
-    await tester.pumpAndSettle();
-    expect(c.dismissals, isEmpty, reason: '취소하면 아무것도 지우지 않는다');
-
-    await tester.tap(find.byKey(_clear));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('confirm-ok')));
-    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('confirm-ok')), findsNothing, reason: '확인 창이 없다');
     expect(c.dismissals, ['endd2222', 'fail3333', 'stop4444']);
   });
 

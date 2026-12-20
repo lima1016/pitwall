@@ -176,7 +176,6 @@ void main() {
           d.hooksCardBody,
           d.terminalSampleNotice,
           d.exitBody,
-          d.clearFinishedBody(3),
           d.stopConfirm('app'),
           d.performanceHint(4, 30, slowOutput: true),
         ]) {
