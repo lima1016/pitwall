@@ -213,9 +213,7 @@ class SidebarSessionRow extends StatelessWidget {
     this.mainFolder = false,
     this.worktree = false,
     this.activity,
-    this.number,
   });
-  final int? number;
   final Session session;
 
   /// 이름 뒤 흐린 짧은 글자 (팀원 줄의 `current_activity`). 없으면 그리지 않는다.
@@ -324,10 +322,6 @@ class SidebarSessionRow extends StatelessWidget {
             ),
           ],
           if (status != null) ...[const SizedBox(width: S.s1 + 2), status],
-          if (number case final n?) ...[
-            const SizedBox(width: 5),
-            Text(n.toString().padLeft(2, '0'), style: F.code(size: 10, color: p.muted)),
-          ],
           // 대기 pill이 있으면 자리가 모자라 아이콘은 뺀다(툴팁에는 남는다).
           if (worktree && status == null) ...[
             const SizedBox(width: S.s1 + 2),

@@ -519,7 +519,6 @@ class _SidebarState extends State<Sidebar> {
       onStop: s.canStop && !controller.isStopping(s) ? () => confirmStopSession(context, controller, s) : null,
       child: team == null
           ? SidebarSessionRow(
-              number: p.racing ? board.raceNumber(s) : null,
               session: s,
               selected: s.key == focusKey,
               open: openKeys.contains(s.key),
@@ -539,7 +538,6 @@ class _SidebarState extends State<Sidebar> {
               controller: controller,
               builder: (context, cur) {
                 return SidebarSessionRow(
-                  number: p.racing ? board.raceNumber(cur) : null,
                   session: cur,
                   selected: cur.key == focusKey,
                   open: openKeys.contains(cur.key),
