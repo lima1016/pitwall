@@ -1044,6 +1044,24 @@ void main() {
       expect(find.descendant(of: find.byKey(const ValueKey('team-plan-task-1')), matching: mark), findsOneWidget);
     });
 
+    testWidgets('plan_card_edits_survive_scrolling_away', (tester) async {
+      final c = await pumpChat(tester);
+      lead(c);
+      c.teams.apply(TeamMessageEvent(special(1, TeamMessageKind.plan, '작업 2개 · 새 팀원 1명')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('team-plan-drop-api')));
+      await tester.pumpAndSettle();
+      for (var i = 2; i < 60; i++) {
+        c.teams.apply(TeamMessageEvent(msg(i, to: const [], kind: TeamMessageKind.reply, text: List.filled(6, '줄 $i').join('\n'))));
+      }
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('team-plan-card')), findsNothing, reason: '카드가 화면 밖(목록에서 빠짐)');
+      final list = find.byKey(const ValueKey('team-chat-list'));
+      await tester.scrollUntilVisible(find.byKey(const ValueKey('team-plan-card')), 400, scrollable: find.descendant(of: list, matching: find.byType(Scrollable)).first);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('team-plan-replan')), findsOneWidget);
+    });
+
     testWidgets('plan_card_start_calls_startPlan_with_project_permission', (tester) async {
       final c = await pumpChat(tester);
       await c.setPermission('p1', ClaudePermission.acceptEdits);

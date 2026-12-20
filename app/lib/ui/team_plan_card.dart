@@ -130,7 +130,7 @@ class TeamPlanCard extends StatefulWidget {
   State<TeamPlanCard> createState() => _TeamPlanCardState();
 }
 
-class _TeamPlanCardState extends State<TeamPlanCard> {
+class _TeamPlanCardState extends State<TeamPlanCard> with AutomaticKeepAliveClientMixin {
   /// 뺀 새 팀원 이름.
   final _dropped = <String>{};
 
@@ -142,8 +142,18 @@ class _TeamPlanCardState extends State<TeamPlanCard> {
 
   bool get _edited => _dropped.isNotEmpty || _added.isNotEmpty;
 
+  /// 고친 것이 있으면 채팅을 올려 카드가 화면 밖으로 나가도 버리지 않는다.
+  @override
+  bool get wantKeepAlive => _edited || _adding;
+
   /// 서버의 계획마다 새 팀원 한도(6명)에 닿았다.
   bool get _full => widget.plan.newMembers.where((m) => !_dropped.contains(m.name)).length + _added.length >= _maxNew;
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    updateKeepAlive();
+  }
 
   @override
   void didUpdateWidget(TeamPlanCard old) {
@@ -155,6 +165,7 @@ class _TeamPlanCardState extends State<TeamPlanCard> {
       _adding = false;
       _name.clear();
       _duty.clear();
+      updateKeepAlive();
     }
   }
 
@@ -212,6 +223,7 @@ class _TeamPlanCardState extends State<TeamPlanCard> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final p = context.pal;
     final plan = widget.plan;
     final fresh = {for (final m in plan.newMembers) m.name: m};
