@@ -133,4 +133,28 @@ void main() {
     expect(_view('bbbb2222'), findsOneWidget);
     expect(_view('cccc3333'), findsOneWidget);
   });
+
+  testWidgets('15분 넘게 안 본 숨은 탭은 터미널과 그리기 객체를 버리고, 다시 열면 새로 만든다', (tester) async {
+    final (c, _) = await _open(tester);
+    final before = tester.renderObject(_view('aaaa1111'));
+    await tester.pump(const Duration(minutes: 14));
+    expect(_view('aaaa1111'), findsOneWidget, reason: '15분 전에는 그대로');
+
+    await tester.pump(const Duration(minutes: 1, seconds: 1));
+    await tester.pump();
+    expect(_view('aaaa1111'), findsNothing);
+    expect(TerminalKeep.of(c.pty).keptTags, isNot(contains('aaaa1111')), reason: '뒤 보관에도 남기지 않는다');
+
+    c.openSession(c.board.byKey('aaaa1111')!);
+    await tester.pump();
+    expect(_view('aaaa1111'), findsOneWidget);
+    expect(tester.renderObject(_view('aaaa1111')), isNot(same(before)));
+
+    c.openSession(c.board.byKey('bbbb2222')!);
+    await tester.pump();
+    await tester.pump(const Duration(minutes: 14));
+    expect(_view('aaaa1111'), findsOneWidget, reason: '다시 숨기면 처음부터 15분');
+    await tester.pump(const Duration(minutes: 2));
+    expect(_view('aaaa1111'), findsNothing);
+  });
 }

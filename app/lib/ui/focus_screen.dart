@@ -7,6 +7,7 @@
 // 권한 응답은 칸 안 버튼을 눌렀을 때만 보낸다.
 // 앱 자체 단축키는 두지 않는다. 키는 모두 Claude Code(터미널)로 간다 (13장 2026-12-01).
 
+import 'dart:async' show Timer;
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart' show GestureBinding, PointerScrollEvent, PointerSignalEvent;
@@ -1279,6 +1280,16 @@ class _WarmTabsState extends State<_WarmTabs> {
   /// 숨은 탭의 위젯. 같은 인스턴스를 넘겨 칸이 다시 빌드돼도 숨은 탭은 다시 빌드하지 않는다.
   final _parked = <String, Widget>{};
 
+  /// 숨긴 뒤 [TerminalKeep.hiddenFor]가 지나면 그 탭을 버린다. 이 칸이 사라지면 함께 멈춘다.
+  final _hiddenTimers = <String, Timer>{};
+
+  void _expire(String key) {
+    _hiddenTimers.remove(key);
+    if (!mounted) return;
+    TerminalKeep.of(widget.controller.pty).expire(key);
+    setState(() {});
+  }
+
   bool _warmable(Session s) => s.origin is OwnedOrigin && !widget.controller.isSleeping(s.key);
 
   ValueNotifier<int>? _capacity;
@@ -1309,6 +1320,9 @@ class _WarmTabsState extends State<_WarmTabs> {
   @override
   void dispose() {
     _capacity?.removeListener(_capacityChanged);
+    for (final t in _hiddenTimers.values) {
+      t.cancel();
+    }
     super.dispose();
   }
 
@@ -1323,11 +1337,22 @@ class _WarmTabsState extends State<_WarmTabs> {
     }
     final byKey = {for (final t in widget.tabs) t.key: t};
     _recent.removeWhere((k) => byKey[k] == null);
+    final keep = TerminalKeep.of(c.pty);
+    _hiddenTimers.removeWhere((k, t) {
+      final gone = k == current?.key || !_recent.contains(k);
+      if (gone) t.cancel();
+      return gone;
+    });
+    for (final k in _recent) {
+      if (k != current?.key && !keep.isExpired(k)) {
+        _hiddenTimers.putIfAbsent(k, () => Timer(TerminalKeep.hiddenFor, () => _expire(k)));
+      }
+    }
     final hidden = [
       for (final k in _recent)
-        if (k != current?.key && _warmable(byKey[k]!)) k,
+        if (k != current?.key && _warmable(byKey[k]!) && !keep.isExpired(k)) k,
     ];
-    final capacity = TerminalKeep.of(c.pty).capacity;
+    final capacity = keep.capacity;
     if (hidden.length > capacity) hidden.removeRange(0, hidden.length - capacity);
     _parked.removeWhere((k, _) => !hidden.contains(k));
 
