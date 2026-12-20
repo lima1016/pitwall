@@ -378,30 +378,25 @@ void main() {
       }
     });
   }
-  testWidgets('144Hz 화면에서는 작업 중 펫을 화면 갱신 두 번에 한 장(초당 72장) 고른 간격으로 그린다', (tester) async {
+  testWidgets('144Hz 화면에서도 작업 중 펫은 박자대로 초당 24장 안팎만 그린다', (tester) async {
     tester.view.display.refreshRate = 144;
     addTearDown(tester.view.display.resetRefreshRate);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await showPet(tester, BuiltinPet.values.first, PetMood.working);
     await tester.pump();
-    final stamps = <int>[];
-    var t = 0;
+    var frames = 0;
     double time() => painter(tester).seconds;
     for (var i = 0; i < 144; i++) {
       final before = time();
       await tester.pump(const Duration(microseconds: 6944));
-      t += 6944;
-      if (time() != before) stamps.add(t);
+      if (time() != before) frames++;
     }
-    expect(stamps.length, inInclusiveRange(70, 73));
-    for (var i = 1; i < stamps.length; i++) {
-      expect(stamps[i] - stamps[i - 1], 2 * 6944, reason: '간격 $i');
-    }
+    expect(frames, inInclusiveRange(23, 25));
     await tester.pumpWidget(const SizedBox());
   });
 
   for (final pet in BuiltinPet.values) {
-    testWidgets('${pet.name} 작업 중 화면 갱신에 맞추고 포커스를 잃으면 즉시 멈춘다', (tester) async {
+    testWidgets('${pet.name} 작업 중에도 박자(초당 24장)로 그리고 포커스를 잃으면 즉시 멈춘다', (tester) async {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
       Future<void> show(PetMood mood) => showPet(tester, pet, mood);
@@ -416,11 +411,11 @@ void main() {
         return frames;
       }
 
+      final beat = inInclusiveRange(23, 25);
       await show(PetMood.idle);
-      final slow = pet != BuiltinPet.mong || painter(tester).mongMotion == MongMotion.nap;
-      expect(await count(), slow ? inInclusiveRange(23, 25) : 60);
+      expect(await count(), beat);
       await show(PetMood.working);
-      expect(await count(), 60);
+      expect(await count(), beat);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       expect(debugPetClocksRunning, 0);
       final frozen = painter(tester).seconds;
@@ -428,13 +423,13 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump();
       expect(painter(tester).seconds, closeTo(frozen, .001));
-      expect(await count(), 60);
+      expect(await count(), beat);
       await tester.pump(const Duration(seconds: 31));
       expect(await count(), 0);
       expect(tester.binding.hasScheduledFrame, isFalse);
       await tester.tapAt(Offset.zero);
       await tester.pump(const Duration(milliseconds: 100));
-      expect(await count(), 60);
+      expect(await count(), beat);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
       expect(await count(), 0);
