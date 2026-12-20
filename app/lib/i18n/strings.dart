@@ -504,8 +504,6 @@ abstract class Strings {
   String get languageKo;
   final languageEn = 'English';
 
-  String waitingCount(int n);
-
   // 서버 자동 실행·종료
   String get serverChecking;
   String get serverStarting;

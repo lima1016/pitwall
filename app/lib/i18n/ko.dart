@@ -1030,9 +1030,6 @@ class KoStrings extends Strings {
   @override
   final languageKo = '한국어';
 
-  @override
-  String waitingCount(int n) => '대기 $n';
-
   // 서버 자동 실행·종료 (DESIGN.md 9장 M5.1+)
   @override
   final serverChecking = '서버 확인 중…';

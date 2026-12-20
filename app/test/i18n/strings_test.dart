@@ -61,7 +61,6 @@ void main() {
     expect(en.petBubbleMixed(3), '3 waiting');
     expect(en.projectHomeFinished(1), startsWith('1 finished session can'));
     expect(en.projectHomeFinished(2), startsWith('2 finished sessions can'));
-    expect(en.waitingCount(2), '2 waiting');
 
     expect(ko.exitTitle(1), '세션 1개가 실행 중입니다');
     expect(ko.notifyMany(2), '세션 2개를 확인하세요');

@@ -1046,9 +1046,6 @@ class EnStrings extends Strings {
   @override
   String get languageKo => ko.languageKo;
 
-  @override
-  String waitingCount(int n) => '$n waiting';
-
   // 서버 자동 실행·종료
   @override
   final serverChecking = 'Checking server…';
