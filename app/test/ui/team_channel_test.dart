@@ -1030,6 +1030,20 @@ void main() {
       expect(c.planStarts, isEmpty);
     });
 
+    testWidgets('leader_face_carries_a_mark_everywhere', (tester) async {
+      final c = await pumpChat(tester);
+      lead(c, plan: const TeamPlan(tasks: [TeamTask(id: 1, title: '고치기', spec: '-', assignee: 'b-s1')]));
+      c.teams.apply(TeamMessageEvent(msg(1, from: 's1', to: const [], kind: TeamMessageKind.reply, text: '리더 말')));
+      c.teams.apply(TeamMessageEvent(msg(2, from: 's2', to: const [], kind: TeamMessageKind.reply, text: '팀원 말')));
+      c.teams.apply(TeamMessageEvent(special(3, TeamMessageKind.plan, '작업 1개')));
+      await tester.pumpAndSettle();
+      final mark = find.byKey(const ValueKey('team-face-leader'));
+      expect(find.descendant(of: find.byKey(const ValueKey('team-msg-1')), matching: mark), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('team-msg-2')), matching: mark), findsNothing);
+      expect(find.descendant(of: find.byKey(const ValueKey('team-dot-s1')), matching: mark), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('team-plan-task-1')), matching: mark), findsOneWidget);
+    });
+
     testWidgets('plan_card_start_calls_startPlan_with_project_permission', (tester) async {
       final c = await pumpChat(tester);
       await c.setPermission('p1', ClaudePermission.acceptEdits);
@@ -1182,6 +1196,8 @@ void main() {
                       children: [
                         TeamPlanCard(plan: plan, faceOf: (_) => 1, onStart: () async {}, onCancel: () async {}),
                         for (final e in TeamMemberEvent.values) TeamMemberLine(name: '아주긴이름의팀원입니다', face: 2, event: e),
+                        const TeamFace(1, leader: true),
+                        const TeamFace(2, size: 16, leader: true),
                         TeamAskCard(
                           message: TeamMessage(
                             id: 1,

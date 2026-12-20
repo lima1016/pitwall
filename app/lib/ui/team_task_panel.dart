@@ -63,7 +63,10 @@ class _Tone {
 }
 
 class TeamTaskPanel extends StatelessWidget {
-  const TeamTaskPanel({super.key, required this.plan, required this.faceOf, required this.onOpen});
+  const TeamTaskPanel({super.key, required this.plan, required this.faceOf, required this.onOpen, this.leaderName});
+
+  /// 리더 이름. 그 담당 그림에 리더 표시를 붙인다.
+  final String? leaderName;
 
   /// 팀의 계획. 없거나 제안 중이면 시작 전.
   final TeamPlan? plan;
@@ -135,7 +138,13 @@ class TeamTaskPanel extends StatelessWidget {
                 ),
                 for (final (i, t) in tasks.indexed) ...[
                   if (i > 0) SizedBox(height: kind == _Kind.sketchbook ? 8 : 6),
-                  _TaskCell(task: t, tone: tone, face: faceOf(t.assignee), onTap: onOpen(t.assignee)),
+                  _TaskCell(
+                    task: t,
+                    tone: tone,
+                    face: faceOf(t.assignee),
+                    leader: t.assignee == leaderName,
+                    onTap: onOpen(t.assignee),
+                  ),
                 ],
               ],
             ),
@@ -874,10 +883,17 @@ class TaskTwinkle extends StatelessWidget {
 // 작업 칸
 
 class _TaskCell extends StatelessWidget {
-  const _TaskCell({required this.task, required this.tone, required this.face, required this.onTap});
+  const _TaskCell({
+    required this.task,
+    required this.tone,
+    required this.face,
+    required this.onTap,
+    this.leader = false,
+  });
   final TeamTask task;
   final _Tone tone;
   final int face;
+  final bool leader;
   final VoidCallback? onTap;
 
   @override
@@ -936,7 +952,7 @@ class _TaskCell extends StatelessWidget {
               const SizedBox(height: 4),
               Row(
                 children: [
-                  TeamFace(face, size: 16),
+                  TeamFace(face, size: 16, leader: leader),
                   const SizedBox(width: 5),
                   Expanded(
                     child: Text(

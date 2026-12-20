@@ -216,6 +216,19 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
     return _hashFace(label);
   }
 
+  /// [id](세션 id 또는 tag)가 이 팀의 리더인지.
+  bool _isLeader(String? id) {
+    final lead = teams.team(widget.teamId)?.leader;
+    if (lead == null || id == null) return false;
+    return (c.board.byId(id) ?? c.board.byKey(id))?.key == lead;
+  }
+
+  /// 리더 세션 이름 (카드·패널의 담당 이름과 맞춘다).
+  String? get _leaderName {
+    final lead = teams.team(widget.teamId)?.leader;
+    return lead == null ? null : c.board.byKey(lead)?.name;
+  }
+
   static int _hashFace(String name) => name.runes.fold(0, (a, r) => a + r) % teamFaces;
 
   Session? _memberById(String? id) {
@@ -342,7 +355,7 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
       rows.add(
         TeamSpeaker(
           key: ValueKey('team-live-${s.key}'),
-          avatar: TeamFace(_faceOf(s.id)),
+          avatar: TeamFace(_faceOf(s.id), leader: _isLeader(s.key)),
           name: s.name,
           onAvatarTap: () => _pickFace(s),
           child: body,
@@ -360,6 +373,7 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
       plan: plan,
       faceOf: (name) => _faceOf('', name),
       memberNames: [for (final s in members) s.name],
+      leaderName: leader?.name,
       busy: _planBusy,
       onStart: _startPlan,
       onCancel: () => _plan(() => c.cancelTeamPlan(widget.teamId)),
@@ -373,7 +387,7 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
     final leader = team.leader == null ? null : c.board.byKey(team.leader!);
     return TeamSpeaker(
       key: const ValueKey('team-plan-pinned'),
-      avatar: leader == null ? const _PitwallFace() : TeamFace(_faceOf(leader.id)),
+      avatar: leader == null ? const _PitwallFace() : TeamFace(_faceOf(leader.id), leader: true),
       name: leader?.name ?? L.teamLeaderName,
       onAvatarTap: leader == null ? null : () => _pickFace(leader),
       child: _planCard(plan),
@@ -404,7 +418,7 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
               ? const TeamFace(null, size: 18)
               : from == null
               ? const TeamMark(size: 16)
-              : TeamFace(_faceOf(from, m.fromName), size: 18),
+              : TeamFace(_faceOf(from, m.fromName), size: 18, leader: _isLeader(from)),
         ),
       );
     }
@@ -431,7 +445,7 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
       }
       return TeamSpeaker(
         key: ValueKey('team-msg-${m.id}'),
-        avatar: from == null ? const _PitwallFace() : TeamFace(_faceOf(from, m.fromName)),
+        avatar: from == null ? const _PitwallFace() : TeamFace(_faceOf(from, m.fromName), leader: _isLeader(from)),
         name: _from(m),
         at: m.at,
         head: !continuesSpeaker(at == 0 ? null : messages[at - 1], m),
@@ -450,7 +464,7 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
           ? const TeamFace(null)
           : from == null
           ? const _PitwallFace()
-          : TeamFace(_faceOf(from, m.fromName)),
+          : TeamFace(_faceOf(from, m.fromName), leader: _isLeader(from)),
       head: !continuesSpeaker(at == 0 ? null : messages[at - 1], m),
       onAvatarTap: member == null ? null : () => _pickFace(member),
       toNames: from != null && !m.isReply ? m.to.map(_nameOf).toList() : const [],
@@ -533,7 +547,12 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
                             child: Row(
                               children: [
                                 for (final s in members)
-                                  _MemberPill(session: s, face: _faceOf(s.id), onTap: () => c.peekMember(s)),
+                                  _MemberPill(
+                                    session: s,
+                                    face: _faceOf(s.id),
+                                    leader: _isLeader(s.key),
+                                    onTap: () => c.peekMember(s),
+                                  ),
                               ],
                             ),
                           ),
@@ -694,6 +713,7 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
                             ? TeamTaskPanel(
                                 plan: team!.plan,
                                 faceOf: (name) => _faceOf('', name),
+                                leaderName: _leaderName,
                                 onOpen: (name) => switch (members.where((s) => s.name == name).firstOrNull) {
                                   final s? => () => c.peekMember(s),
                                   null => null,
@@ -754,7 +774,8 @@ class _PitwallFace extends StatelessWidget {
 
 /// 머리줄 팀원: 그림 + 상태 점, 이름, 하는 중인지. 누르면 터미널을 잠깐 연다.
 class _MemberPill extends StatelessWidget {
-  const _MemberPill({required this.session, required this.face, required this.onTap});
+  const _MemberPill({required this.session, required this.face, required this.onTap, this.leader = false});
+  final bool leader;
   final Session session;
   final int face;
   final VoidCallback onTap;
@@ -782,7 +803,7 @@ class _MemberPill extends StatelessWidget {
             Stack(
               clipBehavior: Clip.none,
               children: [
-                TeamFace(face, size: 22),
+                TeamFace(face, size: 22, leader: leader),
                 Positioned(
                   right: -1,
                   bottom: -1,

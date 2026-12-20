@@ -100,6 +100,7 @@ class TeamPlanCard extends StatefulWidget {
     required this.plan,
     required this.faceOf,
     this.memberNames = const [],
+    this.leaderName,
     this.busy = false,
     this.onStart,
     this.onCancel,
@@ -112,6 +113,9 @@ class TeamPlanCard extends StatefulWidget {
 
   /// 지금 팀원 이름. 새로 넣는 이름이 겹치지 않게 본다.
   final List<String> memberNames;
+
+  /// 리더 이름. 그 담당 그림에 리더 표시를 붙인다.
+  final String? leaderName;
   final bool busy;
   final Future<void> Function()? onStart;
   final Future<void> Function()? onCancel;
@@ -228,6 +232,7 @@ class _TeamPlanCardState extends State<TeamPlanCard> {
               face: fresh[t.assignee]?.face ?? widget.faceOf(t.assignee),
               fresh: !plan.started && fresh.containsKey(t.assignee),
               dropped: _dropped.contains(t.assignee),
+              leader: t.assignee == widget.leaderName,
             ),
           if (editable) ...[
             const SizedBox(height: 6),
@@ -446,6 +451,7 @@ class _TaskRow extends StatelessWidget {
     required this.face,
     required this.fresh,
     this.dropped = false,
+    this.leader = false,
   });
   final TeamTask task;
   final bool first;
@@ -454,6 +460,7 @@ class _TaskRow extends StatelessWidget {
 
   /// 담당 새 팀원을 뺐다: 줄을 긋는다.
   final bool dropped;
+  final bool leader;
 
   @override
   Widget build(BuildContext context) {
@@ -487,7 +494,7 @@ class _TaskRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: S.s2),
-          TeamFace(face, size: 16),
+          TeamFace(face, size: 16, leader: leader),
           const SizedBox(width: 5),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 110),
