@@ -1,5 +1,5 @@
 // 펫 그림과 움직임.
-// 내장 펫은 활성 창에서 화면 갱신에 맞춘다. 휴식·고부하·사용자 그림은 공용 박자를 따른다.
+// 모든 펫은 공용 박자(초당 24장, 고부하 PC는 더 적게)로 그린다. 로딩 고리와 같은 프레임에 모인다.
 // 포커스를 잃거나 입력 대기 시간이 지나면 마지막 자세를 유지하고 다시 그리지 않는다.
 // 시스템이 애니메이션 줄이기를 켰으면 원래 그림 한 장으로 정지.
 // done은 한 번 뛰고 멈춘다.
@@ -8,7 +8,6 @@
 // DESIGN.md 13장 2026-12-01). 구운 비트맵은 (층인지, 그림, 크기, dpr)마다 최근 몇 벌을 두고, 새로 굽는 동안은
 // 바로 전 비트맵을 그린다(상태별 그림이 바뀔 때마다 SvgPicture로 떨어지지 않게). 구운 것이 하나도 없을 때만 SvgPicture.
 
-import 'dart:async' show Timer;
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -27,7 +26,6 @@ import 'mong_player.dart';
 import 'pet_affine.dart';
 import 'pet_anim.dart';
 import 'pet_mood.dart';
-import 'pet_pacer.dart';
 import 'pet_settings.dart';
 
 Widget crewPicture(
@@ -93,6 +91,9 @@ Duration petFrameInterval(PetMood mood, {required bool animatedSvg, bool heavy =
 /// 지금 돌고 있는 펫 시계 수. 테스트가 "멈췄다(프레임을 요청하지 않는다)"를 확인하는 데 쓴다.
 @visibleForTesting
 int debugPetClocksRunning = 0;
+
+/// 테스트용: 펫이 프레임을 요청한 횟수.
+int debugPetFrameRequests = 0;
 
 Duration petPeriod(PetMood mood) => switch (mood) {
   PetMood.working => const Duration(milliseconds: 1600),
@@ -282,15 +283,6 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
   bool _onBeat = false;
   int? _frameCallback;
 
-  /// 고주사율 화면에서 다음 장을 기다리는 타이머([PetPacer]). 기다린 뒤 그린 장은 간격을 검사한다.
-  Timer? _pace;
-  bool _paced = false;
-
-  /// 요청한 장이 갱신에 맞춰 그리는 흐름에서 나왔는지. 흐름 안에서 이어진 장끼리만 간격을 본다.
-  bool _chained = false;
-  Duration? _lastStamp;
-  final _pacer = PetPacer();
-
   /// 이번에 돌기 시작한 프레임 시각에서 그때의 시계 값을 뺀 것. 시계 = 프레임 시각 − 이 값.
   Duration? _origin;
 
@@ -410,7 +402,7 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
     if (artChanged) _svgStart = _clockNow; // 새 그림의 애니메이션은 0초부터
     final moodChanged = old.mood != widget.mood || old.crew != widget.crew;
     _sync(restart: moodChanged);
-    // 휴식에서 작업으로 바뀌면 다음 박자를 기다리지 않고 화면 갱신을 요청한다.
+    // 멈춰 있던 펫이 다시 움직이면 박자를 다시 듣는다.
     if ((moodChanged || artChanged) && _running && _origin != null && _frameCallback == null) _scheduleNext();
   }
 
@@ -484,27 +476,19 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
     if (id != null) SchedulerBinding.instance.cancelFrameCallbackWithId(id);
     _frameCallback = null;
     _origin = null;
-    _pace?.cancel();
-    _pace = null;
-    _paced = false;
-    _lastStamp = null;
   }
 
   /// 다음 프레임 하나를 요청하고 그 프레임 시각으로 시계를 옮긴다.
   void _requestFrame() {
     if (!_running || _frameCallback != null) return;
     diag.cause(DiagCause.pet);
+    debugPetFrameRequests++;
     _frameCallback = SchedulerBinding.instance.scheduleFrameCallback(_onFrame);
   }
 
   void _onFrame(Duration stamp) {
     _frameCallback = null;
     if (!_running || _disposed) return;
-    final last = _lastStamp;
-    if (_paced && last != null) _pacer.check(stamp - last, _hz);
-    _lastStamp = _chained ? stamp : null;
-    _paced = false;
-    _chained = false;
     if (Beat.idle || Beat.off) {
       _origin = null;
       _scheduleNext();
@@ -528,32 +512,8 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
     _scheduleNext();
   }
 
-  bool get _smooth =>
-      widget.crew != null &&
-      (widget.mood != PetMood.idle || (widget.crew == BuiltinPet.mong && _mongMotion != MongMotion.nap)) &&
-      _life0 == AppLifecycleState.resumed &&
-      !FrameCost.heavy;
-
-  /// 이 펫이 있는 화면의 갱신 빈도. 모르면 0([PetPacer]는 건너뛰지 않는다).
-  double get _hz => mounted ? View.maybeOf(context)?.display.refreshRate ?? 0 : 0;
-
-  /// 대기 시간은 공용 박자로 감지하고, 움직이는 내장 펫만 다음 화면 갱신을 요청한다.
-  /// 고주사율 화면이면 [PetPacer]만큼 기다렸다 요청한다.
+  /// 다음 장은 공용 박자가 깨운다(초당 24장, 로딩 고리와 같은 프레임에 모인다).
   void _scheduleNext() {
-    if (_smooth && !Beat.idle && !Beat.off && _pace == null) {
-      final wait = PetPacer.waitFor(_hz);
-      if (wait == null) {
-        _chained = true;
-        _requestFrame();
-      } else {
-        _pace = Timer(wait, () {
-          _pace = null;
-          if (_frameCallback != null) return;
-          _paced = _chained = true;
-          _requestFrame();
-        });
-      }
-    }
     if (_onBeat) return;
     _onBeat = true;
     Beat.add(_beatTick);
@@ -565,15 +525,9 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
       return;
     }
     final heavy = FrameCost.heavy;
+    // 내장 펫은 박자마다 그린다. 화면 갱신마다(60장) 그리면 펫을 끈 때보다 앱 CPU가 코어 0.15개 더 들었다(2026-12-20).
     if (widget.crew != null && !heavy) {
-      // 갱신에 맞춰 그리는 중이면 그 흐름이 장을 정한다(박자가 끼면 고주사율 간격이 어긋난다).
-      // 흐름이 끊겼으면(쉬다가 입력이 옴) 다시 잇는다.
-      if (!_smooth) {
-        _requestFrame();
-      } else if (_frameCallback == null && _pace == null) {
-        _lastStamp = null;
-        _scheduleNext();
-      }
+      _requestFrame();
       return;
     }
     if (beat % petFrameBeats(widget.mood, animatedSvg: _layered, heavy: heavy) != 0) return;
