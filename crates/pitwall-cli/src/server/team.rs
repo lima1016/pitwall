@@ -662,12 +662,12 @@ async fn spawn_members(
         };
         if !ok() {
             // 띄우는 사이 멈췄거나 계획이 바뀌었다: 팀 밖에 남기지 않는다.
-            st.launcher.end_and_dismiss(&[launched.session.id]);
+            end_and_dismiss(&st, launched.session.id).await;
             failed();
             continue;
         }
         let tag = launched.session.origin.tag();
-        if join_launched(&st, &tl, launched).is_err() {
+        if join_launched(&st, &tl, launched).await.is_err() {
             failed();
             continue;
         }
@@ -808,10 +808,16 @@ pub(super) fn team_for_launch(
     }))
 }
 
+/// 세션을 끝내고 보드에서 지운다. 프로세스·창 찾기가 막힐 수 있어 blocking 스레드에서 하고 기다린다.
+async fn end_and_dismiss(st: &AppState, id: String) {
+    let launcher = st.launcher.clone();
+    let _ = tokio::task::spawn_blocking(move || launcher.end_and_dismiss(&[id])).await;
+}
+
 /// 팀과 함께 띄운 세션을 팀에 넣는다. 안내를 실행 인자로 못 넘겼으면 소개 메시지를 넣는다.
 /// 넣지 못해도(그 사이 팀이 지워짐 등) 세션은 그대로 돌려준다. 리더는 예외다: 자리를 못 얻으면
 /// (확인과 합류 사이에 다른 리더가 생김) 리더 키·허용 규칙을 가진 세션이 팀 밖에 남지 않게 끝내고 오류를 돌려준다.
-pub(super) fn join_launched(
+pub(super) async fn join_launched(
     st: &AppState,
     team: &TeamLaunch,
     launched: Launched,
@@ -829,7 +835,7 @@ pub(super) fn join_launched(
         Ok(s) => Ok(s),
         Err(e) if team.leader_key.is_some() => {
             tracing::warn!(team = %team.id, "leader could not join its team: {e}");
-            st.launcher.end_and_dismiss(&[session.id]);
+            end_and_dismiss(st, session.id).await;
             Err(e)
         }
         Err(e) => {
@@ -1759,7 +1765,7 @@ mod tests {
                 Some("ab".repeat(32)),
             )
             .unwrap();
-        let err = super::join_launched(&st, &tl, launched).unwrap_err();
+        let err = super::join_launched(&st, &tl, launched).await.unwrap_err();
         // 시험용 프로그램이 Windows에서 바로 끝나면 Ended가 먼저 나온다. 어느 쪽이든 세션은 끝난다.
         assert!(
             matches!(err, super::TeamError::LeaderTaken | super::TeamError::Ended),
@@ -1961,7 +1967,7 @@ mod tests {
     /// 리더를 메인 폴더에 띄워 팀에 넣는다. 비밀값은 [`key`]로 바꿔 둔다.
     async fn launch_leader(st: &AppState, project: &str, team: &str) -> Session {
         let (tl, launched) = launch_leader_unjoined(st, project, team).await;
-        super::join_launched(st, &tl, launched).unwrap()
+        super::join_launched(st, &tl, launched).await.unwrap()
     }
 
     /// 리더로 띄우고 아직 팀에 넣지 않은 세션(보드에는 있고 리더는 아직 아니다).
@@ -2993,7 +2999,7 @@ mod tests {
                 break;
             }
         }
-        super::join_launched(&st, &tl, launched).unwrap();
+        super::join_launched(&st, &tl, launched).await.unwrap();
         loop {
             let v = next(&mut ws).await;
             if v["type"] == "pty.attach_failed" {
