@@ -1408,13 +1408,21 @@ async fn wait_for_permission(
         decided: false,
     });
     let teams = st.teams.clone();
-    let to_leader = match tool {
+    // 보드에 올린 뒤 알리기 전에 사용자가 답했을 수 있다: 허브가 잠금 안에서 `wait`에 결정이 왔는지 본다.
+    let (to_leader, wait) = match tool {
         Some((tag, name, input)) => {
-            blocking(move || teams.permission_requested(tag, request_id, &name, &input))
-                .await
-                .unwrap_or(false)
+            match blocking(move || {
+                let to_leader =
+                    teams.permission_requested(tag, request_id, &name, &input, || wait.answered());
+                (to_leader, wait)
+            })
+            .await
+            {
+                Some(r) => r,
+                None => return internal(),
+            }
         }
-        None => false,
+        None => (false, wait),
     };
     let timeout = if to_leader {
         st.leader_permission_timeout
