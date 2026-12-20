@@ -1092,6 +1092,10 @@ class EnStrings extends Strings {
   final stopAllBody = 'Stops running sessions and the server, then closes pitwall.';
   @override
   final stopAllFailed = 'Couldn\'t read the session list. Nothing was stopped.';
+  @override
+  final stopAllNoServer = 'The server pitwall started has already stopped.';
+  @override
+  final stopAllRunning = 'Quitting…';
 
   // Windows 알림. 세션 이름과 상태만 쓴다.
   @override

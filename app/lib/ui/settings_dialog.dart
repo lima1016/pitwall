@@ -559,6 +559,9 @@ class _SettingsDialogState extends State<SettingsDialog> {
     };
   }
 
+  /// [세션까지 모두 종료]가 도는 중.
+  bool _stoppingAll = false;
+
   Widget _general() {
     final lang = widget.language;
     return Column(
@@ -607,18 +610,27 @@ class _SettingsDialogState extends State<SettingsDialog> {
                 hint: L.stopAllHint,
                 control: PwButton(
                   key: const ValueKey('settings-stop-all'),
-                  label: L.exitStopAll,
+                  label: _stoppingAll ? L.stopAllRunning : L.exitStopAll,
                   kind: ButtonKind.danger,
-                  onPressed: () async {
-                    final ok = await showConfirm(
-                      context,
-                      title: L.stopAllTitle,
-                      body: L.stopAllBody,
-                      confirmLabel: L.exitStopAll,
-                      danger: true,
-                    );
-                    if (ok) await stopAll();
-                  },
+                  // 세션을 하나씩 끄는 동안은 다시 누를 수 없다.
+                  onPressed: _stoppingAll
+                      ? null
+                      : () async {
+                          final ok = await showConfirm(
+                            context,
+                            title: L.stopAllTitle,
+                            body: L.stopAllBody,
+                            confirmLabel: L.exitStopAll,
+                            danger: true,
+                          );
+                          if (!ok || !mounted || _stoppingAll) return;
+                          setState(() => _stoppingAll = true);
+                          try {
+                            await stopAll();
+                          } finally {
+                            if (mounted) setState(() => _stoppingAll = false);
+                          }
+                        },
                 ),
               ),
           ],

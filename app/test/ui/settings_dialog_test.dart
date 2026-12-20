@@ -1,6 +1,7 @@
 // 설정 : 일반(테마·언어), 알림(읽기 전용), 서버, 연결된 계정.
 // 상단 바의 테마·언어 전환은 여기로 옮겨 왔다. 펫 설정은 사이드바 아래쪽 빠른 패널에 있다(#30, test/pet/pet_quick_test.dart).
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -690,6 +691,33 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('confirm-ok')));
     await tester.pumpAndSettle();
     expect(stopped, 1);
+  });
+
+  testWidgets('[세션까지 모두 종료]가 도는 동안 버튼은 진행 중 표시로 막혀 다시 눌리지 않는다', (tester) async {
+    var calls = 0;
+    final done = Completer<void>();
+    await openWithStopAll(tester, () {
+      calls++;
+      return done.future;
+    });
+    final button = find.byKey(const ValueKey('settings-stop-all'));
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+    expect(tester.widget<PwButton>(button).onPressed, isNull);
+    expect(tester.widget<PwButton>(button).label, ko.stopAllRunning);
+
+    await tester.tap(button, warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(find.text(ko.stopAllTitle), findsNothing, reason: '확인 창도 다시 뜨지 않는다');
+    expect(calls, 1);
+
+    done.complete();
+    await tester.pumpAndSettle();
+    expect(tester.widget<PwButton>(button).onPressed, isNotNull);
+    expect(tester.widget<PwButton>(button).label, ko.exitStopAll);
   });
 
   testWidgets('앱이 띄운 서버가 아니면 [세션까지 모두 종료]가 없다', (tester) async {

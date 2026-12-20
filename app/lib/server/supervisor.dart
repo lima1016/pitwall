@@ -40,6 +40,9 @@ enum LaunchFailure {
 
 enum ExitChoice { keepServer, stopAll, cancel }
 
+/// 설정 [세션까지 모두 종료]의 결과.
+enum StopAllResult { stopped, noServer, listFailed }
+
 typedef HealthProbe = Future<ServerHealth?> Function(RuntimeInfo info);
 
 /// 이 프로세스 환경에서 찾는다. `server_exe`는 테마와 같은 설정 파일([settings])에서 읽는다.
@@ -229,20 +232,25 @@ class ServerSupervisor extends ChangeNotifier {
   }
 
   /// 설정 [세션까지 모두 종료] (orca "Quit Completely"). 살아 있는 세션을 끄고 앱이 띄운 서버도 끈다.
-  /// 앱이 띄운 서버가 아니거나 세션 목록을 못 받으면 아무것도 끄지 않고 false.
-  Future<bool> stopAll() async {
+  /// 앱이 띄운 서버가 없으면(이미 꺼졌다) [StopAllResult.noServer], 세션 목록을 못 받으면
+  /// [StopAllResult.listFailed]. 둘 다 아무것도 끄지 않는다. 끄는 중에 다시 부르면 같은 작업을 기다린다.
+  Future<StopAllResult> stopAll() => _stopping ??= _stopAllOnce().whenComplete(() => _stopping = null);
+
+  Future<StopAllResult>? _stopping;
+
+  Future<StopAllResult> _stopAllOnce() async {
     final info = _ownedRuntime;
-    if (_ownedPid == null || info == null) return false;
+    if (_ownedPid == null || info == null) return StopAllResult.noServer;
     final api = PitwallApi(info);
     try {
       final List<Session> sessions;
       try {
         sessions = await api.sessions().timeout(sessionsTimeout);
       } catch (_) {
-        return false;
+        return StopAllResult.listFailed;
       }
       await _stopAll(api, sessions.where((s) => !s.status.isFinished));
-      return true;
+      return StopAllResult.stopped;
     } finally {
       api.close();
     }
