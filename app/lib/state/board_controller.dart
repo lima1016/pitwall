@@ -1352,6 +1352,17 @@ class BoardController extends ChangeNotifier {
     unawaited(agentStore?.saveLastAgent(agent));
   }
 
+  LaunchLocation? _lastLocation;
+
+  /// 위치를 정하지 않고 연 새 세션 창(사이드바 [⋯], 상단 [+])의 처음 위치. 메인 폴더·새 worktree만 기억한다.
+  LaunchLocation get lastLocation => _lastLocation ??= agentStore?.loadLastLocation() ?? LaunchLocation.mainFolder;
+
+  void rememberLocation(LaunchLocation location) {
+    if (location == LaunchLocation.existingWorktree || location == lastLocation) return;
+    _lastLocation = location;
+    unawaited(agentStore?.saveLastLocation(location));
+  }
+
   // ---- 확인하지 않은 완료 (DESIGN.md 2026-12-01). 앱 메모리에만 둔다. ----
 
   final _unseenDone = <String>{};

@@ -39,6 +39,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('new-agent-codex')));
+      await tester.tap(find.byKey(const ValueKey('new-preview-toggle')));
       await tester.pumpAndSettle();
       expect(
         find.textContaining('codex'),

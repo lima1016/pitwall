@@ -24,6 +24,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart' show ThemeMode;
 
 import '../api/agent.dart';
+import '../api/launch_types.dart';
 import '../diag/diag_recorder.dart';
 import '../i18n/strings.dart';
 import '../state/default_agent.dart';
@@ -302,6 +303,21 @@ class SettingsStore
         if (e.key.isNotEmpty) e.key: e.value.wire,
     },
   });
+
+  @override
+  LaunchLocation loadLastLocation() => switch (_read()?['last_location']) {
+    'new_worktree' => LaunchLocation.newWorktree,
+    _ => LaunchLocation.mainFolder,
+  };
+
+  @override
+  Future<void> saveLastLocation(LaunchLocation location) => _updateAll(
+    (old) => {
+      for (final e in (old ?? const <String, Object?>{}).entries)
+        if (e.key != 'last_location') e.key: e.value,
+      if (location == LaunchLocation.newWorktree) 'last_location': location.wire,
+    },
+  );
 
   @override
   Agent loadLastAgent() => Agent.parse(_read()?['last_agent']);

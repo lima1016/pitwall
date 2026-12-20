@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pitwall_app/api/launch_types.dart';
 import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/pet/pet_settings.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
@@ -30,6 +31,15 @@ void main() {
     file = File('${dir.path}${Platform.pathSeparator}pitwall${Platform.pathSeparator}app_settings.json');
   });
   tearDown(() => dir.deleteSync(recursive: true));
+
+  test('새 세션 창 마지막 위치: 새 worktree만 키로 남고, 메인 폴더면 지운다', () async {
+    final store = SettingsStore(file);
+    expect(store.loadLastLocation(), LaunchLocation.mainFolder);
+    await store.saveLastLocation(LaunchLocation.newWorktree);
+    expect(SettingsStore(file).loadLastLocation(), LaunchLocation.newWorktree);
+    await store.saveLastLocation(LaunchLocation.mainFolder);
+    expect(file.readAsStringSync(), isNot(contains('last_location')));
+  });
 
   test('설정 파일 위치는 %APPDATA%\\pitwall\\app_settings.json, APPDATA가 없으면 null', () {
     final s = Platform.pathSeparator;
