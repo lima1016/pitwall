@@ -1084,10 +1084,8 @@ abstract class Strings {
   String get modeEco;
   String get modeBalanced;
   String get modeSmooth;
-  String get idlePause;
-  String idleHint(int seconds);
   String get hiddenTabs;
-  String get hiddenHint;
+  String performanceHint(int keep, int seconds, {required bool slowOutput});
   String get agentDefault;
   String get agentHint;
   String get terminalExample;

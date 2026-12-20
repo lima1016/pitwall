@@ -702,6 +702,19 @@ void main() {
     expect(theme.spacing.height, 1.2);
   });
 
+  testWidgets('성능 모드 안내가 고른 모드를 따라가고 누를 수 없는 줄은 없다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    await pumpApp(tester, theme: theme);
+    await openSettings(tester);
+    await section(tester, SettingsSection.performance);
+    expect(find.text(ko.hiddenTabs), findsOneWidget);
+    expect(find.text(ko.performanceHint(4, 30, slowOutput: true)), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('speed-smooth')));
+    await tester.pumpAndSettle();
+    expect(find.text(ko.performanceHint(8, 60, slowOutput: false)), findsOneWidget);
+    expect(find.byIcon(Icons.timer_outlined), findsNothing);
+  });
+
   testWidgets('외형과 성능은 각 칸을 열기 전 값으로 따로 되돌린다', (tester) async {
     final theme = ThemeController(SettingsStore(null));
     await pumpApp(tester, theme: theme);
