@@ -999,39 +999,36 @@ pub async fn create_session(
     let t = team.clone();
     let result = blocking(move || launcher.launch_with_team(&body, t.as_ref())).await;
     st.git_cache.clear(); // 새 worktree를 만들었을 수 있다 (#199).
-    let result = result.map(|r| {
-        r.map(|launched| {
-            let t = &launched.timing;
-            let mut launch_ms = serde_json::json!({
-                "path": t.path_ms, "git": t.git_ms, "spawn": t.spawn_ms, "total": t.total_ms,
-            });
-            if let Some(ms) = t.worktree_add_ms {
-                launch_ms["worktree"] = ms.into();
-            }
-            if let Some(ms) = t.include_ms {
-                launch_ms["include"] = ms.into();
-            }
-            let include_skipped = t.include_skipped;
-            let session = match &team {
-                Some(team) => super::team::join_launched(&st, team, launched)?,
-                None => launched.session,
-            };
-            Ok::<_, pitwall_core::team::TeamError>(CreatedSession {
-                session,
-                launch_ms,
-                include_skipped,
-            })
-        })
+    let launched = match result {
+        Some(Ok(launched)) => launched,
+        Some(Err(e)) => return launch_error(e),
+        None => return internal(),
+    };
+    let t = &launched.timing;
+    let mut launch_ms = serde_json::json!({
+        "path": t.path_ms, "git": t.git_ms, "spawn": t.spawn_ms, "total": t.total_ms,
     });
-    match result {
-        Some(Ok(Err(e))) => super::team::team_error(e),
-        Some(Ok(Ok(created))) => {
-            tracing::info!(session = %created.session.id, "owned session started");
-            (StatusCode::CREATED, Json(created)).into_response()
-        }
-        Some(Err(e)) => launch_error(e),
-        None => internal(),
+    if let Some(ms) = t.worktree_add_ms {
+        launch_ms["worktree"] = ms.into();
     }
+    if let Some(ms) = t.include_ms {
+        launch_ms["include"] = ms.into();
+    }
+    let include_skipped = t.include_skipped;
+    let session = match &team {
+        Some(team) => match super::team::join_launched(&st, team, launched).await {
+            Ok(s) => s,
+            Err(e) => return super::team::team_error(e),
+        },
+        None => launched.session,
+    };
+    tracing::info!(session = %session.id, "owned session started");
+    let created = CreatedSession {
+        session,
+        launch_ms,
+        include_skipped,
+    };
+    (StatusCode::CREATED, Json(created)).into_response()
 }
 
 /// 세션 중지. 이미 끝난 세션은 400.

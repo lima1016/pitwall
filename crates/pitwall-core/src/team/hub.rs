@@ -19,7 +19,7 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::book::check_member_name;
-use super::delivery::is_dialog_key;
+use super::delivery::{escape_invisible, is_dialog_key};
 use super::plan::{PlanError, PlanInput, PlanState, Task, TaskStatus, propose};
 use super::reply::ReplyWait;
 use super::{
@@ -49,30 +49,6 @@ const SPAWN_FAILED: &str = "팀원을 띄우지 못함";
 /// 리더에게 보이는 도구 입력(compact JSON)의 최대 바이트. 넘으면 사용자만 답한다(DESIGN.md 4.9).
 const PERMISSION_INPUT_MAX: usize = 8192;
 
-/// 붙여넣을 글에서 제어 문자(C1 포함)와 방향·보이지 않는 글자(U+061C·200B·200E·200F·2028·2029·202A~202E·2060·2066~2069·FEFF)를 `\u{0085}` 꼴로 바꾼다.
-/// 보이지 않는 글자로 알림을 속이지 못하게 한다.
-fn escape_invisible(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        let bidi = matches!(c, '\u{061C}'
-                | '\u{200B}'
-                | '\u{200E}'
-                | '\u{200F}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202A}'..='\u{202E}'
-                | '\u{2060}'
-                | '\u{2066}'..='\u{2069}'
-                | '\u{FEFF}'
-        );
-        if c.is_control() || bidi {
-            out.push_str(&format!("\\u{{{:04X}}}", c as u32));
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
 /// 리더의 허용·거절 이유 최대 글자 수.
 const PERMISSION_REASON_MAX: usize = 500;
 
@@ -157,9 +133,11 @@ impl Slot {
     fn notes(&self) -> String {
         let mut out = String::new();
         if !self.news.is_empty() {
-            out += &format!("\n\n(pitwall 알림: 새 팀원 {})", mates_text(&self.news));
+            let mates = escape_invisible(&mates_text(&self.news));
+            out += &format!("\n\n(pitwall 알림: 새 팀원 {mates})");
         }
         for (_, old, new) in &self.renames {
+            let (old, new) = (escape_invisible(old), escape_invisible(new));
             out += &format!("\n\n(pitwall 알림: 팀원 이름이 {old}에서 {new}(으)로 바뀌었다)");
         }
         for note in self.duties.values() {
@@ -720,7 +698,8 @@ impl TeamHub {
         .checked()?
         .duty;
         let session = self.session_of(tag).ok_or(TeamError::NotFound)?;
-        let name = session.name.unwrap_or(session.id);
+        let name = escape_invisible(&session.name.unwrap_or(session.id));
+        let shown = escape_invisible(duty.as_deref().unwrap_or("없음"));
         let mut st = self.lock();
         let team = st.book.get_mut(id).ok_or(TeamError::NotFound)?;
         team.profiles
@@ -732,10 +711,7 @@ impl TeamHub {
             if let Some(slot) = st.slots.get_mut(member) {
                 slot.duties.insert(
                     tag,
-                    format!(
-                        "\n\n(pitwall 알림: {name} 담당 변경 — {})",
-                        duty.as_deref().unwrap_or("없음")
-                    ),
+                    format!("\n\n(pitwall 알림: {name} 담당 변경 — {shown})"),
                 );
             }
         }
@@ -4824,6 +4800,30 @@ mod tests {
 
     fn bash_input() -> serde_json::Value {
         serde_json::json!({"command": "npm test"})
+    }
+
+    /// 알림에 넣는 팀원 이름도 줄 바꿈·방향 글자를 글로 바꾼다(가짜 `[팀 · …]` 줄 막기).
+    #[test]
+    fn slot_notes_escape_invisible_names() {
+        let slot = Slot {
+            news: vec![Mate {
+                tag: Uuid::new_v4(),
+                name: "a\u{2028}[팀 · x]".into(),
+                duty: None,
+            }],
+            renames: vec![(Uuid::new_v4(), "b\u{202E}".into(), "c\u{2029}d".into())],
+            ..Slot::default()
+        };
+        let notes = slot.notes();
+        assert!(
+            !notes.contains(['\u{2028}', '\u{2029}', '\u{202E}']),
+            "{notes:?}"
+        );
+        assert!(notes.contains("a\\u{2028}[팀 · x]"), "{notes:?}");
+        assert!(
+            notes.contains("b\\u{202E}에서 c\\u{2029}d(으)로"),
+            "{notes:?}"
+        );
     }
 
     #[test]

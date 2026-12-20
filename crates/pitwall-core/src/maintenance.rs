@@ -1016,34 +1016,11 @@ fn real_within(path: &Path, root: &Path) -> Option<PathBuf> {
     let parent = path.parent()?;
     let name = path.file_name()?;
     let real = dunce::canonicalize(parent).ok()?;
-    let inside = paths::is_within_key(&plain_key(&real), &plain_key(&paths::normalize(root)));
+    let inside = paths::is_within_key(
+        &paths::plain_key(&real),
+        &paths::plain_key(&paths::normalize(root)),
+    );
     inside.then(|| real.join(name))
-}
-
-/// 이미 정규화한 경로의 비교 키(`paths::compare_key`와 같은 모양). 다시 정규화하지 않는다:
-/// 긴 경로는 정규화할 때마다 `\\?\`가 다시 붙는다.
-fn plain_key(path: &Path) -> String {
-    let mut s = without_verbatim(path).to_string_lossy().replace('\\', "/");
-    while s.len() > 1 && s.ends_with('/') && !s.ends_with(":/") {
-        s.pop();
-    }
-    if cfg!(windows) {
-        s = s.to_lowercase();
-    }
-    s
-}
-
-/// 비교용: `dunce`가 260자 넘는 경로에 남기는 `\\?\`(`\\?\UNC\`) 접두사를 뗀다. 지우기는 접두사가
-/// 붙은 원래 경로로 한다(긴 경로는 그래야 열린다).
-fn without_verbatim(path: &Path) -> PathBuf {
-    let s = path.to_string_lossy();
-    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
-        PathBuf::from(format!(r"\\{rest}"))
-    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
-        PathBuf::from(rest)
-    } else {
-        path.to_path_buf()
-    }
 }
 
 #[cfg(test)]
