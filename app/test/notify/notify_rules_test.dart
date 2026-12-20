@@ -146,9 +146,8 @@ void main() {
   group('planNotifications', () {
     final asking = s('abcdef1234', status: Status.needsPermission);
 
-    test('창이 뒤에 있으면 알림 + 깜빡임', () {
+    test('창이 뒤에 있으면 알림', () {
       final plan = planNotifications([entry(asking, NotifyKind.permission)], NotifyPrefs.defaults, const ScreenView(foreground: false));
-      expect(plan.flash, isTrue);
       expect(plan.toast!.key, 'abcdef1234');
       expect(plan.toast!.title, 'app');
       expect(plan.toast!.body, ko.notifyPermission);
@@ -157,24 +156,21 @@ void main() {
     test('창이 앞에 있고 그 세션이 보이면 아무것도 하지 않는다', () {
       final plan = planNotifications([entry(asking, NotifyKind.permission)], NotifyPrefs.defaults, const ScreenView(foreground: true));
       expect(plan.toast, isNull);
-      expect(plan.flash, isFalse);
     });
 
-    test('창이 앞에 있지만 다른 세션 크게 보기면 알린다. 깜빡이지는 않는다', () {
+    test('창이 앞에 있지만 다른 세션 크게 보기면 알린다', () {
       final plan = planNotifications(
         [entry(asking, NotifyKind.permission)],
         NotifyPrefs.defaults,
         const ScreenView(foreground: true, focusKey: 'other'),
       );
       expect(plan.toast!.key, 'abcdef1234');
-      expect(plan.flash, isFalse);
     });
 
-    test('설정에서 끈 종류는 알리지도 깜빡이지도 않는다', () {
+    test('설정에서 끈 종류는 알리지 않는다', () {
       const off = NotifyPrefs(needsPermission: false, needsInput: true, done: false);
       final plan = planNotifications([entry(asking, NotifyKind.permission)], off, const ScreenView(foreground: false));
       expect(plan.toast, isNull);
-      expect(plan.flash, isFalse);
 
       final done = planNotifications(
         [entry(s('x', status: Status.idle), NotifyKind.done)],
@@ -247,7 +243,6 @@ void main() {
     test('알릴 게 없으면 빈 계획', () {
       final plan = planNotifications(const [], NotifyPrefs.defaults, const ScreenView(foreground: false));
       expect(plan.toast, isNull);
-      expect(plan.flash, isFalse);
     });
   });
 

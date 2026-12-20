@@ -297,8 +297,7 @@ class EnStrings extends Strings {
   @override
   final sessionStopping = 'Stopping…';
   @override
-  String stopConfirm(String name) =>
-      'Stop "$name"? Its claude process will be terminated and the card will be removed from the board.';
+  String stopConfirm(String name) => 'Stop "$name" and remove its card?';
   @override
   final stopConfirmButton = 'Stop';
   @override
@@ -916,8 +915,7 @@ class EnStrings extends Strings {
   @override
   final codexCardTitleOutdated = 'Reconnect Codex';
   @override
-  final hooksCardBody =
-      'To get session status and permission requests, add the pitwall hooks to your Claude Code settings once. Your settings are backed up and nothing else is changed.';
+  final hooksCardBody = 'Session status and permission requests need the pitwall hooks.';
   @override
   final hooksCardOutdated = 'The hooks differ from this pitwall and need reconnecting.';
   @override
@@ -1077,9 +1075,7 @@ class EnStrings extends Strings {
   @override
   String exitTitle(int n) => _plural(n, '1 session is running', '$n sessions are running');
   @override
-  final exitBody =
-      'Sessions are running on the server this app started. If you keep the server in the background, '
-      'they keep running and you can pick up where you left off when you reopen the app.';
+  final exitBody = 'Keep the server in the background and sessions keep running.';
   @override
   final exitKeep = 'Close and keep server running';
   @override
@@ -2195,13 +2191,10 @@ class EnStrings extends Strings {
   @override
   final modeSmooth = 'Smooth';
   @override
-  final idlePause = 'Pause when idle';
+  final hiddenTabs = 'Performance mode';
   @override
-  String idleHint(int seconds) => 'Pet and loading animations pause after $seconds seconds without input and resume on activity.';
-  @override
-  final hiddenTabs = 'Retained terminals';
-  @override
-  final hiddenHint = 'Keeping more tabs speeds up switching and uses more memory. Eco and Balanced slow output refresh under load. Keystrokes are sent immediately.';
+  String performanceHint(int keep, int seconds, {required bool slowOutput}) =>
+      'Keeps $keep hidden tabs${slowOutput ? ' · slows output under load' : ''} · pauses animations after ${seconds}s idle';
   @override
   final agentDefault = 'Default agent';
   @override
@@ -2213,7 +2206,7 @@ class EnStrings extends Strings {
   @override
   final terminalSampleHint = 'Type and press Enter to preview';
   @override
-  final terminalSampleNotice = 'Text stays in this preview. Type clear or close settings to erase it. Commands never run.';
+  final terminalSampleNotice = 'Preview only; commands never run.';
   @override
   final settingsAbout = 'About & updates';
   @override
@@ -2529,7 +2522,7 @@ class EnStrings extends Strings {
   final clearFinishedTitle = 'Clear finished sessions?';
   @override
   String clearFinishedBody(int n) =>
-      'Remove $n finished session${n == 1 ? '' : 's'} (ended, failed, stopped) from the board. Idle and running sessions stay.';
+      'Remove $n ended, failed or stopped session${n == 1 ? '' : 's'} from the board.';
   @override
   String treeEnded(int n) => '$n finished';
 

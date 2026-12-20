@@ -1454,8 +1454,8 @@ class _SleepingPane extends StatelessWidget {
 }
 
 /// 끝났는데 안 본 칸의 테두리 (2026-12-12). 터미널 위에 겹쳐 그려 크기는 그대로다.
-/// 처음 세 번 숨 쉬듯 밝아졌다 흐려지고, 그 뒤에는 2px 선으로 남는다. 애니메이션은 그동안만 돈다.
-class _DoneRing extends StatefulWidget {
+/// 움직이지 않는 2px 선이다. 끝남은 조용히 알린다(orca, 2026-12-20 숨쉬기 뺌).
+class _DoneRing extends StatelessWidget {
   const _DoneRing({required this.ringKey, required this.on, required this.child});
 
   /// 테두리에 붙는 키. 이 위젯에 키를 바꿔 달면 칸 안(터미널)을 통째로 다시 만들어서 테두리 쪽에 단다.
@@ -1464,56 +1464,19 @@ class _DoneRing extends StatefulWidget {
   final Widget child;
 
   @override
-  State<_DoneRing> createState() => _DoneRingState();
-}
-
-class _DoneRingState extends State<_DoneRing> with SingleTickerProviderStateMixin {
-  late final _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 700));
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.on) _start();
-  }
-
-  @override
-  void didUpdateWidget(_DoneRing old) {
-    super.didUpdateWidget(old);
-    if (widget.on && !old.on) _start();
-    if (!widget.on) _pulse.stop();
-  }
-
-  void _start() {
-    _pulse.value = 0;
-    _pulse.repeat(reverse: true, count: 6).ignore();
-  }
-
-  @override
-  void dispose() {
-    _pulse.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final c = context.pal.ready;
     // 늘 같은 Stack: 테두리만 붙였다 뗀다(칸 안을 다시 만들지 않는다).
     return Stack(
       fit: StackFit.passthrough,
       children: [
-        widget.child,
-        if (widget.on)
+        child,
+        if (on)
           Positioned.fill(
-            key: widget.ringKey,
+            key: ringKey,
             child: IgnorePointer(
-              child: RepaintBoundary(
-                child: AnimatedBuilder(
-                  animation: _pulse,
-                  builder: (context, _) => DecoratedBox(
-                    decoration: BoxDecoration(
-                      border: Border.all(color: c.withValues(alpha: 1 - 0.65 * _pulse.value), width: 2),
-                    ),
-                  ),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  border: Border.all(color: context.pal.ready, width: 2),
                 ),
               ),
             ),
@@ -1523,7 +1486,7 @@ class _DoneRingState extends State<_DoneRing> with SingleTickerProviderStateMixi
   }
 }
 
-/// 칸 사이 경계선. 8px 잡기 영역, 가운데 짧은 손잡이. 올리거나 끄는 동안 전체 길이 accent 선과 크기 조절 커서.
+/// 칸 사이 경계선. 보이는 선은 1px, 잡는 곳은 양쪽 칸 위로 4px씩 더. 올리거나 끄는 동안 accent 2px 선과 크기 조절 커서.
 class SplitDivider extends StatefulWidget {
   const SplitDivider({super.key, required this.axis, required this.onDrag});
 

@@ -14,12 +14,27 @@ import 'notify_prefs.dart';
 import 'notify_rules.dart';
 
 class DesktopNotifier {
-  DesktopNotifier({required this.controller, required this.shell, NotifyPrefs Function()? loadPrefs})
-    : _loadPrefs = loadPrefs ?? readNotifyPrefsFromEnvironment;
+  DesktopNotifier({
+    required this.controller,
+    required this.shell,
+    NotifyPrefs Function()? loadPrefs,
+    this.settleDelay = const Duration(seconds: 1),
+    this.cooldown = const Duration(seconds: 5),
+    DateTime Function()? now,
+  }) : _loadPrefs = loadPrefs ?? readNotifyPrefsFromEnvironment,
+       _now = now ?? DateTime.now;
 
   final BoardController controller;
   final DesktopShell shell;
   final NotifyPrefs Function() _loadPrefs;
+
+  /// 상태가 바뀐 뒤 이만큼 그대로일 때만 알린다(herdr). 잠깐 쉬었다 다시 작업하는 헛알림을 막는다.
+  final Duration settleDelay;
+
+  /// 같은 세션·같은 종류는 이 안에 한 번만 알린다(orca).
+  final Duration cooldown;
+  final DateTime Function() _now;
+  final _lastToast = <(String, NotifyKind), DateTime>{};
 
   final _tracker = NotifyTracker();
   final _pending = <String, NotifyEntry>{};
@@ -109,6 +124,10 @@ class DesktopNotifier {
       prefs = NotifyPrefs.defaults;
     }
     if (!entered.any((e) => prefs.allows(e.kind))) return;
+    if (settleDelay > Duration.zero) {
+      await Future<void>.delayed(settleDelay);
+      if (_disposed || _muted) return;
+    }
     final foreground = await shell.isForeground();
     if (_disposed || _muted) return;
     final view = ScreenView(
@@ -123,18 +142,28 @@ class DesktopNotifier {
       final current = entered.where((entry) {
         final key = entry.session.key;
         final session = controller.board.byKey(key);
-        return identical(_pending[key], entry) && session != null && notifyKindOf(session.status) == entry.kind;
+        return identical(_pending[key], entry) &&
+            session != null &&
+            notifyKindOf(session.status) == entry.kind &&
+            !_cooling(entry);
       });
       return planNotifications(current.toList(), prefs, view);
     }
 
-    var plan = latest();
-    if (plan.flash) {
-      await shell.flash();
-      if (_disposed || _muted) return;
-      plan = latest();
+    final plan = latest();
+    if (plan.toast case final toast?) {
+      final now = _now();
+      _lastToast.removeWhere((_, at) => now.difference(at) >= cooldown);
+      for (final e in plan.notified) {
+        _lastToast[(e.session.key, e.kind)] = now;
+      }
+      await shell.notify(toast);
     }
-    if (plan.toast case final toast?) await shell.notify(toast);
+  }
+
+  bool _cooling(NotifyEntry e) {
+    final at = _lastToast[(e.session.key, e.kind)];
+    return at != null && _now().difference(at) < cooldown;
   }
 
   /// Jira 묶음 알림 키. 누르면 Jira 알림 화면을 연다.

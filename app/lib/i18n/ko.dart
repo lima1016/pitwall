@@ -292,7 +292,7 @@ class KoStrings extends Strings {
   @override
   final sessionStopping = '중지하는 중…';
   @override
-  String stopConfirm(String name) => '"$name" 세션을 중지할까요? claude 프로세스가 종료되고 카드도 함께 사라집니다.';
+  String stopConfirm(String name) => '"$name" 세션을 중지하고 카드를 지울까요?';
   @override
   final stopConfirmButton = '중지';
   @override
@@ -392,15 +392,15 @@ class KoStrings extends Strings {
   @override
   String get teamTasks => '작업';
   @override
-  String get teamTasksEmpty => '시작하면 여기 보여요';
+  String get teamTasksEmpty => '시작하면 여기 표시됩니다';
   @override
-  String get teamTaskDone => '끝남';
+  String get teamTaskDone => '완료';
   @override
   String get teamTaskRunning => '작업 중';
   @override
   String get teamTaskAsking => '답 기다림';
   @override
-  String get teamTaskFailed => '안 됨';
+  String get teamTaskFailed => '실패';
   @override
   String get teamPausedReason => '연속 20건 또는 60초 30건 초과';
   @override
@@ -418,7 +418,7 @@ class KoStrings extends Strings {
   @override
   String get routeHelp => '멘션을 수정하거나 수신자를 직접 선택하세요';
   @override
-  String get routePlaceholder => '지시를 입력하세요. @로 팀원을 부를 수 있어요.';
+  String get routePlaceholder => '지시를 입력하세요 (@로 팀원 호출)';
   @override
   String get routeKeys => 'Enter 보내기    Shift + Enter 줄바꿈';
   @override
@@ -450,7 +450,7 @@ class KoStrings extends Strings {
   @override
   String get teamRestoreInfo => '팀원마다 새 세션을 엽니다. 이전 대화는 복원되지 않습니다.';
   @override
-  String get teamNext => '다음 지시부터 변경 사항을 알려요.';
+  String get teamNext => '다음 지시부터 변경 사항을 알립니다.';
   @override
   String get teamSource => '원래 지시';
   @override
@@ -770,7 +770,7 @@ class KoStrings extends Strings {
   @override
   final reviewStale = '바뀜';
   @override
-  final reviewTyping = '입력칸에 쓰던 글이 있어요';
+  final reviewTyping = '입력칸에 쓰던 글이 있습니다';
   @override
   final reviewFinishEdit = '댓글을 먼저 저장하거나 취소해 주세요';
   @override
@@ -786,7 +786,7 @@ class KoStrings extends Strings {
   @override
   final reviewBinary = '바이너리 파일';
   @override
-  final reviewTooLarge = '너무 커서 못 보여요';
+  final reviewTooLarge = '너무 커서 표시할 수 없습니다';
   @override
   final reviewSendTo = '보낼 세션';
   @override
@@ -900,7 +900,7 @@ class KoStrings extends Strings {
   @override
   final codexCardTitleOutdated = 'Codex 연결 다시 하기';
   @override
-  final hooksCardBody = '세션 상태와 권한 요청을 받으려면 Claude Code 설정에 pitwall hook을 한 번 추가해야 합니다. 기존 설정은 백업하고 다른 항목은 바꾸지 않습니다.';
+  final hooksCardBody = '세션 상태와 권한 요청을 받으려면 pitwall hook이 필요합니다.';
   @override
   final hooksCardOutdated = 'hook 설정이 지금 pitwall과 달라 다시 연결해야 합니다.';
   @override
@@ -964,7 +964,7 @@ class KoStrings extends Strings {
   @override
   final codexBackupNote = '기존 파일은 hooks.json.pitwall-backup-<시각>으로 백업합니다.';
   @override
-  final codexDone = 'Codex에 pitwall 훅을 추가했습니다.';
+  final codexDone = 'Codex에 pitwall hook을 추가했습니다.';
   @override
   String codexFailed(String m) => 'Codex 설정을 바꾸지 못했습니다: $m';
   @override
@@ -1059,7 +1059,7 @@ class KoStrings extends Strings {
   @override
   String exitTitle(int n) => '세션 $n개가 실행 중입니다';
   @override
-  final exitBody = '앱이 띄운 서버에서 세션이 돌아가고 있습니다. 서버를 백그라운드에 두면 세션은 계속 실행되고, 앱을 다시 켜면 이어서 볼 수 있습니다.';
+  final exitBody = '서버를 백그라운드에 두면 세션은 계속 실행됩니다.';
   @override
   final exitKeep = '서버를 백그라운드에 두고 닫기';
   @override
@@ -1582,13 +1582,13 @@ class KoStrings extends Strings {
   @override
   final codexCheckFailed = 'Codex 상태를 확인하지 못했습니다. 다시 확인하세요.';
   @override
-  final codexReady = '로그인 및 훅 승인 완료';
+  final codexReady = '로그인 및 hook 승인 완료';
   @override
   final codexSetupHint = '처음에는 작업 폴더에서 codex를 한 번 실행해 폴더 신뢰와 샌드박스 설정을 마치세요.';
   @override
   final codexRecheck = '다시 확인';
   @override
-  final teamCodexHooks = '팀 메시지를 받으려면 설정에서 Codex를 연결하고 훅을 승인하세요.';
+  final teamCodexHooks = '팀 메시지를 받으려면 설정에서 Codex를 연결하고 hook을 승인하세요.';
   @override
   final teamAgentHint = '모든 팀원이 이 에이전트를 사용합니다. 팀을 만든 뒤에는 변경할 수 없습니다.';
   @override
@@ -2154,13 +2154,10 @@ class KoStrings extends Strings {
   @override
   final modeSmooth = '부드럽게';
   @override
-  final idlePause = '유휴 상태에서 정지';
+  final hiddenTabs = '성능 모드';
   @override
-  String idleHint(int seconds) => '입력이 $seconds초 동안 없으면 펫과 로딩 애니메이션을 멈춥니다. 입력하면 다시 움직입니다.';
-  @override
-  final hiddenTabs = '숨은 터미널 유지';
-  @override
-  final hiddenHint = '최근 탭을 많이 유지하면 전환이 빠르고 메모리를 더 씁니다. 절전과 균형에서는 부하가 높을 때 출력 갱신을 늦춥니다. 키 입력은 바로 전달합니다.';
+  String performanceHint(int keep, int seconds, {required bool slowOutput}) =>
+      '숨은 탭 $keep개 유지${slowOutput ? ' · 부하 때 출력 늦춤' : ''} · $seconds초 쉬면 애니메이션 멈춤';
   @override
   final agentDefault = '기본 에이전트';
   @override
@@ -2172,7 +2169,7 @@ class KoStrings extends Strings {
   @override
   final terminalSampleHint = '입력 후 Enter로 미리 보기';
   @override
-  final terminalSampleNotice = '입력한 문장은 여기에만 표시됩니다. clear로 비우거나 설정 창을 닫으면 지워집니다. 명령은 실행되지 않습니다.';
+  final terminalSampleNotice = '미리보기일 뿐 명령은 실행되지 않습니다.';
   @override
   final settingsAbout = '앱 정보 및 업데이트';
   @override
@@ -2484,7 +2481,7 @@ class KoStrings extends Strings {
   @override
   final clearFinishedTitle = '끝난 세션을 지울까요?';
   @override
-  String clearFinishedBody(int n) => '끝난 세션 $n개(종료됨·실패·중지됨)를 보드에서 지웁니다. 응답 완료 세션과 실행 중인 세션은 그대로 둡니다.';
+  String clearFinishedBody(int n) => '종료·실패·중지된 세션 $n개를 보드에서 지웁니다.';
   @override
   String treeEnded(int n) => '끝난 $n개';
 

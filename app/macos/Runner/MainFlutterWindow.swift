@@ -116,11 +116,6 @@ final class DesktopChannel: NSObject, UNUserNotificationCenterDelegate {
       window?.title = title
       statusItem?.button?.toolTip = title
       result(nil)
-    case "flash":
-      if !isForeground() {
-        NSApp.requestUserAttention(.informationalRequest)
-      }
-      result(nil)
     case "bringToFront":
       bringToFront()
       result(nil)

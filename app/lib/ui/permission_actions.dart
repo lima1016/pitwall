@@ -6,10 +6,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
 import '../i18n/strings.dart';
+import '../platform.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 
 typedef AnswerCallback = void Function(Decision decision, String? message);
+
+/// 포커스를 옮기지 않고 팝업에 답하는 키: 1 허용, 2 거부, 3 나중에. macOS는 Option.
+String approvalKey(int n) => isMac ? '⌥$n' : 'Alt+$n';
 
 /// 입력 중에 뜬 팝업은 사용자가 직접 카드를 선택할 때만 포커스를 받는다.
 class ApprovalFocus extends StatefulWidget {
@@ -183,18 +187,21 @@ class _PermissionActionsState extends State<PermissionActions> {
     }
 
     final shortcuts = _popup?.active == true && !busy;
+    // 팝업 밖(터미널 등)에 포커스가 있으면 Alt+숫자로 답한다.
+    final altKeys = widget.onDefer != null && !shortcuts && !busy;
+    String key(int n) => shortcuts ? '$n  ' : (altKeys ? '${approvalKey(n)}  ' : '');
     final buttons = Wrap(
       spacing: S.s2,
       runSpacing: S.s2,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         PwButton(
-          label: shortcuts ? '1  ${L.permAllow}' : L.permAllow,
+          label: '${key(1)}${L.permAllow}',
           icon: Icons.check,
           onPressed: busy ? null : () => widget.onAnswer(Decision.allow, null),
         ),
         PwButton(
-          label: shortcuts ? '2  ${L.permDeny}' : L.permDeny,
+          label: '${key(2)}${L.permDeny}',
           icon: Icons.close,
           kind: ButtonKind.danger,
           onPressed: busy ? null : () => setState(() => _denying = true),

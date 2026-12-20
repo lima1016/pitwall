@@ -1,5 +1,7 @@
 // 화면 문구 사: 두 사전이 같은 키를 갖고(컴파일로 보장), 함수형 문구가 언어마다 맞게 나온다.
 
+import 'dart:io';
+
 import 'package:flutter/foundation.dart' show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/maintenance.dart' show DiskItemId;
@@ -68,7 +70,7 @@ void main() {
   });
 
   test('이름·메시지 인자 문구', () {
-    expect(en.stopConfirm('app'), startsWith('Stop "app"?'));
+    expect(en.stopConfirm('app'), startsWith('Stop "app"'));
     expect(en.resume('app · 1234'), 'Back to app · 1234');
     expect(en.quickStartFailed('app', 'boom'), 'Could not start a session in app: boom');
     // 정리 결과: 전체 대비 지운 수, 사용 중이라 못 지운 수 (없으면 그 문장은 뺀다).
@@ -142,5 +144,52 @@ void main() {
     for (final dict in [ko, en]) {
       expect(dict.diskItemHint(DiskItemId.temp), allOf(contains(r'$TMPDIR'), isNot(contains('%TEMP%'))));
     }
+  });
+
+  group('문구 정리 (2026-12-20)', () {
+    final source = File('lib/i18n/ko.dart').readAsStringSync();
+    bool oneSentence(String t) => !RegExp(r'[.?!]\s+\S').hasMatch(t);
+
+    test('hook은 한 가지로 쓴다', () => expect(source.contains('훅'), isFalse));
+
+    test('합니다체로 맞춘다 (해요체 없음)', () {
+      final lit = RegExp(r"'((?:[^'\\]|\\.)*)'");
+      final yo = RegExp(r'(어요|아요|해요|여요|돼요|에요|예요|봐요|와요|줘요|려요|있어요|보여요|알려요)[.?!]?$');
+      final bad = [for (final m in lit.allMatches(source)) m[1]!].where(yo.hasMatch).toList();
+      expect(bad, isEmpty);
+    });
+
+    test('중지 확인은 에이전트 이름을 박지 않는다', () {
+      for (final d in [ko, en]) {
+        expect(d.stopConfirm('app').toLowerCase(), isNot(contains('claude')));
+      }
+    });
+
+    test('팀 작업 상태는 세션과 같은 말', () {
+      expect(ko.teamTaskDone, '완료');
+      expect(ko.teamTaskFailed, ko.status(Status.failed));
+    });
+
+    test('늘 보이는 안내와 확인 창은 한 문장', () {
+      for (final d in [ko, en]) {
+        for (final t in [
+          d.hooksCardBody,
+          d.terminalSampleNotice,
+          d.exitBody,
+          d.clearFinishedBody(3),
+          d.stopConfirm('app'),
+          d.performanceHint(4, 30, slowOutput: true),
+        ]) {
+          expect(oneSentence(t), isTrue, reason: t);
+          expect(t.length, lessThanOrEqualTo(d == ko ? 48 : 80), reason: t);
+        }
+      }
+    });
+
+    test('성능 모드는 바꾸는 세 가지를 한 줄에 보인다', () {
+      expect(ko.hiddenTabs, '성능 모드');
+      expect(ko.performanceHint(4, 30, slowOutput: true), allOf(contains('4'), contains('30')));
+      expect(ko.performanceHint(8, 60, slowOutput: false), isNot(equals(ko.performanceHint(8, 60, slowOutput: true))));
+    });
   });
 }
