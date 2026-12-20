@@ -375,8 +375,15 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
   Widget _message(List<TeamMessage> messages, int at, List<String> memberNames, int? latestPlan) {
     final m = messages[at];
     final from = m.from;
-    if (m.kind == TeamMessageKind.join && from != null) {
-      return TeamJoinRow(key: ValueKey('team-msg-${m.id}'), name: _from(m), face: _faceOf(from, m.fromName));
+    if ((m.kind == TeamMessageKind.join || m.kind == TeamMessageKind.leave) && from != null) {
+      return TeamMemberLine(
+        key: ValueKey('team-msg-${m.id}'),
+        name: _from(m),
+        face: _faceOf(from, m.fromName),
+        event: m.kind == TeamMessageKind.join
+            ? TeamMemberEvent.joined
+            : (m.text == 'removed' ? TeamMemberEvent.removed : TeamMemberEvent.ended),
+      );
     }
     final member = _memberById(from);
     if (m.kind == TeamMessageKind.permission || m.kind == TeamMessageKind.task) {

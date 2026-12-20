@@ -22,6 +22,7 @@ import 'package:pitwall_app/ui/focus_screen.dart' show FocusScreen;
 import 'package:pitwall_app/ui/team_channel.dart';
 import 'package:pitwall_app/ui/team_ask_card.dart';
 import 'package:pitwall_app/ui/team_face.dart';
+import 'package:pitwall_app/ui/team_message_row.dart' show TeamMemberEvent, TeamMemberLine;
 import 'package:pitwall_app/ui/team_plan_card.dart';
 
 import '../widget_test.dart' show FakeController;
@@ -398,6 +399,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(ko.teamJoined('b-s2')), findsOneWidget);
     expect(find.descendant(of: find.byKey(const ValueKey('team-msg-2')), matching: find.text('b-s2')), findsOneWidget);
+  });
+
+  testWidgets('leave_is_one_line_with_struck_name', (tester) async {
+    final c = await pumpChat(tester, focus: 'x1');
+    c.teams.apply(TeamMessageEvent(msg(1, to: const [], kind: TeamMessageKind.leave, text: 'removed')));
+    expect(c.teams.unread('t1'), 0, reason: '나감 줄은 안 읽음으로 세지 않는다');
+    c.openTeamChannel('t1');
+    c.teams.apply(TeamMessageEvent(msg(2, from: 's3', to: const [], kind: TeamMessageKind.leave, text: 'ended')));
+    await tester.pumpAndSettle();
+    expect(find.text(ko.teamLeft('b-s2')), findsOneWidget);
+    expect(find.text(ko.teamMemberEnded('b-s3')), findsOneWidget);
+    final line = tester.widget<Text>(find.text(ko.teamLeft('b-s2')));
+    expect(line.style?.decoration, TextDecoration.lineThrough);
   });
 
   testWidgets('tapping_a_face_changes_it', (tester) async {
@@ -1145,6 +1159,7 @@ void main() {
                     child: Column(
                       children: [
                         TeamPlanCard(plan: plan, faceOf: (_) => 1, onStart: () async {}, onCancel: () async {}),
+                        for (final e in TeamMemberEvent.values) TeamMemberLine(name: '아주긴이름의팀원입니다', face: 2, event: e),
                         TeamAskCard(
                           message: TeamMessage(
                             id: 1,

@@ -220,6 +220,10 @@ abstract class Strings {
   String teamDelivery(DeliveryState s);
   String teamClock(DateTime t);
   String teamJoined(String name);
+  String teamLeft(String name);
+  String get teamStampLeft;
+  String get teamStampEnded;
+  String teamMemberEnded(String name);
   String get teamIdle;
 
   /// 팀원이 하는 일 한 줄: [file] 고치는·읽는 중, 명령 돌리는·찾는 중, 그 밖.

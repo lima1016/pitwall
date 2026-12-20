@@ -488,6 +488,14 @@ class EnStrings extends Strings {
   @override
   String teamJoined(String name) => '$name joined';
   @override
+  String teamLeft(String name) => '$name left';
+  @override
+  final teamStampLeft = 'left';
+  @override
+  final teamStampEnded = 'ended';
+  @override
+  String teamMemberEnded(String name) => '$name ended';
+  @override
   final teamIdle = 'idle';
   @override
   String teamEditing(String file) => 'editing $file…';

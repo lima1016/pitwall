@@ -482,6 +482,14 @@ class KoStrings extends Strings {
   @override
   String teamJoined(String name) => '$name 님이 들어왔습니다';
   @override
+  String teamLeft(String name) => '$name 님이 나갔습니다';
+  @override
+  final teamStampLeft = '나감';
+  @override
+  final teamStampEnded = '끝남';
+  @override
+  String teamMemberEnded(String name) => '$name 님이 끝났습니다';
+  @override
   final teamIdle = '쉬는 중';
   @override
   String teamEditing(String file) => '$file 고치는 중…';

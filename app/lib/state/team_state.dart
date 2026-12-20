@@ -256,7 +256,7 @@ class TeamState extends ChangeNotifier {
       if (list.length > maxTeamMessages) list.removeRange(0, list.length - maxTeamMessages);
       final since = _since;
       final old = since != null && (m.at?.isBefore(since) ?? false);
-      if (!old && !m.fromUser && m.kind != TeamMessageKind.join && m.teamId != _openTeam) {
+      if (!old && !m.fromUser && m.kind != TeamMessageKind.join && m.kind != TeamMessageKind.leave && m.teamId != _openTeam) {
         _unread[m.teamId] = unread(m.teamId) + 1;
         counted = true;
       }
