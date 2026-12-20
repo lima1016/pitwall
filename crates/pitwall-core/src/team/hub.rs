@@ -311,8 +311,10 @@ impl State {
         for (tag, item) in items {
             let slot = self.slots.entry(tag).or_default();
             slot.queue.push_back(item);
+            // 넘치면 가장 오래된 보통 메시지를 버린다. 확인 코드가 든 권한 안내는 남긴다(버리면 리더가 답할 수 없다).
             while slot.queue.len() > MAX_QUEUE {
-                overflow.extend(slot.queue.pop_front());
+                let at = slot.queue.iter().position(|i| i.secret.is_none()).unwrap_or(0);
+                overflow.extend(slot.queue.remove(at));
             }
         }
         for old in overflow {
@@ -4822,6 +4824,27 @@ mod tests {
             notice.text
         );
         assert!(!notice.text.contains('\u{202E}') && !notice.text.contains('\u{85}'));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn full_leader_queue_keeps_the_permission_notice() {
+        let e = Env::new();
+        e.leader();
+        let api = e.member("sa", "api");
+        // 리더가 치다 만 줄이 있어 큐에서 기다린다.
+        e.hub.on_user_input("sl", b"x");
+        let rid = Uuid::from_u128(0x1234_5678_9abc_def0_1234_5678_9abc_def0);
+        assert!(e.hub.permission_requested(api, rid, "Bash", &bash_input()));
+        for i in 0..MAX_QUEUE + 5 {
+            tokio::time::advance(Duration::from_secs(5)).await;
+            e.user(&["대장"], &format!("말 {i}")).unwrap();
+        }
+        let q = e.hub.queue(&e.team).unwrap();
+        assert_eq!(q.len(), MAX_QUEUE);
+        assert!(q[0].text.starts_with("[팀 · 권한 12345678]"), "{:?}", q[0].text);
+        // 버린 것은 가장 오래된 보통 메시지다.
+        assert!(q.iter().all(|w| w.text != "말 0"));
+        assert!(q.iter().any(|w| w.text == format!("말 {}", MAX_QUEUE + 4)));
     }
 
     #[tokio::test(start_paused = true)]
