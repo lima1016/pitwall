@@ -1292,6 +1292,31 @@ class EnStrings extends Strings {
   @override
   final resourceDetails = 'Cleanup details';
   @override
+  final usagePanel = 'Usage limits';
+  @override
+  String usageWindow(int? minutes) => switch (minutes) {
+    300 => '5 hours',
+    1440 => 'Daily',
+    10080 => 'Weekly',
+    null || <= 0 => 'Limit',
+    final m when m % 60 == 0 => '${m ~/ 60} hours',
+    final m => '$m min',
+  };
+  @override
+  String usagePeriod(String? period) => switch (period) {
+    'daily' => 'Daily',
+    'weekly' => 'Weekly',
+    'monthly' => 'Monthly',
+    _ => 'Spend',
+  };
+  @override
+  String usageResets(DateTime at, {required bool today}) {
+    final hm = '${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}';
+    return today ? 'Resets $hm' : 'Resets ${at.month}/${at.day} $hm';
+  }
+  @override
+  final usageNoClaude = 'Claude Code · no limit info';
+  @override
   final resourceKeep = 'Keep';
   @override
   final resourceRemove = 'Removable';

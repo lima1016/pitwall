@@ -23,6 +23,7 @@ import 'restore_types.dart';
 import 'runtime.dart';
 import 'team_types.dart';
 import 'types.dart';
+import 'usage_limits.dart';
 
 const loopbackHost = '127.0.0.1';
 
@@ -592,6 +593,13 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
       );
 
   static const _diskTimeout = Duration(minutes: 2);
+
+  /// 사용 한도 (DESIGN.md 6.1). Codex 값은 서버가 45초 둔다. [refresh]면 다시 읽는다(최대 5초).
+  Future<UsageLimits> usageLimits({bool refresh = false}) async => UsageLimits.parse(
+    await _json('GET', '/api/usage-limits', null, {if (refresh) 'refresh': '1'}, _usageTimeout),
+  );
+
+  static const _usageTimeout = Duration(seconds: 10);
 
   /// 고른 항목에서 기간이 지난 파일만 지운다.
   Future<CleanReport> cleanDisk(Set<DiskItemId> ids, int days, {int historyDays = DiskScan.defaultHistoryDays}) async =>

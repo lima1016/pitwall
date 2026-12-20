@@ -638,6 +638,12 @@ abstract class Strings {
   String get resourceGpu;
   String get resourceMissing;
   String get resourceDetails;
+  // 사용 한도 (DESIGN.md 6.1 `/api/usage-limits`)
+  String get usagePanel;
+  String usageWindow(int? minutes);
+  String usagePeriod(String? period);
+  String usageResets(DateTime at, {required bool today});
+  String get usageNoClaude;
   String get resourceKeep;
   String get resourceRemove;
   String get resourceSeconds;

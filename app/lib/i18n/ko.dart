@@ -1275,6 +1275,31 @@ class KoStrings extends Strings {
   @override
   final resourceDetails = '정리 상세보기';
   @override
+  final usagePanel = '사용 한도';
+  @override
+  String usageWindow(int? minutes) => switch (minutes) {
+    300 => '5시간',
+    1440 => '일간',
+    10080 => '주간',
+    null || <= 0 => '한도',
+    final m when m % 60 == 0 => '${m ~/ 60}시간',
+    final m => '$m분',
+  };
+  @override
+  String usagePeriod(String? period) => switch (period) {
+    'daily' => '일간',
+    'weekly' => '주간',
+    'monthly' => '월간',
+    _ => '지출',
+  };
+  @override
+  String usageResets(DateTime at, {required bool today}) {
+    final hm = '${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}';
+    return today ? '$hm에 초기화' : '${at.month}월 ${at.day}일 $hm에 초기화';
+  }
+  @override
+  final usageNoClaude = 'Claude Code · 한도 정보 없음';
+  @override
   final resourceKeep = '유지';
   @override
   final resourceRemove = '정리 대상';

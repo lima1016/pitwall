@@ -4,14 +4,17 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../api/usage_limits.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../state/dashboard_resources.dart';
 import '../settings/app_settings.dart' show PerformanceMode;
 import '../state/maintenance_loader.dart';
+import '../state/usage_loader.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'dashboard_maintenance.dart';
+import 'dashboard_usage.dart';
 import 'race_standings.dart';
 import 'terminal_pane.dart' show TerminalFontScope;
 import 'top_bar.dart' show WindowTopRow;
@@ -149,6 +152,7 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
 
   void _refresh({bool force = false}) {
     _loader.refresh(force: force);
+    _usage.refresh(force: force);
     final state = WidgetsBinding.instance.lifecycleState;
     if (state != AppLifecycleState.hidden && state != AppLifecycleState.paused && state != AppLifecycleState.detached) {
       _resources.measure();
@@ -156,6 +160,9 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
   }
 
   late final MaintenanceLoader _loader = MaintenanceLoader(widget.controller.maintenanceBackend());
+  late final UsageLoader _usage = UsageLoader(
+    ({refresh = false}) async => await widget.controller.api?.usageLimits(refresh: refresh) ?? UsageLimits.empty,
+  );
 
   @override
   void initState() {
@@ -185,6 +192,7 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _resources.dispose();
     _loader.dispose();
+    _usage.dispose();
     super.dispose();
   }
 
@@ -221,6 +229,15 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
                 ),
                 const SizedBox(height: _gap),
                 DiskPanel(loader: _loader),
+                ListenableBuilder(
+                  listenable: _usage,
+                  builder: (context, _) => _usage.value.isEmpty
+                      ? const SizedBox.shrink()
+                      : Padding(
+                          padding: const EdgeInsets.only(top: _gap),
+                          child: UsagePanel(limits: _usage.value),
+                        ),
+                ),
               ],
             ),
           ),
