@@ -31,6 +31,22 @@ void main() {
   });
   tearDown(() => dir.deleteSync(recursive: true));
 
+  test('보드 목록 보기·오른쪽 패널: 기본값이면 키를 쓰지 않고, 바꾸면 다시 켜도 남는다', () async {
+    final store = SettingsStore(file);
+    expect(store.loadBoardList(), isFalse);
+    expect(store.loadRightPanel(), isNull);
+    await store.saveBoardList(true);
+    await store.saveRightPanel(false);
+    final again = SettingsStore(file);
+    expect(again.loadBoardList(), isTrue);
+    expect(again.loadRightPanel(), isFalse);
+    await again.saveBoardList(false);
+    await again.saveRightPanel(null);
+    final text = file.readAsStringSync();
+    expect(text, isNot(contains('board_list')));
+    expect(text, isNot(contains('right_panel')));
+  });
+
   test('설정 파일 위치는 %APPDATA%\\pitwall\\app_settings.json, APPDATA가 없으면 null', () {
     final s = Platform.pathSeparator;
     expect(settingsFile({'APPDATA': r'C:\Users\u\AppData\Roaming'}, macos: false)!.path,

@@ -82,6 +82,7 @@ Future<void> main(List<String> args) async {
     ..jiraViews = settings
     ..splitStore = settings
     ..agentStore = settings
+    ..viewPrefs = settings
     ..reviewStore = settings
     ..permissionStore = settings
     ..start();
