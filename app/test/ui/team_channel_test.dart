@@ -422,6 +422,22 @@ void main() {
     expect(tester.getSize(body.first).width, greaterThan(1000));
   });
 
+  testWidgets('left_member_keeps_their_face', (tester) async {
+    final c = await pumpChat(tester);
+    c.teams.apply(
+      const TeamUpserted(Team(id: 't1', projectId: 'p1', name: '결제 개편', profiles: {'s2': TeamProfile(face: 9)})),
+    );
+    // 빠졌다: 서버 팀에서 프로필이 없어지고 보드에서도 세션이 지워졌다.
+    c.teams.apply(const TeamUpserted(Team(id: 't1', projectId: 'p1', name: '결제 개편')));
+    c.board.replace(projects, [member('s1'), member('s3')]);
+    c.teams.apply(TeamMessageEvent(msg(1, to: const [], kind: TeamMessageKind.leave, text: 'removed')));
+    await tester.pumpAndSettle();
+    final face = tester.widget<TeamFace>(
+      find.descendant(of: find.byKey(const ValueKey('team-msg-1')), matching: find.byType(TeamFace)),
+    );
+    expect(face.face, 9);
+  });
+
   testWidgets('tapping_a_face_changes_it', (tester) async {
     final c = await pumpChat(tester);
     c.teams.apply(

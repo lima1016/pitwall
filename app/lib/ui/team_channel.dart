@@ -210,10 +210,12 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
     final s = c.board.byId(id) ?? c.board.byKey(id);
     if (profiles[s?.key] case final own?) return own.face;
     final label = name ?? _nameOf(id);
+    // 빠진 팀원: 들어와 있던 때의 그림.
+    final past = teams.pastFace(widget.teamId, s?.key ?? '') ?? teams.pastFace(widget.teamId, label);
     for (final m in _members) {
-      if (m.name == label) return profiles[m.key]?.face ?? _hashFace(label);
+      if (m.name == label) return profiles[m.key]?.face ?? past ?? _hashFace(label);
     }
-    return _hashFace(label);
+    return past ?? _hashFace(label);
   }
 
   /// [id](세션 id 또는 tag)가 이 팀의 리더인지.

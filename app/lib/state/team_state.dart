@@ -54,6 +54,10 @@ class TeamState extends ChangeNotifier {
   final FetchTeamMessages? fetchMessages;
 
   final _teams = <String, Team>{};
+
+  /// 팀마다 한 번이라도 본 팀원 그림 (tag와 그때 이름 둘 다로). 빠진 팀원의 지난 메시지·나감 줄이 원래 그림을 쓴다.
+  /// 메모리만, 팀이 지워지면 함께 버린다.
+  final _pastFaces = <String, Map<String, int>>{};
   final _messages = <String, List<TeamMessage>>{};
   final _unread = <String, int>{};
   // 읽는 중에 이벤트로 받은 메시지 (읽은 값보다 새것이라 이긴다).
@@ -218,6 +222,7 @@ class TeamState extends ChangeNotifier {
   void apply(BoardEvent e) {
     switch (e) {
       case TeamUpserted(:final team):
+        _rememberFaces(team);
         final snap = _snapshot;
         if (snap != null) {
           snap[team.id] = team;
@@ -264,7 +269,19 @@ class TeamState extends ChangeNotifier {
     _changed(sidebar: counted);
   }
 
+  void _rememberFaces(Team team) {
+    final faces = _pastFaces.putIfAbsent(team.id, () => {});
+    for (final MapEntry(key: tag, value: p) in team.profiles.entries) {
+      faces[tag] = p.face;
+      if (board.byKey(tag)?.name case final name?) faces[name] = p.face;
+    }
+  }
+
+  /// 팀에서 빠져 프로필이 없는 팀원의 마지막 그림. [keyOrName]은 tag 또는 이름.
+  int? pastFace(String teamId, String keyOrName) => _pastFaces[teamId]?[keyOrName];
+
   void _forget(String teamId) {
+    _pastFaces.remove(teamId);
     _messages.remove(teamId);
     _unread.remove(teamId);
     _targets.remove(teamId);
