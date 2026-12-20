@@ -304,10 +304,11 @@ void main() {
           await tester.pump(const Duration(milliseconds: 4600));
         }
         final current = painter(tester);
-        if (current.sheet != null) {
-          expect(current.sheet!.motion, current.mongMotion);
-          expect(current.image.width, current.sheet!.columns * 160);
-        } else if (current.mongMotion != MongMotion.of(mood).first) {
+        final playback = current.playback;
+        if (playback != null) {
+          expect(playback.steps.map((s) => s.sheet.motion), contains(current.mongMotion));
+        }
+        if (current.mongMotion != MongMotion.of(mood).first) {
           expect((current.image.width, current.image.height), (1448, 1086));
         }
         frames.add(Object.hashAll(await pixels(tester)));

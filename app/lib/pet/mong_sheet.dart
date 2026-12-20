@@ -1,29 +1,24 @@
 import 'dart:math' as math;
-import 'dart:ui' as ui;
-
-import 'package:flutter/services.dart';
 
 import 'mong_motion.dart';
 import 'pet_mood.dart';
 
 typedef MongStep = ({MongSheet sheet, double origin, double end});
 
-/// 생성 도구와 재생기가 같은 배치와 시계를 쓴다.
+/// 몽이 한 동작(또는 연결 장면)의 프레임 시계. 그림은 원화에서 매 프레임 그린다.
 class MongSheet {
-  MongSheet(this.motion, {this.page = 0, this.link})
+  MongSheet(this.motion, {this.link})
     : mood = PetMood.values.firstWhere((m) => MongMotion.of(m).contains(motion));
 
   final MongMotion motion;
   final PetMood mood;
-
-  // 한 칸은 원화의 362픽셀짜리 자세를 거의 그대로 담는다. 한 장은 최대 4032 × 3584.
-  static const side = 448;
-  static const capacity = 72;
-  final int page;
   final MongLink? link;
-  String get path => link != null
-      ? 'assets/mong/links/${link!.from.name}.webp'
-      : 'assets/mong/${motion.name}${page == 0 ? '' : '-$page'}.webp';
+
+  /// 이 구간을 그리는 데 쓰는 원화. 연결 장면은 상태 원화, 동작 원화, 앞발(대기 동작) 원화 순서.
+  List<String> get originals => link != null
+      ? ['assets/pets/mong-${mood.name}.png', 'assets/pets/mong-actions-${mood.name}.png', 'assets/pets/mong-actions-waiting.png']
+      : ['assets/pets/${motion.row == null ? 'mong' : 'mong-actions'}-${mood.name}.png'];
+
   int get fps => link?.fps ?? (motion == MongMotion.nap ? 24 : 60);
 
   // 발걸음과 숨까지 같은 구간만 반복한다.
@@ -39,11 +34,6 @@ class MongSheet {
       : mood == PetMood.done
       ? (duration * fps).round() + 1
       : (duration * fps).ceil();
-  late final int pages = (frames + capacity - 1) ~/ capacity;
-  late final int first = page * capacity;
-  late final int count = math.min(capacity, frames - first);
-  late final int columns = math.sqrt(count).ceil();
-  late final int rows = (count + columns - 1) ~/ columns;
 
   int index(double seconds) {
     final t = math.max(0.0, seconds);
@@ -51,7 +41,7 @@ class MongSheet {
     return math.min(frames - 1, (local * fps + 1e-7).floor());
   }
 
-  // 동작이 바뀔 때만 만든다. 같은 연결 시트를 경계 양쪽에서 나눠 쓰고 시간만 옮긴다.
+  // 동작이 바뀔 때만 만든다. 같은 연결 장면을 경계 양쪽에서 나눠 쓰고 시간만 옮긴다.
   static List<MongStep> timeline(MongMotion motion, {required bool continuing}) {
     final base = MongSheet(motion);
     if (base.mood == PetMood.done) return [(sheet: base, origin: 0.0, end: double.infinity)];
@@ -66,46 +56,8 @@ class MongSheet {
     }
     final exit = MongLink.after(motion);
     final cut = MongMotion.cycle - exit.before / exit.fps;
-    for (var repeat = 0; repeat * base.duration < cut; repeat++) {
-      for (var page = 0; page < base.pages; page++) {
-        final part = MongSheet(motion, page: page);
-        final start = repeat * base.duration + part.first / part.fps;
-        if (start >= cut) break;
-        final end = math.min(cut, repeat * base.duration + (part.first + part.count) / part.fps);
-        if (steps.isNotEmpty && end <= steps.last.end) continue;
-        steps.add((sheet: part, origin: 0.0, end: end));
-      }
-    }
+    if (steps.isEmpty || steps.last.end < cut) steps.add((sheet: base, origin: 0.0, end: cut));
     steps.add((sheet: MongSheet(motion, link: exit), origin: cut, end: double.infinity));
     return steps;
-  }
-
-  ui.Rect source(int index, int pixels) => ui.Rect.fromLTWH(
-    ((index - first) % columns * pixels).toDouble(),
-    ((index - first) ~/ columns * pixels).toDouble(),
-    pixels.toDouble(),
-    pixels.toDouble(),
-  );
-
-  Future<ui.Image> decode(AssetBundle bundle, int pixels) async {
-    final buffer = await bundle.loadBuffer(path);
-    try {
-      final descriptor = await ui.ImageDescriptor.encoded(buffer);
-      try {
-        if (descriptor.width != columns * side || descriptor.height != rows * side) {
-          throw FormatException('${descriptor.width}×${descriptor.height}', path);
-        }
-        final codec = await descriptor.instantiateCodec(targetWidth: columns * pixels, targetHeight: rows * pixels);
-        try {
-          return (await codec.getNextFrame()).image;
-        } finally {
-          codec.dispose();
-        }
-      } finally {
-        descriptor.dispose();
-      }
-    } finally {
-      buffer.dispose();
-    }
   }
 }
