@@ -704,11 +704,11 @@ class EnStrings extends Strings {
   @override
   final shipCreateMr = 'Create MR';
   @override
-  final shipCiPending = 'Checks running';
+  final shipCiPending = 'CI running';
   @override
-  final shipCiPass = 'Checks passed';
+  final shipCiPass = 'CI passed';
   @override
-  String shipCiFail(int n) => n > 0 ? '$n checks failed' : 'Checks failed';
+  String shipCiFail(int n) => n > 0 ? 'CI failed $n' : 'CI failed';
   @override
   final shipHandOff = 'Hand to session';
   @override
@@ -1046,9 +1046,6 @@ class EnStrings extends Strings {
   @override
   String get languageKo => ko.languageKo;
 
-  @override
-  String waitingCount(int n) => '$n waiting';
-
   // 서버 자동 실행·종료
   @override
   final serverChecking = 'Checking server…';
@@ -1092,6 +1089,8 @@ class EnStrings extends Strings {
   final stopAllBody = 'Stops running sessions and the server, then closes pitwall.';
   @override
   final stopAllFailed = 'Couldn\'t read the session list. Nothing was stopped.';
+  @override
+  final stopAllRunning = 'Quitting…';
 
   // Windows 알림. 세션 이름과 상태만 쓴다.
   @override

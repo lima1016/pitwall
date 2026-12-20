@@ -38,15 +38,28 @@ pub fn git_bash_form(path: &Path) -> Option<String> {
 
 /// 비교용 문자열 키. 같은 위치면 같은 키가 나온다.
 pub fn compare_key(path: &Path) -> String {
-    key_with(&normalize(path), cfg!(windows))
+    plain_key(&normalize(path))
 }
 
-fn key_with(path: &Path, case_insensitive: bool) -> String {
-    let mut s = path.to_string_lossy().replace('\\', "/");
+/// 이미 정규화한 경로의 비교 키([`compare_key`]와 같은 모양). 다시 정규화하지 않는다:
+/// 긴 경로는 정규화할 때마다 `\\?\`가 다시 붙는다.
+pub(crate) fn plain_key(path: &Path) -> String {
+    key_with(path, cfg!(windows))
+}
+
+/// `windows`: 대소문자를 무시하고 `dunce`가 260자 넘는 경로에 남기는 `\\?\`(`\\?\UNC\`) 접두사를 뗀다.
+fn key_with(path: &Path, windows: bool) -> String {
+    let s = path.to_string_lossy();
+    let s = match (s.strip_prefix(r"\\?\UNC\"), s.strip_prefix(r"\\?\")) {
+        (Some(rest), _) if windows => format!(r"\\{rest}"),
+        (None, Some(rest)) if windows => rest.to_owned(),
+        _ => s.into_owned(),
+    };
+    let mut s = s.replace('\\', "/");
     while s.len() > 1 && s.ends_with('/') && !s.ends_with(":/") {
         s.pop();
     }
-    if case_insensitive {
+    if windows {
         s = s.to_lowercase();
     }
     s
@@ -384,6 +397,24 @@ mod tests {
             key_with(Path::new("/work/App"), false),
             key_with(Path::new("/work/app"), false)
         );
+    }
+
+    /// 260자 넘는 경로는 `\\?\`가 붙어 와도 같은 위치면 같은 키다(프로젝트에 묶인다).
+    #[test]
+    fn windows_keys_drop_verbatim_prefix() {
+        let long = format!(r"C:\Work\{}\wt", "a".repeat(300));
+        let plain = key_with(Path::new(&long), true);
+        assert_eq!(key_with(Path::new(&format!(r"\\?\{long}")), true), plain);
+        assert!(is_within_key(
+            &key_with(Path::new(&format!(r"\\?\{long}\src")), true),
+            &key_with(Path::new(r"C:\Work"), true)
+        ));
+        assert_eq!(
+            key_with(Path::new(r"\\?\UNC\srv\share\x"), true),
+            key_with(Path::new(r"\\srv\share\x"), true)
+        );
+        // Windows가 아니면 그대로 둔다.
+        assert_eq!(key_with(Path::new(r"\\?\x"), false), r"//?/x");
     }
 
     #[test]

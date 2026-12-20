@@ -72,6 +72,9 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
   bool _planBusy = false;
   final _answering = <int>{};
 
+  /// 계획 카드에서 고치는 중인 것. 카드가 메시지 자리와 고정 자리를 오가도 남는다.
+  final _planDrafts = <String, TeamPlanDraft>{};
+
   BoardController get c => widget.controller;
   TeamState get teams => c.teams;
 
@@ -105,6 +108,9 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
     teams.removeListener(_changed);
     c.content.removeListener(_changed);
     if (teams.openTeam == widget.teamId) teams.setOpenTeam(null);
+    for (final d in _planDrafts.values) {
+      d.dispose();
+    }
     super.dispose();
   }
 
@@ -373,6 +379,7 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
     final leader = members.where((s) => s.key == lead).firstOrNull;
     return TeamPlanCard(
       plan: plan,
+      draft: _planDrafts.putIfAbsent(widget.teamId, TeamPlanDraft.new),
       faceOf: (name) => _faceOf('', name),
       memberNames: [for (final s in members) s.name],
       leaderName: leader?.name,

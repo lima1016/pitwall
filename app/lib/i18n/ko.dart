@@ -698,11 +698,11 @@ class KoStrings extends Strings {
   @override
   final shipCreateMr = 'MR 만들기';
   @override
-  final shipCiPending = '검사 중';
+  final shipCiPending = 'CI 진행 중';
   @override
-  final shipCiPass = '검사 통과';
+  final shipCiPass = 'CI 통과';
   @override
-  String shipCiFail(int n) => n > 0 ? '검사 실패 $n' : '검사 실패';
+  String shipCiFail(int n) => n > 0 ? 'CI 실패 $n' : 'CI 실패';
   @override
   final shipHandOff = '세션에 맡기기';
   @override
@@ -1030,9 +1030,6 @@ class KoStrings extends Strings {
   @override
   final languageKo = '한국어';
 
-  @override
-  String waitingCount(int n) => '대기 $n';
-
   // 서버 자동 실행·종료 (DESIGN.md 9장 M5.1+)
   @override
   final serverChecking = '서버 확인 중…';
@@ -1076,6 +1073,8 @@ class KoStrings extends Strings {
   final stopAllBody = '실행 중인 세션과 서버를 끄고 pitwall을 닫습니다.';
   @override
   final stopAllFailed = '세션 목록을 읽지 못해 아무것도 끄지 않았습니다.';
+  @override
+  final stopAllRunning = '종료하는 중…';
 
   // Windows 알림. 세션 이름과 상태만 쓴다. 프롬프트·도구 입력은 넣지 않는다.
   @override

@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 // 크게 보기 분할: 칸마다 탭 줄 (orca 방식). 앱 단축키는 탭 Ctrl+숫자뿐이다(8장 2026-12-09).
 
 import 'dart:convert';
@@ -200,6 +201,28 @@ void main() {
     expect(find.text('Alt+1  ${ko.permAllow}'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
     expect(c.answers, isEmpty);
+    await altKey(tester, LogicalKeyboardKey.digit1);
+    expect(c.answers, [(b.key, Decision.allow, null)]);
+  });
+
+  testWidgets('창이 팝업을 덮고 있으면 Alt+숫자로 답하지 않는다', (tester) async {
+    final a = owned('taga1111');
+    final b = session('tagb2222', tag: 'tagb2222', status: Status.needsPermission, pending: answerable);
+    final c = await pumpApp(tester, sessions: [a, b]);
+    connectFakeSocket(c);
+    await open(tester, a.key);
+    await moveToSplit(tester, b.key, ko.splitRight);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Alt+1  ${ko.permAllow}'), findsOneWidget);
+    final context = tester.element(find.byKey(const ValueKey('approval-popup')));
+    unawaited(showDialog<void>(context: context, builder: (_) => const AlertDialog(content: Text('위 창'))));
+    await tester.pump();
+    for (final key in [LogicalKeyboardKey.digit1, LogicalKeyboardKey.digit2, LogicalKeyboardKey.digit3]) {
+      await altKey(tester, key);
+    }
+    expect(c.answers, isEmpty);
+    Navigator.of(context).pop();
+    await tester.pumpAndSettle();
     await altKey(tester, LogicalKeyboardKey.digit1);
     expect(c.answers, [(b.key, Decision.allow, null)]);
   });

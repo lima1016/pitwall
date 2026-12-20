@@ -888,18 +888,24 @@ Future<void> closeFocusTab(BuildContext context, BoardController c, Session s) a
       final answer = await confirmTabStop(context, s);
       if (answer == null) return;
       if (answer.dontAsk) unawaited(settings?.setConfirmTabStop(false));
-      if (c.isStopping(s)) return;
+      // 확인창을 띄운 사이 세션이 끝났거나 사라졌으면 지금 상태로 닫는다.
+      final now = c.board.byKey(s.key);
+      if (now == null || !now.canStop) return _closeEndedTab(c, now ?? s);
+      if (c.isStopping(now)) return;
+      // stop이 실패했으면(오류 배너, 연결 없음 포함) 탭을 남겨 다시 시도할 수 있게 한다.
+      if (await c.stopSession(now)) c.hideTab(now.key);
+      return;
     }
-    // stop이 실패했으면(오류 배너, 연결 없음 포함) 탭을 남겨 다시 시도할 수 있게 한다.
     if (await c.stopSession(s)) c.hideTab(s.key);
     return;
   }
-  if (s.status.isFinished) {
-    c.hideTab(s.key);
-    await c.dismissSession(s);
-    return;
-  }
+  await _closeEndedTab(c, s);
+}
+
+/// 중지할 수 없는 탭 닫기: 끝남 = 보드에서 지우기, 그 밖 = 탭만 닫기.
+Future<void> _closeEndedTab(BoardController c, Session s) async {
   c.hideTab(s.key);
+  if (s.status.isFinished) await c.dismissSession(s);
 }
 
 /// 탭 × 툴팁: 닫으면 무슨 일이 생기는지 말한다.
@@ -1306,19 +1312,11 @@ class _WarmTabsState extends State<_WarmTabs> {
   /// 숨은 탭의 위젯. 같은 인스턴스를 넘겨 칸이 다시 빌드돼도 숨은 탭은 다시 빌드하지 않는다.
   final _parked = <String, Widget>{};
 
-  /// 숨긴 뒤 [TerminalKeep.hiddenFor]가 지나면 그 탭을 버린다. 이 칸이 사라지면 함께 멈춘다.
-  final _hiddenTimers = <String, Timer>{};
-
-  void _expire(String key) {
-    _hiddenTimers.remove(key);
-    if (!mounted) return;
-    TerminalKeep.of(widget.controller.pty).expire(key);
-    setState(() {});
-  }
-
   bool _warmable(Session s) => s.origin is OwnedOrigin && !widget.controller.isSleeping(s.key);
 
-  ValueNotifier<int>? _capacity;
+  /// 붙여 둘 수([TerminalKeep.capacityChanged])와 숨은 시간이 다 된 탭([TerminalKeep.expired]).
+  /// 숨은 시간은 [TerminalKeep]이 잰다: 크게 보기를 떠나 이 칸이 사라져도 이어서 잰다.
+  Listenable? _keepChanged;
 
   @override
   void didChangeDependencies() {
@@ -1332,11 +1330,14 @@ class _WarmTabsState extends State<_WarmTabs> {
     _listenCapacity();
   }
 
+  TerminalKeep? _keep;
+
   void _listenCapacity() {
-    final n = TerminalKeep.of(widget.controller.pty).capacityChanged;
-    if (identical(n, _capacity)) return;
-    _capacity?.removeListener(_capacityChanged);
-    _capacity = n..addListener(_capacityChanged);
+    final keep = TerminalKeep.of(widget.controller.pty);
+    if (identical(keep, _keep)) return;
+    _keepChanged?.removeListener(_capacityChanged);
+    _keep = keep;
+    _keepChanged = Listenable.merge([keep.capacityChanged, keep.expired])..addListener(_capacityChanged);
   }
 
   void _capacityChanged() {
@@ -1345,10 +1346,7 @@ class _WarmTabsState extends State<_WarmTabs> {
 
   @override
   void dispose() {
-    _capacity?.removeListener(_capacityChanged);
-    for (final t in _hiddenTimers.values) {
-      t.cancel();
-    }
+    _keepChanged?.removeListener(_capacityChanged);
     super.dispose();
   }
 
@@ -1364,16 +1362,6 @@ class _WarmTabsState extends State<_WarmTabs> {
     final byKey = {for (final t in widget.tabs) t.key: t};
     _recent.removeWhere((k) => byKey[k] == null);
     final keep = TerminalKeep.of(c.pty);
-    _hiddenTimers.removeWhere((k, t) {
-      final gone = k == current?.key || !_recent.contains(k);
-      if (gone) t.cancel();
-      return gone;
-    });
-    for (final k in _recent) {
-      if (k != current?.key && !keep.isExpired(k)) {
-        _hiddenTimers.putIfAbsent(k, () => Timer(TerminalKeep.hiddenFor, () => _expire(k)));
-      }
-    }
     final hidden = [
       for (final k in _recent)
         if (k != current?.key && _warmable(byKey[k]!) && !keep.isExpired(k)) k,

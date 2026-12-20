@@ -509,8 +509,15 @@ impl Board {
     /// 보드에서 답을 기다리는 권한 요청을 모두 만료시킨다 (DESIGN.md 4.4 "보드가 없을 때").
     /// 마지막 UI 클라이언트가 떠나면 부른다: 답할 사람이 없으니 기다리던 hook은 결정 없이 끝나고
     /// Claude Code가 터미널에서 묻는다. 결정을 만들지 않는다. 만료시킨 개수를 돌려준다.
-    pub fn expire_waiting_permissions(&self, now: Timestamp) -> usize {
-        let ids: Vec<Uuid> = self.lock().waiters.keys().copied().collect();
+    /// `keep`이 true인 요청(리더가 답할 수 있는 팀원 요청, 4.9)은 그대로 둔다.
+    pub fn expire_waiting_permissions(&self, now: Timestamp, keep: impl Fn(Uuid) -> bool) -> usize {
+        let ids: Vec<Uuid> = self
+            .lock()
+            .waiters
+            .keys()
+            .copied()
+            .filter(|id| !keep(*id))
+            .collect();
         for id in &ids {
             self.expire_permission(*id, now);
         }
@@ -2497,7 +2504,7 @@ mod tests {
         );
         terminal_start(&b, "second", dir.path(), tag, "resume");
         assert!(state::pending_request_id(&session(&b, "second")).is_none());
-        assert_eq!(b.expire_waiting_permissions(Timestamp::now()), 0);
+        assert_eq!(b.expire_waiting_permissions(Timestamp::now(), |_| false), 0);
     }
 
     #[test]
@@ -3450,7 +3457,7 @@ mod tests {
         let w2 = ask(&b, "s2", dir.path());
         let mut rx = b.subscribe();
 
-        assert_eq!(b.expire_waiting_permissions(Timestamp::now()), 2);
+        assert_eq!(b.expire_waiting_permissions(Timestamp::now(), |_| false), 2);
         assert_eq!(w1.wait(LONG).await, None);
         assert_eq!(w2.wait(LONG).await, None);
         for id in ["s1", "s2"] {
@@ -3462,7 +3469,24 @@ mod tests {
             resolutions(&drain(&mut rx)),
             vec![Resolution::TimedOut, Resolution::TimedOut]
         );
-        assert_eq!(b.expire_waiting_permissions(Timestamp::now()), 0);
+        assert_eq!(b.expire_waiting_permissions(Timestamp::now(), |_| false), 0);
+    }
+
+    /// 리더가 답할 요청(`keep`)은 UI가 떠나도 남는다.
+    #[tokio::test]
+    async fn expiring_keeps_requests_the_leader_can_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = arc_board(dir.path());
+        let w1 = ask(&b, "s1", dir.path());
+        let w2 = ask(&b, "s2", dir.path());
+        let keep = w2.request_id();
+        assert_eq!(
+            b.expire_waiting_permissions(Timestamp::now(), |id| id == keep),
+            1
+        );
+        assert_eq!(w1.wait(LONG).await, None);
+        assert_eq!(state::pending_request_id(&session(&b, "s2")), Some(keep));
+        drop(w2);
     }
 
     fn prompt_payload(session: &str, cwd: &Path) -> HookPayload {

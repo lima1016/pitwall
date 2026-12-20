@@ -98,10 +98,42 @@ class TaskNumber extends StatelessWidget {
 /// 계획마다 새 팀원 한도 (DESIGN.md 4.9).
 const _maxNew = 6;
 
+/// 계획 카드에서 고치는 중인 것(뺀·더한 팀원, 입력 칸). 카드가 메시지 목록과 고정 자리 사이를 옮겨 가도
+/// 남게 채널이 들고 있는다. 카드가 없을 때 고친 계획과 다르면 버린다.
+class TeamPlanDraft {
+  TeamPlan? _plan;
+
+  /// 뺀 새 팀원 이름.
+  final dropped = <String>{};
+
+  /// 사용자가 더한 팀원.
+  final added = <NewMember>[];
+  bool adding = false;
+  final name = TextEditingController();
+  final duty = TextEditingController();
+
+  /// [plan]이 고치던 계획과 다르면(리더가 다시 냈다) 고친 것을 버린다.
+  void follow(TeamPlan plan) {
+    if (_plan == plan) return;
+    _plan = plan;
+    dropped.clear();
+    added.clear();
+    adding = false;
+    name.clear();
+    duty.clear();
+  }
+
+  void dispose() {
+    name.dispose();
+    duty.dispose();
+  }
+}
+
 class TeamPlanCard extends StatefulWidget {
   const TeamPlanCard({
     super.key,
     required this.plan,
+    this.draft,
     required this.faceOf,
     this.memberNames = const [],
     this.leaderName,
@@ -111,6 +143,9 @@ class TeamPlanCard extends StatefulWidget {
     this.onReplan,
   });
   final TeamPlan plan;
+
+  /// 고치는 중인 것을 카드 밖에 둘 곳. 없으면 카드가 들고 있는다.
+  final TeamPlanDraft? draft;
 
   /// 팀원 이름의 그림 번호 (새 팀원은 계획에 적힌 그림이 먼저).
   final int Function(String name) faceOf;
@@ -132,14 +167,20 @@ class TeamPlanCard extends StatefulWidget {
 }
 
 class _TeamPlanCardState extends State<TeamPlanCard> with AutomaticKeepAliveClientMixin {
-  /// 뺀 새 팀원 이름.
-  final _dropped = <String>{};
+  TeamPlanDraft? _own;
+  TeamPlanDraft get _draft => widget.draft ?? (_own ??= TeamPlanDraft());
+  Set<String> get _dropped => _draft.dropped;
+  List<NewMember> get _added => _draft.added;
+  bool get _adding => _draft.adding;
+  set _adding(bool v) => _draft.adding = v;
+  TextEditingController get _name => _draft.name;
+  TextEditingController get _duty => _draft.duty;
 
-  /// 사용자가 더한 팀원.
-  final _added = <NewMember>[];
-  bool _adding = false;
-  final _name = TextEditingController();
-  final _duty = TextEditingController();
+  @override
+  void initState() {
+    super.initState();
+    _draft.follow(widget.plan);
+  }
 
   bool get _edited => _dropped.isNotEmpty || _added.isNotEmpty;
 
@@ -160,20 +201,15 @@ class _TeamPlanCardState extends State<TeamPlanCard> with AutomaticKeepAliveClie
   void didUpdateWidget(TeamPlanCard old) {
     super.didUpdateWidget(old);
     // 리더가 계획을 다시 냈다: 고친 것은 그 계획에 들어갔거나 버려졌다.
-    if (old.plan != widget.plan) {
-      _dropped.clear();
-      _added.clear();
-      _adding = false;
-      _name.clear();
-      _duty.clear();
+    if (old.plan != widget.plan || old.draft != widget.draft) {
+      _draft.follow(widget.plan);
       updateKeepAlive();
     }
   }
 
   @override
   void dispose() {
-    _name.dispose();
-    _duty.dispose();
+    _own?.dispose();
     super.dispose();
   }
 

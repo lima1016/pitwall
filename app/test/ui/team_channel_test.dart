@@ -1083,6 +1083,25 @@ void main() {
       expect(find.byKey(const ValueKey('team-plan-replan')), findsOneWidget);
     });
 
+    testWidgets('plan_card_edits_survive_moving_to_the_pinned_slot', (tester) async {
+      final c = await pumpChat(tester);
+      lead(c);
+      c.teams.apply(TeamMessageEvent(special(1, TeamMessageKind.plan, '작업 2개 · 새 팀원 1명')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('team-plan-drop-api')));
+      await tester.pumpAndSettle();
+      // 계획 메시지가 읽은 300개 밖으로 밀린다: 카드가 고정 자리로 옮겨 간다.
+      for (var i = 2; i < maxTeamMessages + 2; i++) {
+        c.teams.apply(TeamMessageEvent(msg(i, to: const [], kind: TeamMessageKind.reply, text: '줄 $i')));
+      }
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('team-plan-pinned')), findsOneWidget);
+      expect(find.byKey(const ValueKey('team-plan-undo-api')), findsOneWidget, reason: '뺀 팀원이 남는다');
+      await tester.tap(find.byKey(const ValueKey('team-plan-replan')));
+      await tester.pumpAndSettle();
+      expect(c.sends.last.$3, ko.teamReplanText(const ['api'], const []));
+    });
+
     testWidgets('plan_card_start_calls_startPlan_with_project_permission', (tester) async {
       final c = await pumpChat(tester);
       await c.setPermission('p1', ClaudePermission.acceptEdits);

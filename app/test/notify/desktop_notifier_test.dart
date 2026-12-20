@@ -200,6 +200,29 @@ void main() {
     expect(shell.toasts.single.body, L.notifyDone);
   });
 
+  testWidgets('1초 기다린 뒤의 화면으로 판단한다: 그 사이 연 세션은 알리지 않고, 떠난 세션은 알린다', (tester) async {
+    shell.foreground = true;
+    final slow = DesktopNotifier(controller: c, shell: shell, cooldown: Duration.zero);
+    addTearDown(slow.dispose);
+    c.board.replace(projects, [s('mine1111'), s('aaaa1111')]);
+    c.openSession(c.board.byKey('mine1111')!);
+    slow.start();
+
+    c.board.apply(SessionUpserted(s('aaaa1111', status: Status.idle)));
+    c.debugSet();
+    await tester.pump(const Duration(milliseconds: 300));
+    c.openSession(c.board.byKey('aaaa1111')!);
+    await tester.pump(const Duration(seconds: 1));
+    expect(shell.toasts, isEmpty, reason: '기다리는 사이 연 세션');
+
+    c.board.apply(SessionUpserted(s('aaaa1111', status: Status.needsInput)));
+    c.debugSet();
+    await tester.pump(const Duration(milliseconds: 300));
+    c.openSession(c.board.byKey('mine1111')!);
+    await tester.pump(const Duration(seconds: 1));
+    expect(shell.toasts.single.key, 'aaaa1111', reason: '기다리는 사이 떠난 세션');
+  });
+
   test('같은 세션의 같은 종류 알림은 5초 안에 한 번만. 다른 종류·다른 세션은 막지 않는다 (orca)', () async {
     var now = DateTime(2026, 12, 20, 9);
     final cooled = DesktopNotifier(controller: c, shell: shell, settleDelay: Duration.zero, now: () => now);

@@ -5,6 +5,7 @@ import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pitwall_app/state/board_controller.dart' show AppView;
 import 'package:pitwall_app/ui/terminal_keep.dart';
 import 'package:pitwall_app/ui/terminal_pane.dart';
 import 'package:xterm2/xterm.dart';
@@ -156,5 +157,54 @@ void main() {
     expect(_view('aaaa1111'), findsOneWidget, reason: '다시 숨기면 처음부터 15분');
     await tester.pump(const Duration(minutes: 2));
     expect(_view('aaaa1111'), findsNothing);
+  });
+
+  testWidgets('크게 보기를 떠나도 숨은 시간은 이어서 재고, 15분이 지나면 남겨 둔 터미널을 뗀다', (tester) async {
+    final (c, _) = await _open(tester);
+    final keep = TerminalKeep.of(c.pty);
+    await tester.pump(const Duration(minutes: 10));
+    c.setView(AppView.dashboard);
+    await tester.pump();
+    expect(find.byType(TerminalView, skipOffstage: false), findsNothing);
+    expect(keep.keptTags, containsAll(['aaaa1111', 'bbbb2222']), reason: '칸이 사라지면 터미널만 남긴다');
+
+    await tester.pump(const Duration(minutes: 5, seconds: 1));
+    expect(keep.keptTags, ['bbbb2222'], reason: '칸 뒤에 숨어 있던 10분을 이어서 잰다');
+    expect(keep.isExpired('aaaa1111'), isTrue);
+
+    await tester.pump(const Duration(minutes: 10));
+    expect(keep.keptTags, isEmpty, reason: '보고 있던 탭은 칸이 사라진 때부터 15분');
+
+    c.setView(AppView.board);
+    c.openSession(c.board.byKey('aaaa1111')!);
+    await tester.pump();
+    expect(_view('aaaa1111'), findsOneWidget, reason: '다시 열면 새로 만든다');
+    expect(keep.isExpired('aaaa1111'), isFalse);
+  });
+
+  testWidgets('숨은 시간이 다 된 직후 탭을 눌러도, 그 탭을 다시 숨기면 남긴다', (tester) async {
+    final (c, _) = await _open(tester);
+    final keep = TerminalKeep.of(c.pty);
+    await tester.pump(const Duration(minutes: 14, seconds: 59));
+    // 누른 뒤 다음 빌드 전에 시간이 다 된다.
+    c.openSession(c.board.byKey('aaaa1111')!);
+    await tester.pump(const Duration(seconds: 2));
+    expect(keep.isExpired('aaaa1111'), isFalse, reason: '보이는 탭은 지난 시간을 지운다');
+
+    c.openSession(c.board.byKey('bbbb2222')!);
+    await tester.pump();
+    expect(_view('aaaa1111'), findsOneWidget, reason: '다시 숨기면 바로 버리지 않는다');
+    await tester.pump(const Duration(minutes: 14));
+    expect(_view('aaaa1111'), findsOneWidget);
+    await tester.pump(const Duration(minutes: 2));
+    await tester.pump();
+    expect(_view('aaaa1111'), findsNothing);
+  });
+
+  testWidgets('화면이 사라지면 숨은 탭 시계도 멈춘다(남는 타이머 없음)', (tester) async {
+    final (c, _) = await _open(tester);
+    await tester.pumpWidget(const SizedBox());
+    expect(TerminalKeep.of(c.pty).keptTags, isNotEmpty);
+    // 남은 타이머가 있으면 테스트 끝에서 실패한다.
   });
 }

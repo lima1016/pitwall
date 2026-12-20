@@ -265,7 +265,8 @@ class PitwallApp extends StatelessWidget {
           expandVersions: expand,
           onStopAll: sup != null && sup.ownsServer
               ? () async {
-                  if (await sup.stopAll()) {
+                  // 서버가 이미 꺼졌으면(noServer) 끌 세션도 없다: 평소처럼 닫는다.
+                  if (await sup.stopAll() != StopAllResult.listFailed) {
                     await ServicesBinding.instance.exitApplication(AppExitType.required);
                   } else if (context.mounted) {
                     NoticeScope.read(context)?.show(
@@ -281,7 +282,9 @@ class PitwallApp extends StatelessWidget {
         Beat.idleAfter = Duration(seconds: theme.performance.seconds);
         final mode = theme.performance;
         controller.pty.nextOutputInterval = () => mode.outputDelay(heavy: FrameCost.heavy);
-        TerminalKeep.of(controller.pty).capacity = theme.performance.keep;
+        TerminalKeep.of(controller.pty)
+          ..capacity = theme.performance.keep
+          ..scrollback = theme.terminalScrollback;
         final tree = this.tree;
         Widget body = ListenableBuilder(
           listenable: Listenable.merge([controller.shell, ?tree]),
@@ -482,23 +485,32 @@ class _MainSlotState extends State<_MainSlot> {
       ..setHidden(state == AppLifecycleState.hidden || state == AppLifecycleState.paused);
   }
 
+  /// 숨은 탭 시계([TerminalKeep.hiddenFor]). 크게 보기를 떠나도 이 칸이 있는 동안 돈다.
+  VoidCallback? _keepClock;
+
   @override
   void initState() {
     super.initState();
     _life = AppLifecycleListener(onStateChange: _visibility);
     _visibility(WidgetsBinding.instance.lifecycleState);
+    _keepClock = TerminalKeep.of(widget.controller.pty).attach();
   }
 
   @override
   void dispose() {
     _life.dispose();
+    _keepClock?.call();
     super.dispose();
   }
 
   @override
   void didUpdateWidget(_MainSlot old) {
     super.didUpdateWidget(old);
-    if (!identical(old.controller, widget.controller)) _visibility(WidgetsBinding.instance.lifecycleState);
+    if (!identical(old.controller, widget.controller)) {
+      _visibility(WidgetsBinding.instance.lifecycleState);
+      _keepClock?.call();
+      _keepClock = TerminalKeep.of(widget.controller.pty).attach();
+    }
     if (!identical(old.controller, widget.controller) || !identical(old.jira, widget.jira)) _child = null;
   }
 

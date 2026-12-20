@@ -176,7 +176,7 @@ void main() {
     expect(c.shipPrs.single.title, 'feat: mr');
   });
 
-  testWidgets('열린 MR은 !번호, 실패 수 없이 검사 실패', (tester) async {
+  testWidgets('열린 MR은 !번호, 실패 수 없이 CI 실패', (tester) async {
     final c = await pumpWithGit(tester, sessions: [s], tab: RightPanelTab.files, changed: const []);
     c.pr = const PrChip(
       number: 12,
