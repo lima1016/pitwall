@@ -18,6 +18,9 @@ pub const FILE: &str = "jobs.json";
 pub(crate) const TICK: Duration = Duration::from_secs(20);
 /// 이보다 오래된 목록은 끝내지 않고 지우기만 한다: 서버 없이 지낸 동안 사용자가 그 프로세스를 계속 썼을 수 있다.
 const STALE: Duration = Duration::from_secs(24 * 60 * 60);
+/// 목록이 그대로여도 이만큼마다 다시 쓴다: [`STALE`]은 파일 수정 시각으로 보므로,
+/// 쓰지 않으면 오래 켜 둔 세션의 목록이 서버가 죽은 직후에도 오래된 것으로 보인다.
+const REFRESH: Duration = Duration::from_secs(60 * 60);
 
 /// 프로세스 id와 시작 시각(FILETIME, 100ns).
 pub(crate) type Proc = (u32, u64);
@@ -36,6 +39,8 @@ struct State {
     kept: HashMap<Uuid, HashSet<Proc>>,
     /// 파일에 적힌 것. None이면 모름(처음): 다음 쓰기는 비교 없이 쓰거나 지운다.
     written: Option<BTreeSet<Proc>>,
+    /// 마지막으로 파일을 쓴 때([`REFRESH`]).
+    written_at: Option<std::time::Instant>,
     /// 끝나서 뺀 세션. 그 전에 읽어 둔 목록이 늦게 와도 되살리지 않는다(tag는 다시 쓰이지 않는다).
     forgotten: HashSet<Uuid>,
     /// 정상 종료로 비웠다. 그 뒤 오는 목록은 버린다.
@@ -93,7 +98,8 @@ impl Ledger {
 
     fn flush(&self, st: &mut State) {
         let all: BTreeSet<Proc> = st.kept.values().flatten().copied().collect();
-        if st.written.as_ref() == Some(&all) {
+        let fresh = st.written_at.is_some_and(|at| at.elapsed() < REFRESH);
+        if st.written.as_ref() == Some(&all) && (all.is_empty() || fresh) {
             return;
         }
         let done = if all.is_empty() {
@@ -109,7 +115,10 @@ impl Ledger {
         };
         // 못 쓰면 다음에 다시 쓴다. 경로는 로그에 남기지 않는다.
         match done {
-            Ok(()) => st.written = Some(all),
+            Ok(()) => {
+                st.written = Some(all);
+                st.written_at = Some(std::time::Instant::now());
+            }
             Err(e) => tracing::debug!(kind = ?e.kind(), "jobs.json write failed"),
         }
     }
@@ -211,6 +220,35 @@ mod tests {
 
         ledger.forget(b);
         assert!(!path.exists(), "비면 지운다");
+    }
+
+    /// 목록이 그대로여도 [`REFRESH`]마다 다시 써서, 오래 켜 둔 세션의 목록이 [`STALE`]로 버려지지 않는다.
+    #[test]
+    fn unchanged_list_is_rewritten_so_it_never_looks_stale() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        let ledger = Ledger::new(path.clone());
+        let a = Uuid::new_v4();
+        ledger.observe([(a, set(&[(10, 1)]))].into());
+        ledger.observe([(a, set(&[(10, 1)]))].into());
+        let old = std::time::SystemTime::now() - STALE - Duration::from_secs(60);
+        let set_old = || {
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        };
+        set_old();
+        // 마지막 쓰기가 막 지났으면 다시 쓰지 않는다.
+        ledger.observe([(a, set(&[(10, 1)]))].into());
+        assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), old);
+        // REFRESH가 지났으면 같은 목록이어도 다시 쓴다.
+        ledger.state.lock().unwrap().written_at = Some(Instant::now() - REFRESH);
+        ledger.observe([(a, set(&[(10, 1)]))].into());
+        assert!(std::fs::metadata(&path).unwrap().modified().unwrap() > old);
+        assert_eq!(take(&path), [(10, 1)]);
     }
 
     /// 정상 종료는 모두 빼고 파일을 지운다.
