@@ -65,7 +65,7 @@ class NotifyTracker {
   }
 }
 
-/// 지금 화면. 창이 앞에 있고 그 세션이 보이면 알리지 않는다.
+/// 지금 화면. 창이 앞에 있고 그 세션이 보이면 알리지 않는다(완료는 창이 앞에 있기만 하면 알리지 않는다).
 class ScreenView {
   const ScreenView({
     required this.foreground,
@@ -128,7 +128,9 @@ NotifyPlan planNotifications(List<NotifyEntry> entries, NotifyPrefs prefs, Scree
   final allowed = entries.where((e) => prefs.allows(e.kind)).toList();
   if (allowed.isEmpty) return NotifyPlan.none;
   // 앱이 앞에 있으면 다른 칸의 요청도 승인 팝업에서 답할 수 있다.
+  // 완료는 앱 안(사이드바·영수증 칩)에 보이므로 창이 앞에 있으면 OS 알림을 띄우지 않는다.
   final hidden = allowed.where((e) {
+    if (view.foreground && e.kind == NotifyKind.done) return false;
     if (view.foreground && e.kind == NotifyKind.permission && e.session.answerableRequestId != null) return false;
     return !view.shows(e.session);
   }).toList();
