@@ -2142,6 +2142,8 @@ class EnStrings extends Strings {
   @override
   final terminalTransparency = 'Background transparency';
   @override
+  final terminalScrollback = 'Scrollback';
+  @override
   final terminalArtOff = 'Enable background art in a style with artwork to adjust transparency.';
   @override
   final spacingTight = 'Tight';

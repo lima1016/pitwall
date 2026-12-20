@@ -75,10 +75,6 @@ int tabShortcutDigit(KeyEvent e) {
   return n;
 }
 
-/// 칸마다 보관하는 스크롤백 줄 수 (DESIGN.md 4.5, 13장 2026-12-05). 서버가 남기는 지난 줄(1 MiB)이 대략
-/// 이만큼이라 다시 붙어도 이만큼 올려 볼 수 있다.
-const terminalScrollback = 10000;
-
 /// Claude Code의 "클립보드 이미지 붙여넣기" 키 (DESIGN.md M6.6). Windows는 Alt+V의 VT 표기,
 /// macOS는 Ctrl+V(`0x16`). xterm 패키지는 Alt+글자를 ESC + 대문자로 보내므로(= Alt+Shift+V) 직접 보낸다.
 String get imagePasteKey => isMac ? '\x16' : '\x1bv';
@@ -115,6 +111,11 @@ class TerminalFontScope extends InheritedNotifier<ThemeController> {
 
   static ThemeController? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<TerminalFontScope>()?.notifier;
+
+  /// 새 터미널의 스크롤백 줄 수 (DESIGN.md 13장 2026-12-05). 다시 그리지 않게 의존은 걸지 않는다.
+  static int scrollbackOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<TerminalFontScope>()?.notifier?.terminalScrollback ??
+      terminalScrollbackDefault;
 }
 
 /// Ctrl을 누른 동안은 휠로 버퍼를 스크롤하지 않는다. Ctrl+휠은 글꼴 크기다.
@@ -249,7 +250,14 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   /// 이 tag의 터미널을 연다. 최근에 숨긴 탭이면 그 터미널을 그대로 이어 쓴다(다시 그리지 않는다).
   void _open() {
-    final kept = TerminalKeep.of(widget.hub).take(widget.tag);
+    var kept = TerminalKeep.of(widget.hub).take(widget.tag);
+    if (kept != null && kept.terminal.maxLines != TerminalFontScope.scrollbackOf(context)) {
+      // 스크롤백 설정이 바뀌었다. 버퍼 크기는 바꿀 수 없어 버리고 새로 받는다.
+      kept.relay.target = null;
+      kept.unsubscribe();
+      _release(kept.terminal);
+      kept = null;
+    }
     if (kept != null) {
       _useTerminal(kept.terminal, kept.decoder);
       _relay = kept.relay..target = this;
@@ -343,7 +351,11 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     // reflow 끔: 크기가 바뀌면 ConPTY가 맨 위부터 다시 그리는데, 앞서 줄을 다시 접어 밀어낸 줄이 스크롤백에 겹친다.
     // 흐린 글자(추천 문구)는 테마에서 보이는 색으로 (terminal_faint.dart).
     _useTerminal(
-      FaintTerminal(maxLines: terminalScrollback, windowsPtyMode: Platform.isWindows, reflowEnabled: false),
+      FaintTerminal(
+        maxLines: TerminalFontScope.scrollbackOf(context),
+        windowsPtyMode: Platform.isWindows,
+        reflowEnabled: false,
+      ),
       null,
       keepView: keepView,
     );

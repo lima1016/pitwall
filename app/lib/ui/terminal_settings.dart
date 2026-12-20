@@ -167,6 +167,20 @@ class _TerminalControls extends StatelessWidget {
                 ),
               ),
               _SettingRow(
+                title: L.terminalScrollback,
+                icon: Icons.history,
+                control: Segmented<int>(
+                  keyPrefix: 'scrollback',
+                  semanticPrefix: L.terminalScrollback,
+                  value: theme.terminalScrollback,
+                  onChanged: theme.setTerminalScrollback,
+                  options: [
+                    for (final n in terminalScrollbackChoices)
+                      SegmentOption(n, _thousands(n), id: '$n'),
+                  ],
+                ),
+              ),
+              _SettingRow(
                 title: L.terminalTransparency,
                 icon: Icons.opacity,
                 hint: enabled ? null : L.terminalArtOff,
@@ -205,21 +219,25 @@ class _TerminalControls extends StatelessWidget {
   }
 }
 
+/// `5000` → `5,000`.
+String _thousands(int n) => '$n'.replaceAllMapped(RegExp(r'\d(?=(\d{3})+$)'), (m) => '${m[0]},');
+
 class _TerminalRestore extends StatelessWidget {
   const _TerminalRestore({required this.theme, required this.initial});
   final ThemeController theme;
-  final (int, LineSpacing, int?) initial;
+  final (int, LineSpacing, int?, int) initial;
 
   @override
   Widget build(BuildContext context) {
-    final current = (theme.terminalFontSize, theme.spacing, theme.terminalTransparency);
-    void apply((int, LineSpacing, int?) value) {
+    final current = (theme.terminalFontSize, theme.spacing, theme.terminalTransparency, theme.terminalScrollback);
+    void apply((int, LineSpacing, int?, int) value) {
       theme.setTerminalFontSize(value.$1);
       theme.setSpacing(value.$2);
       theme.setTerminalTransparency(value.$3);
+      theme.setTerminalScrollback(value.$4);
     }
 
-    const defaults = (terminalFontDefault, LineSpacing.normal, null);
+    const defaults = (terminalFontDefault, LineSpacing.normal, null, terminalScrollbackDefault);
     return _RestoreActions(
       prefix: 'terminal',
       undo: current == initial ? null : () => apply(initial),
