@@ -30,6 +30,13 @@ class DiagEnv {
   final double dpr;
 }
 
+/// Windows 11도 레지스트리 이름은 "Windows 10"이라 빌드 번호(22000 이상)로 고쳐 적는다.
+String osLabel(String version) {
+  final build = int.tryParse(RegExp(r'\(Build (\d+)\)').firstMatch(version)?.group(1) ?? '');
+  if (build == null || build < 22000) return version;
+  return version.replaceFirst('Windows 10', 'Windows 11');
+}
+
 /// 멈춤 동안 UI 스레드가 한 일. 잰 곳에서 [DiagRecorder.work]로 알린다.
 enum DiagWork {
   /// 프레임 하나(build·layout·paint).

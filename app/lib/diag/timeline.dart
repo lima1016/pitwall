@@ -216,7 +216,7 @@ class Timeline {
 
   void request(int at, String path, int ms, bool failed) {
     // 실제 URL과 식별자는 허용 목록 밖으로 넘기지 않는다.
-    final group = const {
+    final top = const {
       'sessions',
       'projects',
       'status',
@@ -228,6 +228,23 @@ class Timeline {
       'maintenance',
       'diag',
     }.firstWhere((v) => path == '/api/$v' || path.startsWith('/api/$v/'), orElse: () => 'other');
+    // `/api/<묶음>/<이름>` 또는 `/api/<묶음>/<id>/<이름>`의 이름이 허용 목록에 있을 때만 붙인다.
+    final parts = path.split('/');
+    final sub = const {
+      'git',
+      'diff',
+      'ship',
+      'files',
+      'worktrees',
+      'memory',
+      'groups',
+      'teams',
+      'pr',
+      'permission',
+      'stop',
+      'resumable',
+    }.where((v) => parts.length > 3 && (parts[3] == v || (parts.length > 4 && parts[4] == v))).firstOrNull;
+    final group = sub == null || top == 'other' ? top : '$top/$sub';
     final a = api.putIfAbsent(group, () => [0, 0, 0, 0]);
     a[0]++;
     a[1] += ms;

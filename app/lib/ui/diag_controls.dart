@@ -130,7 +130,7 @@ void startDiag(BuildContext context, [BoardController? controller]) {
   diag.start(
     DiagEnv(
       appVersion: appVersion,
-      os: Platform.operatingSystemVersion,
+      os: osLabel(Platform.operatingSystemVersion),
       locale: Platform.localeName,
       dpr: MediaQuery.devicePixelRatioOf(context),
     ),
