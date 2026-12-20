@@ -236,6 +236,21 @@ void main() {
     expect(at('bbbb1111').dy, before['bbbb1111']!.dy);
   });
 
+  testWidgets('크게 보기를 다녀와도 보드 스크롤 위치가 그대로다', (tester) async {
+    final c = await pumpApp(tester, sessions: [for (var i = 10; i < 40; i++) s('s${i}aaaaaa')]);
+    final list = find.byKey(const PageStorageKey<String>('board-list'));
+    await tester.drag(list, const Offset(0, -600));
+    await tester.pumpAndSettle();
+    double offset() => tester.state<ScrollableState>(find.descendant(of: list, matching: find.byType(Scrollable)).first).position.pixels;
+    final before = offset();
+    expect(before, greaterThan(0));
+    c.openSession(c.board.sessions.first);
+    await tester.pump();
+    c.closeSession();
+    await tester.pump();
+    expect(offset(), before);
+  });
+
   testWidgets('상태 필터를 고르면 그 상태 세션만 남고, 그 세션이 없는 프로젝트는 묶음째 숨긴다', (tester) async {
     await pumpApp(
       tester,

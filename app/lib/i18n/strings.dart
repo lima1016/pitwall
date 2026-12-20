@@ -1331,8 +1331,6 @@ abstract class Strings {
   String get turnTestNone;
   String turnChipTip(String test, int files);
   String get clearFinished;
-  String get clearFinishedTitle;
-  String clearFinishedBody(int n);
   String treeEnded(int n);
 
   /// 상태 배지 라벨.

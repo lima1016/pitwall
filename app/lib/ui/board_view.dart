@@ -18,7 +18,6 @@ import 'board_worktrees.dart';
 import 'diff_review.dart';
 import 'common.dart';
 import 'context_menu.dart' show ContextMenuRegion;
-import 'dialog_kit.dart' show showConfirm;
 import 'dashboard.dart';
 import 'jira/jira_common.dart' show jiraBranchFor, jiraFirstPrompt;
 import 'jira/jira_session_chip.dart' show JiraSessionSource;
@@ -552,6 +551,8 @@ class BoardGrid extends StatelessWidget {
           }
         }
         return ListView.builder(
+          // 크게 보기를 다녀와도 보던 자리로 돌아온다(위치는 메모리에만).
+          key: const PageStorageKey<String>('board-list'),
           padding: const EdgeInsets.fromLTRB(_padX, 18, _padX, 28),
           itemCount: items.length,
           itemBuilder: (context, i) => items[i](),
@@ -579,16 +580,8 @@ Widget? _clearFinished(BuildContext context, BoardController controller, List<Se
     noBorder: true,
     radius: R.sm,
     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-    onTap: () async {
-      final ok = await showConfirm(
-        context,
-        title: L.clearFinishedTitle,
-        body: L.clearFinishedBody(finished.length),
-        confirmLabel: L.clearFinished,
-        danger: true,
-      );
-      if (ok) await controller.dismissFinished(finished);
-    },
+    // 카드 [×]와 같이 확인 없이: 끝난 세션은 [기록]에서 다시 이어 갈 수 있다.
+    onTap: () => controller.dismissFinished(finished),
     child: compact
         ? Tooltip(message: L.clearFinished, child: Icon(Icons.delete_sweep_outlined, size: 16, color: p.muted))
         : Row(
