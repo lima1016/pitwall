@@ -11,6 +11,7 @@ import '../api/types.dart';
 import '../diag/diag_recorder.dart';
 import '../i18n/strings.dart';
 import '../notify/desktop_shell.dart';
+import '../pet/pet_quick.dart' show PetQuickButton;
 import '../state/board_controller.dart';
 import '../state/dashboard_data.dart';
 import '../state/inbox.dart';
@@ -128,7 +129,7 @@ class SidebarSessionCounts extends StatelessWidget {
   }
 }
 
-/// 접힌 사이드바 자리의 좁은 띠: 펴기, 세로로 놓은 세션 수 칩(수만), 맨 아래 설정.
+/// 접힌 사이드바 자리의 좁은 띠: 펴기, 세로로 놓은 세션 수 칩(수만), 맨 아래 펫·설정.
 class SidebarRail extends StatelessWidget {
   const SidebarRail({super.key, required this.controller, this.chrome, this.onOpenSettings, this.onExpand, this.update});
   final BoardController controller;
@@ -179,6 +180,8 @@ class SidebarRail extends StatelessWidget {
                 vertical: true,
               ),
             const Spacer(),
+            // 펫 빠른 패널: 펼친 사이드바 아래 줄과 같은 버튼. 패널은 띠 오른쪽 바깥에 뜬다.
+            const PetQuickButton(besideX: width, rail: true),
             if (settings != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 10),
