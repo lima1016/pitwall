@@ -698,11 +698,11 @@ class KoStrings extends Strings {
   @override
   final shipCreateMr = 'MR 만들기';
   @override
-  final shipCiPending = '검사 중';
+  final shipCiPending = 'CI 진행 중';
   @override
-  final shipCiPass = '검사 통과';
+  final shipCiPass = 'CI 통과';
   @override
-  String shipCiFail(int n) => n > 0 ? '검사 실패 $n' : '검사 실패';
+  String shipCiFail(int n) => n > 0 ? 'CI 실패 $n' : 'CI 실패';
   @override
   final shipHandOff = '세션에 맡기기';
   @override
