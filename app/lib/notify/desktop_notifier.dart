@@ -7,7 +7,6 @@ import 'dart:async';
 import '../api/jira_types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
-import '../state/board_state.dart';
 import '../state/jira_notices.dart' show JiraOpenRequest;
 import 'desktop_shell.dart';
 import 'notify_prefs.dart';
@@ -84,23 +83,12 @@ class DesktopNotifier {
     }
     final entered = _tracker.track(sessions);
     if (entered.isEmpty || _muted) return;
-    // 화면 상태는 지금 값을 잡아 둔다 (창이 앞에 있는지는 비동기로 묻는다).
-    final focusKey = controller.focused?.key;
-    final layout = controller.split;
-    final screen = (
-      focusKey: focusKey,
-      paneKeys: focusKey == null || layout == null ? const <String>{} : {...layout.visibleKeys},
-      filter: controller.filter,
-      // Jira 화면은 Jira 계정이 있을 때만 보드 대신 나온다(`jiraOpen`).
-      sessionsHidden:
-          controller.view == AppView.dashboard || (controller.view == AppView.jira && controller.jira.hasJira),
-    );
     for (final entry in entered) {
       _pending[entry.session.key] = entry;
     }
     unawaited(
       _quiet(
-        _deliver(entered, screen).whenComplete(() {
+        _deliver(entered).whenComplete(() {
           for (final entry in entered) {
             if (identical(_pending[entry.session.key], entry)) _pending.remove(entry.session.key);
           }
@@ -113,10 +101,7 @@ class DesktopNotifier {
   /// 알림 때문에 잡지 않은 오류가 나지 않게 삼킨다. 다음 보드 변화는 그대로 처리한다.
   static Future<void> _quiet(Future<void> f) => f.catchError((Object _) {});
 
-  Future<void> _deliver(
-    List<NotifyEntry> entered,
-    ({String? focusKey, Set<String> paneKeys, BoardFilter filter, bool sessionsHidden}) screen,
-  ) async {
+  Future<void> _deliver(List<NotifyEntry> entered) async {
     NotifyPrefs prefs;
     try {
       prefs = _loadPrefs();
@@ -130,12 +115,17 @@ class DesktopNotifier {
     }
     final foreground = await shell.isForeground();
     if (_disposed || _muted) return;
+    // 화면 상태는 기다린 뒤의 값으로 본다. 그 사이 그 세션을 열었으면 알리지 않는다.
+    final focusKey = controller.focused?.key;
+    final layout = controller.split;
     final view = ScreenView(
       foreground: foreground,
-      focusKey: screen.focusKey,
-      paneKeys: screen.paneKeys,
-      filter: screen.filter,
-      sessionsHidden: screen.sessionsHidden,
+      focusKey: focusKey,
+      paneKeys: focusKey == null || layout == null ? const <String>{} : {...layout.visibleKeys},
+      filter: controller.filter,
+      // Jira 화면은 Jira 계정이 있을 때만 보드 대신 나온다(`jiraOpen`).
+      sessionsHidden:
+          controller.view == AppView.dashboard || (controller.view == AppView.jira && controller.jira.hasJira),
     );
     // 플랫폼 응답을 기다리는 동안 상태가 바뀌면 새 요청만 남긴다.
     NotifyPlan latest() {

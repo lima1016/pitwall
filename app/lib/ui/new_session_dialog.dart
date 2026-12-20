@@ -40,7 +40,8 @@ Future<void> showNewSessionDialog(
     intoPane: intoPane,
     initialBranch: initialBranch,
     initialPrompt: initialPrompt,
-    initialLocation: initialLocation ?? controller.lastLocation,
+    // 팀원은 리더 폴더(메인 폴더)에서 시작한다. 일반 세션의 마지막 위치를 따르지 않는다.
+    initialLocation: initialLocation ?? (team == null ? controller.lastLocation : LaunchLocation.mainFolder),
     team: team,
   ),
 );

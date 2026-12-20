@@ -284,6 +284,7 @@ void main() {
   testWidgets('new_session_dialog_carries_team', (tester) async {
     final c = await pumpApp(tester, sessions);
     c.rememberAgent(Agent.codex);
+    c.rememberLocation(LaunchLocation.newWorktree);
     await tester.tap(find.byKey(const ValueKey('team-add-t1')));
     await tester.pumpAndSettle();
     expect(find.text('${ko.teamMemberTitle} · 결제 개편'), findsOneWidget);
@@ -302,7 +303,7 @@ void main() {
     final (name, duty) = ko.teamRoles[2];
     expect(c.requests.single.member!.toJson(), {'name': name, 'duty': duty, 'face': 5});
     expect(c.requests.single.projectId, 'p1');
-    expect(c.requests.single.location, LaunchLocation.mainFolder);
+    expect(c.requests.single.location, LaunchLocation.mainFolder, reason: '일반 세션의 마지막 위치를 따르지 않는다');
     // 201인데 team이 비었다: 알림 한 줄.
     expect(find.text(ko.teamJoinFailed), findsOneWidget);
   });

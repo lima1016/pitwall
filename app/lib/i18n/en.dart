@@ -704,11 +704,11 @@ class EnStrings extends Strings {
   @override
   final shipCreateMr = 'Create MR';
   @override
-  final shipCiPending = 'Checks running';
+  final shipCiPending = 'CI running';
   @override
-  final shipCiPass = 'Checks passed';
+  final shipCiPass = 'CI passed';
   @override
-  String shipCiFail(int n) => n > 0 ? '$n checks failed' : 'Checks failed';
+  String shipCiFail(int n) => n > 0 ? 'CI failed $n' : 'CI failed';
   @override
   final shipHandOff = 'Hand to session';
   @override
@@ -1045,9 +1045,6 @@ class EnStrings extends Strings {
   final languageSystem = 'System';
   @override
   String get languageKo => ko.languageKo;
-
-  @override
-  String waitingCount(int n) => '$n waiting';
 
   // 서버 자동 실행·종료
   @override
