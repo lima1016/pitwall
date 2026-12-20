@@ -106,7 +106,7 @@ void main() {
         final cells = <(int, int)>{};
         clock.value = i / sheet.fps;
         final canvas = TestRecordingCanvas();
-        painter.paint(canvas, Size.square(MongSheet.side.toDouble()));
+        painter.paint(canvas, const Size.square(448));
         for (final call in canvas.invocations) {
           final args = call.invocation.positionalArguments;
           final reason = '${motion.name} $i번째 장';
@@ -131,8 +131,7 @@ void main() {
     }
   });
 
-  test('몽이는 확대용 원화 해상도를 보존하고 달리거나 구를 때 초당 60장을 쓴다', () {
-    expect(MongSheet.side, greaterThanOrEqualTo(448));
+  test('몽이는 달리거나 구를 때 초당 60장을 쓴다', () {
     for (final motion in [
       MongMotion.roll,
       MongMotion.ball,
@@ -186,24 +185,11 @@ void main() {
     expect(errors, isEmpty);
   }, timeout: const Timeout(Duration(minutes: 2)));
 
-  test('몽이의 네 상태와 모든 동작은 전용 시트가 있고 한 장이 4096픽셀을 넘지 않는다', () {
-    final paths = <String>{};
+  test('몽이의 네 상태와 모든 동작은 자기 상태에 속하고 프레임 번호가 시간과 맞는다', () {
     for (final mood in PetMood.values) {
       for (final motion in MongMotion.of(mood)) {
         final sheet = MongSheet(motion);
         expect(sheet.mood, mood);
-        var total = 0;
-        for (var page = 0; page < sheet.pages; page++) {
-          final part = MongSheet(motion, page: page);
-          expect(paths.add(part.path), isTrue);
-          expect(part.first, total);
-          expect(part.columns * MongSheet.side, lessThanOrEqualTo(4096));
-          expect(part.rows * MongSheet.side, lessThanOrEqualTo(4096));
-          expect(part.columns * part.rows, greaterThanOrEqualTo(part.count));
-          expect(File(part.path).existsSync(), isTrue, reason: part.path);
-          total += part.count;
-        }
-        expect(total, sheet.frames);
         expect(sheet.index(0), 0);
         expect(sheet.index(-.1), 0);
         for (int i = 0; i < sheet.frames; i++) {
@@ -211,10 +197,12 @@ void main() {
         }
       }
     }
-    expect(
-      paths,
-      Directory('assets/mong').listSync().whereType<File>().map((file) => file.path.replaceAll('\\', '/')).toSet(),
-    );
+  });
+
+  test('미리 그린 동작 시트를 앱에 싣지 않는다', () {
+    // 재생 중 큰 시트를 계속 디코딩해 GPU로 올리면 NVIDIA 드라이버가 죽었다(2026-12-20 크래시 덤프).
+    expect(Directory('assets/mong').existsSync(), isFalse);
+    expect(File('pubspec.yaml').readAsStringSync(), isNot(contains('assets/mong/')));
   });
 
   test('완료는 1.1초 마지막 장에서 멈추고 반복 동작은 정확한 시점에 돌아온다', () {
@@ -229,102 +217,94 @@ void main() {
     expect(MongSheet(MongMotion.nap).index(1), 24);
   });
 
-  test('배포 시트의 시작과 중간, 끝, 자세 전환 직전과 직후가 원화 렌더링과 일치한다', () async {
-    for (final motion in MongMotion.values) {
-      final sheet = MongSheet(motion);
-      final name = motion.row == null ? 'mong' : 'mong-actions';
-      final codec = await ui.instantiateImageCodec(
-        await File('assets/pets/$name-${sheet.mood.name}.png').readAsBytes(),
-      );
-      final original = (await codec.getNextFrame()).image;
-      codec.dispose();
-      for (var page = 0; page < sheet.pages; page++) {
-        final part = MongSheet(motion, page: page);
-        final image = await part.decode(rootBundle, 64);
-        try {
-          expect((image.width, image.height), (part.columns * 64, part.rows * 64));
-          final pixels = (await image.toByteData())!;
-          final samples = {
-            part.first,
-            part.first + part.count ~/ 2,
-            part.first + part.count - 1,
-            for (final frame in mongPoseChanges[motion]?.keys ?? const <int>[]) ...[frame - 1, frame],
-          };
-          for (final index in samples.where((i) => i >= part.first && i < part.first + part.count)) {
-            final source = part.source(index, 64);
-            final reference = await _reference(sheet, original, index);
-            final rgba = (await reference.toByteData())!;
-            reference.dispose();
-            var count = 0, delta = 0, offset = 0;
-            for (int y = source.top.toInt(); y < source.bottom; y++) {
-              for (int x = source.left.toInt(); x < source.right; x++) {
-                final src = 4 * (y * image.width + x);
-                if (pixels.getUint8(src + 3) > 128) count++;
-                for (int channel = 0; channel < 4; channel++) {
-                  delta += (pixels.getUint8(src + channel) - rgba.getUint8(offset++)).abs();
-                }
-              }
-            }
-            expect(count, greaterThan(300), reason: '${motion.name} $index');
-            // WebP 압축과 화면 배율에 따른 축소 차이를 허용한다.
-            expect(delta / (offset * 255), lessThan(.035), reason: '${motion.name} $index');
-          }
-        } finally {
-          image.dispose();
-        }
-      }
-      original.dispose();
-    }
-  });
-
-  testWidgets('빠른 전환 후 마지막 시트로 재생하고 시계가 멈추면 정지 원화를 쓴다', (tester) async {
+  testWidgets('재생하는 동안 연결 구간과 동작 구간을 지나도 원화를 다시 읽지 않는다', (tester) async {
+    imageCache.clear();
+    final bundle = _CountingBundle();
     final clock = ValueNotifier(0.0);
     addTearDown(clock.dispose);
-    Future<void> show(MongMotion motion, {bool still = false}) => tester.pumpWidget(
-      MediaQuery(
-        data: const MediaQueryData(devicePixelRatio: 1.5),
-        child: Center(
-          child: crewPicture(
-            BuiltinPet.mong,
-            MongSheet(motion).mood,
-            64,
-            clock: still ? null : clock,
-            mongMotion: motion,
+    Future<void> show(MongMotion motion, double start) => tester.pumpWidget(
+      DefaultAssetBundle(
+        bundle: bundle,
+        child: MediaQuery(
+          data: const MediaQueryData(devicePixelRatio: 1.5),
+          child: Center(
+            child: crewPicture(
+              BuiltinPet.mong,
+              MongSheet(motion).mood,
+              64,
+              clock: clock,
+              start: start,
+              continuing: start > 0,
+              mongMotion: motion,
+            ),
           ),
         ),
       ),
     );
-    await show(MongMotion.delivery);
-    await show(MongMotion.tap);
-    await show(MongMotion.bell);
-    final loaded = find.byWidgetPredicate(
-      (w) => w is CustomPaint && w.painter is CrewPainter && (w.painter! as CrewPainter).sheet != null,
-    );
-    for (var i = 0; i < 200 && loaded.evaluate().isEmpty; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+    await show(MongMotion.bell, 0);
+    await _untilLive(tester);
+    final loaded = bundle.assets.toList();
+    expect(loaded, isNotEmpty);
+
+    final seen = <MongLink?>{};
+    for (var t = 0.0; t < MongMotion.cycle; t += .05) {
+      clock.value = t;
       await tester.pump();
+      seen.add(_live(tester).frame().$1.link);
     }
-    expect(loaded, findsOneWidget);
-    final painter = tester.widget<CustomPaint>(loaded).painter! as CrewPainter;
-    expect(painter.sheet!.motion, MongMotion.bell);
-    expect(painter.image.width, painter.sheet!.columns * 96);
-    clock.value = 1.0;
-    await tester.pump();
-    expect(painter.seconds, 1);
-    clock.value = 1.24;
-    await tester.pump();
-    for (var i = 0; i < 200 && loaded.evaluate().isEmpty; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+    await show(MongMotion.tap, MongMotion.cycle);
+    for (var t = MongMotion.cycle; t < 2 * MongMotion.cycle; t += .05) {
+      clock.value = t;
       await tester.pump();
+      seen.add(_live(tester).frame().$1.link);
     }
-    final second = tester.widget<CustomPaint>(loaded).painter! as CrewPainter;
-    expect(second.sheet!.page, 1);
-    clock.value = 2.3;
-    await tester.pump();
-    expect((tester.widget<CustomPaint>(loaded).painter! as CrewPainter).image, same(painter.image));
-    await show(MongMotion.bell, still: true);
-    expect(second.image.debugDisposed, isTrue);
-    expect(find.byType(MongPlayer), findsNothing);
-    expect(painter.image.debugDisposed, isTrue);
+    expect(seen, containsAll(<MongLink?>[null, MongLink.bell, MongLink.tap]));
+    expect(bundle.assets, loaded, reason: '같은 상태의 원화는 한 번만 읽는다');
+    expect(loaded.toSet().length, loaded.length);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('그리던 원화는 몽이가 사라지면 해제하고 시계가 멈추면 정지 원화를 쓴다', (tester) async {
+    final clock = ValueNotifier(1.0);
+    addTearDown(clock.dispose);
+    Future<void> show({bool still = false}) => tester.pumpWidget(
+      Center(
+        child: crewPicture(BuiltinPet.mong, PetMood.waiting, 64, clock: still ? null : clock, mongMotion: MongMotion.bell),
+      ),
+    );
+    await show();
+    await _untilLive(tester);
+    final images = _live(tester).playback!.originals.values.toList();
+    expect(images, isNotEmpty);
+    await show(still: true);
+    expect(find.byType(MongPlayer), findsNothing);
+    expect(images.every((image) => image.debugDisposed), isTrue);
+  });
+}
+
+CrewPainter _live(WidgetTester tester) => tester
+    .widget<CustomPaint>(find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CrewPainter && (w.painter! as CrewPainter).playback != null))
+    .painter! as CrewPainter;
+
+Future<void> _untilLive(WidgetTester tester) async {
+  final live = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CrewPainter && (w.painter! as CrewPainter).playback != null);
+  for (var i = 0; i < 200 && live.evaluate().isEmpty; i++) {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+    await tester.pump();
+  }
+  expect(live, findsOneWidget);
+}
+
+/// 원화를 몇 번 읽는지 센다.
+class _CountingBundle extends CachingAssetBundle {
+  final assets = <String>[];
+
+  @override
+  Future<ByteData> load(String key) => rootBundle.load(key);
+
+  @override
+  Future<ui.ImmutableBuffer> loadBuffer(String key) {
+    if (key.startsWith('assets/')) assets.add(key);
+    return rootBundle.loadBuffer(key);
+  }
 }
