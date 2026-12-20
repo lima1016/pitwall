@@ -290,9 +290,11 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
 
   /// Alt(macOS Option)+1 허용, +2 거부, +3 나중에. 포커스(터미널 입력)는 그대로 둔다.
   /// 팝업이 없으면 null: 키는 원래대로 터미널로 간다. 키 반복은 먹기만 한다(다음 요청을 승인하지 않게).
+  /// 창·메뉴가 팝업을 덮고 있으면 답하지 않는다(보이지 않는 요청을 허용하지 않게).
   KeyEventResult? _altAnswer(KeyEvent event, HardwareKeyboard keyboard) {
     final shown = _shown;
     if (shown == null || !keyboard.isAltPressed) return null;
+    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return null;
     if (keyboard.isControlPressed || keyboard.isShiftPressed || keyboard.isMetaPressed) return null;
     final n = switch (event.logicalKey) {
       LogicalKeyboardKey.digit1 || LogicalKeyboardKey.numpad1 => 1,
