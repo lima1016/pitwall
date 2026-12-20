@@ -582,7 +582,7 @@ void main() {
       final before = tester.state(view);
       await typeKey(tester, LogicalKeyboardKey.keyJ, 'j');
       await terminalSettings(tester);
-      expect(find.byKey(const ValueKey('terminal-preview-input')), findsOneWidget);
+      expect(find.byKey(const ValueKey('terminal-preview-input')), findsNothing, reason: '터미널이 보이면 미리보기 없음');
       await closeSettings(tester);
       await typeKey(tester, LogicalKeyboardKey.keyK, 'k');
       expect(inputs(sent, 'taga1111'), ['j', 'k']);
@@ -590,7 +590,7 @@ void main() {
       expect(attaches(sent, 'taga1111'), 1);
     });
 
-    testWidgets('실제 터미널에서 입력한 뒤 설정 미리보기로 전환해도 재연결하지 않는다', (tester) async {
+    testWidgets('실제 터미널에서 입력한 뒤 설정에서 글자 크기를 바꿔도 재연결하지 않는다', (tester) async {
       windows();
       final c = await pumpApp(tester, sessions: [owned('taga1111')]);
       final sent = connectFakeSocket(c);
@@ -600,7 +600,6 @@ void main() {
       await terminalSettings(tester);
       await tester.tap(find.byKey(const ValueKey('terminal-font-up')));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byKey(const ValueKey('terminal-preview-input')), '미리보기');
       expect(inputs(sent, 'taga1111'), ['k']);
       expect(attaches(sent, 'taga1111'), 1);
     });
