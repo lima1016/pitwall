@@ -1152,8 +1152,9 @@ fn resolve_workspace(
                 // launch_timed가 서킷 이름을 잡아 두므로 오지 않는다.
                 (None, None) => return Err(BranchError::Empty.into()),
             };
-            let dir = git::default_worktree_dir(&project.path, &branch);
             let _one = add_lock.lock().unwrap_or_else(|e| e.into_inner());
+            // 자리는 잠금 안에서 고른다: 동시에 만드는 두 세션이 같은 빈 자리를 고르지 않게.
+            let dir = git::free_worktree_dir(&project.path, &branch);
             let add = Instant::now();
             git::add_worktree_from(&project.path, &dir, &branch, base.as_deref())?;
             t.worktree_add_ms = Some(ms(add));
