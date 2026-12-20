@@ -97,6 +97,11 @@ impl PermissionWait {
         self.request_id
     }
 
+    /// 결정이 이미 와 있는지(꺼내지 않고 본다). 정리돼 닫힌 요청은 false.
+    pub fn answered(&self) -> bool {
+        self.rx.as_ref().is_some_and(|rx| !rx.is_empty())
+    }
+
     /// 사용자 결정을 기다린다. 시간이 다 되거나 요청이 정리되면 None.
     pub async fn wait(mut self, timeout: Duration) -> Option<Decision> {
         let rx = self.rx.take()?;

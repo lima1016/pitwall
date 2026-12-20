@@ -1236,8 +1236,9 @@ mod tests {
             let r = authed("POST", "/hooks/PreToolUse")
                 .body(json_body(body))
                 .unwrap();
-            // 한 번만 돌리고 버린다: 클라이언트가 끊긴 것과 같다.
-            assert!(router(st.clone()).oneshot(r).now_or_never().is_none());
+            // 한 번만 돌리고 버린다: 클라이언트가 끊긴 것과 같다. 느린 러너에서는 첫 poll 전에 blocking
+            // 작업이 끝나 바로 Ready일 수 있다(그때도 처리돼야 하므로 결과는 보지 않는다).
+            drop(router(st.clone()).oneshot(r).now_or_never());
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
             let working = |s: &pitwall_core::session::Session| {
                 s.id == id && s.status == pitwall_core::session::Status::Working
