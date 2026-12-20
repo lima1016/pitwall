@@ -102,6 +102,18 @@ List<String> inputs(List<Map<String, Object?>> sent, String tag) => [
     if (m['type'] == 'pty.input' && m['session_id'] == tag) m['data'] as String,
 ];
 
+/// 팝업 단축키 Alt(macOS는 Option)+숫자. 포커스는 옮기지 않는다.
+Future<void> altKey(WidgetTester tester, LogicalKeyboardKey key, {bool repeat = false}) async {
+  await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+  if (repeat) {
+    await tester.sendKeyRepeatEvent(key);
+    await tester.sendKeyUpEvent(key);
+  } else {
+    await tester.sendKeyEvent(key);
+  }
+  await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+}
+
 void windows() {
   debugDefaultTargetPlatformOverride = TargetPlatform.windows;
   addTearDown(() => debugDefaultTargetPlatformOverride = null);
@@ -158,15 +170,18 @@ void main() {
     await update([request(b), request(a)]);
     final popup = find.byKey(const ValueKey('approval-popup'));
     expect(find.text(ko.permAllow), findsNothing);
-    expect(find.text('1  ${ko.permAllow}'), findsOneWidget);
+    expect(find.text('Alt+1  ${ko.permAllow}'), findsOneWidget);
+    expect(FocusManager.instance.primaryFocus, terminal);
     expect(find.descendant(of: popup, matching: find.text('read-taga1111')), findsOneWidget);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
     await tester.sendKeyDownEvent(LogicalKeyboardKey.digit1);
     expect(c.answers, [(a.key, Decision.allow, null)]);
     await update([request(b), a]);
     await tester.sendKeyRepeatEvent(LogicalKeyboardKey.digit1);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.digit1);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
     expect(c.answers, hasLength(1));
-    await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
+    await altKey(tester, LogicalKeyboardKey.digit2);
     expect(c.answers.last, (b.key, Decision.deny, null));
     await update([a, b]);
     expect(popup, findsNothing);
@@ -174,7 +189,7 @@ void main() {
     expect(FocusManager.instance.primaryFocus, terminal);
   });
 
-  testWidgets('분할과 함께 뜬 권한 팝업은 터미널이 열린 뒤에도 1로 허용한다', (tester) async {
+  testWidgets('분할과 함께 뜬 권한 팝업은 터미널 포커스를 두고 Alt+1로 허용한다', (tester) async {
     final a = owned('taga1111');
     final b = session('tagb2222', tag: 'tagb2222', status: Status.needsPermission, pending: answerable);
     final c = await pumpApp(tester, sessions: [a, b]);
@@ -182,8 +197,10 @@ void main() {
     await open(tester, a.key);
     await moveToSplit(tester, b.key, ko.splitRight);
     await tester.pump(const Duration(seconds: 1));
-    expect(find.text('1  ${ko.permAllow}'), findsOneWidget);
+    expect(find.text('Alt+1  ${ko.permAllow}'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+    expect(c.answers, isEmpty);
+    await altKey(tester, LogicalKeyboardKey.digit1);
     expect(c.answers, [(b.key, Decision.allow, null)]);
   });
 
@@ -208,7 +225,7 @@ void main() {
     expect(find.byKey(const ValueKey('approval-popup')), findsOneWidget);
   });
 
-  testWidgets('권한 팝업 8건에서 Esc로 미루고 만료된 요청은 건너뛴다', (tester) async {
+  testWidgets('권한 팝업 8건에서 Alt+3으로 미루고 만료된 요청은 건너뛴다', (tester) async {
     final a = owned('taga1111');
     final c = await pumpApp(tester, sessions: [a], size: const Size(960, 600));
     connectFakeSocket(c);
@@ -227,13 +244,10 @@ void main() {
     final popup = find.byKey(const ValueKey('approval-popup'));
     expect(tester.getSize(popup).height, lessThan(400));
     expect(find.text(ko.inboxWaiting(8)), findsWidgets);
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await altKey(tester, LogicalKeyboardKey.digit3);
     await tester.pump();
     expect(c.answers, isEmpty);
     expect(find.textContaining('item1 '), findsOneWidget);
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
-    await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
-    expect(c.answers, isEmpty);
     await tester.pump(const Duration(seconds: 50));
     for (final i in [1, 3]) {
       pending[i] = session('task000$i', status: Status.needsPermission,
@@ -242,7 +256,7 @@ void main() {
     await update();
     for (final i in [2, 4, 5, 6, 7, 0]) {
       expect(find.textContaining('item$i '), findsOneWidget);
-      await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+      await altKey(tester, LogicalKeyboardKey.digit1);
       expect(c.answers.last, ('task000$i', Decision.allow, null));
       pending[i] = session('task000$i');
       await update();
@@ -277,19 +291,52 @@ void main() {
     expect(find.text('1  ${ko.permAllow}'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
     expect(c.answers, [('task0001', Decision.allow, null)]);
+    c.board.replace(projects, [a, session('task0001')]);
+    c.debugSet(status: ConnectionStatus.open);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('approval-popup')), findsNothing);
+    await tester.pump();
+    expect(FocusManager.instance.primaryFocus, terminal);
   });
 
-  testWidgets('권한 팝업이 하나면 Esc로 응답 없이 닫는다', (tester) async {
+  testWidgets('터미널에서 Alt+1로 답해도 포커스는 터미널에 남고 키는 터미널로 가지 않는다. 팝업이 없으면 Alt+1은 터미널로', (tester) async {
     final a = owned('taga1111');
     final c = await pumpApp(tester, sessions: [a]);
-    connectFakeSocket(c);
+    final sent = connectFakeSocket(c);
+    await open(tester, a.key);
+    await altKey(tester, LogicalKeyboardKey.digit1);
+    expect(inputs(sent, a.key), isNotEmpty);
+    sent.clear();
+    final terminal = FocusManager.instance.primaryFocus;
+    c.board.replace(projects, [a, session('task0001', status: Status.needsPermission, pending: answerable)]);
+    c.debugSet(status: ConnectionStatus.open);
+    await tester.pump(const Duration(seconds: 3));
+    expect(FocusManager.instance.primaryFocus, terminal);
+    await altKey(tester, LogicalKeyboardKey.digit1);
+    expect(c.answers, [('task0001', Decision.allow, null)]);
+    expect(inputs(sent, a.key), isEmpty);
+    expect(FocusManager.instance.primaryFocus, terminal);
+    await typeKey(tester, LogicalKeyboardKey.keyB, 'b');
+    expect(inputs(sent, a.key), ['b']);
+  });
+
+  testWidgets('터미널의 Esc는 터미널로 가고, 하나 남은 팝업은 Alt+3으로 응답 없이 닫는다', (tester) async {
+    final a = owned('taga1111');
+    final c = await pumpApp(tester, sessions: [a]);
+    final sent = connectFakeSocket(c);
     await open(tester, a.key);
     c.board.replace(projects, [a, session('task0001', status: Status.needsPermission, pending: answerable)]);
     c.debugSet(status: ConnectionStatus.open);
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();
+    expect(inputs(sent, a.key), ['\x1b']);
+    expect(find.byKey(const ValueKey('approval-popup')), findsOneWidget);
+    expect(find.text('Alt+3  ${ko.noticeLater}'), findsOneWidget);
+    await altKey(tester, LogicalKeyboardKey.digit3);
+    await tester.pump();
     expect(find.byKey(const ValueKey('approval-popup')), findsNothing);
+    expect(inputs(sent, a.key), ['\x1b']);
     expect(c.answers, isEmpty);
   });
 
@@ -301,7 +348,7 @@ void main() {
     c.board.replace(projects, [a, session('task0001', status: Status.needsPermission, pending: answerable)]);
     c.debugSet(status: ConnectionStatus.open);
     await tester.pump();
-    await tester.tap(find.text('2  ${ko.permDeny}'));
+    await tester.tap(find.text('Alt+2  ${ko.permDeny}'));
     await tester.pump();
     await tester.pump();
     final field = find.descendant(of: find.byKey(const ValueKey('approval-popup')), matching: find.byType(TextField));
@@ -703,6 +750,22 @@ void main() {
       expect(c.focused?.key, 'taga1111');
     });
 
+    testWidgets('macOS에서는 Option+1로 터미널 포커스를 두고 허용한다', variant: mac, (tester) async {
+      final a = owned('taga1111');
+      final c = await pumpApp(tester, sessions: [a]);
+      final sent = connectFakeSocket(c);
+      await open(tester, a.key);
+      c.board.replace(projects, [a, session('task0001', status: Status.needsPermission, pending: answerable)]);
+      c.debugSet(status: ConnectionStatus.open);
+      await tester.pump();
+      expect(find.text('⌥1  ${ko.permAllow}'), findsOneWidget);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft, platform: 'macos');
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit1, platform: 'macos');
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft, platform: 'macos');
+      expect(c.answers, [('task0001', Decision.allow, null)]);
+      expect(inputs(sent, a.key), isEmpty);
+    });
+
     testWidgets('macOS에서 Cmd+9와 Cmd+1은 터미널 입력 없이 마지막과 첫 탭으로 이동한다', variant: mac, (tester) async {
       final c = await pumpApp(tester, sessions: [owned('taga1111'), owned('tagb2222')]);
       final sent = connectFakeSocket(c);
@@ -1009,7 +1072,7 @@ void main() {
       await moveToSplit(tester, 'obsp2222', ko.splitRight);
       await tester.pump(const Duration(seconds: 1));
       expect(c.answers, isEmpty, reason: '자동으로 허용하지 않는다');
-      await tester.tap(find.descendant(of: find.byKey(const ValueKey('approval-popup')), matching: find.text('1  ${ko.permAllow}')));
+      await tester.tap(find.descendant(of: find.byKey(const ValueKey('approval-popup')), matching: find.text('Alt+1  ${ko.permAllow}')));
       await tester.pump();
       expect(c.answers, [('obsp2222', Decision.allow, null)]);
     });
