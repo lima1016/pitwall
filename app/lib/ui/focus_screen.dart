@@ -996,7 +996,6 @@ class _TabState extends State<_Tab> {
     final p = context.pal;
     final s = widget.session;
     final current = widget.current;
-    final waiting = s.status.isWaiting;
     final asleep = _asleep;
     final statusText = asleep ? L.tabSleeping : L.status(s.status);
     // 다른 탭의 ×는 자리만 차지한다(올렸을 때 탭 폭이 흔들리지 않게).
@@ -1044,7 +1043,15 @@ class _TabState extends State<_Tab> {
                 if (asleep)
                   Icon(Icons.bedtime_outlined, key: ValueKey('focus-tab-asleep-${s.key}'), size: 12, color: p.muted)
                 else
-                  StatusGlyph(key: ValueKey('focus-tab-status-${s.key}'), s.status, size: 12),
+                  // 안 본 점은 상태 아이콘 위에 얹는다(orca): 생기고 사라져도 탭 폭이 그대로다.
+                  Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      StatusGlyph(key: ValueKey('focus-tab-status-${s.key}'), s.status, size: 12),
+                      if (widget.unseen)
+                        Positioned(right: -3, top: -3, child: UnseenDot(key: ValueKey('unseen-tab-${s.key}'))),
+                    ],
+                  ),
                 const SizedBox(width: S.s1 + 2),
                 AgentLogo(s.agent, key: ValueKey('agent-logo-${s.key}'), size: 12),
                 const SizedBox(width: S.s1 + 1),
@@ -1054,22 +1061,11 @@ class _TabState extends State<_Tab> {
                     s.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: F.text(
-                      size: 12.5,
-                      weight: current ? 590 : 510,
-                      color: current ? p.fg : p.muted,
-                    ),
+                    // 굵기는 하나로: 고를 때 글자 폭이 바뀌면 옆 탭이 밀린다. 고른 탭은 배경·밑줄로 구분한다.
+                    style: F.text(size: 12.5, weight: 510, color: current ? p.fg : p.muted),
                   ),
                 ),
-                if (widget.unseen) ...[
-                  const SizedBox(width: S.s1 + 1),
-                  UnseenDot(key: ValueKey('unseen-tab-${s.key}')),
-                ],
-                // 대기 상태는 색만으로 구분하지 않게 라벨도 붙인다.
-                if (waiting) ...[
-                  const SizedBox(width: S.s1 + 2),
-                  Text(L.status(s.status), style: F.text(size: 11, weight: 590, color: p.hot)),
-                ],
+                // 상태 글자는 붙이지 않는다(모양 아이콘 + 툴팁, orca·herdr). 폭이 바뀌면 옆 탭이 밀린다.
                 const SizedBox(width: S.s1),
                 close,
               ],

@@ -1170,6 +1170,26 @@ void main() {
       expect(find.byTooltip(ko.tabCloseDismiss), findsOneWidget);
     });
 
+    testWidgets('상태·선택이 바뀌어도 탭 폭이 그대로다 (orca·herdr: 상태는 아이콘만)', (tester) async {
+      windows();
+      final a = owned('taga1111');
+      final b = owned('tagb2222');
+      final c = await pumpApp(tester, sessions: [a, b]);
+      connectFakeSocket(c);
+      await open(tester, b.key);
+      await open(tester, a.key);
+      final width = tester.getSize(tabOf(b.key)).width;
+      for (final status in [Status.needsPermission, Status.needsInput, Status.idle]) {
+        c.board.replace(projects, [a, owned(b.key, status: status)]);
+        c.debugSet(status: ConnectionStatus.open);
+        await tester.pump();
+        expect(tester.getSize(tabOf(b.key)).width, width, reason: '$status');
+        expect(find.descendant(of: tabOf(b.key), matching: find.text(ko.status(status))), findsNothing);
+      }
+      await open(tester, b.key);
+      expect(tester.getSize(tabOf(b.key)).width, width, reason: '고른 탭도 같은 폭');
+    });
+
     testWidgets('마우스를 올린 탭에도 ×가 보인다', (tester) async {
       await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
       await open(tester, 'obsa1111');
