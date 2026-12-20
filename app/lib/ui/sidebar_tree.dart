@@ -424,9 +424,13 @@ class SidebarGroupHeader extends StatelessWidget {
     this.trailing,
     this.onOpen,
     this.selected = false,
+    this.accent = false,
   });
   final String label;
   final int live;
+
+  /// 팀 줄: 옅은 브랜드색 바탕과 왼쪽 막대로 세션 줄과 갈린다.
+  final bool accent;
 
   /// 있으면 줄 누르기 = 열기(팀 채널), 화살표 칸만 [onToggle].
   final VoidCallback? onOpen;
@@ -509,6 +513,16 @@ class SidebarGroupHeader extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(S.s2, 5, 6, 5),
             child: content,
           );
+    if (accent) {
+      row = DecoratedBox(
+        key: const ValueKey('team-head-accent'),
+        decoration: BoxDecoration(
+          color: p.brand.withValues(alpha: .1),
+          border: Border(left: BorderSide(color: p.brand, width: 2)),
+        ),
+        child: row,
+      );
+    }
     final d = drag;
     if (d != null && !editing) {
       row = SlopDraggable<SidebarGroupDrag>(

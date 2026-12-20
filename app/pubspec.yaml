@@ -35,7 +35,10 @@ flutter:
     - assets/agents/codex.svg
     # 테마별 정적 프로필 (팀원 0~11, 나 = me)
     - assets/faces/
-    - assets/team.svg
+    - assets/team_bubble.svg
+    - assets/team_bubble_gp.svg
+    - assets/team_bubble_sketch.svg
+    - assets/team_hash.svg
     - macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_64.png
     - assets/pets/
   # 글꼴 (SIL OFL, 라이선스는 같은 폴더의 *-OFL.txt).

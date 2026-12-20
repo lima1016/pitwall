@@ -14,6 +14,7 @@ import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/main.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
+import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/dialog_kit.dart' show PwTextField;
 import 'package:pitwall_app/ui/team_sidebar.dart' show canJoinTeam;
 import 'package:pitwall_app/ui/team_mark.dart';
@@ -209,6 +210,18 @@ void main() {
       isFalse,
     );
     expect(canJoinTeam(const Team(id: 't1', projectId: 'p1', name: '결제 개편'), session('s3')), isTrue);
+  });
+
+  testWidgets('team_head_stands_out_with_accent_bar_and_chat_mark', (tester) async {
+    await pumpApp(tester, sessions);
+    final bar = find.descendant(of: teamHead, matching: find.byKey(const ValueKey('team-head-accent')));
+    expect(bar, findsOneWidget);
+    final box = tester.widget<DecoratedBox>(bar).decoration as BoxDecoration;
+    final p = tester.element(teamHead).pal;
+    expect((box.border! as Border).left.color, p.brand);
+    expect(box.color, isNotNull);
+    // 말풍선 + #: 말풍선은 강조색, #는 그 위 글자색.
+    expect(find.descendant(of: teamHead, matching: find.byKey(const ValueKey('team-mark-hash'))), findsOneWidget);
   });
 
   testWidgets('unread_badge_shows_count', (tester) async {
