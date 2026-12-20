@@ -819,13 +819,15 @@ impl TeamHub {
             return Err(TeamError::Paused);
         }
         // 끝나지 않은 작업이 없으면 1번부터 새 계획(작업 한도도 새로).
-        let (plan, fresh) = match t.plan.clone() {
+        let (mut plan, fresh) = match t.plan.clone() {
             Some(mut p) if p.has_open() => {
                 p.replace(input, &names).map_err(plan_err)?;
                 (p, false)
             }
             _ => (propose(input, &names).map_err(plan_err)?, true),
         };
+        let used: Vec<u8> = t.profiles.values().map(|p| p.face).collect();
+        plan.assign_faces(&used, &names);
         let text = format!(
             "작업 {}개 · 새 팀원 {}명",
             plan.tasks.len(),
@@ -3497,6 +3499,33 @@ mod tests {
         e.hub.rename(&e.team, "리뷰").unwrap();
         e.hub.resume(&e.team).unwrap();
         assert!(drain(&mut rx).is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn plan_new_member_faces_avoid_team_faces() {
+        let e = Env::new();
+        let lead = e.session("sl", Some("대장"));
+        e.hub
+            .join_spawned(
+                &e.team,
+                lead,
+                false,
+                &MemberSpec::default(),
+                &[],
+                Some("ab".repeat(32)),
+            )
+            .unwrap();
+        let used = e.hub.team_of(lead).unwrap().profiles[&lead].face;
+        let input = plan_input(serde_json::json!({
+            "tasks": [{"title": "t", "spec": "s", "assignee": "ui"}],
+            "new_members": [{"name": "ui", "face": used}, {"name": "db"}]
+        }));
+        e.hub.submit_plan(lead, input).unwrap();
+        let plan = e.hub.team_of(lead).unwrap().plan.unwrap();
+        let faces: Vec<Option<u8>> = plan.new_members.iter().map(|m| m.face).collect();
+        assert!(faces.iter().all(Option::is_some), "{faces:?}");
+        assert!(!faces.contains(&Some(used)), "{faces:?}");
+        assert_ne!(faces[0], faces[1]);
     }
 
     fn plan_input(json: serde_json::Value) -> super::super::PlanInput {

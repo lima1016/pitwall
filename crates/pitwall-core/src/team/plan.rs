@@ -232,6 +232,25 @@ pub fn propose(input: PlanInput, members: &[&str]) -> Result<Plan, PlanError> {
 }
 
 impl Plan {
+    /// 새 팀원 얼굴을 팀에서 안 쓰는 것으로 맞춘다. `used` = 지금 팀원 얼굴, `members` = 지금 팀원 이름.
+    /// 비었거나 겹치는 얼굴만 앞 번호부터 안 쓰는 것으로 바꾼다. 다 쓰였으면 겹쳐도 둔다. 이미 띄운(팀원 목록에 있는) 새 팀원은 그대로.
+    pub fn assign_faces(&mut self, used: &[u8], members: &[&str]) {
+        let faces = super::FACES;
+        let mut taken: Vec<u8> = used.to_vec();
+        for (i, m) in self.new_members.iter_mut().enumerate() {
+            if members.contains(&m.name.as_str()) {
+                continue;
+            }
+            let free = m.face.filter(|f| *f < faces && !taken.contains(f));
+            let face = free
+                .or_else(|| (0..faces).find(|f| !taken.contains(f)))
+                .or(m.face)
+                .unwrap_or((i % usize::from(faces)) as u8);
+            m.face = Some(face);
+            taken.push(face);
+        }
+    }
+
     /// 사용자가 시작했다. `Proposed`가 `Started`가 되고 deps가 다 끝난 작업이 `Ready`가 된다.
     pub fn start(&mut self) {
         self.state = PlanState::Started;
@@ -445,6 +464,45 @@ mod tests {
             duty: None,
             face: None,
         }
+    }
+
+    fn faced(name: &str, face: Option<u8>) -> NewMember {
+        NewMember { face, ..nm(name) }
+    }
+
+    fn faces_of(plan: &Plan) -> Vec<Option<u8>> {
+        plan.new_members.iter().map(|m| m.face).collect()
+    }
+
+    #[test]
+    fn assign_faces_skips_used_and_each_other() {
+        let new = vec![
+            faced("a", None),
+            faced("b", Some(1)),
+            faced("c", Some(5)),
+            faced("d", Some(5)),
+        ];
+        let tasks = vec![ts("a", &[])];
+        let mut plan = propose(input(tasks, new), &["lead"]).unwrap();
+        plan.assign_faces(&[0, 1], &["lead"]);
+        assert_eq!(faces_of(&plan), [Some(2), Some(3), Some(5), Some(4)]);
+    }
+
+    #[test]
+    fn assign_faces_wraps_when_all_used() {
+        let used: Vec<u8> = (0..super::super::FACES).collect();
+        let mut plan = propose(input(vec![ts("a", &[])], vec![nm("a"), nm("b")]), &[]).unwrap();
+        plan.assign_faces(&used, &[]);
+        assert!(faces_of(&plan).iter().all(Option::is_some));
+    }
+
+    #[test]
+    fn assign_faces_leaves_members_already_in_the_team() {
+        let mut plan = propose(input(vec![ts("a", &[])], vec![nm("a")]), &[]).unwrap();
+        plan.new_members[0].face = Some(0);
+        // 이미 띄운 새 팀원(팀원 목록에 있음)은 그 얼굴이 used에 있어도 그대로 둔다.
+        plan.assign_faces(&[0], &["a"]);
+        assert_eq!(faces_of(&plan), [Some(0)]);
     }
 
     fn input(tasks: Vec<TaskSpec>, new_members: Vec<NewMember>) -> PlanInput {
