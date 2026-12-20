@@ -352,13 +352,21 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
     return rows;
   }
 
-  Widget _planCard(TeamPlan plan) => TeamPlanCard(
-    plan: plan,
-    faceOf: (name) => _faceOf('', name),
-    busy: _planBusy,
-    onStart: _startPlan,
-    onCancel: () => _plan(() => c.cancelTeamPlan(widget.teamId)),
-  );
+  Widget _planCard(TeamPlan plan) {
+    final members = _members;
+    final lead = teams.team(widget.teamId)?.leader;
+    final leader = members.where((s) => s.key == lead).firstOrNull;
+    return TeamPlanCard(
+      plan: plan,
+      faceOf: (name) => _faceOf('', name),
+      memberNames: [for (final s in members) s.name],
+      busy: _planBusy,
+      onStart: _startPlan,
+      onCancel: () => _plan(() => c.cancelTeamPlan(widget.teamId)),
+      // 고친 팀원은 리더에게만 사용자 지시로 보낸다. 리더가 계획을 다시 내면 카드가 바뀐다.
+      onReplan: leader == null ? null : (text) => _plan(() => c.sendTeamMessage(widget.teamId, [leader.id], text)),
+    );
+  }
 
   /// 제안 중인 계획의 메시지가 읽은 300개 밖으로 밀렸을 때: 피드 맨 아래에 리더 말로 카드를 둔다.
   Widget _pinnedPlan(Team team, TeamPlan plan) {

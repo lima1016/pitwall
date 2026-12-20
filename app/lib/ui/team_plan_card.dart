@@ -12,9 +12,6 @@ import '../theme/tokens.dart';
 import 'common.dart' show ButtonKind, PwButton;
 import 'team_face.dart';
 
-/// 목업의 카드 최대 폭.
-const _maxCard = 560.0;
-
 /// 계획·질문 카드의 틀. [tilt]는 낙서장에서만 쓰는 기울기(도).
 class TeamCardFrame extends StatelessWidget {
   const TeamCardFrame({super.key, required this.child, this.border, this.tilt = -.6});
@@ -66,10 +63,7 @@ class TeamCardFrame extends StatelessWidget {
     }
     return Padding(
       padding: EdgeInsets.only(top: sketch ? 8 : 4),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: _maxCard),
-        child: card,
-      ),
+      child: card,
     );
   }
 }
@@ -100,28 +94,113 @@ class TaskNumber extends StatelessWidget {
   }
 }
 
-class TeamPlanCard extends StatelessWidget {
+class TeamPlanCard extends StatefulWidget {
   const TeamPlanCard({
     super.key,
     required this.plan,
     required this.faceOf,
+    this.memberNames = const [],
     this.busy = false,
     this.onStart,
     this.onCancel,
+    this.onReplan,
   });
   final TeamPlan plan;
 
   /// 팀원 이름의 그림 번호 (새 팀원은 계획에 적힌 그림이 먼저).
   final int Function(String name) faceOf;
+
+  /// 지금 팀원 이름. 새로 넣는 이름이 겹치지 않게 본다.
+  final List<String> memberNames;
   final bool busy;
   final Future<void> Function()? onStart;
   final Future<void> Function()? onCancel;
 
+  /// 새 팀원을 고친 뒤 리더에게 다시 짜 달라고 보낸다. 리더가 없으면 null.
+  final Future<void> Function(String text)? onReplan;
+
+  @override
+  State<TeamPlanCard> createState() => _TeamPlanCardState();
+}
+
+class _TeamPlanCardState extends State<TeamPlanCard> {
+  /// 뺀 새 팀원 이름.
+  final _dropped = <String>{};
+
+  /// 사용자가 더한 팀원.
+  final _added = <NewMember>[];
+  bool _adding = false;
+  final _name = TextEditingController();
+  final _duty = TextEditingController();
+
+  bool get _edited => _dropped.isNotEmpty || _added.isNotEmpty;
+
+  @override
+  void didUpdateWidget(TeamPlanCard old) {
+    super.didUpdateWidget(old);
+    // 리더가 계획을 다시 냈다: 고친 것은 그 계획에 들어갔거나 버려졌다.
+    if (old.plan != widget.plan) {
+      _dropped.clear();
+      _added.clear();
+      _adding = false;
+      _name.clear();
+      _duty.clear();
+    }
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _duty.dispose();
+    super.dispose();
+  }
+
+  /// 서버의 팀원 이름 규칙(1~40자, 쉼표·`all`·제어 문자 없음)과 팀 안 중복.
+  bool _nameOk(String raw) {
+    final name = raw.trim();
+    if (name.isEmpty || name.characters.length > 40 || name.contains(',') || name == 'all') return false;
+    if (name.runes.any((r) => r < 0x20 || r == 0x7f)) return false;
+    final taken = {...widget.memberNames, for (final m in widget.plan.newMembers) m.name, for (final m in _added) m.name};
+    return !taken.contains(name);
+  }
+
+  /// 팀이 쓰지 않는 그림 하나 (계획 그림·지금 팀원 그림 다음).
+  int _freeFace() {
+    final used = {
+      for (final n in widget.memberNames) widget.faceOf(n),
+      for (final m in widget.plan.newMembers) m.face ?? widget.faceOf(m.name),
+      for (final m in _added) m.face ?? 0,
+    };
+    for (var f = 0; f < teamFaces; f++) {
+      if (!used.contains(f)) return f;
+    }
+    return _added.length % teamFaces;
+  }
+
+  void _add() {
+    if (!_nameOk(_name.text)) return;
+    final duty = _duty.text.trim();
+    setState(() {
+      _added.add(NewMember(name: _name.text.trim(), duty: duty.isEmpty ? null : duty, face: _freeFace()));
+      _adding = false;
+      _name.clear();
+      _duty.clear();
+    });
+  }
+
+  String _replanText() => L.teamReplanText(
+    [for (final m in widget.plan.newMembers) if (_dropped.contains(m.name)) m.name],
+    [for (final m in _added) m.duty == null ? m.name : '${m.name}(${m.duty})'],
+  );
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    final plan = widget.plan;
     final fresh = {for (final m in plan.newMembers) m.name: m};
     final hint = F.text(size: 12, color: p.faint);
+    final editable = !plan.started;
+    final replan = widget.onReplan;
     return TeamCardFrame(
       key: const ValueKey('team-plan-card'),
       child: Column(
@@ -143,11 +222,82 @@ class TeamPlanCard extends StatelessWidget {
           const SizedBox(height: 6),
           for (final (i, t) in plan.tasks.indexed)
             _TaskRow(
+              key: ValueKey('team-plan-task-${t.id}'),
               task: t,
               first: i == 0,
-              face: fresh[t.assignee]?.face ?? faceOf(t.assignee),
+              face: fresh[t.assignee]?.face ?? widget.faceOf(t.assignee),
               fresh: !plan.started && fresh.containsKey(t.assignee),
+              dropped: _dropped.contains(t.assignee),
             ),
+          if (editable) ...[
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.only(top: 8),
+              decoration: BoxDecoration(border: Border(top: BorderSide(color: p.line))),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(L.teamPlanNewLabel, style: F.text(size: 11.5, color: p.faint)),
+                  for (final m in plan.newMembers)
+                    _MemberChip(
+                      name: m.name,
+                      face: m.face ?? widget.faceOf(m.name),
+                      dropped: _dropped.contains(m.name),
+                      onTap: () => setState(() {
+                        if (!_dropped.remove(m.name)) _dropped.add(m.name);
+                      }),
+                    ),
+                  for (final m in _added)
+                    _MemberChip(
+                      name: m.duty == null ? m.name : '${m.name} · ${m.duty}',
+                      keyName: m.name,
+                      face: m.face ?? 0,
+                      added: true,
+                      onTap: () => setState(() => _added.remove(m)),
+                    ),
+                  if (!_adding)
+                    _AddChip(onTap: () => setState(() => _adding = true)),
+                ],
+              ),
+            ),
+            if (_adding) ...[
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  SizedBox(
+                    width: 120,
+                    child: TextField(
+                      key: const ValueKey('team-plan-add-name'),
+                      controller: _name,
+                      autofocus: true,
+                      maxLength: 40,
+                      onChanged: (_) => setState(() {}),
+                      onSubmitted: (_) => _add(),
+                      decoration: InputDecoration(isDense: true, counterText: '', hintText: L.teamPlanAddName),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: TextField(
+                      key: const ValueKey('team-plan-add-duty'),
+                      controller: _duty,
+                      maxLength: 500,
+                      onSubmitted: (_) => _add(),
+                      decoration: InputDecoration(isDense: true, counterText: '', hintText: L.teamPlanAddDuty),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  PwButton(
+                    key: const ValueKey('team-plan-add-ok'),
+                    label: L.teamPlanAddOk,
+                    onPressed: _nameOk(_name.text) ? _add : null,
+                  ),
+                ],
+              ),
+            ],
+          ],
           const SizedBox(height: S.s2),
           if (plan.started)
             Text(L.teamPlanStarted, style: hint)
@@ -157,18 +307,25 @@ class TeamPlanCard extends StatelessWidget {
               runSpacing: S.s1,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                PwButton(
-                  key: const ValueKey('team-plan-start'),
-                  label: L.teamPlanStart,
-                  onPressed: busy || onStart == null ? null : () => onStart!(),
-                ),
+                if (_edited)
+                  PwButton(
+                    key: const ValueKey('team-plan-replan'),
+                    label: L.teamPlanReplan,
+                    onPressed: widget.busy || replan == null ? null : () => replan(_replanText()),
+                  )
+                else
+                  PwButton(
+                    key: const ValueKey('team-plan-start'),
+                    label: L.teamPlanStart,
+                    onPressed: widget.busy || widget.onStart == null ? null : () => widget.onStart!(),
+                  ),
                 PwButton(
                   key: const ValueKey('team-plan-cancel'),
                   label: L.teamPlanCancel,
                   kind: ButtonKind.secondary,
-                  onPressed: busy || onCancel == null ? null : () => onCancel!(),
+                  onPressed: widget.busy || widget.onCancel == null ? null : () => widget.onCancel!(),
                 ),
-                Text(L.teamPlanHint, style: hint),
+                Text(_edited ? L.teamPlanReplanHint : L.teamPlanHint, style: hint),
               ],
             ),
         ],
@@ -177,12 +334,126 @@ class TeamPlanCard extends StatelessWidget {
   }
 }
 
+/// 새 팀원 칩: 그림·이름·×(뺀 것은 ↺). 테마마다 모양이 다르다
+/// (그랑프리 기운 사각, 숲 둥근 돌, 낙서장 점선 느낌의 연한 선, 그 밖 둥근 알약).
+class _MemberChip extends StatelessWidget {
+  const _MemberChip({
+    required this.name,
+    required this.face,
+    required this.onTap,
+    this.keyName,
+    this.dropped = false,
+    this.added = false,
+  });
+  final String name;
+  final String? keyName;
+  final int face;
+  final bool dropped;
+  final bool added;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final id = keyName ?? name;
+    final radius = switch (p.look) {
+      Look.grandPrix => BorderRadius.circular(3),
+      Look.forest => const BorderRadius.only(
+        topLeft: Radius.circular(14),
+        topRight: Radius.circular(11),
+        bottomLeft: Radius.circular(12),
+        bottomRight: Radius.circular(14),
+      ),
+      _ => BorderRadius.circular(R.pill),
+    };
+    final border = added ? p.ok : (p.look == Look.sketchbook ? p.lineStrong : p.line);
+    Widget chip = Container(
+      padding: const EdgeInsets.fromLTRB(3, 2, 2, 2),
+      decoration: BoxDecoration(
+        color: p.panorama != null ? p.surface.withValues(alpha: .5) : p.surface,
+        border: Border.all(color: border),
+        borderRadius: radius,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Opacity(opacity: dropped ? .45 : 1, child: TeamFace(face, size: 16)),
+          const SizedBox(width: 5),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 160),
+            child: Text(
+              name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: F
+                  .text(size: 12, color: dropped ? p.faint : p.fg2)
+                  .copyWith(decoration: dropped ? TextDecoration.lineThrough : null),
+            ),
+          ),
+          const SizedBox(width: 2),
+          InkWell(
+            key: ValueKey(dropped ? 'team-plan-undo-$id' : 'team-plan-drop-$id'),
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(4),
+            child: Padding(
+              padding: const EdgeInsets.all(2),
+              child: Icon(dropped ? Icons.undo_rounded : Icons.close_rounded, size: 13, color: p.faint),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (p.racing) chip = Transform(transform: Matrix4.skewX(-.12), alignment: Alignment.center, child: chip);
+    return chip;
+  }
+}
+
+class _AddChip extends StatelessWidget {
+  const _AddChip({required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return InkWell(
+      key: const ValueKey('team-plan-add'),
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(R.pill),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+        decoration: BoxDecoration(
+          border: Border.all(color: p.lineStrong),
+          borderRadius: BorderRadius.circular(R.pill),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.add_rounded, size: 13, color: p.accent),
+            const SizedBox(width: 3),
+            Text(L.teamPlanAdd, style: F.text(size: 12, color: p.accent)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _TaskRow extends StatelessWidget {
-  const _TaskRow({required this.task, required this.first, required this.face, required this.fresh});
+  const _TaskRow({
+    super.key,
+    required this.task,
+    required this.first,
+    required this.face,
+    required this.fresh,
+    this.dropped = false,
+  });
   final TeamTask task;
   final bool first;
   final int face;
   final bool fresh;
+
+  /// 담당 새 팀원을 뺐다: 줄을 긋는다.
+  final bool dropped;
 
   @override
   Widget build(BuildContext context) {
@@ -210,7 +481,9 @@ class _TaskRow extends StatelessWidget {
               ),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: F.text(size: 12.5, color: p.fg),
+              style: F
+                  .text(size: 12.5, color: dropped ? p.faint : p.fg)
+                  .copyWith(decoration: dropped ? TextDecoration.lineThrough : null),
             ),
           ),
           const SizedBox(width: S.s2),

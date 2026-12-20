@@ -221,6 +221,14 @@ abstract class Strings {
   String teamClock(DateTime t);
   String teamJoined(String name);
   String teamLeft(String name);
+  String get teamPlanNewLabel;
+  String get teamPlanAdd;
+  String get teamPlanAddName;
+  String get teamPlanAddDuty;
+  String get teamPlanAddOk;
+  String get teamPlanReplan;
+  String get teamPlanReplanHint;
+  String teamReplanText(List<String> removed, List<String> added);
   String get teamStampLeft;
   String get teamStampEnded;
   String teamMemberEnded(String name);

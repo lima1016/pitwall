@@ -1008,6 +1008,20 @@ void main() {
       answer: answer,
     );
 
+    testWidgets('plan_card_replan_goes_to_the_leader_only', (tester) async {
+      final c = await pumpChat(tester);
+      lead(c);
+      c.teams.apply(TeamMessageEvent(special(1, TeamMessageKind.plan, '작업 2개 · 새 팀원 1명')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('team-plan-drop-api')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('team-plan-replan')));
+      await tester.pumpAndSettle();
+      expect(c.sends.last.$2, ['s1']);
+      expect(c.sends.last.$3, ko.teamReplanText(const ['api'], const []));
+      expect(c.planStarts, isEmpty);
+    });
+
     testWidgets('plan_card_start_calls_startPlan_with_project_permission', (tester) async {
       final c = await pumpChat(tester);
       await c.setPermission('p1', ClaudePermission.acceptEdits);
@@ -1192,7 +1206,9 @@ void main() {
             of: find.byKey(const ValueKey('team-plan-card')),
             matching: find.byType(Transform),
           );
-          expect(tilted.evaluate().isNotEmpty, look == Look.sketchbook);
+          // 회전만 센다(그랑프리 칩의 기울임 skew는 아님): 회전 행렬은 위아래 sin 두 칸이 모두 0이 아니다.
+          final rotated = tester.widgetList<Transform>(tilted).where((t) => t.transform.storage[1] != 0);
+          expect(rotated.isNotEmpty, look == Look.sketchbook);
         }
       });
     }

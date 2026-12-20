@@ -490,6 +490,28 @@ class EnStrings extends Strings {
   @override
   String teamLeft(String name) => '$name left';
   @override
+  final teamPlanNewLabel = 'New';
+  @override
+  final teamPlanAdd = 'Member';
+  @override
+  final teamPlanAddName = 'Name';
+  @override
+  final teamPlanAddDuty = 'Duty (optional)';
+  @override
+  final teamPlanAddOk = 'Add';
+  @override
+  final teamPlanReplan = 'Replan';
+  @override
+  final teamPlanReplanHint = 'The leader replans for these members';
+  @override
+  String teamReplanText(List<String> removed, List<String> added) {
+    final parts = [
+      if (removed.isNotEmpty) 'remove ${removed.join(', ')}',
+      if (added.isNotEmpty) 'add ${added.join(', ')}',
+    ];
+    return 'Member change: ${parts.join(', ')}. Replan with these members.';
+  }
+  @override
   final teamStampLeft = 'left';
   @override
   final teamStampEnded = 'ended';

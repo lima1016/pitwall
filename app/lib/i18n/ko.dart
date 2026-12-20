@@ -484,6 +484,28 @@ class KoStrings extends Strings {
   @override
   String teamLeft(String name) => '$name 님이 나갔습니다';
   @override
+  final teamPlanNewLabel = '새 팀원';
+  @override
+  final teamPlanAdd = '팀원';
+  @override
+  final teamPlanAddName = '이름';
+  @override
+  final teamPlanAddDuty = '맡을 일 (선택)';
+  @override
+  final teamPlanAddOk = '넣기';
+  @override
+  final teamPlanReplan = '다시 짜기';
+  @override
+  final teamPlanReplanHint = '리더가 팀원에 맞춰 다시 짭니다';
+  @override
+  String teamReplanText(List<String> removed, List<String> added) {
+    final parts = [
+      if (removed.isNotEmpty) '${removed.join(', ')} ${added.isEmpty ? '빼기' : '빼고'}',
+      if (added.isNotEmpty) '${added.join(', ')} 추가',
+    ];
+    return '팀원 조정: ${parts.join(' ')}. 이 팀원으로 계획을 다시 내라.';
+  }
+  @override
   final teamStampLeft = '나감';
   @override
   final teamStampEnded = '끝남';
