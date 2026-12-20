@@ -7,6 +7,7 @@
 // 권한 응답은 칸 안 버튼을 눌렀을 때만 보낸다.
 // 앱 자체 단축키는 두지 않는다. 키는 모두 Claude Code(터미널)로 간다 (13장 2026-12-01).
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart' show GestureBinding, PointerScrollEvent, PointerSignalEvent;
@@ -33,7 +34,8 @@ import 'session_card.dart' show promptSnippet;
 import 'session_rename_dialog.dart';
 import 'slop_draggable.dart';
 import 'terminal_keep.dart' show TerminalKeep;
-import 'terminal_pane.dart' show tabShortcutDigit;
+import 'stop_confirm.dart' show confirmTabStop;
+import 'terminal_pane.dart' show TerminalFontScope, tabShortcutDigit;
 import 'title_bar.dart' show WindowDragArea;
 import 'top_bar.dart' show WindowStripScope, WindowStripTrailing;
 
@@ -844,13 +846,20 @@ class _PaneDropTargetState extends State<_PaneDropTarget> {
 }
 
 /// 탭 닫기. 탭 ×, 가운데 버튼, 메뉴의 닫기가 부르는 한 곳.
-/// owned 살아 있음 = 확인 없이 바로 중지(orca처럼, 2026-12-03), 끝남 = 보드에서 지우기, 그 밖(모르는 origin) = 탭만 닫기.
+/// owned 살아 있음 = 확인 뒤 중지(orca, [다시 묻지 않기]로 끄면 바로), 끝남 = 보드에서 지우기, 그 밖(모르는 origin) = 탭만 닫기.
 /// 닫은 탭은 다시 열 때([BoardController.openSession])까지 칸에 다시 붙지 않는다. 권한 응답은 보내지 않는다.
 Future<void> closeFocusTab(BuildContext context, BoardController c, Session s) async {
   // 잠든 탭: 서버에 없는 세션이다. 탭만 닫고 [기록] 탭 [끊김] 줄에는 남긴다.
   if (c.isSleeping(s.key)) return c.hideTab(s.key);
   if (s.canStop) {
     if (c.isStopping(s)) return;
+    final settings = TerminalFontScope.maybeOf(context);
+    if (settings == null || settings.confirmTabStop) {
+      final answer = await confirmTabStop(context, s);
+      if (answer == null) return;
+      if (answer.dontAsk) unawaited(settings?.setConfirmTabStop(false));
+      if (c.isStopping(s)) return;
+    }
     // stop이 실패했으면(오류 배너, 연결 없음 포함) 탭을 남겨 다시 시도할 수 있게 한다.
     if (await c.stopSession(s)) c.hideTab(s.key);
     return;

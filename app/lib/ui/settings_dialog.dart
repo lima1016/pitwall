@@ -124,20 +124,20 @@ class _SettingsDialogState extends State<SettingsDialog> {
     // 기본값과 달리 창을 열기 전의 사용자 선택과 알림 상속 여부까지 기억한다.
     final t = widget.theme;
     _initialTerminal = (t.terminalFontSize, t.spacing, t.terminalTransparency);
-    final general = (t.confirmExit, t.restoreTabs, widget.language?.choice);
+    final general = (t.confirmExit, t.confirmTabStop, t.restoreTabs, widget.language?.choice);
     final appearance = (t.choice, t.styles, t.showArt);
     final performance = t.performance;
     final notifications = _store.loadNotifyOverrides();
     final prefs = _notifyPrefs;
     _overrides = {...notifications};
     _changed = {
-      SettingsSection.general: () => general != (t.confirmExit, t.restoreTabs, widget.language?.choice),
+      SettingsSection.general: () => general != (t.confirmExit, t.confirmTabStop, t.restoreTabs, widget.language?.choice),
       SettingsSection.appearance: () => appearance != (t.choice, t.styles, t.showArt),
       SettingsSection.performance: () => performance != t.performance,
       SettingsSection.notify: () => !mapEquals(notifications, _overrides),
     };
     _canReset = {
-      SettingsSection.general: () => !t.confirmExit || !t.restoreTabs ||
+      SettingsSection.general: () => !t.confirmExit || !t.confirmTabStop || !t.restoreTabs ||
           (widget.language?.choice ?? LanguageChoice.system) != LanguageChoice.system,
       SettingsSection.appearance: () => t.choice != ThemeChoice.system || t.styles != defaultStyles ||
           !t.showArt,
@@ -147,8 +147,9 @@ class _SettingsDialogState extends State<SettingsDialog> {
     _undo = {
       SettingsSection.general: () {
         t.setConfirmExit(general.$1);
-        t.setRestoreTabs(general.$2);
-        if (general.$3 case final choice?) widget.language?.setChoice(choice);
+        t.setConfirmTabStop(general.$2);
+        t.setRestoreTabs(general.$3);
+        if (general.$4 case final choice?) widget.language?.setChoice(choice);
       },
       SettingsSection.appearance: () {
         t.setChoice(appearance.$1);
@@ -201,7 +202,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
     final query = _search.text.trim();
     if (query.isEmpty) return true;
     final words = switch (s) {
-      SettingsSection.general => '${L.languageLabel} ${L.restoreTabs} ${L.confirmExit}',
+      SettingsSection.general => '${L.languageLabel} ${L.restoreTabs} ${L.confirmExit} ${L.confirmTabStop}',
       SettingsSection.appearance => [
         L.themeLabel,
         L.settingsGroupAppearance,
@@ -519,6 +520,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
     switch (_section) {
       case SettingsSection.general:
         theme.setConfirmExit(true);
+        theme.setConfirmTabStop(true);
         theme.setRestoreTabs(true);
         widget.language?.setChoice(LanguageChoice.system);
       case SettingsSection.notify:
@@ -584,6 +586,13 @@ class _SettingsDialogState extends State<SettingsDialog> {
               first: lang == null,
             ),
             _option('confirm', L.confirmExit, L.confirmHint, widget.theme.confirmExit, widget.theme.setConfirmExit),
+            _option(
+              'tab-stop',
+              L.confirmTabStop,
+              L.confirmTabStopHint,
+              widget.theme.confirmTabStop,
+              widget.theme.setConfirmTabStop,
+            ),
           ],
         ),
       ],

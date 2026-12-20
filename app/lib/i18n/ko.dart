@@ -297,6 +297,8 @@ class KoStrings extends Strings {
   @override
   final stopConfirmButton = '중지';
   @override
+  final dontAskAgain = '다시 묻지 않기';
+  @override
   String stopFailed(String m) => '세션을 중지하지 못했습니다: $m';
   @override
   final sessionDismiss = '보드에서 지우기';
@@ -2090,6 +2092,10 @@ class KoStrings extends Strings {
   final confirmExit = '종료 전 확인';
   @override
   final confirmHint = '끄면 실행 중인 세션과 서버를 유지하고 창만 닫습니다.';
+  @override
+  final confirmTabStop = '탭 닫을 때 확인';
+  @override
+  final confirmTabStopHint = '끄면 탭 ×가 세션을 바로 중지합니다.';
   @override
   final appearance = '화면 및 테마';
   @override

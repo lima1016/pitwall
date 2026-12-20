@@ -108,6 +108,7 @@ abstract class Strings {
   String get sessionStopping;
   String stopConfirm(String name);
   String get stopConfirmButton;
+  String get dontAskAgain;
   String stopFailed(String m);
   String get sessionDismiss;
   String dismissFailed(String m);
@@ -1055,6 +1056,8 @@ abstract class Strings {
   String get restoreHint;
   String get confirmExit;
   String get confirmHint;
+  String get confirmTabStop;
+  String get confirmTabStopHint;
   String get appearance;
   String get settingsSearch;
   String get terminalSettings;

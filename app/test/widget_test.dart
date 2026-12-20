@@ -727,13 +727,16 @@ void main() {
       expect(c.answers, [('obs33333', Decision.deny, '안 돼요')]);
     });
 
-    testWidgets('탭 ×(세션 중지)는 확인창 없이 바로 1건 (orca처럼, 2026-12-03)', (tester) async {
+    testWidgets('탭 ×(세션 중지)는 확인창에서 [중지]를 눌러야 1건 (orca처럼)', (tester) async {
       final c = await pumpApp(tester, sessions: [session('tag-3', tag: 'tag-3')]);
       await tester.tap(find.text('feat/tag-3'));
       await tester.pump();
       await tester.tap(find.byTooltip(ko.sessionStop));
       await tester.pumpAndSettle();
-      expect(find.text(ko.stopConfirm('feat/tag-3')), findsNothing);
+      expect(find.text(ko.stopConfirm('feat/tag-3')), findsOneWidget);
+      expect(c.stops, isEmpty);
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
       expect(c.stops, ['tag-3']);
     });
   });
