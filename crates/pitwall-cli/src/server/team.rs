@@ -456,6 +456,17 @@ pub async fn permission(State(st): State<AppState>, headers: HeaderMap, body: By
     let (request_id, member) = match st.teams.find_permission(tag, &b.request, &b.code) {
         Ok(found) => found,
         Err(TeamError::NotInTeam) => return not_member(),
+        Err(TeamError::BadCode) if !super::api::has_ui(&st) => {
+            // 앱이 없으면 리더만 답한다: 3번 틀려 리더도 못 답하게 된 요청은 기다리지 않고 터미널로 넘긴다.
+            let (board, teams) = (st.board.clone(), st.teams.clone());
+            let _ = tokio::task::spawn_blocking(move || {
+                board.expire_waiting_permissions(jiff::Timestamp::now(), |id| {
+                    teams.leader_can_answer(id)
+                })
+            })
+            .await;
+            return team_error(TeamError::BadCode);
+        }
         Err(e) => return team_error(e),
     };
     let allow = matches!(b.decision, PermissionDecision::Allow);
@@ -3328,30 +3339,78 @@ mod tests {
         stop_all(&st);
     }
 
+    /// 앱이 꺼져 있어도(서버만 남음) 리더가 답할 수 있는 요청은 리더에게 알리고 기다린다.
     #[tokio::test]
-    async fn no_app_means_no_leader_message() {
+    async fn no_app_still_asks_the_leader() {
         let dir = tempfile::tempdir().unwrap();
-        let (st, team, _leader, api) = leader_team(dir.path()).await;
+        let (st, team, leader, api) = leader_team(dir.path()).await;
         st.ws_clients
             .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        let (hook, id) = ask_permission(&st, &api, "c-api", "Bash", json!({"command": "ls"})).await;
+        assert_eq!(queue_texts(&st, &team).await.len(), 1);
+        let (s, _, out) = send(
+            &st,
+            perm_req(
+                &tag_of(&leader),
+                Some(&key()),
+                json!({"request": short(&id), "code": perm_code(&st, &id), "decision": "allow", "reason": "된다"}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NO_CONTENT, "{out}");
+        assert_eq!(hook.await.unwrap().0, StatusCode::OK);
+        stop_all(&st);
+    }
+
+    /// 앱이 없을 때 리더가 코드를 3번 틀리면 남은 시간을 기다리지 않고 터미널로 넘긴다.
+    #[tokio::test]
+    async fn no_app_and_three_wrong_codes_go_to_terminal() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, _team, leader, api) = leader_team(dir.path()).await;
+        st.ws_clients
+            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        let (hook, id) = ask_permission(&st, &api, "c-api", "Bash", json!({"command": "ls"})).await;
+        let code = perm_code(&st, &id);
+        let wrong = if code == "aaaa" { "bbbb" } else { "aaaa" };
+        for _ in 0..3 {
+            let (s, _, _) = send(
+                &st,
+                perm_req(
+                    &tag_of(&leader),
+                    Some(&key()),
+                    json!({"request": short(&id), "code": wrong, "decision": "allow", "reason": "된다"}),
+                ),
+            )
+            .await;
+            assert_eq!(s, StatusCode::CONFLICT);
+        }
+        let (s, _, _) = tokio::time::timeout(Duration::from_secs(5), hook)
+            .await
+            .expect("리더도 못 답하면 기다리지 않는다")
+            .unwrap();
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        stop_all(&st);
+    }
+
+    /// 앱이 없고 리더도 답할 수 없는 요청(입력이 큼)은 기다리지 않고 터미널로 넘긴다.
+    #[tokio::test]
+    async fn no_app_and_large_input_goes_to_terminal() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, _team, _leader, api) = leader_team(dir.path()).await;
+        st.ws_clients
+            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        let big = "x".repeat(10_000);
         let req = hook_req(
             "PermissionRequest",
             &tag_of(&api),
             json!({"session_id": "c-api", "cwd": api.workspace, "hook_event_name": "PermissionRequest",
-                "tool_name": "Bash", "tool_input": {"command": "ls"}}),
+                "tool_name": "Write", "tool_input": {"content": big}}),
         );
         let (s, _, body) = tokio::time::timeout(Duration::from_secs(5), send(&st, req))
             .await
-            .expect("앱이 없으면 기다리지 않는다");
+            .expect("리더가 답할 수 없으면 기다리지 않는다");
         assert_eq!(s, StatusCode::NO_CONTENT);
         assert!(body.is_empty());
-        assert!(queue_texts(&st, &team).await.is_empty());
-        assert!(
-            team_messages(&st, &team)
-                .await
-                .iter()
-                .all(|m| m["kind"] != "permission")
-        );
         stop_all(&st);
     }
 

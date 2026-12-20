@@ -1346,6 +1346,7 @@ pub async fn receive_statusline(
 ///
 /// - `/ws` 클라이언트(앱)가 하나도 없으면 기다리지 않고 바로 204. 보드에서 답할 사람이 없다.
 ///   세션 상태(`needs_permission`, 보드에서 답할 수 없는 요청)는 그대로 반영한다.
+///   리더가 답할 수 있는 팀원 요청은 예외: 앱이 없어도 리더에게 알리고 기다린다(4.9).
 ///
 /// - 리더 있는 팀의 리더 아닌 팀원(Claude)이면 리더 큐 맨 앞에 알리고 [`LEADER_WAIT_TIMEOUT`]까지 기다린다
 ///   (DESIGN.md 4.4, 4.9). 결정 없이 끝나면 아직 넣지 않은 리더 알림을 취소한다.
@@ -1369,7 +1370,16 @@ async fn wait_for_permission(
         _ => None,
     };
     let board = st.board.clone();
-    if !has_ui(&st) {
+    let may_ask_leader = match tool {
+        Some((tag, ..)) if !has_ui(&st) => {
+            let teams = st.teams.clone();
+            blocking(move || teams.may_ask_leader(tag))
+                .await
+                .unwrap_or(false)
+        }
+        _ => false,
+    };
+    if !has_ui(&st) && !may_ask_leader {
         return match blocking(move || {
             board.handle_hook_agent(
                 HookKind::PermissionRequest,
@@ -1396,7 +1406,7 @@ async fn wait_for_permission(
     };
     // 확인과 등록 사이에 마지막 클라이언트가 떠났으면 그쪽 만료를 놓쳤을 수 있다. 다시 본다.
     // wait가 버려지면 요청은 만료된다(결정 없음).
-    if !has_ui(&st) {
+    if !has_ui(&st) && !may_ask_leader {
         drop(wait);
         return StatusCode::NO_CONTENT.into_response();
     }
@@ -1416,6 +1426,18 @@ async fn wait_for_permission(
         }
         None => false,
     };
+    // 앱이 없으면 리더만 답한다: 리더가 답할 수 없는 요청(입력이 큼)은 기다리지 않는다.
+    if !has_ui(&st) {
+        let teams = st.teams.clone();
+        let leader_can = to_leader
+            && blocking(move || teams.leader_can_answer(request_id))
+                .await
+                .unwrap_or(false);
+        if !leader_can {
+            drop(wait);
+            return StatusCode::NO_CONTENT.into_response();
+        }
+    }
     let timeout = if to_leader {
         st.leader_permission_timeout
     } else {
@@ -1450,7 +1472,7 @@ impl Drop for LeaderNotice {
 }
 
 /// 보드에서 답할 수 있는 UI(`/ws` 연결)가 하나라도 있는지.
-fn has_ui(st: &AppState) -> bool {
+pub(super) fn has_ui(st: &AppState) -> bool {
     st.ws_clients.load(Ordering::SeqCst) > 0
 }
 

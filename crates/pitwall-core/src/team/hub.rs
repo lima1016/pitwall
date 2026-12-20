@@ -313,7 +313,11 @@ impl State {
             slot.queue.push_back(item);
             // 넘치면 가장 오래된 보통 메시지를 버린다. 확인 코드가 든 권한 안내는 남긴다(버리면 리더가 답할 수 없다).
             while slot.queue.len() > MAX_QUEUE {
-                let at = slot.queue.iter().position(|i| i.secret.is_none()).unwrap_or(0);
+                let at = slot
+                    .queue
+                    .iter()
+                    .position(|i| i.secret.is_none())
+                    .unwrap_or(0);
                 overflow.extend(slot.queue.remove(at));
             }
         }
@@ -1216,6 +1220,26 @@ impl TeamHub {
         }
         self.pump(leader);
         true
+    }
+
+    /// `tag`의 권한 요청을 리더에게 알릴 수 있는지(설정 켬, 리더 있는 팀의 리더 아닌 팀원, 리더가 살아 있음).
+    /// [`Self::permission_requested`]가 알리는 조건과 같다. 앱이 없을 때 기다릴지 정하는 데 쓴다.
+    pub fn may_ask_leader(&self, tag: Uuid) -> bool {
+        self.leader_approvals()
+            && self
+                .team_of(tag)
+                .and_then(|t| t.leader)
+                .filter(|l| *l != tag)
+                .and_then(|l| self.session_of(l))
+                .is_some_and(|s| !s.status.is_terminal())
+    }
+
+    /// 알린 요청에 리더가 답할 수 있는지(코드가 있고 3번 틀리지 않음). 아니면 사용자만 답한다.
+    pub fn leader_can_answer(&self, request_id: Uuid) -> bool {
+        self.lock()
+            .perms
+            .get(&request_id)
+            .is_some_and(|p| !p.large && p.misses < MAX_CODE_MISSES)
     }
 
     /// 시험용: 알린 요청의 확인 코드. 서버 코드는 부르지 않는다(코드는 리더 터미널에만 나간다).
@@ -4841,7 +4865,11 @@ mod tests {
         }
         let q = e.hub.queue(&e.team).unwrap();
         assert_eq!(q.len(), MAX_QUEUE);
-        assert!(q[0].text.starts_with("[팀 · 권한 12345678]"), "{:?}", q[0].text);
+        assert!(
+            q[0].text.starts_with("[팀 · 권한 12345678]"),
+            "{:?}",
+            q[0].text
+        );
         // 버린 것은 가장 오래된 보통 메시지다.
         assert!(q.iter().all(|w| w.text != "말 0"));
         assert!(q.iter().any(|w| w.text == format!("말 {}", MAX_QUEUE + 4)));
@@ -4911,7 +4939,9 @@ mod tests {
         let lead = e.leader();
         let api = e.member("sa", "api");
         let rid = Uuid::from_u128(0x6666_6666 << 96);
+        assert!(e.hub.may_ask_leader(api) && !e.hub.may_ask_leader(lead));
         assert!(e.hub.permission_requested(api, rid, "Bash", &bash_input()));
+        assert!(e.hub.leader_can_answer(rid));
         let code = e.code_of(rid);
         let wrong = if code == "aaaa" { "bbbb" } else { "aaaa" };
         for _ in 0..3 {
@@ -4925,6 +4955,7 @@ mod tests {
             e.hub.find_permission(lead, "66666666", &code),
             Err(TeamError::BadCode)
         );
+        assert!(!e.hub.leader_can_answer(rid));
     }
 
     #[tokio::test(start_paused = true)]

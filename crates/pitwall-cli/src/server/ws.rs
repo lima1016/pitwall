@@ -463,9 +463,11 @@ fn set_id(tx: &watch::Sender<String>, id: &str) {
 /// 권한에 답할 수 있는 `/ws` 연결(앱) 수를 센다(Jira 알림 폴러, 권한 대기가 본다). CLI 연결은 세지 않는다.
 /// 연결이 끝나면 줄인다.
 /// 마지막 연결이 끝나면 보드에서 답을 기다리던 권한 요청을 결정 없이 만료시킨다 (DESIGN.md 4.4).
+/// 리더가 답할 수 있는 팀원 요청은 남긴다(4.9).
 struct ClientCount {
     count: Arc<AtomicUsize>,
     board: Arc<Board>,
+    teams: Arc<pitwall_core::team::TeamHub>,
 }
 
 impl ClientCount {
@@ -474,6 +476,7 @@ impl ClientCount {
         ClientCount {
             count: st.ws_clients.clone(),
             board: st.board.clone(),
+            teams: st.teams.clone(),
         }
     }
 }
@@ -481,8 +484,11 @@ impl ClientCount {
 impl Drop for ClientCount {
     fn drop(&mut self) {
         if self.count.fetch_sub(1, Ordering::SeqCst) == 1 {
+            let teams = &self.teams;
             self.board
-                .expire_waiting_permissions(jiff::Timestamp::now());
+                .expire_waiting_permissions(jiff::Timestamp::now(), |id| {
+                    teams.leader_can_answer(id)
+                });
         }
     }
 }
