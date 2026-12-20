@@ -296,15 +296,10 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   /// 이 tag의 터미널을 연다. 최근에 숨긴 탭이면 그 터미널을 그대로 이어 쓴다(다시 그리지 않는다).
   void _open() {
-    var kept = TerminalKeep.of(widget.hub).take(widget.tag);
-    if (kept != null && kept.terminal.maxLines != TerminalFontScope.scrollbackOf(context)) {
-      // 스크롤백 설정이 바뀌었다. 버퍼 크기는 바꿀 수 없어 버리고 새로 받는다.
-      kept.relay.target = null;
-      kept.unsubscribe();
-      _release(kept.terminal);
-      kept = null;
-    }
+    final kept = TerminalKeep.of(widget.hub).take(widget.tag);
     if (kept != null) {
+      // 숨은 동안 스크롤백 설정이 바뀌었으면 그 자리에서 맞춘다.
+      kept.terminal.scrollback = TerminalFontScope.scrollbackOf(context);
       _useTerminal(kept.terminal, kept.decoder);
       _relay = kept.relay..target = this;
       _unsubscribe = kept.unsubscribe;
@@ -314,7 +309,11 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       _unsubscribe = widget.hub.subscribe(widget.tag, relay);
     }
     if (diag.switching != null) _diagSwitch(kept != null ? 'kept' : 'new');
-    if (widget.hidden) _hide();
+    if (widget.hidden) {
+      _hide();
+    } else {
+      TerminalKeep.of(widget.hub).shown(widget.tag);
+    }
   }
 
   /// 숨은 동안 화면이 물고 있는 빈 터미널. 진짜 터미널의 변화가 그리기 객체에 닿지 않게 한다.
@@ -332,6 +331,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     final tag = widget.tag, hub = widget.hub;
     // 숨은 동안 키 입력은 없다. 터미널이 스스로 내는 응답(커서 위치 질의 등)은 그대로 보낸다([TerminalKeep]과 같다).
     _terminal.onOutput = (data) => hub.reply(tag, data);
+    TerminalKeep.of(hub).hidden(tag); // [TerminalKeep.hiddenFor]가 지나면 칸이 이 탭을 뗀다.
     _relay?.hide(_decoder, () {
       _stale = true;
       _release(_terminal); // 보일 때 새로 받는다. 숨은 동안 스크롤백을 들고 있지 않는다.
@@ -349,6 +349,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   }
 
   void _show() {
+    // 숨은 시간이 다 된 직후에 눌렀어도 보이는 탭이다: 다시 남길 수 있게 한다.
+    TerminalKeep.of(widget.hub).shown(widget.tag);
     if (_stale || _relay == null) {
       _stale = false;
       _newTerminal(keepView: true);
@@ -1446,6 +1448,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   Widget build(BuildContext context) {
     final p = context.pal;
     final fonts = TerminalFontScope.maybeOf(context);
+    // 스크롤백 설정이 바뀌면 지금 터미널(숨은 탭 포함)에 그 자리에서 맞춘다. 같으면 아무것도 하지 않는다.
+    _terminal.scrollback = fonts?.terminalScrollback ?? terminalScrollbackDefault;
     const inset = _inset;
     final fontSize = (fonts?.terminalFontSize ?? terminalFontDefault).toDouble();
     return LayoutBuilder(

@@ -32,6 +32,7 @@ import 'package:pitwall_app/ui/board_view.dart' show ServerDownView;
 import 'package:pitwall_app/ui/common.dart' show PwButton;
 import 'package:pitwall_app/ui/project_panels.dart';
 import 'package:pitwall_app/ui/sidebar.dart';
+import 'package:pitwall_app/ui/terminal_keep.dart' show TerminalKeep;
 import 'package:xterm2/xterm.dart' show TerminalView;
 import 'ui/terminal_typing.dart';
 
@@ -408,6 +409,9 @@ Future<FakeController> pumpApp(
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
+  // 숨은 탭 시간(TerminalKeep.hiddenFor)은 가짜 시계로 잰다.
+  TerminalKeep.now = () => tester.binding.clock.now();
+  addTearDown(() => TerminalKeep.now = DateTime.now);
   final c = FakeController();
   addTearDown(c.dispose);
   c.board.replace(projects, sessions);
