@@ -204,7 +204,7 @@ class SettingsStore
   /// `palette`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   Future<void> savePalette(PaletteChoice choice) => _save('palette', choice.wire);
 
-  bool get confirmExit => _read()?['confirm_exit'] != false;
+  bool get confirmExit => _read()?['confirm_exit'] == true;
   bool get confirmTabStop => _read()?['confirm_tab_stop'] != false;
   bool get restoreTabs => _read()?['restore_tabs'] != false;
   int? get terminalTransparency => switch (_read()?['terminal_transparency']) {

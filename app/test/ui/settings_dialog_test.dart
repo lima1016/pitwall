@@ -629,7 +629,7 @@ void main() {
 
   testWidgets('여러 낱말 검색과 일반 기본값 복원은 다른 메뉴를 유지한다', (tester) async {
     final theme = ThemeController(SettingsStore(null));
-    await theme.setConfirmExit(false);
+    await theme.setConfirmExit(true);
     await theme.setConfirmTabStop(false);
     await theme.setSpacing(LineSpacing.wide);
     await pumpApp(tester, theme: theme);
@@ -641,15 +641,60 @@ void main() {
     expect(find.byKey(const ValueKey('settings-undo')), findsNothing);
     await tester.tap(find.text(ko.resetDefaults));
     await tester.pumpAndSettle();
-    expect(theme.confirmExit, isTrue);
+    expect(theme.confirmExit, isFalse, reason: '기본은 묻지 않고 서버를 둔 채 닫기 (orca·herdr)');
     expect(theme.confirmTabStop, isTrue);
     expect(tester.widget<PwButton>(find.byKey(const ValueKey('settings-reset'))).onPressed, isNull);
     await tester.tap(find.byKey(const ValueKey('settings-undo')));
     await tester.pumpAndSettle();
-    expect(theme.confirmExit, isFalse);
+    expect(theme.confirmExit, isTrue);
     expect(theme.confirmTabStop, isFalse);
     expect(find.byKey(const ValueKey('settings-undo')), findsNothing);
     expect(theme.spacing, LineSpacing.wide);
+  });
+
+  test('종료 전 확인은 기본 끔이고, 켠 값만 저장된다', () async {
+    final file = File('${dir.path}/app_settings.json');
+    expect(ThemeController(SettingsStore(file)).confirmExit, isFalse);
+    await ThemeController(SettingsStore(file)).setConfirmExit(true);
+    expect(ThemeController(SettingsStore(file)).confirmExit, isTrue);
+  });
+
+  Future<void> openWithStopAll(WidgetTester tester, Future<void> Function()? onStopAll) async {
+    final c = await pumpApp(tester);
+    showSettingsDialog(
+      tester.element(find.byKey(const ValueKey('topbar-settings'))),
+      controller: c,
+      theme: ThemeController(SettingsStore(null)),
+      onStopAll: onStopAll,
+    );
+    await settle(tester);
+  }
+
+  testWidgets('[세션까지 모두 종료]는 일반 칸의 따로 된 버튼: 확인 창에서 눌러야만 실행, 기본은 취소', (tester) async {
+    var stopped = 0;
+    await openWithStopAll(tester, () async => stopped++);
+    final button = find.byKey(const ValueKey('settings-stop-all'));
+    expect(button, findsOneWidget);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.text(ko.stopAllTitle), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(stopped, 0, reason: 'Enter로 실행되지 않는다');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(stopped, 0);
+
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+    await tester.pumpAndSettle();
+    expect(stopped, 1);
+  });
+
+  testWidgets('앱이 띄운 서버가 아니면 [세션까지 모두 종료]가 없다', (tester) async {
+    await openWithStopAll(tester, null);
+    expect(find.byKey(const ValueKey('settings-stop-all')), findsNothing);
   });
 
   test('새 화면 옵션은 앱 설정에서 다시 읽는다', () async {

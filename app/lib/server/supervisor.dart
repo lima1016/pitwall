@@ -220,19 +220,43 @@ class ServerSupervisor extends ChangeNotifier {
         case ExitChoice.keepServer:
           return true;
         case ExitChoice.stopAll:
-          for (final s in live) {
-            try {
-              await api.stopSession(s.id);
-            } catch (_) {
-              // 서버를 끄면 남은 PTY도 함께 닫힌다. 사용자가 고른 동작이다.
-            }
-          }
-          await _stopOwnedServer();
+          await _stopAll(api, live);
           return true;
       }
     } finally {
       api.close();
     }
+  }
+
+  /// 설정 [세션까지 모두 종료] (orca "Quit Completely"). 살아 있는 세션을 끄고 앱이 띄운 서버도 끈다.
+  /// 앱이 띄운 서버가 아니거나 세션 목록을 못 받으면 아무것도 끄지 않고 false.
+  Future<bool> stopAll() async {
+    final info = _ownedRuntime;
+    if (_ownedPid == null || info == null) return false;
+    final api = PitwallApi(info);
+    try {
+      final List<Session> sessions;
+      try {
+        sessions = await api.sessions().timeout(sessionsTimeout);
+      } catch (_) {
+        return false;
+      }
+      await _stopAll(api, sessions.where((s) => !s.status.isFinished));
+      return true;
+    } finally {
+      api.close();
+    }
+  }
+
+  Future<void> _stopAll(PitwallApi api, Iterable<Session> live) async {
+    for (final s in live) {
+      try {
+        await api.stopSession(s.id);
+      } catch (_) {
+        // 서버를 끄면 남은 PTY도 함께 닫힌다. 사용자가 고른 동작이다.
+      }
+    }
+    await _stopOwnedServer();
   }
 
   /// 업데이트 직전 (DESIGN.md M6.8). 설치 폴더의 exe를 놓도록 지금 쓰는 서버를 끈다.

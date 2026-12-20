@@ -522,6 +522,10 @@ abstract class Strings {
   String get exitKeep;
   String get exitStopAll;
   String get exitCancel;
+  String get stopAllHint;
+  String get stopAllTitle;
+  String get stopAllBody;
+  String get stopAllFailed;
 
   // Windows 알림
   String get notifyPermission;

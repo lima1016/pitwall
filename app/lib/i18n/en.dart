@@ -1084,6 +1084,14 @@ class EnStrings extends Strings {
   final exitStopAll = 'Stop all sessions too';
   @override
   final exitCancel = 'Cancel';
+  @override
+  final stopAllHint = 'Closing the window keeps sessions running in the background.';
+  @override
+  final stopAllTitle = 'Stop all sessions and quit?';
+  @override
+  final stopAllBody = 'Stops running sessions and the server, then closes pitwall.';
+  @override
+  final stopAllFailed = 'Couldn\'t read the session list. Nothing was stopped.';
 
   // Windows 알림. 세션 이름과 상태만 쓴다.
   @override

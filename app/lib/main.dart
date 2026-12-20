@@ -3,7 +3,9 @@
 
 import 'dart:async';
 import 'dart:io' show Platform, exit;
+import 'dart:ui' show AppExitType;
 
+import 'package:flutter/services.dart' show ServicesBinding;
 import 'package:material_ui/material_ui.dart';
 
 import 'diag/diag_recorder.dart';
@@ -261,6 +263,17 @@ class PitwallApp extends StatelessWidget {
           whatsNew: whatsNew,
           section: section,
           expandVersions: expand,
+          onStopAll: sup != null && sup.ownsServer
+              ? () async {
+                  if (await sup.stopAll()) {
+                    await ServicesBinding.instance.exitApplication(AppExitType.required);
+                  } else if (context.mounted) {
+                    NoticeScope.read(context)?.show(
+                      AppNotice(id: 'stop-all-failed', title: L.stopAllFailed, tone: NoticeTone.bad),
+                    );
+                  }
+                }
+              : null,
         );
         // ⚙에 업데이트 점이 있으면(#273 U2) 설정 [업데이트] 칸을 바로 연다.
         void openSettingsOrUpdate(BuildContext context) =>
