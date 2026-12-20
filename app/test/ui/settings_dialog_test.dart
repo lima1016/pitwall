@@ -326,6 +326,20 @@ void main() {
     expect(theme.terminalFontSize, terminalFontMax);
   });
 
+  testWidgets('터미널: 스크롤백 줄 수를 고른다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    await pumpApp(tester, theme: theme);
+    await openSettings(tester);
+    await section(tester, SettingsSection.terminal);
+    for (final n in terminalScrollbackChoices) {
+      expect(find.byKey(ValueKey('scrollback-$n')), findsOneWidget);
+    }
+    await tester.ensureVisible(find.byKey(const ValueKey('scrollback-25000')));
+    await tester.tap(find.byKey(const ValueKey('scrollback-25000')));
+    await tester.pumpAndSettle();
+    expect(theme.terminalScrollback, 25000);
+  });
+
   testWidgets('스타일 다섯 개와 고정 색상 선택은 시스템 및 일반 밝기에서 독립적이다', (tester) async {
     addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
     final theme = ThemeController(SettingsStore(null));
@@ -725,6 +739,7 @@ void main() {
     final theme = ThemeController(SettingsStore(null));
     await theme.setTerminalFontSize(17);
     await theme.setSpacing(LineSpacing.wide);
+    await theme.setTerminalScrollback(50000);
     await pumpApp(tester, theme: theme);
     await openSettings(tester);
     await section(tester, SettingsSection.terminal);
@@ -732,11 +747,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(theme.terminalFontSize, terminalFontDefault);
     expect(theme.spacing, LineSpacing.normal);
+    expect(theme.terminalScrollback, terminalScrollbackDefault);
     await tester.ensureVisible(find.byKey(const ValueKey('terminal-undo')));
     await tester.tap(find.byKey(const ValueKey('terminal-undo')));
     await tester.pumpAndSettle();
     expect(theme.terminalFontSize, 17);
     expect(theme.spacing, LineSpacing.wide);
+    expect(theme.terminalScrollback, 50000);
   });
 
   group('넘치지 않는다', () {

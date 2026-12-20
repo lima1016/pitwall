@@ -217,6 +217,52 @@ void main() {
     });
   });
 
+  group('terminal_scrollback', () {
+    late Directory dir;
+    late File file;
+    setUp(() {
+      dir = Directory.systemTemp.createTempSync('pitwall-scrollback');
+      file = File('${dir.path}/pitwall/app_settings.json');
+    });
+    tearDown(() => dir.deleteSync(recursive: true));
+
+    test('없거나 고를 수 있는 값이 아니면 기본 5천 줄', () {
+      expect(terminalScrollbackDefault, 5000);
+      expect(terminalScrollbackChoices, [5000, 10000, 25000, 50000]);
+      expect(SettingsStore(file).loadTerminalScrollback(), 5000);
+      file.parent.createSync(recursive: true);
+      for (final v in ['"10000"', '7000', '0', '-1', '10000.0', 'null']) {
+        file.writeAsStringSync('{"terminal_scrollback": $v}');
+        expect(SettingsStore(file).loadTerminalScrollback(), 5000, reason: v);
+      }
+      file.writeAsStringSync('{"terminal_scrollback": 25000}');
+      expect(SettingsStore(file).loadTerminalScrollback(), 25000);
+    });
+
+    test('ThemeController: 바꾸면 알리고 저장하며, 기본값이면 파일에서 뺀다', () async {
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync('{"theme": "dark"}');
+      final t = ThemeController(SettingsStore(file));
+      expect(t.terminalScrollback, 5000);
+      var told = 0;
+      t.addListener(() => told++);
+
+      await t.setTerminalScrollback(50000);
+      expect(t.terminalScrollback, 50000);
+      expect(told, 1);
+      expect(jsonDecode(file.readAsStringSync()), {'theme': 'dark', 'terminal_scrollback': 50000});
+      expect(ThemeController(SettingsStore(file)).terminalScrollback, 50000);
+
+      await t.setTerminalScrollback(50000);
+      await t.setTerminalScrollback(12345);
+      expect(told, 1, reason: '같은 값이나 고를 수 없는 값은 무시한다');
+      expect(t.terminalScrollback, 50000);
+
+      await t.setTerminalScrollback(terminalScrollbackDefault);
+      expect(jsonDecode(file.readAsStringSync()), {'theme': 'dark'});
+    });
+  });
+
   test('파일 경로가 없으면 저장은 아무것도 하지 않는다', () async {
     await SettingsStore(null).saveTheme(ThemeChoice.light);
   });

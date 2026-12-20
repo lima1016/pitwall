@@ -2101,6 +2101,8 @@ class KoStrings extends Strings {
   @override
   final terminalTransparency = '배경 투명도';
   @override
+  final terminalScrollback = '스크롤 기록';
+  @override
   final terminalArtOff = '배경 그림이 있는 스타일에서 그림을 켜면 조절할 수 있습니다.';
   @override
   final spacingTight = '좁게';

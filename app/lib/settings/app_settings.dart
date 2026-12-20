@@ -243,6 +243,21 @@ class SettingsStore
     },
   );
 
+  /// `terminal_scrollback`. 고를 수 있는 값이 아니면 기본.
+  int loadTerminalScrollback() => switch (_read()?['terminal_scrollback']) {
+    final int v when terminalScrollbackChoices.contains(v) => v,
+    _ => terminalScrollbackDefault,
+  };
+
+  /// `terminal_scrollback`만 바꾼다. 기본값이면 필드를 뺀다.
+  Future<void> saveTerminalScrollback(int lines) => _updateAll(
+    (old) => {
+      for (final e in (old ?? const <String, Object?>{}).entries)
+        if (e.key != 'terminal_scrollback') e.key: e.value,
+      if (lines != terminalScrollbackDefault) 'terminal_scrollback': lines,
+    },
+  );
+
   // 빈 키는 앱 기본값이다. 프로젝트 id는 비어 있지 않다.
   @override
   Map<String, CodexReview> loadReviews() {
@@ -601,6 +616,10 @@ const terminalFontMin = 10;
 const terminalFontMax = 20;
 const terminalFontDefault = 13;
 
+/// 칸마다 보관하는 스크롤백 줄 수. 한 줄이 칸마다 16바이트라 123칸 1만 줄이면 터미널 하나에 약 20 MB다.
+const terminalScrollbackChoices = [5000, 10000, 25000, 50000];
+const terminalScrollbackDefault = 5000;
+
 enum LineSpacing {
   tight(1.05),
   normal(1.2),
@@ -636,6 +655,7 @@ class ThemeController extends ChangeNotifier {
     : _choice = _store.loadTheme(),
       _styles = _store._loadStyles(),
       _terminalFontSize = _store.loadTerminalFontSize(),
+      _terminalScrollback = _store.loadTerminalScrollback(),
       _spacing = _store.spacing,
       _terminalTransparency = _store.terminalTransparency,
       _performance = _store.performance,
@@ -749,6 +769,17 @@ class ThemeController extends ChangeNotifier {
     _terminalFontSize = v;
     notifyListeners();
     await _store.saveTerminalFontSize(v);
+  }
+
+  int _terminalScrollback;
+  int get terminalScrollback => _terminalScrollback;
+
+  /// 새로 여는 터미널부터 쓴다. 고를 수 없는 값은 무시한다.
+  Future<void> setTerminalScrollback(int lines) async {
+    if (lines == _terminalScrollback || !terminalScrollbackChoices.contains(lines)) return;
+    _terminalScrollback = lines;
+    notifyListeners();
+    await _store.saveTerminalScrollback(lines);
   }
 }
 

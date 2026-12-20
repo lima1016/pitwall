@@ -1060,6 +1060,7 @@ abstract class Strings {
   String get terminalSettings;
   String get lineSpacing;
   String get terminalTransparency;
+  String get terminalScrollback;
   String get terminalArtOff;
   String get spacingTight;
   String get spacingNormal;
