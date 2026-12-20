@@ -170,15 +170,6 @@ void main() {
       expect(plan.flash, isFalse);
     });
 
-    test('창이 앞에 있으면 다른 세션의 완료는 OS 알림을 띄우지 않는다', () {
-      final done = entry(s('other111', status: Status.idle), NotifyKind.done);
-      final input = entry(s('q2222222', status: Status.needsInput), NotifyKind.input);
-      const front = ScreenView(foreground: true, focusKey: 'mine1111');
-      expect(planNotifications([done], NotifyPrefs.defaults, front).toast, isNull);
-      expect(planNotifications([done, input], NotifyPrefs.defaults, front).toast!.key, 'q2222222');
-      expect(planNotifications([done], NotifyPrefs.defaults, const ScreenView(foreground: false)).toast, isNotNull);
-    });
-
     test('설정에서 끈 종류는 알리지도 깜빡이지도 않는다', () {
       const off = NotifyPrefs(needsPermission: false, needsInput: true, done: false);
       final plan = planNotifications([entry(asking, NotifyKind.permission)], off, const ScreenView(foreground: false));

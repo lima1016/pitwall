@@ -65,7 +65,7 @@ class NotifyTracker {
   }
 }
 
-/// 지금 화면. 창이 앞에 있고 그 세션이 보이면 알리지 않는다(완료는 창이 앞에 있기만 하면 알리지 않는다).
+/// 지금 화면. 창이 앞에 있고 그 세션이 보이면 알리지 않는다.
 class ScreenView {
   const ScreenView({
     required this.foreground,
@@ -106,10 +106,13 @@ class ToastSpec {
 }
 
 class NotifyPlan {
-  const NotifyPlan({this.toast, this.flash = false});
+  const NotifyPlan({this.toast, this.flash = false, this.notified = const []});
   static const none = NotifyPlan();
 
   final ToastSpec? toast;
+
+  /// [toast]에 들어간 항목. 쿨다운을 기록하는 데 쓴다.
+  final List<NotifyEntry> notified;
 
   /// 작업 표시줄 아이콘 깜빡임. 창이 앞에 없을 때만.
   final bool flash;
@@ -128,9 +131,7 @@ NotifyPlan planNotifications(List<NotifyEntry> entries, NotifyPrefs prefs, Scree
   final allowed = entries.where((e) => prefs.allows(e.kind)).toList();
   if (allowed.isEmpty) return NotifyPlan.none;
   // 앱이 앞에 있으면 다른 칸의 요청도 승인 팝업에서 답할 수 있다.
-  // 완료는 앱 안(사이드바·영수증 칩)에 보이므로 창이 앞에 있으면 OS 알림을 띄우지 않는다.
   final hidden = allowed.where((e) {
-    if (view.foreground && e.kind == NotifyKind.done) return false;
     if (view.foreground && e.kind == NotifyKind.permission && e.session.answerableRequestId != null) return false;
     return !view.shows(e.session);
   }).toList();
@@ -149,7 +150,7 @@ NotifyPlan planNotifications(List<NotifyEntry> entries, NotifyPrefs prefs, Scree
       body: rest > 0 ? '$names ${L.notifyMore(rest)}' : names,
     );
   }
-  return NotifyPlan(toast: toast, flash: !view.foreground);
+  return NotifyPlan(toast: toast, flash: !view.foreground, notified: hidden);
 }
 
 /// 창 제목. 대기 세션이 있으면 `pitwall (2)`.
