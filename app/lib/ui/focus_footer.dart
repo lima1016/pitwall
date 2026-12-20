@@ -14,7 +14,7 @@ import 'live_session.dart';
 import 'pr_chip.dart';
 
 class FocusFooter extends StatelessWidget {
-  const FocusFooter({super.key, required this.session, this.controller, this.loadPr});
+  const FocusFooter({super.key, required this.session, this.controller, this.loadPr, this.extraHeight = 0});
   final Session session;
 
   /// 있으면 사용률만 바뀐 갱신에도 다시 그린다 (M6.7: 그런 갱신은 크게 보기를 다시 빌드하지 않는다).
@@ -25,12 +25,15 @@ class FocusFooter extends StatelessWidget {
 
   static const height = 28.0;
 
+  /// 터미널을 줄 높이로 나누고 남는 자투리(한 줄 미만). 이만큼 높아지고 글자는 가운데에 둔다.
+  final double extraHeight;
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
     return Container(
       key: const ValueKey('focus-footer'),
-      height: height,
+      height: height + extraHeight,
       padding: const EdgeInsets.symmetric(horizontal: S.s3),
       decoration: BoxDecoration(
         color: p.panel,
@@ -45,7 +48,7 @@ class FocusFooter extends StatelessWidget {
             children: [
               // 컨텍스트 사용률: 맨 앞, 긴 막대 (2026-12-02 시작 시각 대신).
               if (s.contextPercent != null) ...[
-                Text(L.detailContext, maxLines: 1, style: F.text(size: 11, color: p.faint)),
+                Text(L.detailContext, maxLines: 1, style: F.text(size: 12, color: p.faint)),
                 const SizedBox(width: S.s2),
                 ContextChip(session: s, controller: controller, barWidth: 64),
                 const SizedBox(width: S.s4),
@@ -98,7 +101,7 @@ class _Item extends StatelessWidget {
       children: [
         // 아주 좁은 창에서는 이름표도 줄어든다(넘치지 않게). 값이 먼저 자리를 갖는다.
         Flexible(
-          child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 11, color: p.faint)),
+          child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 12, color: p.faint)),
         ),
         const SizedBox(width: S.s2),
         Flexible(
@@ -111,7 +114,7 @@ class _Item extends StatelessWidget {
               key: ValueKey('footer-$id'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: mono ? F.code(size: 11, color: p.fg2) : F.text(size: 11.5, color: p.fg2),
+              style: mono ? F.code(size: 12, color: p.fg2) : F.text(size: 12.5, color: p.fg2),
             ),
           ),
         ),

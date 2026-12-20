@@ -12,6 +12,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart' show GestureBinding, PointerScrollEvent, PointerSignalEvent, kPrimaryButton;
 import 'package:flutter/rendering.dart' show RenderProxyBox;
+import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xterm2/xterm.dart';
@@ -151,6 +152,31 @@ class _HistoryPosition extends ScrollPositionWithSingleContext {
   _HistoryPosition({required super.physics, required super.context, super.oldPosition});
 
   void reaffirm() => notifyListeners();
+}
+
+/// 터미널을 줄 높이로 나누고 남는 자투리(한 줄 미만)를 받아 가는 곳. 크게 보기가 아래 정보 줄 높이에 더한다.
+/// 안의 터미널은 모두 높이가 같아야 한다(위아래로 나누지 않은 배치).
+class TerminalSlackScope extends InheritedWidget {
+  const TerminalSlackScope({super.key, required this.slack, required super.child});
+  final TerminalSlack slack;
+
+  @override
+  bool updateShouldNotify(TerminalSlackScope old) => old.slack != slack;
+}
+
+/// 자투리 값. 한 프레임에는 처음 알린 터미널 것만 쓴다: 칸들이 같은 배치를 보고 차례로 고치면 앞 칸이 고친
+/// 값에 뒤 칸이 또 더해 값이 흔들린다.
+class TerminalSlack extends ValueNotifier<double> {
+  TerminalSlack() : super(0);
+  Duration? _frame;
+
+  /// 이번 배치에서 잰 [rest]를 알린다. 이번 프레임에 이미 받았으면 버린다.
+  void report(double rest) {
+    final frame = SchedulerBinding.instance.currentFrameTimeStamp;
+    if (frame == _frame) return;
+    _frame = frame;
+    if ((rest - value).abs() >= 0.01) value = rest;
+  }
 }
 
 class TerminalPane extends StatefulWidget {
@@ -625,6 +651,26 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       _reported = (cols, rows);
       _trace?.size(_tracePane, 'sent', cols, rows);
     }
+  }
+
+  /// 터미널 바깥 여백. 조합 글자와 터미널의 좌표 원점을 맞춘다. 커서 좌표에는 바깥 여백이 없다.
+  /// 아래는 0: 줄 높이로 나누고 남는 자투리는 [TerminalSlackScope]가 받아 간다.
+  static const _inset = EdgeInsets.fromLTRB(S.s2, 2, S.s1, 0);
+
+  /// 줄을 그리는 높이를 줄 높이로 나눈 나머지를 [TerminalSlackScope]에 알린다. 받는 쪽이 그만큼 높아져
+  /// 터미널이 줄 높이의 배수가 된다. 지금 받아 간 만큼을 더해서 재므로 두 번째 배치에서 값이 그대로다.
+  /// 줄 수는 바뀌지 않는다(자투리는 한 줄 미만): PTY 크기를 다시 보내지 않는다.
+  void _reportSlack() {
+    if (!mounted || widget.hidden) return;
+    final slack = context.getInheritedWidgetOfExactType<TerminalSlackScope>()?.slack;
+    final view = _viewKey.currentState;
+    if (slack == null || view == null || !view.mounted) return;
+    final box = view.renderTerminal;
+    final cell = box.cellSize.height;
+    if (!box.hasSize || cell <= 0) return;
+    var rest = (box.size.height - _inset.vertical + slack.value) % cell;
+    if (cell - rest < 0.01) rest = 0;
+    slack.report(rest);
   }
 
   void _reportSize() {
@@ -1400,8 +1446,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   Widget build(BuildContext context) {
     final p = context.pal;
     final fonts = TerminalFontScope.maybeOf(context);
-    // 조합 글자와 터미널의 좌표 원점을 맞춘다. 커서 좌표에는 바깥 여백이 없다.
-    const inset = EdgeInsets.fromLTRB(S.s2, S.s1, S.s2, S.s2);
+    const inset = _inset;
     final fontSize = (fonts?.terminalFontSize ?? terminalFontDefault).toDouble();
     return LayoutBuilder(
       builder: (context, _) {
@@ -1412,6 +1457,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
           WidgetsBinding.instance.addPostFrameCallback((_) {
             _afterLayoutScheduled = false;
             _reportSize();
+            _reportSlack();
             if (_composing != null) _updateImeRect();
           });
         }
