@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 // 크게 보기 분할: 칸마다 탭 줄 (orca 방식). 앱 단축키는 탭 Ctrl+숫자뿐이다(8장 2026-12-09).
 
 import 'dart:convert';
@@ -102,6 +103,18 @@ List<String> inputs(List<Map<String, Object?>> sent, String tag) => [
     if (m['type'] == 'pty.input' && m['session_id'] == tag) m['data'] as String,
 ];
 
+/// 팝업 단축키 Alt(macOS는 Option)+숫자. 포커스는 옮기지 않는다.
+Future<void> altKey(WidgetTester tester, LogicalKeyboardKey key, {bool repeat = false}) async {
+  await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+  if (repeat) {
+    await tester.sendKeyRepeatEvent(key);
+    await tester.sendKeyUpEvent(key);
+  } else {
+    await tester.sendKeyEvent(key);
+  }
+  await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+}
+
 void windows() {
   debugDefaultTargetPlatformOverride = TargetPlatform.windows;
   addTearDown(() => debugDefaultTargetPlatformOverride = null);
@@ -158,15 +171,18 @@ void main() {
     await update([request(b), request(a)]);
     final popup = find.byKey(const ValueKey('approval-popup'));
     expect(find.text(ko.permAllow), findsNothing);
-    expect(find.text('1  ${ko.permAllow}'), findsOneWidget);
+    expect(find.text('Alt+1  ${ko.permAllow}'), findsOneWidget);
+    expect(FocusManager.instance.primaryFocus, terminal);
     expect(find.descendant(of: popup, matching: find.text('read-taga1111')), findsOneWidget);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
     await tester.sendKeyDownEvent(LogicalKeyboardKey.digit1);
     expect(c.answers, [(a.key, Decision.allow, null)]);
     await update([request(b), a]);
     await tester.sendKeyRepeatEvent(LogicalKeyboardKey.digit1);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.digit1);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
     expect(c.answers, hasLength(1));
-    await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
+    await altKey(tester, LogicalKeyboardKey.digit2);
     expect(c.answers.last, (b.key, Decision.deny, null));
     await update([a, b]);
     expect(popup, findsNothing);
@@ -174,7 +190,7 @@ void main() {
     expect(FocusManager.instance.primaryFocus, terminal);
   });
 
-  testWidgets('분할과 함께 뜬 권한 팝업은 터미널이 열린 뒤에도 1로 허용한다', (tester) async {
+  testWidgets('분할과 함께 뜬 권한 팝업은 터미널 포커스를 두고 Alt+1로 허용한다', (tester) async {
     final a = owned('taga1111');
     final b = session('tagb2222', tag: 'tagb2222', status: Status.needsPermission, pending: answerable);
     final c = await pumpApp(tester, sessions: [a, b]);
@@ -182,8 +198,32 @@ void main() {
     await open(tester, a.key);
     await moveToSplit(tester, b.key, ko.splitRight);
     await tester.pump(const Duration(seconds: 1));
-    expect(find.text('1  ${ko.permAllow}'), findsOneWidget);
+    expect(find.text('Alt+1  ${ko.permAllow}'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+    expect(c.answers, isEmpty);
+    await altKey(tester, LogicalKeyboardKey.digit1);
+    expect(c.answers, [(b.key, Decision.allow, null)]);
+  });
+
+  testWidgets('창이 팝업을 덮고 있으면 Alt+숫자로 답하지 않는다', (tester) async {
+    final a = owned('taga1111');
+    final b = session('tagb2222', tag: 'tagb2222', status: Status.needsPermission, pending: answerable);
+    final c = await pumpApp(tester, sessions: [a, b]);
+    connectFakeSocket(c);
+    await open(tester, a.key);
+    await moveToSplit(tester, b.key, ko.splitRight);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Alt+1  ${ko.permAllow}'), findsOneWidget);
+    final context = tester.element(find.byKey(const ValueKey('approval-popup')));
+    unawaited(showDialog<void>(context: context, builder: (_) => const AlertDialog(content: Text('위 창'))));
+    await tester.pump();
+    for (final key in [LogicalKeyboardKey.digit1, LogicalKeyboardKey.digit2, LogicalKeyboardKey.digit3]) {
+      await altKey(tester, key);
+    }
+    expect(c.answers, isEmpty);
+    Navigator.of(context).pop();
+    await tester.pumpAndSettle();
+    await altKey(tester, LogicalKeyboardKey.digit1);
     expect(c.answers, [(b.key, Decision.allow, null)]);
   });
 
@@ -208,7 +248,7 @@ void main() {
     expect(find.byKey(const ValueKey('approval-popup')), findsOneWidget);
   });
 
-  testWidgets('권한 팝업 8건에서 Esc로 미루고 만료된 요청은 건너뛴다', (tester) async {
+  testWidgets('권한 팝업 8건에서 Alt+3으로 미루고 만료된 요청은 건너뛴다', (tester) async {
     final a = owned('taga1111');
     final c = await pumpApp(tester, sessions: [a], size: const Size(960, 600));
     connectFakeSocket(c);
@@ -227,13 +267,10 @@ void main() {
     final popup = find.byKey(const ValueKey('approval-popup'));
     expect(tester.getSize(popup).height, lessThan(400));
     expect(find.text(ko.inboxWaiting(8)), findsWidgets);
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await altKey(tester, LogicalKeyboardKey.digit3);
     await tester.pump();
     expect(c.answers, isEmpty);
     expect(find.textContaining('item1 '), findsOneWidget);
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
-    await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
-    expect(c.answers, isEmpty);
     await tester.pump(const Duration(seconds: 50));
     for (final i in [1, 3]) {
       pending[i] = session('task000$i', status: Status.needsPermission,
@@ -242,7 +279,7 @@ void main() {
     await update();
     for (final i in [2, 4, 5, 6, 7, 0]) {
       expect(find.textContaining('item$i '), findsOneWidget);
-      await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+      await altKey(tester, LogicalKeyboardKey.digit1);
       expect(c.answers.last, ('task000$i', Decision.allow, null));
       pending[i] = session('task000$i');
       await update();
@@ -277,19 +314,52 @@ void main() {
     expect(find.text('1  ${ko.permAllow}'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
     expect(c.answers, [('task0001', Decision.allow, null)]);
+    c.board.replace(projects, [a, session('task0001')]);
+    c.debugSet(status: ConnectionStatus.open);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('approval-popup')), findsNothing);
+    await tester.pump();
+    expect(FocusManager.instance.primaryFocus, terminal);
   });
 
-  testWidgets('권한 팝업이 하나면 Esc로 응답 없이 닫는다', (tester) async {
+  testWidgets('터미널에서 Alt+1로 답해도 포커스는 터미널에 남고 키는 터미널로 가지 않는다. 팝업이 없으면 Alt+1은 터미널로', (tester) async {
     final a = owned('taga1111');
     final c = await pumpApp(tester, sessions: [a]);
-    connectFakeSocket(c);
+    final sent = connectFakeSocket(c);
+    await open(tester, a.key);
+    await altKey(tester, LogicalKeyboardKey.digit1);
+    expect(inputs(sent, a.key), isNotEmpty);
+    sent.clear();
+    final terminal = FocusManager.instance.primaryFocus;
+    c.board.replace(projects, [a, session('task0001', status: Status.needsPermission, pending: answerable)]);
+    c.debugSet(status: ConnectionStatus.open);
+    await tester.pump(const Duration(seconds: 3));
+    expect(FocusManager.instance.primaryFocus, terminal);
+    await altKey(tester, LogicalKeyboardKey.digit1);
+    expect(c.answers, [('task0001', Decision.allow, null)]);
+    expect(inputs(sent, a.key), isEmpty);
+    expect(FocusManager.instance.primaryFocus, terminal);
+    await typeKey(tester, LogicalKeyboardKey.keyB, 'b');
+    expect(inputs(sent, a.key), ['b']);
+  });
+
+  testWidgets('터미널의 Esc는 터미널로 가고, 하나 남은 팝업은 Alt+3으로 응답 없이 닫는다', (tester) async {
+    final a = owned('taga1111');
+    final c = await pumpApp(tester, sessions: [a]);
+    final sent = connectFakeSocket(c);
     await open(tester, a.key);
     c.board.replace(projects, [a, session('task0001', status: Status.needsPermission, pending: answerable)]);
     c.debugSet(status: ConnectionStatus.open);
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();
+    expect(inputs(sent, a.key), ['\x1b']);
+    expect(find.byKey(const ValueKey('approval-popup')), findsOneWidget);
+    expect(find.text('Alt+3  ${ko.noticeLater}'), findsOneWidget);
+    await altKey(tester, LogicalKeyboardKey.digit3);
+    await tester.pump();
     expect(find.byKey(const ValueKey('approval-popup')), findsNothing);
+    expect(inputs(sent, a.key), ['\x1b']);
     expect(c.answers, isEmpty);
   });
 
@@ -301,7 +371,7 @@ void main() {
     c.board.replace(projects, [a, session('task0001', status: Status.needsPermission, pending: answerable)]);
     c.debugSet(status: ConnectionStatus.open);
     await tester.pump();
-    await tester.tap(find.text('2  ${ko.permDeny}'));
+    await tester.tap(find.text('Alt+2  ${ko.permDeny}'));
     await tester.pump();
     await tester.pump();
     final field = find.descendant(of: find.byKey(const ValueKey('approval-popup')), matching: find.byType(TextField));
@@ -582,7 +652,7 @@ void main() {
       final before = tester.state(view);
       await typeKey(tester, LogicalKeyboardKey.keyJ, 'j');
       await terminalSettings(tester);
-      expect(find.byKey(const ValueKey('terminal-preview-input')), findsOneWidget);
+      expect(find.byKey(const ValueKey('terminal-preview-input')), findsNothing, reason: '터미널이 보이면 미리보기 없음');
       await closeSettings(tester);
       await typeKey(tester, LogicalKeyboardKey.keyK, 'k');
       expect(inputs(sent, 'taga1111'), ['j', 'k']);
@@ -590,7 +660,7 @@ void main() {
       expect(attaches(sent, 'taga1111'), 1);
     });
 
-    testWidgets('실제 터미널에서 입력한 뒤 설정 미리보기로 전환해도 재연결하지 않는다', (tester) async {
+    testWidgets('실제 터미널에서 입력한 뒤 설정에서 글자 크기를 바꿔도 재연결하지 않는다', (tester) async {
       windows();
       final c = await pumpApp(tester, sessions: [owned('taga1111')]);
       final sent = connectFakeSocket(c);
@@ -600,7 +670,6 @@ void main() {
       await terminalSettings(tester);
       await tester.tap(find.byKey(const ValueKey('terminal-font-up')));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byKey(const ValueKey('terminal-preview-input')), '미리보기');
       expect(inputs(sent, 'taga1111'), ['k']);
       expect(attaches(sent, 'taga1111'), 1);
     });
@@ -671,7 +740,9 @@ void main() {
 
     testWidgets('탭을 닫으면 숨은 터미널을 뗀다', (tester) async {
       windows();
-      final c = await pumpApp(tester, sessions: [owned('taga1111'), owned('tagc3333')]);
+      final theme = ThemeController(SettingsStore(null));
+      await theme.setConfirmTabStop(false);
+      final c = await pumpApp(tester, theme: theme, sessions: [owned('taga1111'), owned('tagc3333')]);
       connectFakeSocket(c);
       c.openSession(c.board.byKey('taga1111')!);
       await tester.pump();
@@ -702,6 +773,22 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(ko.tabCopyPath), findsOneWidget);
       expect(c.focused?.key, 'taga1111');
+    });
+
+    testWidgets('macOS에서는 Option+1로 터미널 포커스를 두고 허용한다', variant: mac, (tester) async {
+      final a = owned('taga1111');
+      final c = await pumpApp(tester, sessions: [a]);
+      final sent = connectFakeSocket(c);
+      await open(tester, a.key);
+      c.board.replace(projects, [a, session('task0001', status: Status.needsPermission, pending: answerable)]);
+      c.debugSet(status: ConnectionStatus.open);
+      await tester.pump();
+      expect(find.text('⌥1  ${ko.permAllow}'), findsOneWidget);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft, platform: 'macos');
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit1, platform: 'macos');
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft, platform: 'macos');
+      expect(c.answers, [('task0001', Decision.allow, null)]);
+      expect(inputs(sent, a.key), isEmpty);
     });
 
     testWidgets('macOS에서 Cmd+9와 Cmd+1은 터미널 입력 없이 마지막과 첫 탭으로 이동한다', variant: mac, (tester) async {
@@ -1010,7 +1097,7 @@ void main() {
       await moveToSplit(tester, 'obsp2222', ko.splitRight);
       await tester.pump(const Duration(seconds: 1));
       expect(c.answers, isEmpty, reason: '자동으로 허용하지 않는다');
-      await tester.tap(find.descendant(of: find.byKey(const ValueKey('approval-popup')), matching: find.text('1  ${ko.permAllow}')));
+      await tester.tap(find.descendant(of: find.byKey(const ValueKey('approval-popup')), matching: find.text('Alt+1  ${ko.permAllow}')));
       await tester.pump();
       expect(c.answers, [('obsp2222', Decision.allow, null)]);
     });
@@ -1168,6 +1255,26 @@ void main() {
       expect(find.byTooltip(ko.tabCloseDismiss), findsOneWidget);
     });
 
+    testWidgets('상태·선택이 바뀌어도 탭 폭이 그대로다 (orca·herdr: 상태는 아이콘만)', (tester) async {
+      windows();
+      final a = owned('taga1111');
+      final b = owned('tagb2222');
+      final c = await pumpApp(tester, sessions: [a, b]);
+      connectFakeSocket(c);
+      await open(tester, b.key);
+      await open(tester, a.key);
+      final width = tester.getSize(tabOf(b.key)).width;
+      for (final status in [Status.needsPermission, Status.needsInput, Status.idle]) {
+        c.board.replace(projects, [a, owned(b.key, status: status)]);
+        c.debugSet(status: ConnectionStatus.open);
+        await tester.pump();
+        expect(tester.getSize(tabOf(b.key)).width, width, reason: '$status');
+        expect(find.descendant(of: tabOf(b.key), matching: find.text(ko.status(status))), findsNothing);
+      }
+      await open(tester, b.key);
+      expect(tester.getSize(tabOf(b.key)).width, width, reason: '고른 탭도 같은 폭');
+    });
+
     testWidgets('마우스를 올린 탭에도 ×가 보인다', (tester) async {
       await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
       await open(tester, 'obsa1111');
@@ -1179,16 +1286,51 @@ void main() {
       expect(closeOf('obsb2222'), findsOneWidget);
     });
 
-    testWidgets('owned 살아 있음: × → 확인창 없이 바로 중지 1건 (orca처럼)', (tester) async {
+    Future<void> confirmStop(WidgetTester tester, {bool dontAsk = false}) async {
+      expect(find.text(ko.stopConfirmButton), findsOneWidget, reason: '확인창');
+      if (dontAsk) await tester.tap(find.byKey(const ValueKey('stop-dont-ask')));
+      await tester.pump();
+      await tester.tap(find.text(ko.stopConfirmButton));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('owned 살아 있음: × → 확인창, [중지]를 눌러야 중지 1건 (orca처럼)', (tester) async {
       windows();
       final c = await pumpApp(tester, sessions: [owned('taga1111'), session('obsb2222')]);
       connectFakeSocket(c);
       await open(tester, 'taga1111');
       await tester.tap(closeOf('taga1111'));
       await tester.pumpAndSettle();
-      expect(find.text(ko.stopConfirmButton), findsNothing, reason: '확인창은 없다');
+      expect(c.stops, isEmpty, reason: '묻기 전에는 중지하지 않는다');
+      await tester.tap(find.text(ko.permCancel));
+      await tester.pumpAndSettle();
+      expect(c.stops, isEmpty);
+      expect(tabOf('taga1111'), findsOneWidget, reason: '취소하면 탭이 그대로');
+
+      await tester.tap(closeOf('taga1111'));
+      await tester.pumpAndSettle();
+      await confirmStop(tester);
       expect(c.stops, ['taga1111']);
       expect(c.answers, isEmpty);
+    });
+
+    testWidgets('다시 묻지 않기: 저장하고 다음부터 확인창 없이 바로 중지', (tester) async {
+      windows();
+      final theme = ThemeController(SettingsStore(null));
+      final c = await pumpApp(tester, theme: theme, sessions: [owned('taga1111'), owned('tagb2222')]);
+      connectFakeSocket(c);
+      await open(tester, 'taga1111');
+      await tester.tap(closeOf('taga1111'));
+      await tester.pumpAndSettle();
+      await confirmStop(tester, dontAsk: true);
+      expect(c.stops, ['taga1111']);
+      expect(theme.confirmTabStop, isFalse);
+
+      await open(tester, 'tagb2222');
+      await tester.tap(closeOf('tagb2222'));
+      await tester.pumpAndSettle();
+      expect(find.text(ko.stopConfirmButton), findsNothing);
+      expect(c.stops, ['taga1111', 'tagb2222']);
     });
 
     testWidgets('중지가 실패하면 탭은 남는다', (tester) async {
@@ -1199,16 +1341,18 @@ void main() {
       await open(tester, 'taga1111');
       await tester.tap(closeOf('taga1111'));
       await tester.pumpAndSettle();
+      await confirmStop(tester);
       expect(c.stops, ['taga1111']);
       expect(tabOf('taga1111'), findsOneWidget);
     });
 
-    testWidgets('가운데 버튼 = ×: owned면 바로 중지', (tester) async {
+    testWidgets('가운데 버튼 = ×: owned면 확인 뒤 중지', (tester) async {
       windows();
       final c = await pumpApp(tester, sessions: [session('obsa1111'), owned('tagb2222')]);
       connectFakeSocket(c);
       await open(tester, 'obsa1111');
       await middleClick(tester, 'tagb2222');
+      await confirmStop(tester);
       expect(c.stops, ['tagb2222']);
       expect(c.focused?.key, 'obsa1111', reason: '지금 탭이 아니면 지금 세션은 그대로');
     });
@@ -1228,6 +1372,7 @@ void main() {
       await open(tester, 'obsa1111');
       await tester.tap(closeOf('obsa1111'));
       await tester.pumpAndSettle();
+      await confirmStop(tester);
       expect(c.focused, isNull);
       expect(find.byKey(const ValueKey('card-obsa1111')), findsOneWidget);
     });
@@ -1238,6 +1383,7 @@ void main() {
       await moveToSplit(tester, 'obsb2222', ko.splitRight);
       await tester.tap(closeOf('obsb2222'));
       await tester.pumpAndSettle();
+      await confirmStop(tester);
       expect(panes, findsOneWidget);
       expect(c.focused?.key, 'obsa1111');
     });

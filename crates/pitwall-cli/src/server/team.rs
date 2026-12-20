@@ -456,6 +456,17 @@ pub async fn permission(State(st): State<AppState>, headers: HeaderMap, body: By
     let (request_id, member) = match st.teams.find_permission(tag, &b.request, &b.code) {
         Ok(found) => found,
         Err(TeamError::NotInTeam) => return not_member(),
+        Err(TeamError::BadCode) if !super::api::has_ui(&st) => {
+            // 앱이 없으면 리더만 답한다: 3번 틀려 리더도 못 답하게 된 요청은 기다리지 않고 터미널로 넘긴다.
+            let (board, teams) = (st.board.clone(), st.teams.clone());
+            let _ = tokio::task::spawn_blocking(move || {
+                board.expire_waiting_permissions(jiff::Timestamp::now(), |id| {
+                    teams.leader_can_answer(id)
+                })
+            })
+            .await;
+            return team_error(TeamError::BadCode);
+        }
         Err(e) => return team_error(e),
     };
     let allow = matches!(b.decision, PermissionDecision::Allow);
@@ -662,12 +673,12 @@ async fn spawn_members(
         };
         if !ok() {
             // 띄우는 사이 멈췄거나 계획이 바뀌었다: 팀 밖에 남기지 않는다.
-            st.launcher.end_and_dismiss(&[launched.session.id]);
+            end_and_dismiss(&st, launched.session.id).await;
             failed();
             continue;
         }
         let tag = launched.session.origin.tag();
-        if join_launched(&st, &tl, launched).is_err() {
+        if join_launched(&st, &tl, launched).await.is_err() {
             failed();
             continue;
         }
@@ -808,10 +819,16 @@ pub(super) fn team_for_launch(
     }))
 }
 
+/// 세션을 끝내고 보드에서 지운다. 프로세스·창 찾기가 막힐 수 있어 blocking 스레드에서 하고 기다린다.
+async fn end_and_dismiss(st: &AppState, id: String) {
+    let launcher = st.launcher.clone();
+    let _ = tokio::task::spawn_blocking(move || launcher.end_and_dismiss(&[id])).await;
+}
+
 /// 팀과 함께 띄운 세션을 팀에 넣는다. 안내를 실행 인자로 못 넘겼으면 소개 메시지를 넣는다.
 /// 넣지 못해도(그 사이 팀이 지워짐 등) 세션은 그대로 돌려준다. 리더는 예외다: 자리를 못 얻으면
 /// (확인과 합류 사이에 다른 리더가 생김) 리더 키·허용 규칙을 가진 세션이 팀 밖에 남지 않게 끝내고 오류를 돌려준다.
-pub(super) fn join_launched(
+pub(super) async fn join_launched(
     st: &AppState,
     team: &TeamLaunch,
     launched: Launched,
@@ -829,7 +846,7 @@ pub(super) fn join_launched(
         Ok(s) => Ok(s),
         Err(e) if team.leader_key.is_some() => {
             tracing::warn!(team = %team.id, "leader could not join its team: {e}");
-            st.launcher.end_and_dismiss(&[session.id]);
+            end_and_dismiss(st, session.id).await;
             Err(e)
         }
         Err(e) => {
@@ -1759,7 +1776,7 @@ mod tests {
                 Some("ab".repeat(32)),
             )
             .unwrap();
-        let err = super::join_launched(&st, &tl, launched).unwrap_err();
+        let err = super::join_launched(&st, &tl, launched).await.unwrap_err();
         // 시험용 프로그램이 Windows에서 바로 끝나면 Ended가 먼저 나온다. 어느 쪽이든 세션은 끝난다.
         assert!(
             matches!(err, super::TeamError::LeaderTaken | super::TeamError::Ended),
@@ -1960,6 +1977,19 @@ mod tests {
 
     /// 리더를 메인 폴더에 띄워 팀에 넣는다. 비밀값은 [`key`]로 바꿔 둔다.
     async fn launch_leader(st: &AppState, project: &str, team: &str) -> Session {
+        let (tl, launched) = launch_leader_unjoined(st, project, team).await;
+        super::join_launched(st, &tl, launched).await.unwrap()
+    }
+
+    /// 리더로 띄우고 아직 팀에 넣지 않은 세션(보드에는 있고 리더는 아직 아니다).
+    async fn launch_leader_unjoined(
+        st: &AppState,
+        project: &str,
+        team: &str,
+    ) -> (
+        pitwall_core::launch::TeamLaunch,
+        pitwall_core::launch::Launched,
+    ) {
         let req = LaunchRequest {
             project_id: project.to_owned(),
             location: Location::MainFolder,
@@ -1987,7 +2017,7 @@ mod tests {
                 .await
                 .unwrap()
                 .unwrap();
-        super::join_launched(st, &tl, launched).unwrap()
+        (tl, launched)
     }
 
     /// 이름 있는 팀원을 메인 폴더에 띄운다.
@@ -2866,7 +2896,7 @@ mod tests {
         st.port = port;
         st.caller_in_session = |_, _| *CALLER.lock().unwrap();
         let app = super::super::router(st.clone())
-            .into_make_service_with_connect_info::<std::net::SocketAddr>();
+            .into_make_service_with_connect_info::<crate::server::auth::Peer>();
         tokio::spawn(async move { axum::serve(listener, app).await });
         let tag = |s: &Session| Some(tag_of(s).parse::<uuid::Uuid>().unwrap());
         for (caller, target, refused) in [
@@ -2915,6 +2945,80 @@ mod tests {
                 );
             } else {
                 assert_ne!(first["type"], "pty.attach_failed", "{caller:?}");
+            }
+        }
+        stop_all(&st);
+    }
+
+    /// 리더는 세션을 보드에 넣은 뒤 정해진다. 그 사이 세션 안 `/ws`가 attach했어도 리더가 되면 떼고 알린다.
+    #[tokio::test]
+    async fn session_ws_loses_terminal_that_becomes_another_leader() {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        static CALLER: std::sync::Mutex<Option<uuid::Uuid>> = std::sync::Mutex::new(None);
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = holding_state(dir.path());
+        st.ws_clients
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let (_, project) = repo_project(&st, dir.path());
+        let team = new_team(&st, &project, "리뷰").await;
+        let api = launch_member(&st, &project, &team, "api").await;
+        let (tl, launched) = launch_leader_unjoined(&st, &project, &team).await;
+        let leader_id = launched.session.id.clone();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        st.port = port;
+        *CALLER.lock().unwrap() = Some(tag_of(&api).parse().unwrap());
+        st.caller_in_session = |_, _| *CALLER.lock().unwrap();
+        let app = super::super::router(st.clone())
+            .into_make_service_with_connect_info::<crate::server::auth::Peer>();
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let mut request = format!("ws://127.0.0.1:{port}/ws")
+            .into_client_request()
+            .unwrap();
+        request.headers_mut().insert(
+            axum::http::header::AUTHORIZATION,
+            format!("Bearer {TOKEN}").parse().unwrap(),
+        );
+        let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        super::super::tests::read_snapshot(&mut ws).await;
+        type Ws = tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >;
+        async fn next(ws: &mut Ws) -> Value {
+            let msg = tokio::time::timeout(Duration::from_secs(5), ws.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            serde_json::from_str(msg.to_text().unwrap()).unwrap()
+        }
+        ws_send(
+            &mut ws,
+            json!({"type": "pty.attach", "session_id": leader_id}),
+        )
+        .await;
+        // 서버는 차례로 처리한다: 이 표시가 오면 attach는 받아들여졌다(아직 리더가 아니다).
+        ws_send(
+            &mut ws,
+            json!({"type": "pty.input", "session_id": "nope", "data": ""}),
+        )
+        .await;
+        loop {
+            let v = next(&mut ws).await;
+            assert_ne!(v["type"], "pty.attach_failed", "{v}");
+            if v["type"] == "pty.input_failed" {
+                break;
+            }
+        }
+        super::join_launched(&st, &tl, launched).await.unwrap();
+        loop {
+            let v = next(&mut ws).await;
+            if v["type"] == "pty.attach_failed" {
+                assert_eq!(
+                    v,
+                    json!({"type": "pty.attach_failed", "session_id": leader_id, "error": "from_session"})
+                );
+                break;
             }
         }
         stop_all(&st);
@@ -3328,30 +3432,78 @@ mod tests {
         stop_all(&st);
     }
 
+    /// 앱이 꺼져 있어도(서버만 남음) 리더가 답할 수 있는 요청은 리더에게 알리고 기다린다.
     #[tokio::test]
-    async fn no_app_means_no_leader_message() {
+    async fn no_app_still_asks_the_leader() {
         let dir = tempfile::tempdir().unwrap();
-        let (st, team, _leader, api) = leader_team(dir.path()).await;
+        let (st, team, leader, api) = leader_team(dir.path()).await;
         st.ws_clients
             .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        let (hook, id) = ask_permission(&st, &api, "c-api", "Bash", json!({"command": "ls"})).await;
+        assert_eq!(queue_texts(&st, &team).await.len(), 1);
+        let (s, _, out) = send(
+            &st,
+            perm_req(
+                &tag_of(&leader),
+                Some(&key()),
+                json!({"request": short(&id), "code": perm_code(&st, &id), "decision": "allow", "reason": "된다"}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NO_CONTENT, "{out}");
+        assert_eq!(hook.await.unwrap().0, StatusCode::OK);
+        stop_all(&st);
+    }
+
+    /// 앱이 없을 때 리더가 코드를 3번 틀리면 남은 시간을 기다리지 않고 터미널로 넘긴다.
+    #[tokio::test]
+    async fn no_app_and_three_wrong_codes_go_to_terminal() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, _team, leader, api) = leader_team(dir.path()).await;
+        st.ws_clients
+            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        let (hook, id) = ask_permission(&st, &api, "c-api", "Bash", json!({"command": "ls"})).await;
+        let code = perm_code(&st, &id);
+        let wrong = if code == "aaaa" { "bbbb" } else { "aaaa" };
+        for _ in 0..3 {
+            let (s, _, _) = send(
+                &st,
+                perm_req(
+                    &tag_of(&leader),
+                    Some(&key()),
+                    json!({"request": short(&id), "code": wrong, "decision": "allow", "reason": "된다"}),
+                ),
+            )
+            .await;
+            assert_eq!(s, StatusCode::CONFLICT);
+        }
+        let (s, _, _) = tokio::time::timeout(Duration::from_secs(5), hook)
+            .await
+            .expect("리더도 못 답하면 기다리지 않는다")
+            .unwrap();
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        stop_all(&st);
+    }
+
+    /// 앱이 없고 리더도 답할 수 없는 요청(입력이 큼)은 기다리지 않고 터미널로 넘긴다.
+    #[tokio::test]
+    async fn no_app_and_large_input_goes_to_terminal() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, _team, _leader, api) = leader_team(dir.path()).await;
+        st.ws_clients
+            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        let big = "x".repeat(10_000);
         let req = hook_req(
             "PermissionRequest",
             &tag_of(&api),
             json!({"session_id": "c-api", "cwd": api.workspace, "hook_event_name": "PermissionRequest",
-                "tool_name": "Bash", "tool_input": {"command": "ls"}}),
+                "tool_name": "Write", "tool_input": {"content": big}}),
         );
         let (s, _, body) = tokio::time::timeout(Duration::from_secs(5), send(&st, req))
             .await
-            .expect("앱이 없으면 기다리지 않는다");
+            .expect("리더가 답할 수 없으면 기다리지 않는다");
         assert_eq!(s, StatusCode::NO_CONTENT);
         assert!(body.is_empty());
-        assert!(queue_texts(&st, &team).await.is_empty());
-        assert!(
-            team_messages(&st, &team)
-                .await
-                .iter()
-                .all(|m| m["kind"] != "permission")
-        );
         stop_all(&st);
     }
 

@@ -31,6 +31,8 @@ pub enum MessageKind {
     Reply,
     /// 팀원이 들어왔다(`from`·`from_name` = 그 팀원, 본문 없음).
     Join,
+    /// 들어왔던 팀원이 빠졌다(`text` = `removed` 사용자가 뺌 | `ended` 끝남).
+    Leave,
     /// 리더가 낸 계획(본문 = 작업 수·새 팀원 수 요약 한 줄, 아무에게도 전달 안 함).
     Plan,
     /// 리더가 사용자에게 묻는 질문.

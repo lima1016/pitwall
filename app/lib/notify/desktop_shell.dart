@@ -117,9 +117,6 @@ abstract interface class DesktopShell {
 
   Future<void> setTitle(String title);
 
-  /// 작업 표시줄 아이콘 깜빡임. 창이 앞으로 오면 저절로 멈춘다.
-  Future<void> flash();
-
   /// 창을 앞으로 가져온다 (최소화돼 있으면 복원).
   Future<void> bringToFront();
 
@@ -161,7 +158,6 @@ class ChannelDesktopShell implements DesktopShell {
   Future<void> setTitle(String title) => _call<void>('setTitle', {'title': title});
 
   @override
-  Future<void> flash() => _call<void>('flash');
 
   @override
   Future<void> bringToFront() => _call<void>('bringToFront');

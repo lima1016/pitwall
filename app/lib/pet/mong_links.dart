@@ -1,6 +1,6 @@
 part of 'crew_painter.dart';
 
-/// 생성 도구에서만 사용한다. 시간을 동작 경계 기준으로 맞추고 원화는 한 자세만 그린다.
+/// 동작 사이 연결 장면. 시간을 동작 경계 기준으로 맞추고 원화는 한 자세만 그린다.
 class MongLinkPainter {
   MongLinkPainter(this.original, this.actions, this.waiting);
   final ui.Image original, actions, waiting;

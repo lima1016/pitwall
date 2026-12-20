@@ -14,6 +14,7 @@ import '../theme/tokens.dart';
 import 'agent_logo.dart';
 import 'common.dart';
 import 'permission_actions.dart';
+import 'terminal_pane.dart' show TerminalPane;
 import 'wait_time.dart';
 
 Future<void> showApprovalInbox(BuildContext context, BoardController controller) => showDialog<void>(
@@ -242,6 +243,9 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
   Timer? _typing;
   PetController? _pet;
 
+  /// 지금 팝업(또는 펫 말풍선)에 보이는 요청. Alt+숫자가 여기에 답한다.
+  (String, Session)? _shown;
+
   @override
   void initState() {
     super.initState();
@@ -261,6 +265,8 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
   KeyEventResult _trackTyping(KeyEvent event) {
     if (event is KeyUpEvent || event.synthesized) return KeyEventResult.ignored;
     final keyboard = HardwareKeyboard.instance;
+    final alt = _altAnswer(event, keyboard);
+    if (alt != null) return alt;
     if (keyboard.isControlPressed || keyboard.isAltPressed || keyboard.isMetaPressed) return KeyEventResult.ignored;
     final key = event.logicalKey;
     final digit =
@@ -280,6 +286,41 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
     _typing?.cancel();
     _typing = Timer(const Duration(seconds: 2), () => _typing = null);
     return answering ? KeyEventResult.handled : KeyEventResult.ignored;
+  }
+
+  /// Alt(macOS Option)+1 허용, +2 거부, +3 나중에. 포커스(터미널 입력)는 그대로 둔다.
+  /// 팝업이 없으면 null: 키는 원래대로 터미널로 간다. 키 반복은 먹기만 한다(다음 요청을 승인하지 않게).
+  /// 창·메뉴가 팝업을 덮고 있으면 답하지 않는다(보이지 않는 요청을 허용하지 않게).
+  KeyEventResult? _altAnswer(KeyEvent event, HardwareKeyboard keyboard) {
+    final shown = _shown;
+    if (shown == null || !keyboard.isAltPressed) return null;
+    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return null;
+    if (keyboard.isControlPressed || keyboard.isShiftPressed || keyboard.isMetaPressed) return null;
+    final n = switch (event.logicalKey) {
+      LogicalKeyboardKey.digit1 || LogicalKeyboardKey.numpad1 => 1,
+      LogicalKeyboardKey.digit2 || LogicalKeyboardKey.numpad2 => 2,
+      LogicalKeyboardKey.digit3 || LogicalKeyboardKey.numpad3 => 3,
+      _ => 0,
+    };
+    if (n == 0) return null;
+    if (event is! KeyDownEvent) return KeyEventResult.handled;
+    final c = widget.controller;
+    final (id, s) = shown;
+    if (c.isAnswering(s)) return KeyEventResult.handled;
+    if (n == 3) {
+      _defer(id);
+    } else if (s.pending is PermissionPending && c.status == ConnectionStatus.open) {
+      c.noteAnswered(s);
+      c.answerPermission(s, n == 1 ? Decision.allow : Decision.deny);
+    }
+    return KeyEventResult.handled;
+  }
+
+  /// 터미널이나 입력칸에서 치는 중이면 팝업이 포커스를 가져가지 않는다.
+  static bool _inputFocused() {
+    final focus = FocusManager.instance.primaryFocus?.context;
+    return focus?.findAncestorWidgetOfExactType<EditableText>() != null ||
+        focus?.findAncestorWidgetOfExactType<TerminalPane>() != null;
   }
 
   @override
@@ -309,10 +350,9 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
     }
     final shown = _queue.firstOrNull;
     final s = requests[shown];
+    _shown = s != null && shown != null ? (shown, s) : null;
     // 지금 포커스를 여기서 본다: 펫 말풍선이 그릴 때는 바뀌는 중인 옛 칸을 볼 수 있다.
-    final autofocus =
-        _typing == null &&
-        FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<EditableText>() == null;
+    final autofocus = _typing == null && !_inputFocused();
     // 펫과 대기 말풍선을 켰으면 펫 말풍선에 그린다(빌드 중에는 다른 위젯을 바꾸지 않게 다음 프레임에 넘긴다).
     if (pet != _pet) {
       final old = _pet;
@@ -462,7 +502,7 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
               TextButton(
                 onPressed: c.isAnswering(s) ? null : () => _defer(id),
                 child: Text(
-                  active ? 'Esc  ${count > 1 ? L.noticeNext : L.noticeLater}' : (count > 1 ? L.noticeNext : L.noticeLater),
+                  '${active ? 'Esc  ' : '${approvalKey(3)}  '}${count > 1 ? L.noticeNext : L.noticeLater}',
                 ),
               ),
             ],

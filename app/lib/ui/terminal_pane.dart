@@ -12,6 +12,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart' show GestureBinding, PointerScrollEvent, PointerSignalEvent, kPrimaryButton;
 import 'package:flutter/rendering.dart' show RenderProxyBox;
+import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xterm2/xterm.dart';
@@ -75,10 +76,6 @@ int tabShortcutDigit(KeyEvent e) {
   return n;
 }
 
-/// 칸마다 보관하는 스크롤백 줄 수 (DESIGN.md 4.5, 13장 2026-12-05). 서버가 남기는 지난 줄(1 MiB)이 대략
-/// 이만큼이라 다시 붙어도 이만큼 올려 볼 수 있다.
-const terminalScrollback = 10000;
-
 /// Claude Code의 "클립보드 이미지 붙여넣기" 키 (DESIGN.md M6.6). Windows는 Alt+V의 VT 표기,
 /// macOS는 Ctrl+V(`0x16`). xterm 패키지는 Alt+글자를 ESC + 대문자로 보내므로(= Alt+Shift+V) 직접 보낸다.
 String get imagePasteKey => isMac ? '\x16' : '\x1bv';
@@ -115,6 +112,11 @@ class TerminalFontScope extends InheritedNotifier<ThemeController> {
 
   static ThemeController? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<TerminalFontScope>()?.notifier;
+
+  /// 새 터미널의 스크롤백 줄 수 (DESIGN.md 13장 2026-12-05). 다시 그리지 않게 의존은 걸지 않는다.
+  static int scrollbackOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<TerminalFontScope>()?.notifier?.terminalScrollback ??
+      terminalScrollbackDefault;
 }
 
 /// Ctrl을 누른 동안은 휠로 버퍼를 스크롤하지 않는다. Ctrl+휠은 글꼴 크기다.
@@ -152,7 +154,51 @@ class _HistoryPosition extends ScrollPositionWithSingleContext {
   void reaffirm() => notifyListeners();
 }
 
+/// 터미널을 줄 높이로 나누고 남는 자투리(한 줄 미만)를 받아 가는 곳. 크게 보기가 아래 정보 줄 높이에 더한다.
+/// 안의 터미널은 모두 높이가 같아야 한다(위아래로 나누지 않은 배치).
+class TerminalSlackScope extends InheritedWidget {
+  const TerminalSlackScope({super.key, required this.slack, required super.child});
+  final TerminalSlack slack;
+
+  @override
+  bool updateShouldNotify(TerminalSlackScope old) => old.slack != slack;
+}
+
+/// 자투리 값. 한 프레임에는 처음 알린 터미널 것만 쓴다: 칸들이 같은 배치를 보고 차례로 고치면 앞 칸이 고친
+/// 값에 뒤 칸이 또 더해 값이 흔들린다.
+class TerminalSlack extends ValueNotifier<double> {
+  TerminalSlack() : super(0);
+  Duration? _frame;
+
+  /// 이번 배치에서 잰 [rest]를 알린다. 이번 프레임에 이미 받았으면 버린다.
+  void report(double rest) {
+    final frame = SchedulerBinding.instance.currentFrameTimeStamp;
+    if (frame == _frame) return;
+    _frame = frame;
+    if ((rest - value).abs() >= 0.01) value = rest;
+  }
+}
+
 class TerminalPane extends StatefulWidget {
+  /// 화면에 보이는(숨은 탭이 아닌) 터미널 칸 수. 설정 창은 이것이 0일 때만 미리보기를 보인다.
+  /// 빌드 중에 바뀌므로 프레임이 끝난 뒤 알린다.
+  static final shownCount = ValueNotifier<int>(0);
+  static int _shown = 0;
+  static bool _shownScheduled = false;
+
+  static bool get anyShown => _shown > 0;
+
+  static void _countShown(int delta) {
+    _shown += delta;
+    if (_shownScheduled) return;
+    _shownScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _shownScheduled = false;
+      shownCount.value = _shown;
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
   const TerminalPane({
     super.key,
     required this.hub,
@@ -236,6 +282,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   @override
   void initState() {
     super.initState();
+    if (!widget.hidden) TerminalPane._countShown(1);
     _open();
     _lifecycle = AppLifecycleListener(onResume: () => _checkSizeOnInput = true);
     _focus.addListener(_syncInput);
@@ -251,6 +298,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void _open() {
     final kept = TerminalKeep.of(widget.hub).take(widget.tag);
     if (kept != null) {
+      // 숨은 동안 스크롤백 설정이 바뀌었으면 그 자리에서 맞춘다.
+      kept.terminal.scrollback = TerminalFontScope.scrollbackOf(context);
       _useTerminal(kept.terminal, kept.decoder);
       _relay = kept.relay..target = this;
       _unsubscribe = kept.unsubscribe;
@@ -260,7 +309,11 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       _unsubscribe = widget.hub.subscribe(widget.tag, relay);
     }
     if (diag.switching != null) _diagSwitch(kept != null ? 'kept' : 'new');
-    if (widget.hidden) _hide();
+    if (widget.hidden) {
+      _hide();
+    } else {
+      TerminalKeep.of(widget.hub).shown(widget.tag);
+    }
   }
 
   /// 숨은 동안 화면이 물고 있는 빈 터미널. 진짜 터미널의 변화가 그리기 객체에 닿지 않게 한다.
@@ -278,6 +331,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     final tag = widget.tag, hub = widget.hub;
     // 숨은 동안 키 입력은 없다. 터미널이 스스로 내는 응답(커서 위치 질의 등)은 그대로 보낸다([TerminalKeep]과 같다).
     _terminal.onOutput = (data) => hub.reply(tag, data);
+    TerminalKeep.of(hub).hidden(tag); // [TerminalKeep.hiddenFor]가 지나면 칸이 이 탭을 뗀다.
     _relay?.hide(_decoder, () {
       _stale = true;
       _release(_terminal); // 보일 때 새로 받는다. 숨은 동안 스크롤백을 들고 있지 않는다.
@@ -295,6 +349,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   }
 
   void _show() {
+    // 숨은 시간이 다 된 직후에 눌렀어도 보이는 탭이다: 다시 남길 수 있게 한다.
+    TerminalKeep.of(widget.hub).shown(widget.tag);
     if (_stale || _relay == null) {
       _stale = false;
       _newTerminal(keepView: true);
@@ -343,7 +399,11 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     // reflow 끔: 크기가 바뀌면 ConPTY가 맨 위부터 다시 그리는데, 앞서 줄을 다시 접어 밀어낸 줄이 스크롤백에 겹친다.
     // 흐린 글자(추천 문구)는 테마에서 보이는 색으로 (terminal_faint.dart).
     _useTerminal(
-      FaintTerminal(maxLines: terminalScrollback, windowsPtyMode: Platform.isWindows, reflowEnabled: false),
+      FaintTerminal(
+        maxLines: TerminalFontScope.scrollbackOf(context),
+        windowsPtyMode: Platform.isWindows,
+        reflowEnabled: false,
+      ),
       null,
       keepView: keepView,
     );
@@ -595,6 +655,26 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     }
   }
 
+  /// 터미널 바깥 여백. 조합 글자와 터미널의 좌표 원점을 맞춘다. 커서 좌표에는 바깥 여백이 없다.
+  /// 아래는 0: 줄 높이로 나누고 남는 자투리는 [TerminalSlackScope]가 받아 간다.
+  static const _inset = EdgeInsets.fromLTRB(S.s2, 2, S.s1, 0);
+
+  /// 줄을 그리는 높이를 줄 높이로 나눈 나머지를 [TerminalSlackScope]에 알린다. 받는 쪽이 그만큼 높아져
+  /// 터미널이 줄 높이의 배수가 된다. 지금 받아 간 만큼을 더해서 재므로 두 번째 배치에서 값이 그대로다.
+  /// 줄 수는 바뀌지 않는다(자투리는 한 줄 미만): PTY 크기를 다시 보내지 않는다.
+  void _reportSlack() {
+    if (!mounted || widget.hidden) return;
+    final slack = context.getInheritedWidgetOfExactType<TerminalSlackScope>()?.slack;
+    final view = _viewKey.currentState;
+    if (slack == null || view == null || !view.mounted) return;
+    final box = view.renderTerminal;
+    final cell = box.cellSize.height;
+    if (!box.hasSize || cell <= 0) return;
+    var rest = (box.size.height - _inset.vertical + slack.value) % cell;
+    if (cell - rest < 0.01) rest = 0;
+    slack.report(rest);
+  }
+
   void _reportSize() {
     // 다시 그리는 중의 터미널 크기는 지난 크기다. 끝나면 [replayDone]이 화면 크기를 알린다.
     if (!mounted || _replaying) return;
@@ -608,6 +688,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     if (old.agent != widget.agent || old.readOnly != widget.readOnly) {
       _terminal.preferAppScroll = widget.agent == Agent.codex && !widget.readOnly;
     }
+    if (old.hidden != widget.hidden) TerminalPane._countShown(widget.hidden ? -1 : 1);
     if (old.tag != widget.tag || old.hub != widget.hub) {
       _close(old.hub, old.tag);
       _open();
@@ -630,6 +711,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   @override
   void dispose() {
+    if (!widget.hidden) TerminalPane._countShown(-1);
     _lifecycle.dispose();
     _scroll.dispose();
     _drag.reset();
@@ -1366,8 +1448,9 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   Widget build(BuildContext context) {
     final p = context.pal;
     final fonts = TerminalFontScope.maybeOf(context);
-    // 조합 글자와 터미널의 좌표 원점을 맞춘다. 커서 좌표에는 바깥 여백이 없다.
-    const inset = EdgeInsets.fromLTRB(S.s2, S.s1, S.s2, S.s2);
+    // 스크롤백 설정이 바뀌면 지금 터미널(숨은 탭 포함)에 그 자리에서 맞춘다. 같으면 아무것도 하지 않는다.
+    _terminal.scrollback = fonts?.terminalScrollback ?? terminalScrollbackDefault;
+    const inset = _inset;
     final fontSize = (fonts?.terminalFontSize ?? terminalFontDefault).toDouble();
     return LayoutBuilder(
       builder: (context, _) {
@@ -1378,6 +1461,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
           WidgetsBinding.instance.addPostFrameCallback((_) {
             _afterLayoutScheduled = false;
             _reportSize();
+            _reportSlack();
             if (_composing != null) _updateImeRect();
           });
         }

@@ -5,7 +5,7 @@
 // `project_order`(사이드바 프로젝트 순서, 앱이 읽고 쓴다),
 // `pet`(펫 설정 객체, pet_settings.dart가 읽고 쓴다),
 // `language`("system" | "ko" | "en", 앱이 읽고 쓴다),
-// `update_check`(bool, 기본 true, 앱이 읽고 쓴다, DESIGN.md M6.6),
+// `update_check`(bool, 기본 true, 앱이 읽고 쓴다, DESIGN.md M6.6), `update_later`([나중에]를 누른 업데이트 단계 하나),
 // `jira_views`(`[{ site_id, name, jql }]`, 최대 30, 앱이 읽고 쓴다, DESIGN.md M6.5-J2),
 // `jira_detail_width`(Jira 상세 칸 폭 290~720, 끌어서 정함),
 // `jira_team_boards`(`{ site_id: [board id] }`, 사이트마다 최대 5, 앱이 읽고 쓴다, M6.5-J3),
@@ -24,6 +24,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart' show ThemeMode;
 
 import '../api/agent.dart';
+import '../api/launch_types.dart';
 import '../diag/diag_recorder.dart';
 import '../i18n/strings.dart';
 import '../state/default_agent.dart';
@@ -31,6 +32,7 @@ import '../state/jira_query.dart';
 import '../state/jira_team.dart';
 import '../state/jira_workspace.dart';
 import '../state/split_layout.dart';
+import '../state/view_prefs.dart';
 import '../update/release_notes.dart' show WhatsNewStore;
 import 'app_dir.dart';
 
@@ -111,7 +113,7 @@ File? settingsFile(Map<String, String> env, {bool? macos}) {
 }
 
 class SettingsStore
-    implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore, WhatsNewStore, AgentStore, CodexReviewStore, ClaudePermissionStore {
+    implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore, WhatsNewStore, AgentStore, CodexReviewStore, ClaudePermissionStore, ViewPrefsStore {
   SettingsStore(this.file);
   final saveFailed = ValueNotifier(false);
 
@@ -202,7 +204,8 @@ class SettingsStore
   /// `palette`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   Future<void> savePalette(PaletteChoice choice) => _save('palette', choice.wire);
 
-  bool get confirmExit => _read()?['confirm_exit'] != false;
+  bool get confirmExit => _read()?['confirm_exit'] == true;
+  bool get confirmTabStop => _read()?['confirm_tab_stop'] != false;
   bool get restoreTabs => _read()?['restore_tabs'] != false;
   int? get terminalTransparency => switch (_read()?['terminal_transparency']) {
     final int v when v >= 0 && v <= 100 => v,
@@ -240,6 +243,21 @@ class SettingsStore
       for (final e in (old ?? const <String, Object?>{}).entries)
         if (e.key != 'terminal_font_size') e.key: e.value,
       if (size != terminalFontDefault) 'terminal_font_size': size,
+    },
+  );
+
+  /// `terminal_scrollback`. 고를 수 있는 값이 아니면 기본.
+  int loadTerminalScrollback() => switch (_read()?['terminal_scrollback']) {
+    final int v when terminalScrollbackChoices.contains(v) => v,
+    _ => terminalScrollbackDefault,
+  };
+
+  /// `terminal_scrollback`만 바꾼다. 기본값이면 필드를 뺀다.
+  Future<void> saveTerminalScrollback(int lines) => _updateAll(
+    (old) => {
+      for (final e in (old ?? const <String, Object?>{}).entries)
+        if (e.key != 'terminal_scrollback') e.key: e.value,
+      if (lines != terminalScrollbackDefault) 'terminal_scrollback': lines,
     },
   );
 
@@ -287,6 +305,48 @@ class SettingsStore
         if (e.key.isNotEmpty) e.key: e.value.wire,
     },
   });
+
+  @override
+  bool loadBoardList() => _read()?['board_list'] == true;
+
+  @override
+  Future<void> saveBoardList(bool v) => _updateAll(
+    (old) => {
+      for (final e in (old ?? const <String, Object?>{}).entries)
+        if (e.key != 'board_list') e.key: e.value,
+      if (v) 'board_list': true,
+    },
+  );
+
+  @override
+  bool? loadRightPanel() => switch (_read()?['right_panel']) {
+    final bool v => v,
+    _ => null,
+  };
+
+  @override
+  Future<void> saveRightPanel(bool? v) => _updateAll(
+    (old) => {
+      for (final e in (old ?? const <String, Object?>{}).entries)
+        if (e.key != 'right_panel') e.key: e.value,
+      'right_panel': ?v,
+    },
+  );
+
+  @override
+  LaunchLocation loadLastLocation() => switch (_read()?['last_location']) {
+    'new_worktree' => LaunchLocation.newWorktree,
+    _ => LaunchLocation.mainFolder,
+  };
+
+  @override
+  Future<void> saveLastLocation(LaunchLocation location) => _updateAll(
+    (old) => {
+      for (final e in (old ?? const <String, Object?>{}).entries)
+        if (e.key != 'last_location') e.key: e.value,
+      if (location == LaunchLocation.newWorktree) 'last_location': location.wire,
+    },
+  );
 
   @override
   Agent loadLastAgent() => Agent.parse(_read()?['last_agent']);
@@ -357,6 +417,14 @@ class SettingsStore
 
   /// `update_check`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   Future<void> saveUpdateCheck(bool on) => _save('update_check', on);
+
+  /// 업데이트 말풍선에서 [나중에]를 누른 단계(`available:v1.5.0`, `ready:v1.5.0`). 그 단계는 다시 띄우지 않는다.
+  String? loadUpdateLater() => switch (_read()?['update_later']) {
+    final String v => v,
+    _ => null,
+  };
+
+  Future<void> saveUpdateLater(String stage) => _save('update_later', stage);
 
   /// 마지막으로 본 새 기능 버전 (`whats_new_seen`, DESIGN.md M6.6 "새 기능"). 문자열이 아니면 null.
   @override
@@ -601,6 +669,10 @@ const terminalFontMin = 10;
 const terminalFontMax = 20;
 const terminalFontDefault = 13;
 
+/// 칸마다 보관하는 스크롤백 줄 수. 한 줄이 칸마다 16바이트라 123칸 1만 줄이면 터미널 하나에 약 20 MB다.
+const terminalScrollbackChoices = [5000, 10000, 25000, 50000];
+const terminalScrollbackDefault = 5000;
+
 enum LineSpacing {
   tight(1.05),
   normal(1.2),
@@ -636,15 +708,28 @@ class ThemeController extends ChangeNotifier {
     : _choice = _store.loadTheme(),
       _styles = _store._loadStyles(),
       _terminalFontSize = _store.loadTerminalFontSize(),
+      _terminalScrollback = _store.loadTerminalScrollback(),
       _spacing = _store.spacing,
       _terminalTransparency = _store.terminalTransparency,
       _performance = _store.performance,
       _showArt = _store.showArt,
       _restoreTabs = _store.restoreTabs,
-      _confirmExit = _store.confirmExit;
+      _confirmExit = _store.confirmExit,
+      _confirmTabStop = _store.confirmTabStop;
 
   bool _confirmExit;
   bool get confirmExit => _confirmExit;
+
+  /// 탭 ×·가운데 버튼으로 살아 있는 세션을 닫을 때 묻는다(orca, 확인창의 [다시 묻지 않기]로 끈다).
+  bool _confirmTabStop;
+  bool get confirmTabStop => _confirmTabStop;
+
+  Future<void> setConfirmTabStop(bool v) async {
+    if (_confirmTabStop == v) return;
+    _confirmTabStop = v;
+    notifyListeners();
+    await _store._save('confirm_tab_stop', v);
+  }
   bool _restoreTabs;
   bool get restoreTabs => _restoreTabs;
 
@@ -749,6 +834,17 @@ class ThemeController extends ChangeNotifier {
     _terminalFontSize = v;
     notifyListeners();
     await _store.saveTerminalFontSize(v);
+  }
+
+  int _terminalScrollback;
+  int get terminalScrollback => _terminalScrollback;
+
+  /// 새로 여는 터미널부터 쓴다. 고를 수 없는 값은 무시한다.
+  Future<void> setTerminalScrollback(int lines) async {
+    if (lines == _terminalScrollback || !terminalScrollbackChoices.contains(lines)) return;
+    _terminalScrollback = lines;
+    notifyListeners();
+    await _store.saveTerminalScrollback(lines);
   }
 }
 

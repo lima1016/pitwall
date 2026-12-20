@@ -32,6 +32,7 @@ import 'package:pitwall_app/ui/board_view.dart' show ServerDownView;
 import 'package:pitwall_app/ui/common.dart' show PwButton;
 import 'package:pitwall_app/ui/project_panels.dart';
 import 'package:pitwall_app/ui/sidebar.dart';
+import 'package:pitwall_app/ui/terminal_keep.dart' show TerminalKeep;
 import 'package:xterm2/xterm.dart' show TerminalView;
 import 'ui/terminal_typing.dart';
 
@@ -408,6 +409,9 @@ Future<FakeController> pumpApp(
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
+  // 숨은 탭 시간(TerminalKeep.hiddenFor)은 가짜 시계로 잰다.
+  TerminalKeep.now = () => tester.binding.clock.now();
+  addTearDown(() => TerminalKeep.now = DateTime.now);
   final c = FakeController();
   addTearDown(c.dispose);
   c.board.replace(projects, sessions);
@@ -527,12 +531,11 @@ void main() {
       tester,
       sessions: [session('zzzz9999', project: null, branch: null, status: Status.unknown)],
     );
-    // M6.0: 모르는 상태는 "완료" 묶음의 목록 줄. 브랜치가 없으면 뺀다.
-    final row = find.byKey(const ValueKey('row-zzzz9999'));
-    expect(find.descendant(of: row, matching: find.text(ko.status(Status.unknown))), findsOneWidget);
-    expect(find.descendant(of: row, matching: find.text(ko.projectsUnclassified)), findsOneWidget);
+    // 모르는 상태는 프로세스가 끝났는지 모르므로 카드로 둔다. 브랜치가 없으면 뺀다.
+    final card = find.byKey(const ValueKey('card-zzzz9999'));
+    expect(find.descendant(of: card, matching: find.text(ko.projectsUnclassified)), findsOneWidget);
     expect(find.text(ko.cardNoBranch), findsNothing);
-    // 사이드바 "미분류" 줄, 보드의 "미분류" 프로젝트 머리줄, 위 목록 줄의 메타
+    // 사이드바 "미분류" 줄, 보드의 "미분류" 프로젝트 머리줄, 위 카드의 메타
     expect(find.text(ko.projectsUnclassified), findsNWidgets(3));
     expect(find.descendant(of: find.byKey(const ValueKey('board-project--')), matching: find.text(ko.projectsUnclassified)), findsOneWidget);
   });
@@ -570,11 +573,24 @@ void main() {
     expect(find.text('feat/aaaa1111'), findsOneWidget);
   });
 
+  testWidgets('기본은 창 X에 묻지 않고 서버를 둔 채 닫는다 (orca·herdr)', (tester) async {
+    final sup = FakeSupervisor()..set(LaunchPhase.ready);
+    addTearDown(sup.dispose);
+    await pumpApp(tester, supervisor: sup, sessions: [session('run1', tag: 'run1')]);
+    final pending = tester.binding.handleRequestAppExit();
+    await tester.pumpAndSettle();
+    expect(find.text(ko.exitTitle(1)), findsNothing);
+    expect(await pending, AppExitResponse.exit);
+  });
+
   testWidgets('macOS 2배율 작은 창에서 종료를 취소하면 세션과 권한 요청이 남는다', (tester) async {
     final sup = FakeSupervisor()..set(LaunchPhase.ready);
     addTearDown(sup.dispose);
+    final theme = ThemeController(SettingsStore(null));
+    await theme.setConfirmExit(true);
     final c = await pumpApp(
       tester,
+      theme: theme,
       supervisor: sup,
       size: const Size(1800, 1200),
       sessions: [session('mac1', tag: 'mac1', status: Status.needsPermission, pending: answerable)],
@@ -727,14 +743,31 @@ void main() {
       expect(c.answers, [('obs33333', Decision.deny, '안 돼요')]);
     });
 
-    testWidgets('탭 ×(세션 중지)는 확인창 없이 바로 1건 (orca처럼, 2026-12-03)', (tester) async {
+    testWidgets('탭 ×(세션 중지)는 확인창에서 [중지]를 눌러야 1건 (orca처럼)', (tester) async {
       final c = await pumpApp(tester, sessions: [session('tag-3', tag: 'tag-3')]);
       await tester.tap(find.text('feat/tag-3'));
       await tester.pump();
       await tester.tap(find.byTooltip(ko.sessionStop));
       await tester.pumpAndSettle();
-      expect(find.text(ko.stopConfirm('feat/tag-3')), findsNothing);
+      expect(find.text(ko.stopConfirm('feat/tag-3')), findsOneWidget);
+      expect(c.stops, isEmpty);
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
       expect(c.stops, ['tag-3']);
+    });
+
+    testWidgets('탭 × 확인창을 띄운 사이 세션이 끝나면 중지하지 않고 끝난 세션처럼 닫는다', (tester) async {
+      final c = await pumpApp(tester, sessions: [session('tag-3', tag: 'tag-3')]);
+      await tester.tap(find.text('feat/tag-3'));
+      await tester.pump();
+      await tester.tap(find.byTooltip(ko.sessionStop));
+      await tester.pumpAndSettle();
+      c.board.apply(SessionUpserted(session('tag-3', tag: 'tag-3', status: Status.ended)));
+      c.debugSet();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+      expect(c.stops, isEmpty);
+      expect(c.dismissals, ['tag-3']);
     });
   });
 
@@ -910,6 +943,7 @@ void main() {
       addTearDown(sup.dispose);
       final theme = ThemeController(SettingsStore(null));
       await theme.setChoice(ThemeChoice.light);
+      await theme.setConfirmExit(true);
       final owned = session('tag-9', tag: 'tag-9', status: Status.needsPermission, pending: answerable);
       final c = await pumpApp(tester, sessions: [owned], theme: theme, supervisor: sup);
 

@@ -438,6 +438,21 @@ impl Attached {
         }
     }
 
+    /// 세션 안 연결(`caller`)이 attach해 둔 터미널 중 그새 남의 팀 리더가 된 것을 뗀다(attach 때와 같은 규칙).
+    /// 뗀 터미널의 현재 id들.
+    fn drop_foreign_leaders(&mut self, st: &AppState, me: Uuid) -> Vec<String> {
+        let gone: Vec<Uuid> = self
+            .tasks
+            .keys()
+            .copied()
+            .filter(|t| foreign_leader(st, me, *t))
+            .collect();
+        gone.into_iter()
+            .filter_map(|t| self.tasks.remove(&t))
+            .map(|f| f.id.borrow().clone())
+            .collect()
+    }
+
     /// 보드 이벤트를 놓쳤을 때: 현재 id를 보드에서 다시 읽는다.
     fn refresh_ids(&self, board: &Board) {
         for (tag, f) in &self.tasks {
@@ -460,12 +475,45 @@ fn set_id(tx: &watch::Sender<String>, id: &str) {
     });
 }
 
+/// `target`이 세션 `me`가 아닌 팀 리더의 터미널인지. 세션 안에서는 이런 터미널을 보지 못한다:
+/// 리더 권한 안내의 확인 코드가 거기에만 있다(DESIGN.md 4.9, 7장 12).
+fn foreign_leader(st: &AppState, me: Uuid, target: Uuid) -> bool {
+    target != me
+        && st
+            .teams
+            .team_of(target)
+            .is_some_and(|t| t.leader == Some(target))
+}
+
+/// 세션 안 연결에서 남의 리더가 된 터미널을 떼고 `pty.attach_failed`로 알린다. 소켓이 끊겼으면 false.
+async fn detach_foreign_leaders(
+    socket: &mut WebSocket,
+    st: &AppState,
+    attached: &mut Attached,
+    caller: Option<Uuid>,
+) -> bool {
+    let Some(me) = caller else {
+        return true;
+    };
+    for id in attached.drop_foreign_leaders(st, me) {
+        let text = serde_json::json!({
+            "type": "pty.attach_failed", "session_id": id, "error": "from_session"
+        });
+        if !send_text(socket, text.to_string()).await {
+            return false;
+        }
+    }
+    true
+}
+
 /// 권한에 답할 수 있는 `/ws` 연결(앱) 수를 센다(Jira 알림 폴러, 권한 대기가 본다). CLI 연결은 세지 않는다.
 /// 연결이 끝나면 줄인다.
 /// 마지막 연결이 끝나면 보드에서 답을 기다리던 권한 요청을 결정 없이 만료시킨다 (DESIGN.md 4.4).
+/// 리더가 답할 수 있는 팀원 요청은 남긴다(4.9).
 struct ClientCount {
     count: Arc<AtomicUsize>,
     board: Arc<Board>,
+    teams: Arc<pitwall_core::team::TeamHub>,
 }
 
 impl ClientCount {
@@ -474,6 +522,7 @@ impl ClientCount {
         ClientCount {
             count: st.ws_clients.clone(),
             board: st.board.clone(),
+            teams: st.teams.clone(),
         }
     }
 }
@@ -481,8 +530,11 @@ impl ClientCount {
 impl Drop for ClientCount {
     fn drop(&mut self) {
         if self.count.fetch_sub(1, Ordering::SeqCst) == 1 {
+            let teams = &self.teams;
             self.board
-                .expire_waiting_permissions(jiff::Timestamp::now());
+                .expire_waiting_permissions(jiff::Timestamp::now(), |id| {
+                    teams.leader_can_answer(id)
+                });
         }
     }
 }
@@ -517,11 +569,19 @@ async fn run(mut socket: WebSocket, st: AppState, ui: bool, caller: Option<Uuid>
                     if !send_text(&mut socket, text).await {
                         return;
                     }
+                    // 리더는 세션을 보드에 넣은 뒤에 정해진다: 그 사이 attach한 것도 뗀다.
+                    if matches!(*event, BoardEvent::TeamUpserted { .. })
+                        && !detach_foreign_leaders(&mut socket, &st, &mut attached, caller).await
+                    {
+                        return;
+                    }
                 }
                 // 너무 밀렸으면 전체 상태를 다시 보낸다.
                 Ok(FeedItem::Resync) | Err(RecvError::Lagged(_)) => {
                     attached.refresh_ids(&st.board);
-                    if !send_snapshot(&mut socket, &st).await {
+                    if !send_snapshot(&mut socket, &st).await
+                        || !detach_foreign_leaders(&mut socket, &st, &mut attached, caller).await
+                    {
                         return;
                     }
                 }
@@ -745,14 +805,10 @@ async fn handle_client(
     }
     match msg {
         ClientMessage::Attach { session_id } => {
-            // 세션 안에서는 남의 리더 터미널을 보지 못한다: 리더 권한 안내의 확인 코드가 거기에만 있다(4.9).
+            // 세션 안에서는 남의 리더 터미널을 보지 못한다.
             if let Some(me) = caller
                 && let Some(target) = st.board.owned_tag(&session_id)
-                && target != me
-                && st
-                    .teams
-                    .team_of(target)
-                    .is_some_and(|t| t.leader == Some(target))
+                && foreign_leader(st, me, target)
             {
                 let text = serde_json::json!({
                     "type": "pty.attach_failed", "session_id": session_id, "error": "from_session"

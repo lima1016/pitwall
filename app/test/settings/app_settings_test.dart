@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pitwall_app/api/launch_types.dart';
 import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/pet/pet_settings.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
@@ -30,6 +31,31 @@ void main() {
     file = File('${dir.path}${Platform.pathSeparator}pitwall${Platform.pathSeparator}app_settings.json');
   });
   tearDown(() => dir.deleteSync(recursive: true));
+
+  test('보드 목록 보기·오른쪽 패널: 기본값이면 키를 쓰지 않고, 바꾸면 다시 켜도 남는다', () async {
+    final store = SettingsStore(file);
+    expect(store.loadBoardList(), isFalse);
+    expect(store.loadRightPanel(), isNull);
+    await store.saveBoardList(true);
+    await store.saveRightPanel(false);
+    final again = SettingsStore(file);
+    expect(again.loadBoardList(), isTrue);
+    expect(again.loadRightPanel(), isFalse);
+    await again.saveBoardList(false);
+    await again.saveRightPanel(null);
+    final text = file.readAsStringSync();
+    expect(text, isNot(contains('board_list')));
+    expect(text, isNot(contains('right_panel')));
+  });
+
+  test('새 세션 창 마지막 위치: 새 worktree만 키로 남고, 메인 폴더면 지운다', () async {
+    final store = SettingsStore(file);
+    expect(store.loadLastLocation(), LaunchLocation.mainFolder);
+    await store.saveLastLocation(LaunchLocation.newWorktree);
+    expect(SettingsStore(file).loadLastLocation(), LaunchLocation.newWorktree);
+    await store.saveLastLocation(LaunchLocation.mainFolder);
+    expect(file.readAsStringSync(), isNot(contains('last_location')));
+  });
 
   test('설정 파일 위치는 %APPDATA%\\pitwall\\app_settings.json, APPDATA가 없으면 null', () {
     final s = Platform.pathSeparator;
@@ -213,6 +239,52 @@ void main() {
       expect(t.terminalFontSize, terminalFontMin);
 
       await t.setTerminalFontSize(terminalFontDefault);
+      expect(jsonDecode(file.readAsStringSync()), {'theme': 'dark'});
+    });
+  });
+
+  group('terminal_scrollback', () {
+    late Directory dir;
+    late File file;
+    setUp(() {
+      dir = Directory.systemTemp.createTempSync('pitwall-scrollback');
+      file = File('${dir.path}/pitwall/app_settings.json');
+    });
+    tearDown(() => dir.deleteSync(recursive: true));
+
+    test('없거나 고를 수 있는 값이 아니면 기본 5천 줄', () {
+      expect(terminalScrollbackDefault, 5000);
+      expect(terminalScrollbackChoices, [5000, 10000, 25000, 50000]);
+      expect(SettingsStore(file).loadTerminalScrollback(), 5000);
+      file.parent.createSync(recursive: true);
+      for (final v in ['"10000"', '7000', '0', '-1', '10000.0', 'null']) {
+        file.writeAsStringSync('{"terminal_scrollback": $v}');
+        expect(SettingsStore(file).loadTerminalScrollback(), 5000, reason: v);
+      }
+      file.writeAsStringSync('{"terminal_scrollback": 25000}');
+      expect(SettingsStore(file).loadTerminalScrollback(), 25000);
+    });
+
+    test('ThemeController: 바꾸면 알리고 저장하며, 기본값이면 파일에서 뺀다', () async {
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync('{"theme": "dark"}');
+      final t = ThemeController(SettingsStore(file));
+      expect(t.terminalScrollback, 5000);
+      var told = 0;
+      t.addListener(() => told++);
+
+      await t.setTerminalScrollback(50000);
+      expect(t.terminalScrollback, 50000);
+      expect(told, 1);
+      expect(jsonDecode(file.readAsStringSync()), {'theme': 'dark', 'terminal_scrollback': 50000});
+      expect(ThemeController(SettingsStore(file)).terminalScrollback, 50000);
+
+      await t.setTerminalScrollback(50000);
+      await t.setTerminalScrollback(12345);
+      expect(told, 1, reason: '같은 값이나 고를 수 없는 값은 무시한다');
+      expect(t.terminalScrollback, 50000);
+
+      await t.setTerminalScrollback(terminalScrollbackDefault);
       expect(jsonDecode(file.readAsStringSync()), {'theme': 'dark'});
     });
   });

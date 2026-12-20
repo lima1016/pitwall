@@ -104,7 +104,6 @@ void startDiag(BuildContext context, [BoardController? controller]) {
       for (final e in values.entries) {
         final delta = e.value - (prev[e.key] ?? e.value);
         totals[e.key] = (totals[e.key] ?? 0) + delta;
-        if (delta > 0 && e.key == 'ignored') diag.note(Incident.hook, delta);
         if (delta > 0 && e.key == 'dropped') diag.note(Incident.queue, delta);
         if (delta > 0 && (e.key == 'failed' || e.key == 'write_errors')) diag.note(Incident.session, delta);
       }
@@ -130,7 +129,7 @@ void startDiag(BuildContext context, [BoardController? controller]) {
   diag.start(
     DiagEnv(
       appVersion: appVersion,
-      os: Platform.operatingSystemVersion,
+      os: osLabel(Platform.operatingSystemVersion),
       locale: Platform.localeName,
       dpr: MediaQuery.devicePixelRatioOf(context),
     ),
@@ -432,14 +431,30 @@ File? defaultTraceFile() {
 @visibleForTesting
 File? Function() traceFile = defaultTraceFile;
 
-/// 앱을 켤 때: 마지막으로 쓴 지 24시간 지난 터미널 출력 기록은 지운다(DESIGN.md 7장 10). 실패해도 넘어간다.
+/// 터미널 출력 기록을 두는 시간(DESIGN.md 7장 10).
+const traceTtl = Duration(hours: 24);
+
+/// 남은 시간 뒤 한 번 다시 보는 타이머. 테스트가 바꾼다.
+@visibleForTesting
+Timer Function(Duration, void Function()) traceTimer = Timer.new;
+Timer? _staleTrace;
+
+/// 마지막으로 쓴 지 24시간 지난 터미널 출력 기록은 지운다(DESIGN.md 7장 10). 실패해도 넘어간다.
+/// 앱을 켤 때와 기록을 쓴 뒤 부른다. 아직 안 지났으면 남은 시간 뒤에 한 번 다시 본다(앱을 며칠 켜 둬도 지운다).
 Future<void> deleteStaleTerminalTrace({DateTime? now}) async {
+  _staleTrace?.cancel();
+  _staleTrace = null;
   final file = traceFile();
   if (file == null) return;
   try {
     final stat = await file.stat();
     if (stat.type != FileSystemEntityType.file) return;
-    if ((now ?? DateTime.now()).difference(stat.modified) < const Duration(hours: 24)) return;
+    final left = traceTtl - (now ?? DateTime.now()).difference(stat.modified);
+    if (left > Duration.zero) {
+      _staleTrace?.cancel();
+      _staleTrace = traceTimer(left, () => unawaited(deleteStaleTerminalTrace()));
+      return;
+    }
     await file.delete();
   } on FileSystemException {
     return;
@@ -480,6 +495,7 @@ Future<void> saveTerminalTrace(DiagSummary s) async {
     s.tracePath = file.path;
     final kb = (trace.bytes + 1023) ~/ 1024;
     s.traceNote = 'terminal trace: ${file.path} (${kb}KB${trace.cut ? ', cut' : ''})';
+    unawaited(deleteStaleTerminalTrace());
   } on FileSystemException catch (e) {
     s.traceNote = 'terminal trace: save failed (${e.osError?.message ?? e.message})';
   }

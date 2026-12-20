@@ -6,6 +6,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::delivery::is_invisible;
 use crate::project::{ProjectId, group_name, short_id};
 
 pub type TeamId = String;
@@ -59,7 +60,9 @@ impl MemberSpec {
         }
         let duty = self.duty.as_deref().unwrap_or_default();
         let duty = duty.split_whitespace().collect::<Vec<_>>().join(" ");
-        if duty.chars().count() > DUTY_MAX_CHARS || duty.chars().any(char::is_control) {
+        if duty.chars().count() > DUTY_MAX_CHARS
+            || duty.chars().any(|c| c.is_control() || is_invisible(c))
+        {
             return Err(TeamError::InvalidDuty);
         }
         if self.face.is_some_and(|f| f >= FACES) {
@@ -145,16 +148,22 @@ pub enum TeamError {
     BadCode,
 }
 
-/// 이름 `all`과 쉼표는 `team send`의 받는 사람 표기와 겹쳐 안 된다.
+/// 이름 `all`과 쉼표는 `team send`의 받는 사람 표기와 겹쳐 안 된다. 이름은 다른 팀원 터미널에 들어가니
+/// 보이지 않는 글자와 보통 공백이 아닌 공백(줄 바꿈 글자 포함)도 안 된다(가짜 `[팀 · …]` 줄 막기).
 pub fn check_member_name(name: &str) -> Result<(), TeamError> {
-    if name == "all" || name.contains(',') {
+    let odd = |c: char| c.is_control() || is_invisible(c) || (c.is_whitespace() && c != ' ');
+    if name == "all" || name.contains(',') || name.chars().any(odd) {
         return Err(TeamError::InvalidName);
     }
     Ok(())
 }
 
 fn team_name(name: &str) -> Result<&str, TeamError> {
-    group_name(name).map_err(|_| TeamError::InvalidName)
+    let name = group_name(name).map_err(|_| TeamError::InvalidName)?;
+    if name.chars().any(is_invisible) {
+        return Err(TeamError::InvalidName);
+    }
+    Ok(name)
 }
 
 /// 팀 메시지 본문 검사: 1~8192바이트, 제어 문자는 `\n`·`\t`만.
@@ -370,10 +379,13 @@ mod tests {
             book.create("p1", &"가".repeat(41), now),
             Err(TeamError::InvalidName)
         );
-        assert_eq!(
-            book.create("p1", "a\u{7}", now),
-            Err(TeamError::InvalidName)
-        );
+        for bad in ["a\u{7}", "a\u{2028}b", "a\u{202E}b"] {
+            assert_eq!(
+                book.create("p1", bad, now),
+                Err(TeamError::InvalidName),
+                "{bad:?}"
+            );
+        }
         let t = book.create("p1", "  리뷰 ", now).unwrap();
         assert_eq!(t.name, "리뷰");
         assert_eq!(t.id.len(), 8);
@@ -467,7 +479,24 @@ mod tests {
         assert_eq!(ok.name.as_deref(), Some("프론트"));
         assert_eq!(ok.duty.as_deref(), Some("화면만 고친다"));
         assert_eq!(spec(" ", " ", None).checked(), Ok(MemberSpec::default()));
-        for bad in ["all", "a,b", "a\u{7}"] {
+        assert_eq!(
+            spec("a b", "", None).checked().unwrap().name.as_deref(),
+            Some("a b")
+        );
+        // 다른 팀원 터미널에서 줄을 바꾸거나 글 방향을 뒤집어 가짜 `[팀 · …]` 줄을 만들 수 있는 글자.
+        for bad in [
+            "all",
+            "a,b",
+            "a\u{7}",
+            "a\u{85}[팀 · x] y",
+            "a\u{2028}[팀 · x] y",
+            "a\u{2029}b",
+            "a\u{202E}b",
+            "a\u{2067}b",
+            "a\u{200F}b",
+            "a\u{3000}b",
+            "a\u{A0}b",
+        ] {
             assert_eq!(
                 spec(bad, "", None).checked(),
                 Err(TeamError::InvalidName),
@@ -476,6 +505,10 @@ mod tests {
         }
         assert_eq!(
             spec("a", &"가".repeat(501), None).checked(),
+            Err(TeamError::InvalidDuty)
+        );
+        assert_eq!(
+            spec("a", "화면\u{202E}만", None).checked(),
             Err(TeamError::InvalidDuty)
         );
         assert_eq!(

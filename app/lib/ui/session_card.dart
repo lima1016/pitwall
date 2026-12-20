@@ -60,8 +60,12 @@ class SessionCard extends StatelessWidget {
     required this.onDismiss,
     this.now,
     this.live,
+    this.unseen = false,
   });
   final Session session;
+
+  /// 열어 보지 않은 완료(턴만 끝난 세션도 카드로 남는다). 이름 뒤 점.
+  final bool unseen;
 
   /// null이면 미분류
   final String? projectName;
@@ -114,6 +118,7 @@ class SessionCard extends StatelessWidget {
                         ),
                       ),
                     ),
+                    if (unseen) ...[const SizedBox(width: 6), UnseenDot(key: ValueKey('unseen-${s.key}'))],
                   ],
                 ),
               ],

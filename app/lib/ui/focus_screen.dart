@@ -7,6 +7,7 @@
 // 권한 응답은 칸 안 버튼을 눌렀을 때만 보낸다.
 // 앱 자체 단축키는 두지 않는다. 키는 모두 Claude Code(터미널)로 간다 (13장 2026-12-01).
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart' show GestureBinding, PointerScrollEvent, PointerSignalEvent;
@@ -33,7 +34,8 @@ import 'session_card.dart' show promptSnippet;
 import 'session_rename_dialog.dart';
 import 'slop_draggable.dart';
 import 'terminal_keep.dart' show TerminalKeep;
-import 'terminal_pane.dart' show tabShortcutDigit;
+import 'stop_confirm.dart' show confirmTabStop;
+import 'terminal_pane.dart' show TerminalFontScope, TerminalSlack, TerminalSlackScope, tabShortcutDigit;
 import 'title_bar.dart' show WindowDragArea;
 import 'top_bar.dart' show WindowStripScope, WindowStripTrailing;
 
@@ -41,7 +43,9 @@ import 'top_bar.dart' show WindowStripScope, WindowStripTrailing;
 const paneMinWidth = 240.0;
 const paneMinHeight = 140.0;
 
-const _dividerSize = 8.0;
+/// 칸 사이 선 굵기. 잡는 곳은 양쪽 칸 위로 [_dividerGrip]씩 더 넓다.
+const _dividerSize = 1.0;
+const _dividerGrip = 4.0;
 
 /// 칸 탭 줄 높이.
 const _tabsHeight = 36.0;
@@ -65,6 +69,9 @@ class _FocusScreenState extends State<FocusScreen> {
   SplitLayout? _bound;
   final _paneKeys = <int, GlobalKey>{};
   final _focusSink = FocusNode(debugLabel: 'focus-sink');
+
+  /// 터미널을 줄 높이로 나누고 남는 자투리. 아래 정보 줄이 이만큼 높아진다(터미널 안에 빈 띠가 남지 않게).
+  final _slack = TerminalSlack();
 
   /// 마지막으로 본 활성 칸과 그 세션. 바뀌면 키 포커스를 다시 맞춘다.
   (int, String?)? _lastActive;
@@ -100,6 +107,7 @@ class _FocusScreenState extends State<FocusScreen> {
     HardwareKeyboard.instance.removeHandler(_onTabKey);
     _bound?.removeListener(_relayout);
     _focusSink.dispose();
+    _slack.dispose();
     super.dispose();
   }
 
@@ -167,19 +175,19 @@ class _FocusScreenState extends State<FocusScreen> {
     Widget? trailing() => WindowStripTrailing.of(scope, height: _tabsHeight - 1, builder: (_, t) => t);
     Widget main(Widget? tabsTrailing) {
       _tabsTrailing = topRow || splitRow ? tabsTrailing : null;
+      // 위아래로 나누면 칸마다 높이가 달라 자투리를 한 줄이 다 받을 수 없다: 정보 줄은 기본 높이.
+      final slack = !_hasRows(_layout.root);
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(
-            child: Padding(
-              padding: EdgeInsets.all(_layout.isSplit ? S.s2 : 0),
-              child: _root(),
-            ),
-          ),
+          Expanded(child: slack ? TerminalSlackScope(slack: _slack, child: _root()) : _root()),
           // 아래 세션 정보 줄. 활성 칸의 활성 탭 세션.
           Padding(
             padding: EdgeInsets.only(right: _bodyInset),
-            child: FocusFooter(session: current, controller: c),
+            child: ValueListenableBuilder<double>(
+              valueListenable: _slack,
+              builder: (_, extra, _) => FocusFooter(session: current, controller: c, extraHeight: slack ? extra : 0),
+            ),
           ),
         ],
       );
@@ -272,7 +280,7 @@ class _FocusScreenState extends State<FocusScreen> {
                     if (opened)
                       Positioned(
                         // 나눈 화면은 오른쪽 위 칸 탭 줄(창 버튼)을 가리지 않게 그 아래부터.
-                        top: splitRow ? S.s2 + _tabsHeight : 0,
+                        top: splitRow ? _tabsHeight : 0,
                         bottom: 0,
                         right: 0,
                         child: DecoratedBox(
@@ -349,6 +357,13 @@ class _FocusScreenState extends State<FocusScreen> {
       ? Size(a.width + b.width + _dividerSize, math.max(a.height, b.height))
       : Size(math.max(a.width, b.width), a.height + b.height + _dividerSize);
 
+  /// 위아래로 나눈 곳이 있는가.
+  static bool _hasRows(SplitNode n) => switch (n) {
+    SplitLeaf() => false,
+    SplitBranch(:final axis, :final first, :final second) =>
+      axis == Axis.vertical || _hasRows(first) || _hasRows(second),
+  };
+
   Widget _node(SplitNode n) => switch (n) {
     SplitLeaf(:final id) => _pane(id),
     SplitBranch() => _branch(n),
@@ -363,16 +378,26 @@ class _FocusScreenState extends State<FocusScreen> {
       final minFirst = horizontal ? a.width : a.height, minSecond = horizontal ? z.width : z.height;
       double clamp(double r) => clampSplit(r, total, minFirst, minSecond);
       final first = total * clamp(b.ratio);
-      return Flex(
-        direction: b.axis,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      // 선은 1px, 잡는 곳은 양쪽 칸 위로 겹쳐 더 넓게.
+      final grip = SplitDivider(
+        axis: b.axis,
+        onDrag: (delta) => total <= 0 ? null : _layout.setRatio(b, clamp(clamp(b.ratio) + delta / total)),
+      );
+      return Stack(
         children: [
-          SizedBox(width: horizontal ? first : null, height: horizontal ? null : first, child: _node(b.first)),
-          SplitDivider(
-            axis: b.axis,
-            onDrag: (delta) => total <= 0 ? null : _layout.setRatio(b, clamp(clamp(b.ratio) + delta / total)),
+          Flex(
+            direction: b.axis,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(width: horizontal ? first : null, height: horizontal ? null : first, child: _node(b.first)),
+              const SizedBox(width: _dividerSize, height: _dividerSize),
+              Expanded(child: _node(b.second)),
+            ],
           ),
-          Expanded(child: _node(b.second)),
+          if (horizontal)
+            Positioned(left: first - _dividerGrip, top: 0, bottom: 0, child: grip)
+          else
+            Positioned(top: first - _dividerGrip, left: 0, right: 0, child: grip),
         ],
       );
     },
@@ -621,6 +646,13 @@ class _PaneTabsState extends State<_PaneTabs> {
           color: p.panel,
           border: Border(bottom: BorderSide(color: p.line)),
         ),
+        // 나눈 화면의 활성 칸: 탭 줄 위 2px 강조색 선(위에 겹쳐 그려 탭 자리는 그대로). 선은 늘 두고 색만 바꾼다:
+        // 붙였다 떼면 탭 줄 안이 다시 만들어져 칸을 누르며 연 [+] 메뉴가 닫힌다.
+        foregroundDecoration: BoxDecoration(
+          border: Border(
+            top: BorderSide(color: widget.split && widget.paneActive ? p.accent : Colors.transparent, width: 2),
+          ),
+        ),
         child: _windowRowWrap(
           Stack(
             children: [
@@ -844,23 +876,36 @@ class _PaneDropTargetState extends State<_PaneDropTarget> {
 }
 
 /// 탭 닫기. 탭 ×, 가운데 버튼, 메뉴의 닫기가 부르는 한 곳.
-/// owned 살아 있음 = 확인 없이 바로 중지(orca처럼, 2026-12-03), 끝남 = 보드에서 지우기, 그 밖(모르는 origin) = 탭만 닫기.
+/// owned 살아 있음 = 확인 뒤 중지(orca, [다시 묻지 않기]로 끄면 바로), 끝남 = 보드에서 지우기, 그 밖(모르는 origin) = 탭만 닫기.
 /// 닫은 탭은 다시 열 때([BoardController.openSession])까지 칸에 다시 붙지 않는다. 권한 응답은 보내지 않는다.
 Future<void> closeFocusTab(BuildContext context, BoardController c, Session s) async {
   // 잠든 탭: 서버에 없는 세션이다. 탭만 닫고 [기록] 탭 [끊김] 줄에는 남긴다.
   if (c.isSleeping(s.key)) return c.hideTab(s.key);
   if (s.canStop) {
     if (c.isStopping(s)) return;
-    // stop이 실패했으면(오류 배너, 연결 없음 포함) 탭을 남겨 다시 시도할 수 있게 한다.
+    final settings = TerminalFontScope.maybeOf(context);
+    if (settings == null || settings.confirmTabStop) {
+      final answer = await confirmTabStop(context, s);
+      if (answer == null) return;
+      if (answer.dontAsk) unawaited(settings?.setConfirmTabStop(false));
+      // 확인창을 띄운 사이 세션이 끝났거나 사라졌으면 지금 상태로 닫는다.
+      final now = c.board.byKey(s.key);
+      if (now == null || !now.canStop) return _closeEndedTab(c, now ?? s);
+      if (c.isStopping(now)) return;
+      // stop이 실패했으면(오류 배너, 연결 없음 포함) 탭을 남겨 다시 시도할 수 있게 한다.
+      if (await c.stopSession(now)) c.hideTab(now.key);
+      return;
+    }
     if (await c.stopSession(s)) c.hideTab(s.key);
     return;
   }
-  if (s.status.isFinished) {
-    c.hideTab(s.key);
-    await c.dismissSession(s);
-    return;
-  }
+  await _closeEndedTab(c, s);
+}
+
+/// 중지할 수 없는 탭 닫기: 끝남 = 보드에서 지우기, 그 밖 = 탭만 닫기.
+Future<void> _closeEndedTab(BoardController c, Session s) async {
   c.hideTab(s.key);
+  if (s.status.isFinished) await c.dismissSession(s);
 }
 
 /// 탭 × 툴팁: 닫으면 무슨 일이 생기는지 말한다.
@@ -987,7 +1032,6 @@ class _TabState extends State<_Tab> {
     final p = context.pal;
     final s = widget.session;
     final current = widget.current;
-    final waiting = s.status.isWaiting;
     final asleep = _asleep;
     final statusText = asleep ? L.tabSleeping : L.status(s.status);
     // 다른 탭의 ×는 자리만 차지한다(올렸을 때 탭 폭이 흔들리지 않게).
@@ -1035,7 +1079,15 @@ class _TabState extends State<_Tab> {
                 if (asleep)
                   Icon(Icons.bedtime_outlined, key: ValueKey('focus-tab-asleep-${s.key}'), size: 12, color: p.muted)
                 else
-                  StatusGlyph(key: ValueKey('focus-tab-status-${s.key}'), s.status, size: 12),
+                  // 안 본 점은 상태 아이콘 위에 얹는다(orca): 생기고 사라져도 탭 폭이 그대로다.
+                  Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      StatusGlyph(key: ValueKey('focus-tab-status-${s.key}'), s.status, size: 12),
+                      if (widget.unseen)
+                        Positioned(right: -3, top: -3, child: UnseenDot(key: ValueKey('unseen-tab-${s.key}'))),
+                    ],
+                  ),
                 const SizedBox(width: S.s1 + 2),
                 AgentLogo(s.agent, key: ValueKey('agent-logo-${s.key}'), size: 12),
                 const SizedBox(width: S.s1 + 1),
@@ -1045,22 +1097,11 @@ class _TabState extends State<_Tab> {
                     s.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: F.text(
-                      size: 12.5,
-                      weight: current ? 590 : 510,
-                      color: current ? p.fg : p.muted,
-                    ),
+                    // 굵기는 하나로: 고를 때 글자 폭이 바뀌면 옆 탭이 밀린다. 고른 탭은 배경·밑줄로 구분한다.
+                    style: F.text(size: 12.5, weight: 510, color: current ? p.fg : p.muted),
                   ),
                 ),
-                if (widget.unseen) ...[
-                  const SizedBox(width: S.s1 + 1),
-                  UnseenDot(key: ValueKey('unseen-tab-${s.key}')),
-                ],
-                // 대기 상태는 색만으로 구분하지 않게 라벨도 붙인다.
-                if (waiting) ...[
-                  const SizedBox(width: S.s1 + 2),
-                  Text(L.status(s.status), style: F.text(size: 11, weight: 590, color: p.hot)),
-                ],
+                // 상태 글자는 붙이지 않는다(모양 아이콘 + 툴팁, orca·herdr). 폭이 바뀌면 옆 탭이 밀린다.
                 const SizedBox(width: S.s1),
                 close,
               ],
@@ -1158,7 +1199,6 @@ class SplitPaneView extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.pal;
     final s = session;
-    final radius = BorderRadius.circular(split ? R.md : 0);
     return LayoutBuilder(
       builder: (context, box) {
         // 나누면 두 칸 모두 최소 크기 이상이어야 한다. 위아래는 새 칸에도 탭 줄이 붙는다.
@@ -1167,21 +1207,15 @@ class SplitPaneView extends StatelessWidget {
         return Listener(
           behavior: HitTestBehavior.translucent,
           onPointerDown: (_) => onActivate(),
-          child: ClipRRect(
-            borderRadius: radius,
-            child: DecoratedBox(
+          // 나눈 칸끼리는 맞붙고 1px 선으로만 나눈다(둥근 카드·테두리 없음). 활성 칸은 탭 줄 위 선.
+          child: DecoratedBox(
               // 비활성 칸은 바탕색을 살짝 덧칠한다. Opacity와 달리 칸마다 합성 레이어를 만들지 않는다.
               key: const ValueKey('pane-dim'),
               position: DecorationPosition.foreground,
-              decoration: BoxDecoration(
-                borderRadius: radius,
-                color: split && !active ? p.bg.withValues(alpha: _inactiveDim) : null,
-                border: split ? Border.all(color: p.line) : null,
-              ),
+              decoration: BoxDecoration(color: split && !active ? p.bg.withValues(alpha: _inactiveDim) : null),
               child: _DoneRing(
                 ringKey: ValueKey('pane-done-$paneId'),
                 on: done,
-                radius: radius,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -1228,7 +1262,6 @@ class SplitPaneView extends StatelessWidget {
               ),
               ),
             ),
-          ),
         );
       },
     );
@@ -1281,7 +1314,9 @@ class _WarmTabsState extends State<_WarmTabs> {
 
   bool _warmable(Session s) => s.origin is OwnedOrigin && !widget.controller.isSleeping(s.key);
 
-  ValueNotifier<int>? _capacity;
+  /// 붙여 둘 수([TerminalKeep.capacityChanged])와 숨은 시간이 다 된 탭([TerminalKeep.expired]).
+  /// 숨은 시간은 [TerminalKeep]이 잰다: 크게 보기를 떠나 이 칸이 사라져도 이어서 잰다.
+  Listenable? _keepChanged;
 
   @override
   void didChangeDependencies() {
@@ -1295,11 +1330,14 @@ class _WarmTabsState extends State<_WarmTabs> {
     _listenCapacity();
   }
 
+  TerminalKeep? _keep;
+
   void _listenCapacity() {
-    final n = TerminalKeep.of(widget.controller.pty).capacityChanged;
-    if (identical(n, _capacity)) return;
-    _capacity?.removeListener(_capacityChanged);
-    _capacity = n..addListener(_capacityChanged);
+    final keep = TerminalKeep.of(widget.controller.pty);
+    if (identical(keep, _keep)) return;
+    _keepChanged?.removeListener(_capacityChanged);
+    _keep = keep;
+    _keepChanged = Listenable.merge([keep.capacityChanged, keep.expired])..addListener(_capacityChanged);
   }
 
   void _capacityChanged() {
@@ -1308,7 +1346,7 @@ class _WarmTabsState extends State<_WarmTabs> {
 
   @override
   void dispose() {
-    _capacity?.removeListener(_capacityChanged);
+    _keepChanged?.removeListener(_capacityChanged);
     super.dispose();
   }
 
@@ -1323,11 +1361,12 @@ class _WarmTabsState extends State<_WarmTabs> {
     }
     final byKey = {for (final t in widget.tabs) t.key: t};
     _recent.removeWhere((k) => byKey[k] == null);
+    final keep = TerminalKeep.of(c.pty);
     final hidden = [
       for (final k in _recent)
-        if (k != current?.key && _warmable(byKey[k]!)) k,
+        if (k != current?.key && _warmable(byKey[k]!) && !keep.isExpired(k)) k,
     ];
-    final capacity = TerminalKeep.of(c.pty).capacity;
+    final capacity = keep.capacity;
     if (hidden.length > capacity) hidden.removeRange(0, hidden.length - capacity);
     _parked.removeWhere((k, _) => !hidden.contains(k));
 
@@ -1407,68 +1446,29 @@ class _SleepingPane extends StatelessWidget {
 }
 
 /// 끝났는데 안 본 칸의 테두리 (2026-12-12). 터미널 위에 겹쳐 그려 크기는 그대로다.
-/// 처음 세 번 숨 쉬듯 밝아졌다 흐려지고, 그 뒤에는 2px 선으로 남는다. 애니메이션은 그동안만 돈다.
-class _DoneRing extends StatefulWidget {
-  const _DoneRing({required this.ringKey, required this.on, required this.radius, required this.child});
+/// 움직이지 않는 2px 선이다. 끝남은 조용히 알린다(orca, 2026-12-20 숨쉬기 뺌).
+class _DoneRing extends StatelessWidget {
+  const _DoneRing({required this.ringKey, required this.on, required this.child});
 
   /// 테두리에 붙는 키. 이 위젯에 키를 바꿔 달면 칸 안(터미널)을 통째로 다시 만들어서 테두리 쪽에 단다.
   final Key ringKey;
   final bool on;
-  final BorderRadius radius;
   final Widget child;
 
   @override
-  State<_DoneRing> createState() => _DoneRingState();
-}
-
-class _DoneRingState extends State<_DoneRing> with SingleTickerProviderStateMixin {
-  late final _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 700));
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.on) _start();
-  }
-
-  @override
-  void didUpdateWidget(_DoneRing old) {
-    super.didUpdateWidget(old);
-    if (widget.on && !old.on) _start();
-    if (!widget.on) _pulse.stop();
-  }
-
-  void _start() {
-    _pulse.value = 0;
-    _pulse.repeat(reverse: true, count: 6).ignore();
-  }
-
-  @override
-  void dispose() {
-    _pulse.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final c = context.pal.ready;
     // 늘 같은 Stack: 테두리만 붙였다 뗀다(칸 안을 다시 만들지 않는다).
     return Stack(
       fit: StackFit.passthrough,
       children: [
-        widget.child,
-        if (widget.on)
+        child,
+        if (on)
           Positioned.fill(
-            key: widget.ringKey,
+            key: ringKey,
             child: IgnorePointer(
-              child: RepaintBoundary(
-                child: AnimatedBuilder(
-                  animation: _pulse,
-                  builder: (context, _) => DecoratedBox(
-                    decoration: BoxDecoration(
-                      borderRadius: widget.radius,
-                      border: Border.all(color: c.withValues(alpha: 1 - 0.65 * _pulse.value), width: 2),
-                    ),
-                  ),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  border: Border.all(color: context.pal.ready, width: 2),
                 ),
               ),
             ),
@@ -1478,7 +1478,7 @@ class _DoneRingState extends State<_DoneRing> with SingleTickerProviderStateMixi
   }
 }
 
-/// 칸 사이 경계선. 8px 잡기 영역, 가운데 짧은 손잡이. 올리거나 끄는 동안 전체 길이 accent 선과 크기 조절 커서.
+/// 칸 사이 경계선. 보이는 선은 1px, 잡는 곳은 양쪽 칸 위로 4px씩 더. 올리거나 끄는 동안 accent 2px 선과 크기 조절 커서.
 class SplitDivider extends StatefulWidget {
   const SplitDivider({super.key, required this.axis, required this.onDrag});
 
@@ -1516,24 +1516,23 @@ class _SplitDividerState extends State<SplitDivider> {
         onVerticalDragUpdate: horizontal ? null : (d) => widget.onDrag(d.delta.dy),
         onVerticalDragEnd: horizontal ? null : end,
         onVerticalDragCancel: horizontal ? null : cancel,
+        // 잡는 곳은 선 양쪽으로 [_dividerGrip]씩 칸 위에 겹친다. 보이는 선은 1px, 잡으면 강조색 2px.
         child: SizedBox(
-          width: horizontal ? _dividerSize : null,
-          height: horizontal ? null : _dividerSize,
-          // 강조되면 경계선 전체 길이. 무한대로 애니메이션하면 "Cannot interpolate between finite constraints and
-          // unbounded constraints"로 오류가 나서, 실제 길이(LayoutBuilder)를 쓴다.
+          width: horizontal ? _dividerSize + 2 * _dividerGrip : null,
+          height: horizontal ? null : _dividerSize + 2 * _dividerGrip,
+          // 무한대로 애니메이션하면 "Cannot interpolate between finite constraints and unbounded constraints"로
+          // 오류가 나서, 실제 길이(LayoutBuilder)를 쓴다.
           child: LayoutBuilder(
             builder: (context, box) {
               final full = horizontal ? box.maxHeight : box.maxWidth;
-              final long = hot && full.isFinite ? full : 28.0;
+              final long = full.isFinite ? full : 0.0;
+              final thick = hot ? 2.0 : _dividerSize;
               return Center(
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 120),
-                  width: horizontal ? (hot ? 2 : 3) : long,
-                  height: horizontal ? long : (hot ? 2 : 3),
-                  decoration: BoxDecoration(
-                    color: hot ? p.accent : p.line,
-                    borderRadius: BorderRadius.circular(R.pill),
-                  ),
+                  width: horizontal ? thick : long,
+                  height: horizontal ? long : thick,
+                  color: hot ? p.accent : p.line,
                 ),
               );
             },

@@ -16,7 +16,6 @@ class FakeShell implements DesktopShell {
   bool foreground = false;
   final titles = <String>[];
   final toasts = <ToastSpec>[];
-  int flashes = 0;
   int fronts = 0;
   void Function(String? key)? onClick;
 
@@ -24,8 +23,6 @@ class FakeShell implements DesktopShell {
   Future<bool> isForeground() async => foreground;
   @override
   Future<void> setTitle(String title) async => titles.add(title);
-  @override
-  Future<void> flash() async => flashes++;
   @override
   Future<void> bringToFront() async => fronts++;
   @override
@@ -48,8 +45,6 @@ class FailingShell extends FakeShell {
   Future<bool> isForeground() async => throw StateError('platform');
   @override
   Future<void> setTitle(String title) async => throw StateError('platform');
-  @override
-  Future<void> flash() async => throw StateError('platform');
   @override
   Future<void> bringToFront() async => throw StateError('platform');
   @override
@@ -116,6 +111,8 @@ void main() {
         prefsReads++;
         return prefs;
       },
+      settleDelay: Duration.zero,
+      cooldown: Duration.zero,
     );
   });
   tearDown(() {
@@ -141,7 +138,6 @@ void main() {
     c.board.replace(projects, [s('aaaa1111')]);
     await upsert(s('aaaa1111', status: Status.needsPermission));
     expect(shell.toasts, isEmpty);
-    expect(shell.flashes, 0);
     expect(shell.titles.last, windowTitle(1));
     expect(shell.menus.length, 2, reason: '달라지지 않으면 다시 보내지 않는다');
 
@@ -152,7 +148,7 @@ void main() {
     expect(shell.toasts.length, 1);
   });
 
-  test('창이 뒤에 있을 때 권한 요청: 알림 1건 + 깜빡임, 제목에 대기 수. 같은 요청 갱신은 다시 알리지 않는다', () async {
+  test('창이 뒤에 있을 때 권한 요청: 알림 1건, 제목에 대기 수. 같은 요청 갱신은 다시 알리지 않는다', () async {
     c.board.replace(projects, [s('aaaa1111')]);
     notifier.start();
     await settle();
@@ -161,7 +157,6 @@ void main() {
     await upsert(s('aaaa1111', status: Status.needsPermission));
     expect(shell.toasts.single.key, 'aaaa1111');
     expect(shell.toasts.single.title, 'app');
-    expect(shell.flashes, 1);
     expect(shell.titles.last, 'pitwall (1)');
 
     await upsert(s('aaaa1111', status: Status.needsPermission));
@@ -169,7 +164,6 @@ void main() {
     c.debugSet();
     await settle();
     expect(shell.toasts, hasLength(1));
-    expect(shell.flashes, 1);
 
     await upsert(s('aaaa1111'));
     expect(shell.titles.last, 'pitwall');
@@ -186,7 +180,70 @@ void main() {
     }
     await settle();
     expect(shell.toasts.single.body, L.notifyPermission);
-    expect(shell.flashes, 1);
+  });
+
+  test('상태가 1초 안에 다시 바뀌면 알리지 않는다. 1초 동안 그대로면 알린다 (herdr)', () async {
+    final slow = DesktopNotifier(controller: c, shell: shell, settleDelay: const Duration(milliseconds: 40));
+    addTearDown(slow.dispose);
+    c.board.replace(projects, [s('aaaa1111')]);
+    slow.start();
+    await settle();
+
+    await upsert(s('aaaa1111', status: Status.idle));
+    await upsert(s('aaaa1111'));
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(shell.toasts, isEmpty, reason: '잠깐 쉬었다 다시 작업하면 헛알림이 없다');
+
+    await upsert(s('aaaa1111', status: Status.idle));
+    expect(shell.toasts, isEmpty, reason: '기다리는 중');
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(shell.toasts.single.body, L.notifyDone);
+  });
+
+  testWidgets('1초 기다린 뒤의 화면으로 판단한다: 그 사이 연 세션은 알리지 않고, 떠난 세션은 알린다', (tester) async {
+    shell.foreground = true;
+    final slow = DesktopNotifier(controller: c, shell: shell, cooldown: Duration.zero);
+    addTearDown(slow.dispose);
+    c.board.replace(projects, [s('mine1111'), s('aaaa1111')]);
+    c.openSession(c.board.byKey('mine1111')!);
+    slow.start();
+
+    c.board.apply(SessionUpserted(s('aaaa1111', status: Status.idle)));
+    c.debugSet();
+    await tester.pump(const Duration(milliseconds: 300));
+    c.openSession(c.board.byKey('aaaa1111')!);
+    await tester.pump(const Duration(seconds: 1));
+    expect(shell.toasts, isEmpty, reason: '기다리는 사이 연 세션');
+
+    c.board.apply(SessionUpserted(s('aaaa1111', status: Status.needsInput)));
+    c.debugSet();
+    await tester.pump(const Duration(milliseconds: 300));
+    c.openSession(c.board.byKey('mine1111')!);
+    await tester.pump(const Duration(seconds: 1));
+    expect(shell.toasts.single.key, 'aaaa1111', reason: '기다리는 사이 떠난 세션');
+  });
+
+  test('같은 세션의 같은 종류 알림은 5초 안에 한 번만. 다른 종류·다른 세션은 막지 않는다 (orca)', () async {
+    var now = DateTime(2026, 12, 20, 9);
+    final cooled = DesktopNotifier(controller: c, shell: shell, settleDelay: Duration.zero, now: () => now);
+    addTearDown(cooled.dispose);
+    c.board.replace(projects, [s('aaaa1111'), s('bbbb2222')]);
+    cooled.start();
+    await settle();
+
+    await upsert(s('aaaa1111', status: Status.idle));
+    await upsert(s('aaaa1111'));
+    await upsert(s('aaaa1111', status: Status.idle));
+    expect(shell.toasts, hasLength(1), reason: '5초 안 같은 세션 완료');
+
+    await upsert(s('aaaa1111', status: Status.needsInput));
+    await upsert(s('bbbb2222', status: Status.idle));
+    expect(shell.toasts, hasLength(3), reason: '입력 대기와 다른 세션 완료는 따로');
+
+    now = now.add(const Duration(seconds: 5));
+    await upsert(s('aaaa1111'));
+    await upsert(s('aaaa1111', status: Status.idle));
+    expect(shell.toasts, hasLength(4), reason: '5초가 지나면 다시 알린다');
   });
 
   test('창 상태를 기다리다 음소거하면 전송을 중단한다', () async {
@@ -196,7 +253,6 @@ void main() {
     shell.onMute!();
     await settle();
     expect(shell.toasts, isEmpty);
-    expect(shell.flashes, 0);
   });
 
   test('제목은 대기 수가 바뀔 때만 다시 쓴다', () async {
@@ -215,7 +271,6 @@ void main() {
     notifier.start();
     await upsert(s('aaaa1111', status: Status.needsInput));
     expect(shell.toasts, isEmpty);
-    expect(shell.flashes, 0);
     expect(shell.titles.last, 'pitwall (1)');
   });
 
@@ -226,7 +281,6 @@ void main() {
     notifier.start();
     await upsert(s('aaaa1111', status: Status.needsInput));
     expect(shell.toasts.single.key, 'aaaa1111');
-    expect(shell.flashes, 0);
 
     await upsert(s('mine1111', status: Status.needsInput));
     expect(shell.toasts, hasLength(1), reason: '보고 있는 세션은 알리지 않는다');
@@ -271,7 +325,6 @@ void main() {
     expect(prefsReads, 0, reason: '알릴 일이 없으면 읽지 않는다');
     await upsert(s('a1', status: Status.needsInput));
     expect(shell.toasts, isEmpty);
-    expect(shell.flashes, 0);
     expect(prefsReads, 1);
 
     prefs = const NotifyPrefs(needsPermission: true, needsInput: true, done: true);
@@ -281,7 +334,12 @@ void main() {
 
   test('설정을 읽다 예외가 나면 기본값으로 알린다', () async {
     notifier.dispose();
-    notifier = DesktopNotifier(controller: c, shell: shell, loadPrefs: () => throw StateError('broken'));
+    notifier = DesktopNotifier(
+      controller: c,
+      shell: shell,
+      loadPrefs: () => throw StateError('broken'),
+      settleDelay: Duration.zero,
+    );
     notifier.start();
     await upsert(s('a1', status: Status.needsPermission));
     expect(shell.toasts, hasLength(1));
@@ -305,7 +363,6 @@ void main() {
     notifier.start();
     await upsert(s('mine1111', status: Status.needsInput));
     expect(shell.toasts.single.key, 'mine1111', reason: '대시보드에서는 세션이 화면에 없다');
-    expect(shell.flashes, 0);
   });
 
   test('Jira 화면을 보고 있으면 크게 보던 세션·보드 세션이라도 알린다', () async {

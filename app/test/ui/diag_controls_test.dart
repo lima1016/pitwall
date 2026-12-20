@@ -295,12 +295,22 @@ void main() {
 
   group('터미널 출력 기록 저장', () {
     late Directory dir;
+    final timers = <(Duration, void Function())>[];
     setUp(() async {
       dir = await Directory.systemTemp.createTemp('pitwall-trace-');
       traceFile = () => File('${dir.path}${Platform.pathSeparator}diag${Platform.pathSeparator}terminal.jsonl');
+      timers.clear();
+      traceTimer = (d, f) {
+        timers.add((d, f));
+        return Timer(const Duration(days: 365), () {});
+      };
     });
     tearDown(() async {
+      // 남은 타이머를 끈다. 기록 위치가 없으면 파일은 건드리지 않는다.
+      traceFile = () => null;
+      await deleteStaleTerminalTrace();
       traceFile = defaultTraceFile;
+      traceTimer = Timer.new;
       await dir.delete(recursive: true);
     });
 
@@ -388,6 +398,34 @@ void main() {
       expect(f.existsSync(), isFalse);
       // 파일이 없어도 조용히 넘어간다.
       await deleteStaleTerminalTrace(now: now);
+    });
+
+    test('앱을 켜 둔 채 24시간이 지나도 지운다: 남은 시간 뒤 한 번 다시 본다', () async {
+      final f = traceFile()!;
+      await f.parent.create(recursive: true);
+      await f.writeAsString('{}');
+      await f.setLastModified(DateTime.now().subtract(const Duration(hours: 23)));
+      await deleteStaleTerminalTrace();
+      expect(f.existsSync(), isTrue);
+      final (left, fire) = timers.single;
+      expect(left, lessThanOrEqualTo(const Duration(hours: 1)));
+      expect(left, greaterThan(const Duration(minutes: 59)));
+      // 그 시간이 지났다.
+      await f.setLastModified(DateTime.now().subtract(const Duration(hours: 25)));
+      fire();
+      for (var i = 0; i < 50 && f.existsSync(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(f.existsSync(), isFalse);
+      expect(timers, hasLength(1), reason: '지웠으면 다시 걸지 않는다');
+    });
+
+    test('기록을 쓰면 24시간 뒤에 지우도록 건다', () async {
+      await saveTerminalTrace(summaryWith('x'));
+      for (var i = 0; i < 50 && timers.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(timers.single.$1, greaterThan(const Duration(hours: 23)));
     });
 
     test('기록 위치를 모르거나 그 자리가 폴더면 아무것도 지우지 않는다', () async {

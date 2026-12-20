@@ -11,7 +11,7 @@ void main() {
     final c = NoticeCenter();
     addTearDown(c.dispose);
     c.show(n('a', actions: [NoticeAction('x', () {})]));
-    c.show(n('b'));
+    c.show(n('b', actions: [NoticeAction('y', () {})]));
     expect(c.current?.id, 'a');
     c.close('a');
     expect(c.current?.id, 'b');
@@ -23,8 +23,8 @@ void main() {
     final c = NoticeCenter();
     addTearDown(c.dispose);
     c.show(n('a', actions: [NoticeAction('x', () {})]));
-    c.show(n('b'));
-    c.show(AppNotice(id: 'a', title: '새 글'));
+    c.show(n('b', actions: [NoticeAction('y', () {})]));
+    c.show(AppNotice(id: 'a', title: '새 글', actions: [NoticeAction('x', () {})]));
     expect(c.current?.title, '새 글');
     expect(c.pending, 2);
   });
@@ -48,12 +48,11 @@ void main() {
   testWidgets('뒤에 기다리던 글자 알림은 앞으로 나온 뒤부터 시간을 잰다', (tester) async {
     final c = NoticeCenter(autoHide: const Duration(seconds: 6));
     addTearDown(c.dispose);
-    c.show(n('ask', actions: [NoticeAction('x', () {})]));
+    c.show(n('first'));
     c.show(n('text'));
-    await tester.pump(const Duration(seconds: 30));
-    c.close('ask');
+    await tester.pump(const Duration(seconds: 7));
     expect(c.current?.id, 'text');
-    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(seconds: 4));
     expect(c.current?.id, 'text');
     await tester.pump(const Duration(seconds: 2));
     expect(c.current, isNull);
@@ -78,5 +77,15 @@ void main() {
     c.addListener(() => notified++);
     c.close('none');
     expect(notified, 0);
+  });
+
+  testWidgets('버튼 있는 알림이 떠 있으면 새 글자 알림을 앞에 끼워 보이고, 시간이 지나면 원래 알림으로', (tester) async {
+    final c = NoticeCenter(autoHide: const Duration(seconds: 6));
+    addTearDown(c.dispose);
+    c.show(n('ask', actions: [NoticeAction('x', () {})]));
+    c.show(n('text'));
+    expect(c.current?.id, 'text', reason: '결과 알림이 묻히지 않는다');
+    await tester.pump(const Duration(seconds: 7));
+    expect(c.current?.id, 'ask');
   });
 }

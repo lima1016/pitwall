@@ -15,6 +15,7 @@ import 'package:pitwall_app/main.dart' show themeFor;
 import 'package:pitwall_app/pet/pet_anim.dart';
 import 'package:pitwall_app/pet/pet_figure.dart';
 import 'package:pitwall_app/pet/pet_mood.dart';
+import 'package:pitwall_app/pet/pet_settings.dart' show BuiltinPet;
 import 'package:pitwall_app/theme/tokens.dart';
 
 import 'pet_fixtures.dart';
@@ -35,6 +36,7 @@ Future<void> pumpFigure(
   double size = 96,
   bool reduce = false,
   bool visible = true,
+  BuiltinPet? crew,
 }) async {
   // 테스트 공통 설정은 플랫폼 "애니메이션 줄이기"를 켜 둔다(flutter_test_config.dart). 켜져 있으면
   // AnimationController가 forward를 빨리 끝내므로 실제 앱처럼 시간을 재려면 플랫폼 값도 맞춘다.
@@ -46,7 +48,7 @@ Future<void> pumpFigure(
         data: MediaQueryData(disableAnimations: reduce),
         child: TickerMode(
           enabled: visible,
-          child: Center(child: PetFigure(mood: mood, art: art, size: size)),
+          child: Center(child: PetFigure(mood: mood, art: art, size: size, crew: crew)),
         ),
       ),
     ),
@@ -351,6 +353,23 @@ void main() {
       final frames = await framesOver(tester, const Duration(seconds: 1));
       expect(frames, inInclusiveRange(21, 26));
     });
+
+    // 2026-12-20 측정: 작업 중 몽이를 화면 갱신마다(60장) 그리면 앱 CPU가 펫을 끈 때보다 코어 0.15개 더 들었고,
+    // 고리와 같은 박자(24장)로 그리면 절반쯤으로 줄었다. 사용자가 24장 움직임을 보고 골랐다.
+    for (final mood in [PetMood.working, PetMood.idle]) {
+      testWidgets('내장 펫(${mood.name})은 화면 갱신마다가 아니라 박자(1초에 24장 안팎)로 그린다', (tester) async {
+        setLife(tester, AppLifecycleState.resumed);
+        await pumpFigure(tester, mood: mood, crew: BuiltinPet.mong);
+        await tester.pump();
+        expect(debugPetClocksRunning, 1);
+        final before = debugPetFrameRequests;
+        const vsync = Duration(microseconds: 16667);
+        for (var t = Duration.zero; t < const Duration(seconds: 1); t += vsync) {
+          await tester.pump(vsync);
+        }
+        expect(debugPetFrameRequests - before, inInclusiveRange(18, 27));
+      });
+    }
 
     testWidgets('움직이는 SVG 없는 idle은 1초에 12장 안팎', (tester) async {
       await pumpFigure(tester);

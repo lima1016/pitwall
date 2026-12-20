@@ -14,7 +14,38 @@ import 'dart:async';
 import 'package:xterm2/xterm.dart';
 
 class FaintTerminal extends Terminal {
-  FaintTerminal({super.maxLines, super.windowsPtyMode, super.reflowEnabled});
+  FaintTerminal({super.maxLines, super.windowsPtyMode, super.reflowEnabled}) {
+    if (_live.length >= 64) _live.removeWhere((r) => r.target == null);
+    _live.add(WeakReference(this));
+  }
+
+  static final _live = <WeakReference<FaintTerminal>>[];
+
+  /// 스크롤백 줄 수. 처음에는 [maxLines].
+  late int _scrollback = maxLines;
+  int get scrollback => _scrollback;
+
+  /// 스크롤백 줄 수를 그 자리에서 바꾼다(설정 변경). 줄이면 오래된 줄부터 버리고, 늘리면 지금 줄을 그대로 둔다.
+  set scrollback(int lines) {
+    if (lines == _scrollback) return;
+    _scrollback = lines;
+    for (final b in [mainBuffer, altBuffer]) {
+      b.lines.maxLength = lines < viewHeight ? viewHeight : lines;
+    }
+    notifyListeners();
+  }
+
+  /// 진단: 살아 있는 터미널 수와 줄 버퍼 추정 크기(바이트, 칸 하나 16바이트 xterm2_core).
+  /// 버린 터미널은 GC 전까지 수에 남을 수 있지만 줄은 이미 비워 크기는 작다.
+  static (int, int) liveBuffers() {
+    _live.removeWhere((r) => r.target == null);
+    var bytes = 0;
+    for (final r in _live) {
+      final t = r.target!;
+      bytes += (t.mainBuffer.lines.length + t.altBuffer.lines.length) * t.viewWidth * 16;
+    }
+    return (_live.length, bytes);
+  }
 
   // 출력 해석 중 커서 위치 질의 등에 답하는 바이트는 키 입력과 구분한다.
   bool _reading = false;

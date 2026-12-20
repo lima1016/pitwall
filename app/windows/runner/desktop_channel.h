@@ -14,7 +14,7 @@
 #include <string>
 
 // 앱 창과 Windows 알림. 메서드 채널 "pitwall/desktop".
-// 앱 -> 런너: setTitle {title}, isForeground -> bool, flash, bringToFront,
+// 앱 -> 런너: setTitle {title}, isForeground -> bool, bringToFront,
 //             notify {key?, title, body} -> bool,
 //             processImageName {pid} -> string? (실행 파일 이름, DESIGN.md 7.2),
 //             processMemory {pid} -> int? (working set 바이트, DESIGN.md M6.9)
@@ -56,7 +56,6 @@ class DesktopChannel {
 
   bool IsForeground() const;
   void SetTitle(const std::wstring& title);
-  void Flash();
   void BringToFront();
   bool Notify(const std::wstring& title, const std::wstring& body,
               std::optional<std::string> key);

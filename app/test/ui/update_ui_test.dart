@@ -231,6 +231,25 @@ void main() {
     expect(find.text(ko.updateAvailable('v0.3.0')), findsOneWidget, reason: '점이 있으면 업데이트 칸을 바로 연다');
   });
 
+  testWidgets('[나중에]를 저장해 둔 버전은 앱을 켜도 말풍선 없이 ⚙ 점만. 새 버전이면 다시 뜬다', (tester) async {
+    // 저장 자체는 update_controller_test가 본다 (실제 파일 쓰기는 가짜 시계 밖에서 끝난다).
+    await tester.runAsync(() => SettingsStore(file).saveUpdateLater('available:v0.3.0'));
+    final again = make();
+    await again.checkNow();
+    await pumpApp(tester, update: again);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('notice-update-download')), findsNothing);
+    expect(find.byKey(const ValueKey('settings-update-dot')), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox()); // 앱을 끈다
+    tag = 'v0.4.0';
+    final newer = make();
+    await newer.checkNow();
+    await pumpApp(tester, update: newer);
+    await tester.pumpAndSettle();
+    expect(find.text(ko.updatePill('v0.4.0')), findsOneWidget);
+  });
+
   testWidgets('설치 스크립트로 깔지 않았으면 [업데이트]가 비활성이고 이유를 보인다', (tester) async {
     final u = make(installable: false);
     await u.checkNow();

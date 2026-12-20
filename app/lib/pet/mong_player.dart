@@ -8,7 +8,10 @@ import 'mong_motion.dart';
 import 'mong_sheet.dart';
 import 'pet_settings.dart';
 
-/// 한 마리당 현재 장과 다음 장만 보관한다. 전역 이미지 캐시에 큰 시트가 쌓이지 않게 한다.
+/// 몽이 동작과 앞뒤 연결 장면을 원화에서 매 프레임 그린다.
+///
+/// 미리 그린 큰 시트를 재생하면서 계속 디코딩해 GPU로 올리면 NVIDIA 드라이버가 죽었다(2026-12-20 크래시 덤프).
+/// 원화는 상태마다 한두 장이라 이미지 캐시에서 한 번만 읽고, 재생하는 동안에는 새로 읽지 않는다.
 class MongPlayer extends StatefulWidget {
   const MongPlayer({
     super.key,
@@ -31,136 +34,99 @@ class MongPlayer extends StatefulWidget {
   State<MongPlayer> createState() => _MongPlayerState();
 }
 
-typedef _Request = ({AssetBundle bundle, int pixels});
-
 class _MongPlayerState extends State<MongPlayer> {
-  _Request? _wanted;
   late List<MongStep> _steps;
-  int _index = 0;
+  final _streams = <String, (ImageStream, ImageStreamListener)>{};
   final _images = <String, ui.Image>{};
-  bool _loading = false;
-  String? _failed;
-
-  MongStep get _current => _steps[_index];
-  MongSheet? get _next => _index + 1 < _steps.length ? _steps[_index + 1].sheet : null;
+  ImageConfiguration? _config;
 
   @override
   void initState() {
     super.initState();
     _plan();
-    widget.clock.addListener(_tick);
   }
 
-  void _plan() {
-    _steps = MongSheet.timeline(widget.motion, continuing: widget.continuing);
-    _index = 0;
-  }
+  void _plan() => _steps = MongSheet.timeline(widget.motion, continuing: widget.continuing);
+
+  Set<String> get _needed => {for (final step in _steps) ...step.sheet.originals};
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _request();
+    final config = createLocalImageConfiguration(context);
+    if (_config?.bundle != config.bundle) _clear();
+    _config = config;
+    _resolve();
   }
 
   @override
   void didUpdateWidget(MongPlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.clock != oldWidget.clock) {
-      oldWidget.clock.removeListener(_tick);
-      widget.clock.addListener(_tick);
+    if (widget.motion != oldWidget.motion || widget.continuing != oldWidget.continuing) {
+      _plan();
+      _resolve();
     }
-    if (widget.motion != oldWidget.motion || widget.continuing != oldWidget.continuing) _plan();
-    _request();
   }
 
-  double get _time => widget.clock.value - widget.start;
-
-  void _request() {
-    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? View.of(context).devicePixelRatio;
-    final pixels = ((widget.size * dpr / 32).ceil() * 32).clamp(64, MongSheet.side);
-    final next = (bundle: DefaultAssetBundle.of(context), pixels: pixels);
-    if (_wanted != next) {
-      _clear();
-      _wanted = next;
+  void _resolve() {
+    final needed = _needed;
+    for (final path in _streams.keys.where((p) => !needed.contains(p)).toList()) {
+      _drop(path);
     }
-    _select();
-  }
-
-  void _tick() {
-    final t = _time;
-    if (t >= _current.end || (_index > 0 && t < _steps[_index - 1].end)) setState(_select);
-  }
-
-  bool _kept(String path) => path == _current.sheet.path || path == _next?.path;
-
-  void _select() {
-    final t = _time;
-    _index = _steps.indexWhere((s) => t < s.end);
-    if (_failed != null && !_kept(_failed!)) _failed = null;
-    _images.removeWhere((path, image) {
-      if (_kept(path)) return false;
-      image.dispose();
-      return true;
-    });
-    if (!_loading) _load();
-  }
-
-  Future<void> _load() async {
-    _loading = true;
-    // 파일 경로로 보관해 다음 동작으로 넘어갈 때 같은 연결 시트를 다시 읽지 않는다.
-    while (mounted) {
-      final key = _wanted!;
-      final sheet = _images.containsKey(_current.sheet.path) ? _next : _current.sheet;
-      if (sheet == null || _images.containsKey(sheet.path) || sheet.path == _failed) break;
-      ui.Image? image;
-      try {
-        image = await sheet.decode(key.bundle, key.pixels);
-      } catch (error) {
-        debugPrint('${sheet.path} $error');
-      }
-      if (!mounted || key != _wanted || !_kept(sheet.path)) {
-        image?.dispose();
-        continue;
-      }
-      if (image == null) {
-        _failed = sheet.path;
-        continue;
-      }
-      _images[sheet.path] = image;
-      if (sheet.path == _current.sheet.path) setState(() {});
+    for (final path in needed) {
+      if (_streams.containsKey(path)) continue;
+      final stream = AssetImage(path).resolve(_config!);
+      final listener = ImageStreamListener(
+        (info, _) {
+          if (!mounted) {
+            info.dispose();
+            return;
+          }
+          setState(() {
+            _images.remove(path)?.dispose();
+            _images[path] = info.image;
+          });
+        },
+        onError: (error, _) => debugPrint('$path $error'),
+      );
+      stream.addListener(listener);
+      _streams[path] = (stream, listener);
     }
-    _loading = false;
+  }
+
+  void _drop(String path) {
+    final entry = _streams.remove(path);
+    if (entry != null) entry.$1.removeListener(entry.$2);
+    _images.remove(path)?.dispose();
   }
 
   void _clear() {
-    for (final image in _images.values) {
-      image.dispose();
+    for (final path in _streams.keys.toList()) {
+      _drop(path);
     }
-    _images.clear();
-    _failed = null;
   }
 
   @override
   void dispose() {
-    widget.clock.removeListener(_tick);
     _clear();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final image = _images[_current.sheet.path];
-    if (image == null) return widget.fallback;
+    final needed = _needed;
+    if (!needed.every(_images.containsKey)) return widget.fallback;
+    final base = _steps.firstWhere((s) => s.sheet.link == null).sheet;
     return CustomPaint(
       size: Size.square(widget.size),
       painter: CrewPainter(
         pet: BuiltinPet.mong,
-        mood: _current.sheet.mood,
-        image: image,
+        mood: base.mood,
+        image: _images[base.originals.single]!,
         clock: widget.clock,
-        start: widget.start + _current.origin,
+        start: widget.start,
         mongMotion: widget.motion,
-        sheet: _current.sheet,
+        playback: MongPlayback(_steps, {for (final path in needed) path: _images[path]!}),
       ),
     );
   }

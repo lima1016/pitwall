@@ -134,6 +134,10 @@ class UpdateController extends ChangeNotifier {
   final SettingsStore _store;
   final ReleaseVersion current;
 
+  /// 말풍선 [나중에]를 누른 단계. 같은 단계는 다시 켜도 말풍선 없이 ⚙ 점만 남는다.
+  String? get laterStage => _store.loadUpdateLater();
+  Future<void> rememberLater(String stage) => _store.saveUpdateLater(stage);
+
   /// 앱 exe 폴더 = 설치 폴더. macOS는 번들 폴더(`…/pitwall.app`).
   final String installDir;
 

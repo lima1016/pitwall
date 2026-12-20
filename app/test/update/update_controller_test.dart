@@ -167,6 +167,13 @@ void main() {
     expect(make().autoCheck, isFalse);
   });
 
+  test('[나중에]를 누른 단계는 저장되어 다시 켠 컨트롤러도 안다', () async {
+    final c = make();
+    expect(c.laterStage, isNull);
+    await c.rememberLater('available:v0.3.0');
+    expect(make().laterStage, 'available:v0.3.0');
+  });
+
   testWidgets('자동 확인은 시작 5초 뒤 한 번', (tester) async {
     final c = make();
     c.scheduleAutoCheck();

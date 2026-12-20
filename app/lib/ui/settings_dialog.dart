@@ -26,10 +26,13 @@ import '../update/update_controller.dart';
 import '../update/version.dart';
 import 'accounts_section.dart';
 import 'common.dart';
+import 'dialog_kit.dart' show showConfirm;
 import 'codex_review_settings.dart';
 import 'diag_controls.dart';
 import 'hooks_connect.dart';
 import 'sketchbook.dart';
+import 'terminal_keep.dart' show TerminalKeep;
+import 'terminal_pane.dart' show TerminalPane;
 import 'theme_art.dart' show PanoramaArt, lakeAsset;
 import 'update_dialog.dart';
 import 'whats_new.dart';
@@ -50,6 +53,7 @@ Future<void> showSettingsDialog(
   WhatsNew? whatsNew,
   SettingsSection? section,
   Set<String>? expandVersions,
+  Future<void> Function()? onStopAll,
 }) => showDialog<void>(
   context: context,
   barrierColor: const Color(0x00000000),
@@ -63,6 +67,7 @@ Future<void> showSettingsDialog(
     whatsNew: whatsNew,
     section: section,
     expandVersions: expandVersions,
+    onStopAll: onStopAll,
   ),
 );
 
@@ -78,6 +83,7 @@ class SettingsDialog extends StatefulWidget {
     this.whatsNew,
     this.section,
     this.expandVersions,
+    this.onStopAll,
   });
   final BoardController controller;
   final ThemeController theme;
@@ -103,6 +109,9 @@ class SettingsDialog extends StatefulWidget {
   /// 새 기능 카드 [모두 보기]로 열 때 펼칠 버전. 있으면 기록까지 내려간다.
   final Set<String>? expandVersions;
 
+  /// [세션까지 모두 종료]. 앱이 띄운 서버일 때만 있다. 없으면 버튼도 없다.
+  final Future<void> Function()? onStopAll;
+
   @override
   State<SettingsDialog> createState() => _SettingsDialogState();
 }
@@ -116,28 +125,28 @@ class _SettingsDialogState extends State<SettingsDialog> {
   late final Map<SettingsSection, bool Function()> _changed;
   late final Map<SettingsSection, bool Function()> _canReset;
   late Map<String, bool> _overrides;
-  late final (int, LineSpacing, int?) _initialTerminal;
+  late final (int, LineSpacing, int?, int) _initialTerminal;
 
   @override
   void initState() {
     super.initState();
     // 기본값과 달리 창을 열기 전의 사용자 선택과 알림 상속 여부까지 기억한다.
     final t = widget.theme;
-    _initialTerminal = (t.terminalFontSize, t.spacing, t.terminalTransparency);
-    final general = (t.confirmExit, t.restoreTabs, widget.language?.choice);
+    _initialTerminal = (t.terminalFontSize, t.spacing, t.terminalTransparency, t.terminalScrollback);
+    final general = (t.confirmExit, t.confirmTabStop, t.restoreTabs, widget.language?.choice);
     final appearance = (t.choice, t.styles, t.showArt);
     final performance = t.performance;
     final notifications = _store.loadNotifyOverrides();
     final prefs = _notifyPrefs;
     _overrides = {...notifications};
     _changed = {
-      SettingsSection.general: () => general != (t.confirmExit, t.restoreTabs, widget.language?.choice),
+      SettingsSection.general: () => general != (t.confirmExit, t.confirmTabStop, t.restoreTabs, widget.language?.choice),
       SettingsSection.appearance: () => appearance != (t.choice, t.styles, t.showArt),
       SettingsSection.performance: () => performance != t.performance,
       SettingsSection.notify: () => !mapEquals(notifications, _overrides),
     };
     _canReset = {
-      SettingsSection.general: () => !t.confirmExit || !t.restoreTabs ||
+      SettingsSection.general: () => t.confirmExit || !t.confirmTabStop || !t.restoreTabs ||
           (widget.language?.choice ?? LanguageChoice.system) != LanguageChoice.system,
       SettingsSection.appearance: () => t.choice != ThemeChoice.system || t.styles != defaultStyles ||
           !t.showArt,
@@ -147,8 +156,9 @@ class _SettingsDialogState extends State<SettingsDialog> {
     _undo = {
       SettingsSection.general: () {
         t.setConfirmExit(general.$1);
-        t.setRestoreTabs(general.$2);
-        if (general.$3 case final choice?) widget.language?.setChoice(choice);
+        t.setConfirmTabStop(general.$2);
+        t.setRestoreTabs(general.$3);
+        if (general.$4 case final choice?) widget.language?.setChoice(choice);
       },
       SettingsSection.appearance: () {
         t.setChoice(appearance.$1);
@@ -201,7 +211,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
     final query = _search.text.trim();
     if (query.isEmpty) return true;
     final words = switch (s) {
-      SettingsSection.general => '${L.languageLabel} ${L.restoreTabs} ${L.confirmExit}',
+      SettingsSection.general => '${L.languageLabel} ${L.restoreTabs} ${L.confirmExit} ${L.confirmTabStop} ${L.exitStopAll} ${L.stopAllHint}',
       SettingsSection.appearance => [
         L.themeLabel,
         L.settingsGroupAppearance,
@@ -220,12 +230,12 @@ class _SettingsDialogState extends State<SettingsDialog> {
         L.themeLight,
         L.themeSystem,
       ].join(' '),
-      SettingsSection.terminal => '${L.terminalFontLabel} ${L.lineSpacing} ${L.terminalTransparency}',
+      SettingsSection.terminal => '${L.terminalFontLabel} ${L.lineSpacing} ${L.terminalTransparency} ${L.terminalScrollback}',
       SettingsSection.claude =>
         'Claude Code Codex GitHub GitLab Jira ${L.settingsAccounts} ${L.agentDefault} ${L.codexReviewTitle}',
       SettingsSection.notify =>
         '${L.settingsNotifyPermission} ${L.settingsNotifyInput} ${L.settingsNotifyDone} ${L.settingsTestNotice} ${L.settingsJiraNotify}',
-      SettingsSection.performance => '${L.modeEco} ${L.modeBalanced} ${L.modeSmooth} ${L.hiddenTabs} ${L.idlePause}',
+      SettingsSection.performance => '${L.modeEco} ${L.modeBalanced} ${L.modeSmooth} ${L.hiddenTabs}',
       SettingsSection.update => '${L.updateAuto} ${L.whatsNewTitle}',
       _ => '',
     };
@@ -518,7 +528,8 @@ class _SettingsDialogState extends State<SettingsDialog> {
     final theme = widget.theme;
     switch (_section) {
       case SettingsSection.general:
-        theme.setConfirmExit(true);
+        theme.setConfirmExit(false);
+        theme.setConfirmTabStop(true);
         theme.setRestoreTabs(true);
         widget.language?.setChoice(LanguageChoice.system);
       case SettingsSection.notify:
@@ -542,12 +553,15 @@ class _SettingsDialogState extends State<SettingsDialog> {
       SettingsSection.claude => _claude(),
       SettingsSection.notify => _notify(),
       SettingsSection.appearance => _appearance(),
-      SettingsSection.terminal => _terminal(),
+      SettingsSection.terminal => ValueListenableBuilder<int>(valueListenable: TerminalPane.shownCount, builder: (_, _, _) => _terminal()),
       SettingsSection.performance => _performance(),
       SettingsSection.update => _updateSection(widget.update!),
       SettingsSection.developer => _developer(),
     };
   }
+
+  /// [세션까지 모두 종료]가 도는 중.
+  bool _stoppingAll = false;
 
   Widget _general() {
     final lang = widget.language;
@@ -584,6 +598,42 @@ class _SettingsDialogState extends State<SettingsDialog> {
               first: lang == null,
             ),
             _option('confirm', L.confirmExit, L.confirmHint, widget.theme.confirmExit, widget.theme.setConfirmExit),
+            _option(
+              'tab-stop',
+              L.confirmTabStop,
+              L.confirmTabStopHint,
+              widget.theme.confirmTabStop,
+              widget.theme.setConfirmTabStop,
+            ),
+            if (widget.onStopAll case final stopAll?)
+              _SettingRow(
+                title: L.exitStopAll,
+                hint: L.stopAllHint,
+                control: PwButton(
+                  key: const ValueKey('settings-stop-all'),
+                  label: _stoppingAll ? L.stopAllRunning : L.exitStopAll,
+                  kind: ButtonKind.danger,
+                  // 세션을 하나씩 끄는 동안은 다시 누를 수 없다.
+                  onPressed: _stoppingAll
+                      ? null
+                      : () async {
+                          final ok = await showConfirm(
+                            context,
+                            title: L.stopAllTitle,
+                            body: L.stopAllBody,
+                            confirmLabel: L.exitStopAll,
+                            danger: true,
+                          );
+                          if (!ok || !mounted || _stoppingAll) return;
+                          setState(() => _stoppingAll = true);
+                          try {
+                            await stopAll();
+                          } finally {
+                            if (mounted) setState(() => _stoppingAll = false);
+                          }
+                        },
+                ),
+              ),
           ],
         ),
       ],
@@ -626,7 +676,12 @@ class _SettingsDialogState extends State<SettingsDialog> {
       _SettingRow(
         first: true,
         title: L.hiddenTabs,
-        hint: L.hiddenHint,
+        hint: L.performanceHint(
+          // 스크롤백이 길면 실제로 붙여 두는 수가 준다.
+          TerminalKeep.capacityFor(widget.theme.performance.keep, widget.theme.terminalScrollback),
+          widget.theme.performance.seconds,
+          slowOutput: widget.theme.performance != PerformanceMode.smooth,
+        ),
         control: Segmented<PerformanceMode>(
           keyPrefix: 'speed',
           semanticPrefix: L.performance,
@@ -637,11 +692,6 @@ class _SettingsDialogState extends State<SettingsDialog> {
               SegmentOption(m, '${[L.modeEco, L.modeBalanced, L.modeSmooth][m.index]} · ${m.keep}', id: m.name),
           ],
         ),
-      ),
-      _SettingRow(
-        title: L.idlePause,
-        hint: L.idleHint(widget.theme.performance.seconds),
-        control: Icon(Icons.timer_outlined, color: context.pal.brand, size: 19),
       ),
     ],
   );

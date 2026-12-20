@@ -108,6 +108,7 @@ abstract class Strings {
   String get sessionStopping;
   String stopConfirm(String name);
   String get stopConfirmButton;
+  String get dontAskAgain;
   String stopFailed(String m);
   String get sessionDismiss;
   String dismissFailed(String m);
@@ -220,6 +221,18 @@ abstract class Strings {
   String teamDelivery(DeliveryState s);
   String teamClock(DateTime t);
   String teamJoined(String name);
+  String teamLeft(String name);
+  String get teamPlanNewLabel;
+  String get teamPlanAdd;
+  String get teamPlanAddName;
+  String get teamPlanAddDuty;
+  String get teamPlanAddOk;
+  String get teamPlanReplan;
+  String get teamPlanReplanHint;
+  String teamReplanText(List<String> removed, List<String> added);
+  String get teamStampLeft;
+  String get teamStampEnded;
+  String teamMemberEnded(String name);
   String get teamIdle;
 
   /// 팀원이 하는 일 한 줄: [file] 고치는·읽는 중, 명령 돌리는·찾는 중, 그 밖.
@@ -491,8 +504,6 @@ abstract class Strings {
   String get languageKo;
   final languageEn = 'English';
 
-  String waitingCount(int n);
-
   // 서버 자동 실행·종료
   String get serverChecking;
   String get serverStarting;
@@ -509,6 +520,11 @@ abstract class Strings {
   String get exitKeep;
   String get exitStopAll;
   String get exitCancel;
+  String get stopAllHint;
+  String get stopAllTitle;
+  String get stopAllBody;
+  String get stopAllFailed;
+  String get stopAllRunning;
 
   // Windows 알림
   String get notifyPermission;
@@ -1055,11 +1071,14 @@ abstract class Strings {
   String get restoreHint;
   String get confirmExit;
   String get confirmHint;
+  String get confirmTabStop;
+  String get confirmTabStopHint;
   String get appearance;
   String get settingsSearch;
   String get terminalSettings;
   String get lineSpacing;
   String get terminalTransparency;
+  String get terminalScrollback;
   String get terminalArtOff;
   String get spacingTight;
   String get spacingNormal;
@@ -1071,10 +1090,8 @@ abstract class Strings {
   String get modeEco;
   String get modeBalanced;
   String get modeSmooth;
-  String get idlePause;
-  String idleHint(int seconds);
   String get hiddenTabs;
-  String get hiddenHint;
+  String performanceHint(int keep, int seconds, {required bool slowOutput});
   String get agentDefault;
   String get agentHint;
   String get terminalExample;
@@ -1146,7 +1163,6 @@ abstract class Strings {
   String get diagEventSlowApi;
   String get diagEventRestart;
   String get diagEventGap;
-  String get diagEventHook;
   String get diagEventQueue;
   String get diagEventFocus;
   String get diagEventResize;
@@ -1330,8 +1346,6 @@ abstract class Strings {
   String get turnTestNone;
   String turnChipTip(String test, int files);
   String get clearFinished;
-  String get clearFinishedTitle;
-  String clearFinishedBody(int n);
   String treeEnded(int n);
 
   /// 상태 배지 라벨.

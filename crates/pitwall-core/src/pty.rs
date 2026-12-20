@@ -682,11 +682,13 @@ impl PtyManager {
         self.get(tag).ok()?.pid
     }
 
-    /// `pid` 프로세스나 그 조상이 띄운 프로세스인 세션 tag (DESIGN.md 4.8, Codex hook 묶기).
+    /// `pid` 프로세스나 그 조상이 띄운 프로세스인 살아 있는 세션 tag (DESIGN.md 4.8, Codex hook 묶기).
+    /// 끝난 PTY의 pid는 다른 프로세스가 다시 쓸 수 있어 보지 않는다.
     /// 띄운 것이 없으면 프로세스 목록을 읽지 않는다.
     pub fn tag_of_process(&self, pid: u32) -> Option<Uuid> {
         let owners: HashMap<u32, Uuid> = lock(&self.shared.ptys)
             .iter()
+            .filter(|(_, p)| !p.exited())
             .filter_map(|(tag, p)| Some((p.pid?, *tag)))
             .collect();
         if owners.is_empty() {
@@ -2252,6 +2254,19 @@ mod tests {
         let got = done.recv_timeout(Duration::from_secs(5));
         drop(release);
         assert_eq!(got.expect("stats·remove가 닫기를 기다렸다"), (1, true));
+    }
+
+    /// 끝난 PTY의 pid는 주인으로 보지 않는다 (pid가 재사용되면 남의 hook이 끝난 탭에 붙는다).
+    #[test]
+    fn tag_of_process_skips_exited_pty() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = PtyManager::default();
+        let (program, args) = shell("exit 0");
+        let (tag, exited) = spawn(&m, spec(program, args, dir.path()));
+        let pid = m.pid(tag).expect("pid");
+        assert!(exited.recv_timeout(WAIT).unwrap());
+        assert!(m.contains(tag), "끝난 PTY는 목록에 남는다");
+        assert_eq!(m.tag_of_process(pid), None);
     }
 
     /// 오래 켜 두기 (DESIGN.md M6.7): 끝난 PTY는 상한까지만 남고 먼저 끝난 것부터 빠진다.

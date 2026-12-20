@@ -687,6 +687,23 @@ pub fn default_worktree_dir(project: &Path, branch: &str) -> PathBuf {
     }
 }
 
+/// 새 worktree를 만들 빈 자리: [`default_worktree_dir`]가 있으면(`feat/login`이 있는데 `fix/login`)
+/// `-2`, `-3`…을 붙인 첫 빈 이름. 100까지 다 있으면 기본 자리(만들기가 오류로 끝난다).
+pub fn free_worktree_dir(project: &Path, branch: &str) -> PathBuf {
+    let dir = default_worktree_dir(project, branch);
+    if !dir.exists() {
+        return dir;
+    }
+    (2..=100)
+        .map(|n| {
+            let mut name = dir.file_name().unwrap_or_default().to_owned();
+            name.push(format!("-{n}"));
+            dir.with_file_name(name)
+        })
+        .find(|d| !d.exists())
+        .unwrap_or(dir)
+}
+
 /// `git -C <project> worktree add -b <branch> <dir>` (메인 폴더 HEAD에서 갈라진다).
 pub fn add_worktree(project: &Path, dir: &Path, branch: &str) -> Result<(), GitError> {
     add_worktree_from(project, dir, branch, None)
@@ -1614,6 +1631,25 @@ pub(crate) mod tests {
             default_worktree_dir(p, "fix"),
             PathBuf::from("/work/app-fix")
         );
+    }
+
+    /// 마지막 조각이 같은 브랜치(`feat/login`, `fix/login`)는 `-2`, `-3`을 붙인 자리에 만든다.
+    #[test]
+    fn free_worktree_dir_skips_taken_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = init_repo(dir.path());
+        let first = free_worktree_dir(&repo, "feat/login");
+        assert_eq!(first, default_worktree_dir(&repo, "feat/login"));
+        add_worktree(&repo, &first, "feat/login").unwrap();
+        let second = free_worktree_dir(&repo, "fix/login");
+        assert_eq!(
+            second.file_name().unwrap(),
+            format!("{}-2", first.file_name().unwrap().to_string_lossy()).as_str()
+        );
+        add_worktree(&repo, &second, "fix/login").unwrap();
+        assert_eq!(current_branch(&second).as_deref(), Some("fix/login"));
+        let third = free_worktree_dir(&repo, "chore/login");
+        assert!(third.to_string_lossy().ends_with("-login-3"), "{third:?}");
     }
 
     #[test]

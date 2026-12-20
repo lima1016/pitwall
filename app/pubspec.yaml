@@ -2,7 +2,7 @@ name: pitwall_app
 description: "pitwall 데스크톱 앱 (Windows). pitwall 서버 REST/WebSocket API의 클라이언트."
 publish_to: 'none'
 
-version: 1.4.0+22
+version: 1.5.0+23
 
 environment:
   sdk: ^3.14.0
@@ -35,11 +35,13 @@ flutter:
     - assets/agents/codex.svg
     # 테마별 정적 프로필 (팀원 0~11, 나 = me)
     - assets/faces/
-    - assets/team.svg
+    - assets/team_bubble.svg
+    - assets/team_bubble_gp.svg
+    - assets/team_bubble_forest.svg
+    - assets/team_bubble_sketch.svg
+    - assets/team_hash.svg
     - macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_64.png
     - assets/pets/
-    - assets/mong/
-    - assets/mong/links/
   # 글꼴 (SIL OFL, 라이선스는 같은 폴더의 *-OFL.txt).
   # Pitwall Sans = Pretendard 1.3.9를 KS X 1001 한글 2350자 + 라틴·기호 + 앱 문구 글자로 줄인 것(pyftsubset).
   # OFL 예약 이름 때문에 이름을 바꿨다. 없는 한글은 Malgun Gothic으로 그린다.

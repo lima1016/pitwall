@@ -64,12 +64,15 @@ class NoticeCenter extends ChangeNotifier {
   void show(AppNotice n) {
     if (_disposed) return;
     final i = _queue.indexWhere((e) => e.id == n.id);
+    // 새 글자 알림은 버튼 있는 알림보다 앞에 선다: 결과가 묻히지 않고, 시간이 지나면 버튼 있는 알림이 돌아온다.
+    final sticky = n.sticky ? -1 : _queue.indexWhere((e) => e.sticky);
+    final at = i >= 0 ? i : (sticky >= 0 ? sticky : _queue.length);
     if (i >= 0) {
       _queue[i] = n;
     } else {
-      _queue.add(n);
+      _queue.insert(at, n);
     }
-    if (i == 0 || _queue.length == 1) _arm();
+    if (at == 0) _arm();
     notifyListeners();
   }
 

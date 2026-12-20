@@ -82,6 +82,55 @@ void main() {
     }
   });
 
+  test('서버 요청은 고정된 하위 경로까지 나눠 세고 식별자는 남기지 않는다', () {
+    final t = Timeline();
+    t.request(1, '/api/projects', 10, false);
+    t.request(1, '/api/projects/secret-a/git', 1500, false);
+    t.request(1, '/api/projects/secret-b/diff/file', 30, false);
+    t.request(1, '/api/projects/secret-c', 5, false);
+    t.request(1, '/api/sessions/secret-d/pr', 2700, false);
+    t.request(1, '/api/sessions/resumable/secret-e/resume', 40, false);
+    t.request(1, '/api/projects/secret-f/secret-g', 5, false);
+    expect(t.api.keys.toSet(), {
+      'projects',
+      'projects/git',
+      'projects/diff',
+      'sessions/pr',
+      'sessions/resumable',
+    });
+    expect(t.api['projects']![0], 3);
+    expect(t.api['projects/git']![2], 1500);
+  });
+
+  test('ws 메시지는 서버가 정한 종류별로 개수와 바이트를 세고, 그 밖의 글은 other로 묶는다', () {
+    final t = Timeline();
+    t.wsMessage('{"type":"pty.output","session_id":"secret-a","data":"AAAA"}');
+    t.wsMessage('{"type":"pty.output","session_id":"secret-b","data":"BB"}');
+    t.wsMessage('{"session":{"id":"secret-c"},"type":"session.upserted"}');
+    t.wsMessage('{"type":"Secret Text"}');
+    expect(t.wsTypes.keys.toSet(), {'pty.output', 'session.upserted', 'other'});
+    expect(t.wsTypes['pty.output']![0], 2);
+    expect(t.wsTypesText((b) => '${b}B'), startsWith('pty.output 2 ('));
+    expect(t.wsTypesText((b) => '${b}B'), isNot(contains('secret')));
+  });
+
+  test('터미널 줄 버퍼 추정치는 가장 컸던 때를 요약에 남긴다', () {
+    r.start(_env);
+    final s = r.stop()!;
+    expect(s.toText(), isNot(contains('term buffers')));
+    s
+      ..termBufferMaxBytes = 3 * 1024 * 1024
+      ..termBufferMaxCount = 2;
+    expect(s.toText(), contains('term buffers max 3.0MB'));
+    expect(s.toText(), contains('(terms 2)'));
+  });
+
+  test('빌드 22000 이상이면 Windows 11로 적는다', () {
+    expect(osLabel('"Windows 10 Home" 10.0 (Build 26100)'), '"Windows 11 Home" 10.0 (Build 26100)');
+    expect(osLabel('"Windows 10 Enterprise" 10.0 (Build 19045)'), '"Windows 10 Enterprise" 10.0 (Build 19045)');
+    expect(osLabel('Version 15.1 (Build 24B83)'), 'Version 15.1 (Build 24B83)');
+  });
+
   test('표시 전 30초부터 이후 15초만 남기고 한도를 지킨다', () {
     final t = Timeline();
     void sample(int ms) => t.sample([ms, ...List.filled(26, 0)]);

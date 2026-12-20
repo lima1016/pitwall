@@ -3,7 +3,9 @@
 
 import 'dart:async';
 import 'dart:io' show Platform, exit;
+import 'dart:ui' show AppExitType;
 
+import 'package:flutter/services.dart' show ServicesBinding;
 import 'package:material_ui/material_ui.dart';
 
 import 'diag/diag_recorder.dart';
@@ -23,6 +25,7 @@ import 'state/sidebar_tree.dart';
 import 'theme/day_phase.dart';
 import 'theme/palettes.dart';
 import 'theme/tokens.dart';
+import 'ui/terminal_faint.dart';
 import 'ui/theme_art.dart';
 import 'ui/beat.dart';
 import 'ui/board_view.dart';
@@ -81,10 +84,12 @@ Future<void> main(List<String> args) async {
     ..jiraViews = settings
     ..splitStore = settings
     ..agentStore = settings
+    ..viewPrefs = settings
     ..reviewStore = settings
     ..permissionStore = settings
     ..start();
   diag.liveTerminals = () => controller.pty.liveViews;
+  diag.terminalBuffers = FaintTerminal.liveBuffers;
   // 24시간 지난 터미널 출력 기록은 지운다(DESIGN.md 7장 10).
   unawaited(deleteStaleTerminalTrace());
   // 붙었던 서버가 죽으면 다시 띄운다 (DESIGN.md 7.2). 다시 붙으면 [이어서 하기]가 끊긴 세션을 보인다.
@@ -258,6 +263,18 @@ class PitwallApp extends StatelessWidget {
           whatsNew: whatsNew,
           section: section,
           expandVersions: expand,
+          onStopAll: sup != null && sup.ownsServer
+              ? () async {
+                  // 서버가 이미 꺼졌으면(noServer) 끌 세션도 없다: 평소처럼 닫는다.
+                  if (await sup.stopAll() != StopAllResult.listFailed) {
+                    await ServicesBinding.instance.exitApplication(AppExitType.required);
+                  } else if (context.mounted) {
+                    NoticeScope.read(context)?.show(
+                      AppNotice(id: 'stop-all-failed', title: L.stopAllFailed, tone: NoticeTone.bad),
+                    );
+                  }
+                }
+              : null,
         );
         // ⚙에 업데이트 점이 있으면(#273 U2) 설정 [업데이트] 칸을 바로 연다.
         void openSettingsOrUpdate(BuildContext context) =>
@@ -265,7 +282,9 @@ class PitwallApp extends StatelessWidget {
         Beat.idleAfter = Duration(seconds: theme.performance.seconds);
         final mode = theme.performance;
         controller.pty.nextOutputInterval = () => mode.outputDelay(heavy: FrameCost.heavy);
-        TerminalKeep.of(controller.pty).capacity = theme.performance.keep;
+        TerminalKeep.of(controller.pty)
+          ..capacity = theme.performance.keep
+          ..scrollback = theme.terminalScrollback;
         final tree = this.tree;
         Widget body = ListenableBuilder(
           listenable: Listenable.merge([controller.shell, ?tree]),
@@ -466,23 +485,32 @@ class _MainSlotState extends State<_MainSlot> {
       ..setHidden(state == AppLifecycleState.hidden || state == AppLifecycleState.paused);
   }
 
+  /// 숨은 탭 시계([TerminalKeep.hiddenFor]). 크게 보기를 떠나도 이 칸이 있는 동안 돈다.
+  VoidCallback? _keepClock;
+
   @override
   void initState() {
     super.initState();
     _life = AppLifecycleListener(onStateChange: _visibility);
     _visibility(WidgetsBinding.instance.lifecycleState);
+    _keepClock = TerminalKeep.of(widget.controller.pty).attach();
   }
 
   @override
   void dispose() {
     _life.dispose();
+    _keepClock?.call();
     super.dispose();
   }
 
   @override
   void didUpdateWidget(_MainSlot old) {
     super.didUpdateWidget(old);
-    if (!identical(old.controller, widget.controller)) _visibility(WidgetsBinding.instance.lifecycleState);
+    if (!identical(old.controller, widget.controller)) {
+      _visibility(WidgetsBinding.instance.lifecycleState);
+      _keepClock?.call();
+      _keepClock = TerminalKeep.of(widget.controller.pty).attach();
+    }
     if (!identical(old.controller, widget.controller) || !identical(old.jira, widget.jira)) _child = null;
   }
 

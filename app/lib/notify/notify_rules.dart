@@ -106,13 +106,13 @@ class ToastSpec {
 }
 
 class NotifyPlan {
-  const NotifyPlan({this.toast, this.flash = false});
+  const NotifyPlan({this.toast, this.notified = const []});
   static const none = NotifyPlan();
 
   final ToastSpec? toast;
 
-  /// 작업 표시줄 아이콘 깜빡임. 창이 앞에 없을 때만.
-  final bool flash;
+  /// [toast]에 들어간 항목. 쿨다운을 기록하는 데 쓴다.
+  final List<NotifyEntry> notified;
 }
 
 String _kindText(NotifyKind k) => switch (k) {
@@ -147,7 +147,8 @@ NotifyPlan planNotifications(List<NotifyEntry> entries, NotifyPrefs prefs, Scree
       body: rest > 0 ? '$names ${L.notifyMore(rest)}' : names,
     );
   }
-  return NotifyPlan(toast: toast, flash: !view.foreground);
+  // 작업 표시줄 깜빡임은 두지 않는다(orca). 창이 뒤에 있으면 OS 알림과 창 제목 대기 수로 충분하다.
+  return NotifyPlan(toast: toast, notified: hidden);
 }
 
 /// 창 제목. 대기 세션이 있으면 `pitwall (2)`.

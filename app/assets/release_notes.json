@@ -1,5 +1,28 @@
 [
   {
+    "version": "1.5.0",
+    "date": "2026-12-20",
+    "features": [
+      { "head": true, "ko": "계획 카드에서 팀원을 빼거나 더하면 리더가 계획을 다시 짭니다.", "en": "Add or remove teammates in the plan card and the leader replans." },
+      { "head": true, "ko": "터미널 스크롤백 줄 수를 설정에서 고를 수 있습니다(기본 5천 줄).", "en": "Pick the terminal scrollback length in Settings (5,000 lines by default)." },
+      { "ko": "팀원이 나가거나 끝나면 채널에 한 줄로 남습니다.", "en": "The channel shows a line when a teammate leaves or finishes." },
+      { "ko": "팀 리더 표시·팀 아이콘·사이드바 팀 줄을 테마마다 다르게 그립니다.", "en": "The team leader mark, team icon and sidebar team row now follow each theme." },
+      { "ko": "나눈 칸을 빈틈없이 맞붙여 화면을 넓게 씁니다.", "en": "Split panes now sit flush, so more of the screen is used." },
+      { "ko": "탭 ×로 살아 있는 세션을 닫을 때 한 번 묻습니다.", "en": "Closing a running session with the tab × asks first." }
+    ],
+    "fixes": [
+      { "ko": "몽이를 켜 두면 앱이 몇 분마다 꺼지던 문제를 고쳤습니다(NVIDIA 그래픽).", "en": "Fixed the app closing every few minutes with Mongi on (NVIDIA graphics)." },
+      { "ko": "15분 넘게 안 본 탭은 터미널을 내려 메모리를 줄이고, 펫은 초당 24장으로 그려 CPU를 덜 씁니다.", "en": "Tabs unseen for 15 minutes drop their terminal to save memory, and the pet draws at 24 frames per second to use less CPU." },
+      { "ko": "창 X는 묻지 않고 닫고 세션은 계속 돕니다. 세션까지 끄려면 설정의 [세션까지 모두 종료]를 씁니다.", "en": "The window X closes without asking and sessions keep running. Use [Stop all sessions] in Settings to end them too." },
+      { "ko": "승인 팝업이 터미널 입력을 가로채지 않고 Alt+숫자로 답합니다.", "en": "Approval popups no longer take terminal focus; answer them with Alt+number." },
+      { "ko": "완료 알림과 작업 표시줄 깜빡임을 줄였습니다.", "en": "Fewer completion notifications and no more taskbar flashing." },
+      { "ko": "보드 카드가 시작 순서대로 고정되고 스크롤 위치가 유지됩니다.", "en": "Board cards stay in start order and keep their scroll position." },
+      { "ko": "업데이트 [나중에]를 기억합니다.", "en": "Update [Later] is remembered." },
+      { "ko": "앱을 꺼 둬도 팀원 권한 요청이 리더에게 가고, 리더 확인 코드가 팀원에게 새지 않습니다.", "en": "Teammate permission requests reach the leader even with the app closed, and the leader's approval code no longer leaks to teammates." },
+      { "ko": "팀원 추가 위치, 긴 경로, worktree 폴더 이름 겹침 등 작은 문제를 고쳤습니다.", "en": "Fixed smaller issues such as where new teammates open, long paths and clashing worktree folder names." }
+    ]
+  },
+  {
     "version": "1.4.0",
     "date": "2026-12-20",
     "features": [
@@ -80,21 +103,6 @@
       { "ko": "입력 중에 권한 요청이 잘못 승인되지 않게 했습니다.", "en": "Typing no longer approves a permission request by mistake." },
       { "ko": "터치패드 스크롤이 끊기고 글꼴을 바꾼 뒤 휠 방향이 뒤집히던 문제를 고쳤습니다.", "en": "Fixed choppy touchpad scrolling and a reversed wheel after changing the font." },
       { "ko": "끝난 터미널에서도 휠로 이전 기록을 볼 수 있습니다.", "en": "Scroll back through ended terminals with the wheel." }
-    ]
-  },
-  {
-    "version": "1.0.0",
-    "date": "2026-12-13",
-    "features": [
-      { "head": true, "ko": "작업 중인 세션을 떠나지 않고 승인함에서 권한 요청에 답할 수 있습니다.", "en": "Review permission requests in Approvals without leaving your current session." },
-      { "head": true, "ko": "Claude Code 또는 Codex로 팀을 만들고 팀원마다 작업 폴더를 지정할 수 있습니다.", "en": "Create a Claude Code or Codex team and give each member a working directory." },
-      { "ko": "팀 구성을 저장하고 다음 작업에서 다시 쓸 수 있습니다.", "en": "Save a team setup and reuse it for your next task." },
-      { "ko": "대시보드에서 앱의 자원 사용량과 정리할 파일을 확인할 수 있습니다.", "en": "Check resource usage and review files before cleanup in the dashboard." },
-      { "ko": "업데이트 전에 서명 검증 결과와 종료할 세션을 확인할 수 있습니다.", "en": "See the signature check result and which sessions will close before updating." }
-    ],
-    "fixes": [
-      { "ko": "Codex의 훅 연결 상태가 알 수 없음으로 남는 문제를 고쳤습니다.", "en": "Fixed a connection check that could leave Codex hook status unknown." },
-      { "ko": "Windows 콘솔 인코딩에 따라 설치 파일 서명 확인이 실패하는 문제를 고쳤습니다.", "en": "Fixed Windows installer signature checks on systems with different console encodings." }
     ]
   }
 ]

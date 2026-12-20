@@ -1,6 +1,7 @@
 // 설정 : 일반(테마·언어), 알림(읽기 전용), 서버, 연결된 계정.
 // 상단 바의 테마·언어 전환은 여기로 옮겨 왔다. 펫 설정은 사이드바 아래쪽 빠른 패널에 있다(#30, test/pet/pet_quick_test.dart).
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -256,14 +257,28 @@ void main() {
     expect(art, findsNothing);
   });
 
+  testWidgets('터미널이 보이면 미리보기 없이 조절만 보이고, 바꾼 값은 그 터미널에 바로 간다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    final session = owned('preview');
+    final c = await pumpApp(tester, theme: theme, sessions: [session], size: const Size(540, 960));
+    connectFakeSocket(c);
+    c.openSession(session);
+    await tester.pumpAndSettle();
+    await openSettings(tester);
+    await section(tester, SettingsSection.terminal);
+    expect(find.byKey(const ValueKey('terminal-preview-input')), findsNothing);
+    expect(find.text(L.terminalExample), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('terminal-font-up')));
+    await tester.pumpAndSettle();
+    expect(theme.terminalFontSize, 14);
+  });
+
   testWidgets('터미널 설정에서 창과 메뉴를 유지하고 미리보기 입력을 세션에 보내지 않는다', (tester) async {
     final theme = ThemeController(SettingsStore(null));
     await theme.setPalette(PaletteChoice.grandPrix);
     final session = owned('preview');
     final c = await pumpApp(tester, theme: theme, sessions: [session], size: const Size(540, 960));
     final sent = connectFakeSocket(c);
-    c.openSession(session);
-    await tester.pumpAndSettle();
     await openSettings(tester);
     final nav = find.byKey(const ValueKey('settings-nav'));
     final before = tester.getRect(nav);
@@ -324,6 +339,20 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('terminal-font-up')));
     await tester.pumpAndSettle();
     expect(theme.terminalFontSize, terminalFontMax);
+  });
+
+  testWidgets('터미널: 스크롤백 줄 수를 고른다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    await pumpApp(tester, theme: theme);
+    await openSettings(tester);
+    await section(tester, SettingsSection.terminal);
+    for (final n in terminalScrollbackChoices) {
+      expect(find.byKey(ValueKey('scrollback-$n')), findsOneWidget);
+    }
+    await tester.ensureVisible(find.byKey(const ValueKey('scrollback-25000')));
+    await tester.tap(find.byKey(const ValueKey('scrollback-25000')));
+    await tester.pumpAndSettle();
+    expect(theme.terminalScrollback, 25000);
   });
 
   testWidgets('스타일 다섯 개와 고정 색상 선택은 시스템 및 일반 밝기에서 독립적이다', (tester) async {
@@ -601,7 +630,8 @@ void main() {
 
   testWidgets('여러 낱말 검색과 일반 기본값 복원은 다른 메뉴를 유지한다', (tester) async {
     final theme = ThemeController(SettingsStore(null));
-    await theme.setConfirmExit(false);
+    await theme.setConfirmExit(true);
+    await theme.setConfirmTabStop(false);
     await theme.setSpacing(LineSpacing.wide);
     await pumpApp(tester, theme: theme);
     await openSettings(tester);
@@ -612,13 +642,97 @@ void main() {
     expect(find.byKey(const ValueKey('settings-undo')), findsNothing);
     await tester.tap(find.text(ko.resetDefaults));
     await tester.pumpAndSettle();
-    expect(theme.confirmExit, isTrue);
+    expect(theme.confirmExit, isFalse, reason: '기본은 묻지 않고 서버를 둔 채 닫기 (orca·herdr)');
+    expect(theme.confirmTabStop, isTrue);
     expect(tester.widget<PwButton>(find.byKey(const ValueKey('settings-reset'))).onPressed, isNull);
     await tester.tap(find.byKey(const ValueKey('settings-undo')));
     await tester.pumpAndSettle();
-    expect(theme.confirmExit, isFalse);
+    expect(theme.confirmExit, isTrue);
+    expect(theme.confirmTabStop, isFalse);
     expect(find.byKey(const ValueKey('settings-undo')), findsNothing);
     expect(theme.spacing, LineSpacing.wide);
+  });
+
+  testWidgets('검색으로 [세션까지 모두 종료]를 찾는다', (tester) async {
+    await pumpApp(tester);
+    await openSettings(tester);
+    for (final query in ['세션까지', '백그라운드에서']) {
+      await tester.enterText(find.byKey(const ValueKey('settings-search')), query);
+      await tester.pump();
+      expect(find.byKey(const ValueKey('settings-nav-general')), findsOneWidget, reason: query);
+    }
+  });
+
+  test('종료 전 확인은 기본 끔이고, 켠 값만 저장된다', () async {
+    final file = File('${dir.path}/app_settings.json');
+    expect(ThemeController(SettingsStore(file)).confirmExit, isFalse);
+    await ThemeController(SettingsStore(file)).setConfirmExit(true);
+    expect(ThemeController(SettingsStore(file)).confirmExit, isTrue);
+  });
+
+  Future<void> openWithStopAll(WidgetTester tester, Future<void> Function()? onStopAll) async {
+    final c = await pumpApp(tester);
+    showSettingsDialog(
+      tester.element(find.byKey(const ValueKey('topbar-settings'))),
+      controller: c,
+      theme: ThemeController(SettingsStore(null)),
+      onStopAll: onStopAll,
+    );
+    await settle(tester);
+  }
+
+  testWidgets('[세션까지 모두 종료]는 일반 칸의 따로 된 버튼: 확인 창에서 눌러야만 실행, 기본은 취소', (tester) async {
+    var stopped = 0;
+    await openWithStopAll(tester, () async => stopped++);
+    final button = find.byKey(const ValueKey('settings-stop-all'));
+    expect(button, findsOneWidget);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.text(ko.stopAllTitle), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(stopped, 0, reason: 'Enter로 실행되지 않는다');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(stopped, 0);
+
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+    await tester.pumpAndSettle();
+    expect(stopped, 1);
+  });
+
+  testWidgets('[세션까지 모두 종료]가 도는 동안 버튼은 진행 중 표시로 막혀 다시 눌리지 않는다', (tester) async {
+    var calls = 0;
+    final done = Completer<void>();
+    await openWithStopAll(tester, () {
+      calls++;
+      return done.future;
+    });
+    final button = find.byKey(const ValueKey('settings-stop-all'));
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+    expect(tester.widget<PwButton>(button).onPressed, isNull);
+    expect(tester.widget<PwButton>(button).label, ko.stopAllRunning);
+
+    await tester.tap(button, warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(find.text(ko.stopAllTitle), findsNothing, reason: '확인 창도 다시 뜨지 않는다');
+    expect(calls, 1);
+
+    done.complete();
+    await tester.pumpAndSettle();
+    expect(tester.widget<PwButton>(button).onPressed, isNotNull);
+    expect(tester.widget<PwButton>(button).label, ko.exitStopAll);
+  });
+
+  testWidgets('앱이 띄운 서버가 아니면 [세션까지 모두 종료]가 없다', (tester) async {
+    await openWithStopAll(tester, null);
+    expect(find.byKey(const ValueKey('settings-stop-all')), findsNothing);
   });
 
   test('새 화면 옵션은 앱 설정에서 다시 읽는다', () async {
@@ -674,6 +788,35 @@ void main() {
     expect(theme.spacing.height, 1.2);
   });
 
+  testWidgets('성능 모드 안내가 고른 모드를 따라가고 누를 수 없는 줄은 없다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    await pumpApp(tester, theme: theme);
+    await openSettings(tester);
+    await section(tester, SettingsSection.performance);
+    expect(find.text(ko.hiddenTabs), findsOneWidget);
+    expect(find.text(ko.performanceHint(4, 30, slowOutput: true)), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('speed-smooth')));
+    await tester.pumpAndSettle();
+    expect(find.text(ko.performanceHint(8, 60, slowOutput: false)), findsOneWidget);
+    expect(find.byIcon(Icons.timer_outlined), findsNothing);
+  });
+
+  testWidgets('스크롤백이 길면 성능 모드 안내의 숨은 탭 수도 실제로 붙여 두는 수로 준다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    await theme.setPerformance(PerformanceMode.smooth);
+    await theme.setTerminalScrollback(10000);
+    await pumpApp(tester, theme: theme);
+    await openSettings(tester);
+    await section(tester, SettingsSection.performance);
+    expect(find.text(ko.performanceHint(4, 60, slowOutput: false)), findsOneWidget);
+    await theme.setTerminalScrollback(50000);
+    await tester.pumpAndSettle();
+    expect(find.text(ko.performanceHint(1, 60, slowOutput: false)), findsOneWidget);
+    await theme.setTerminalScrollback(terminalScrollbackDefault);
+    await tester.pumpAndSettle();
+    expect(find.text(ko.performanceHint(8, 60, slowOutput: false)), findsOneWidget);
+  });
+
   testWidgets('외형과 성능은 각 칸을 열기 전 값으로 따로 되돌린다', (tester) async {
     final theme = ThemeController(SettingsStore(null));
     await pumpApp(tester, theme: theme);
@@ -725,6 +868,7 @@ void main() {
     final theme = ThemeController(SettingsStore(null));
     await theme.setTerminalFontSize(17);
     await theme.setSpacing(LineSpacing.wide);
+    await theme.setTerminalScrollback(50000);
     await pumpApp(tester, theme: theme);
     await openSettings(tester);
     await section(tester, SettingsSection.terminal);
@@ -732,11 +876,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(theme.terminalFontSize, terminalFontDefault);
     expect(theme.spacing, LineSpacing.normal);
+    expect(theme.terminalScrollback, terminalScrollbackDefault);
     await tester.ensureVisible(find.byKey(const ValueKey('terminal-undo')));
     await tester.tap(find.byKey(const ValueKey('terminal-undo')));
     await tester.pumpAndSettle();
     expect(theme.terminalFontSize, 17);
     expect(theme.spacing, LineSpacing.wide);
+    expect(theme.terminalScrollback, 50000);
   });
 
   group('넘치지 않는다', () {

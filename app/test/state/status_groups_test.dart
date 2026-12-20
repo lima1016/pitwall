@@ -38,7 +38,7 @@ void main() {
   group('프로젝트별 묶기', () {
     List<String> ids(ProjectGroup g) => [for (final s in g.sessions) s.id];
 
-    test('대기 세션이 있는 프로젝트 먼저, 그다음 등록 순서, 미분류는 맨 끝. 안은 대기→작업 중→준비됨→완료', () {
+    test('등록 순서, 미분류는 맨 끝. 안은 받은 순서(시작 순) 그대로: 상태가 바뀌어도 자리가 흔들리지 않는다 (herdr)', () {
       final groups = groupByProject([
         _p('u1', null, Status.needsInput),
         _p('a-done', 'a', Status.idle),
@@ -48,11 +48,9 @@ void main() {
         _p('c-ask', 'c', Status.needsPermission),
         _p('c-done', 'c', Status.ended),
       ], ['a', 'b', 'c']);
-      expect([for (final g in groups) g.projectId], ['c', 'a', 'b', null]);
-      expect(ids(groups[0]), ['c-ask', 'c-done']);
-      expect(ids(groups[1]), ['a-work', 'a-ready', 'a-done']);
-      expect(groups[0].waiting, 1);
-      expect(groups[3].waiting, 1, reason: '미분류는 대기가 있어도 맨 끝');
+      expect([for (final g in groups) g.projectId], ['a', 'b', 'c', null], reason: '대기가 생겨도 프로젝트가 올라가지 않는다');
+      expect(ids(groups[0]), ['a-done', 'a-ready', 'a-work']);
+      expect(ids(groups[2]), ['c-ask', 'c-done']);
     });
 
     test('등록 목록에 없는 프로젝트는 등록된 것 뒤, 처음 나온 순서. 빈 입력은 빈 목록', () {

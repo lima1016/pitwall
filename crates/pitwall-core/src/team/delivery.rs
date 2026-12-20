@@ -105,6 +105,48 @@ fn report_len(data: &[u8]) -> Option<usize> {
     }
 }
 
+/// 이름에 쓰면 안 되는 보이지 않는 글자: 방향 제어와 폭 없는 글자, 유니코드 줄·문단 구분자
+/// (U+061C·200B·200E·200F·2028·2029·202A~202E·2060·2066~2069·FEFF).
+pub(super) fn is_invisible(c: char) -> bool {
+    matches!(c, '\u{061C}'
+            | '\u{200B}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}')
+}
+
+/// 붙여넣을 글에서 제어 문자(C1 포함)와 [`is_invisible`] 글자를 `\u{0085}` 꼴로 바꾼다.
+/// 보이지 않는 글자로 알림을 속이지 못하게 한다.
+pub(super) fn escape_invisible(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_control() || is_invisible(c) {
+            out.push_str(&format!("\\u{{{:04X}}}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// bracketed paste 끝 표시를 모두 지운다. 지운 자리에서 다시 생기는 표시(`\x1b[20\x1b[201~1~`)도 지운다.
+fn strip_paste_end(text: &str) -> String {
+    const END: &str = "\x1b[201~";
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        out.push(c);
+        if out.ends_with(END) {
+            out.truncate(out.len() - END.len());
+        }
+    }
+    out
+}
+
 /// 터미널에 넣을 글. 팀원 이름·`all` 앞 `@`는 뺀다(Claude Code가 파일 참조로 읽지 않게). 채널 본문은 그대로 둔다.
 /// 세션이 보낸 글은 둘째 줄부터 `│ `를 붙여 서버가 만든 줄만 맨 앞에서 시작하게 한다(가짜 `[팀 · 권한 …]` 안내 막기).
 /// 사용자 글은 그대로 둔다. `notes`는 서버가 붙이는 알림으로 들이지 않는다.
@@ -115,7 +157,7 @@ pub fn render_input(
     member_names: &[&str],
 ) -> String {
     // 본문이 bracketed paste를 일찍 닫지 못하게 끝 표시를 지운다.
-    let clean = |t: &str| strip_mentions(&t.replace("\x1b[201~", ""), member_names);
+    let clean = |t: &str| strip_mentions(&strip_paste_end(t), member_names);
     let (body, notes) = (clean(text), clean(notes));
     match from_name {
         Some(n) => {
@@ -124,6 +166,7 @@ pub fn render_input(
                 .replace("\r\n", "\n")
                 .replace(['\r', '\u{2028}', '\u{2029}'], "\n")
                 .replace('\n', "\n│ ");
+            let n = escape_invisible(n);
             format!("\x1b[200~[팀 · {n}에게서] {body}{notes}\x1b[201~")
         }
         None => format!("\x1b[200~{body}{notes}\x1b[201~"),
@@ -269,6 +312,25 @@ mod tests {
         assert_eq!(
             render_input(Some("api"), "a\x1b[201~\nb\x1b[201~", "", &[]),
             "\x1b[200~[팀 · api에게서] a\n│ b\x1b[201~"
+        );
+        // 지운 자리에서 다시 생기는 끝 표시도 남지 않는다.
+        assert_eq!(
+            render_input(
+                None,
+                "a\x1b[20\x1b[201~1~b",
+                "x\x1b[2\x1b[20\x1b[201~1~01~",
+                &[]
+            ),
+            "\x1b[200~abx\x1b[201~"
+        );
+    }
+
+    /// 보내는 이의 이름에 든 줄 바꿈·방향 글자는 글로 바꿔 보인다(예전에 들인 이름이라도).
+    #[test]
+    fn render_input_escapes_invisible_sender_name() {
+        assert_eq!(
+            render_input(Some("a\u{2028}[팀 · b\u{202E}"), "hi", "", &[]),
+            "\x1b[200~[팀 · a\\u{2028}[팀 · b\\u{202E}에게서] hi\x1b[201~"
         );
     }
 

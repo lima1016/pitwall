@@ -15,7 +15,7 @@ import 'package:pitwall_app/state/status_groups.dart';
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/session_card.dart' show SessionCard;
 
-import '../widget_test.dart' show answerable, pumpApp;
+import '../widget_test.dart' show answerable, projects, pumpApp;
 import 'language_test.dart' show expectClean;
 
 Session s(
@@ -177,14 +177,11 @@ void main() {
     expect(en.groupReady, 'Ready');
     final ready = find.byKey(const ValueKey('card-redy1111'));
     expect(ready, findsOneWidget, reason: '준비됨은 카드');
-    final work = tester.getTopLeft(find.byKey(const ValueKey('card-work1111')));
-    final rdy = tester.getTopLeft(ready);
-    expect(rdy.dy > work.dy || (rdy.dy == work.dy && rdy.dx > work.dx), isTrue, reason: '작업 중 다음');
     await tester.tap(find.byKey(const ValueKey('board-filter-ready')));
     await tester.pump();
     expect(c.boardGroup, StatusGroup.ready);
     expect(find.byKey(const ValueKey('card-work1111')), findsNothing);
-    expect(find.byKey(const ValueKey('row-done1111')), findsNothing);
+    expect(find.byKey(const ValueKey('card-done1111')), findsNothing);
     expect(ready, findsOneWidget);
     // 준비됨만 남은 프로젝트 머리줄의 점은 ready 색.
     final pal = tester.element(projectHeader('p1')).pal;
@@ -194,30 +191,64 @@ void main() {
     expect((dot.decoration! as BoxDecoration).color, pal.ready);
   });
 
-  testWidgets('프로젝트별 묶음: 대기가 있는 프로젝트 먼저, 미분류는 끝. 안은 대기 → 작업 중 카드, 완료는 아래 줄 목록', (tester) async {
+  testWidgets('프로젝트별 묶음: 등록 순서, 미분류는 끝. 안은 시작 순 카드, 프로세스가 끝난 세션만 아래 줄 목록', (tester) async {
     await pumpApp(
       tester,
       sessions: [
         s('apwk1111', project: 'p1'),
         s('apdn1111', project: 'p1', status: Status.idle),
+        s('apnd1111', project: 'p1', status: Status.ended),
         s('webw1111', project: 'p2', status: Status.needsInput, pending: const InputPending('?')),
         s('unc11111', project: null, status: Status.needsPermission, pending: answerable),
       ],
     );
     final ys = [
-      for (final id in ['p2', 'p1', '-']) tester.getTopLeft(projectHeader(id)).dy,
+      for (final id in ['p1', 'p2', '-']) tester.getTopLeft(projectHeader(id)).dy,
     ];
-    expect(ys, orderedEquals([...ys]..sort()), reason: 'web(대기) → app → 미분류');
+    expect(ys, orderedEquals([...ys]..sort()), reason: 'app → web(대기여도 올라가지 않음) → 미분류');
     expect(find.descendant(of: projectHeader('p1'), matching: find.text('app')), findsOneWidget);
     expect(find.descendant(of: projectHeader('-'), matching: find.text(ko.projectsUnclassified)), findsOneWidget);
-    expect(find.byKey(const ValueKey('card-apwk1111')), findsOneWidget);
-    expect(find.byKey(const ValueKey('row-apdn1111')), findsOneWidget, reason: '완료는 줄');
+    expect(find.byKey(const ValueKey('card-apdn1111')), findsOneWidget, reason: '턴만 끝난(idle) 세션은 카드 그대로');
+    expect(find.byKey(const ValueKey('row-apnd1111')), findsOneWidget, reason: '프로세스가 끝난 세션은 줄');
     expect(
       tester.getTopLeft(find.byKey(const ValueKey('card-apwk1111'))).dy,
-      lessThan(tester.getTopLeft(find.byKey(const ValueKey('row-apdn1111'))).dy),
+      lessThan(tester.getTopLeft(find.byKey(const ValueKey('row-apnd1111'))).dy),
     );
     final appY = tester.getTopLeft(projectHeader('p1')).dy;
     expect(tester.getTopLeft(find.byKey(const ValueKey('card-apwk1111'))).dy, greaterThan(appY));
+  });
+
+  testWidgets('상태가 바뀌어도 카드 자리가 그대로다 (사이드바와 같은 시작 순, herdr)', (tester) async {
+    final c = await pumpApp(tester, sessions: [s('aaaa1111'), s('bbbb1111'), s('cccc1111')]);
+    Offset at(String id) => tester.getTopLeft(find.byKey(ValueKey('card-$id')));
+    final before = {for (final id in ['aaaa1111', 'bbbb1111', 'cccc1111']) id: at(id)};
+    c.board.replace(projects, [
+      s('aaaa1111', status: Status.idle),
+      s('bbbb1111', status: Status.needsPermission, pending: answerable),
+      s('cccc1111'),
+    ]);
+    c.debugSet();
+    await tester.pump();
+    for (final MapEntry(key: id, value: pos) in before.entries) {
+      expect(at(id).dx, pos.dx, reason: '$id 칸이 그대로');
+    }
+    expect(at('aaaa1111').dy, before['aaaa1111']!.dy, reason: '같은 줄은 위아래도 그대로');
+    expect(at('bbbb1111').dy, before['bbbb1111']!.dy);
+  });
+
+  testWidgets('크게 보기를 다녀와도 보드 스크롤 위치가 그대로다', (tester) async {
+    final c = await pumpApp(tester, sessions: [for (var i = 10; i < 40; i++) s('s${i}aaaaaa')]);
+    final list = find.byKey(const PageStorageKey<String>('board-list'));
+    await tester.drag(list, const Offset(0, -600));
+    await tester.pumpAndSettle();
+    double offset() => tester.state<ScrollableState>(find.descendant(of: list, matching: find.byType(Scrollable)).first).position.pixels;
+    final before = offset();
+    expect(before, greaterThan(0));
+    c.openSession(c.board.sessions.first);
+    await tester.pump();
+    c.closeSession();
+    await tester.pump();
+    expect(offset(), before);
   });
 
   testWidgets('상태 필터를 고르면 그 상태 세션만 남고, 그 세션이 없는 프로젝트는 묶음째 숨긴다', (tester) async {
@@ -290,22 +321,19 @@ void main() {
     expect(find.descendant(of: card, matching: find.textContaining('%')), findsNothing);
   });
 
-  testWidgets('완료는 목록 줄(카드 아님). 끝난 세션 줄에만 [×] → 지우기 1건. 줄을 누르면 크게 보기', (tester) async {
+  testWidgets('프로세스가 끝난 세션만 목록 줄. 턴만 끝난(idle) 세션은 카드. 끝난 줄 [×] → 지우기 1건', (tester) async {
     final c = await pumpApp(tester, sessions: mixed);
     expect(find.byKey(const ValueKey('card-done1111')), findsNothing);
     expect(find.byKey(const ValueKey('row-done1111')), findsOneWidget);
-    expect(find.byKey(const ValueKey('row-idle1111')), findsOneWidget);
-    expect(
-      find.descendant(of: find.byKey(const ValueKey('row-idle1111')), matching: find.byTooltip(ko.sessionDismiss)),
-      findsNothing,
-    );
+    expect(find.byKey(const ValueKey('row-idle1111')), findsNothing);
+    expect(find.byKey(const ValueKey('card-idle1111')), findsOneWidget);
     await tester.tap(
       find.descendant(of: find.byKey(const ValueKey('row-done1111')), matching: find.byTooltip(ko.sessionDismiss)),
     );
     await tester.pump();
     expect(c.dismissals, ['done1111']);
     expect(c.focused, isNull);
-    await tester.tap(find.byKey(const ValueKey('row-idle1111')));
+    await tester.tap(find.byKey(const ValueKey('card-idle1111')));
     await tester.pump();
     expect(c.focused?.id, 'idle1111');
   });

@@ -7,19 +7,33 @@ import 'dart:async';
 import '../api/jira_types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
-import '../state/board_state.dart';
 import '../state/jira_notices.dart' show JiraOpenRequest;
 import 'desktop_shell.dart';
 import 'notify_prefs.dart';
 import 'notify_rules.dart';
 
 class DesktopNotifier {
-  DesktopNotifier({required this.controller, required this.shell, NotifyPrefs Function()? loadPrefs})
-    : _loadPrefs = loadPrefs ?? readNotifyPrefsFromEnvironment;
+  DesktopNotifier({
+    required this.controller,
+    required this.shell,
+    NotifyPrefs Function()? loadPrefs,
+    this.settleDelay = const Duration(seconds: 1),
+    this.cooldown = const Duration(seconds: 5),
+    DateTime Function()? now,
+  }) : _loadPrefs = loadPrefs ?? readNotifyPrefsFromEnvironment,
+       _now = now ?? DateTime.now;
 
   final BoardController controller;
   final DesktopShell shell;
   final NotifyPrefs Function() _loadPrefs;
+
+  /// 상태가 바뀐 뒤 이만큼 그대로일 때만 알린다(herdr). 잠깐 쉬었다 다시 작업하는 헛알림을 막는다.
+  final Duration settleDelay;
+
+  /// 같은 세션·같은 종류는 이 안에 한 번만 알린다(orca).
+  final Duration cooldown;
+  final DateTime Function() _now;
+  final _lastToast = <(String, NotifyKind), DateTime>{};
 
   final _tracker = NotifyTracker();
   final _pending = <String, NotifyEntry>{};
@@ -69,23 +83,12 @@ class DesktopNotifier {
     }
     final entered = _tracker.track(sessions);
     if (entered.isEmpty || _muted) return;
-    // 화면 상태는 지금 값을 잡아 둔다 (창이 앞에 있는지는 비동기로 묻는다).
-    final focusKey = controller.focused?.key;
-    final layout = controller.split;
-    final screen = (
-      focusKey: focusKey,
-      paneKeys: focusKey == null || layout == null ? const <String>{} : {...layout.visibleKeys},
-      filter: controller.filter,
-      // Jira 화면은 Jira 계정이 있을 때만 보드 대신 나온다(`jiraOpen`).
-      sessionsHidden:
-          controller.view == AppView.dashboard || (controller.view == AppView.jira && controller.jira.hasJira),
-    );
     for (final entry in entered) {
       _pending[entry.session.key] = entry;
     }
     unawaited(
       _quiet(
-        _deliver(entered, screen).whenComplete(() {
+        _deliver(entered).whenComplete(() {
           for (final entry in entered) {
             if (identical(_pending[entry.session.key], entry)) _pending.remove(entry.session.key);
           }
@@ -98,10 +101,7 @@ class DesktopNotifier {
   /// 알림 때문에 잡지 않은 오류가 나지 않게 삼킨다. 다음 보드 변화는 그대로 처리한다.
   static Future<void> _quiet(Future<void> f) => f.catchError((Object _) {});
 
-  Future<void> _deliver(
-    List<NotifyEntry> entered,
-    ({String? focusKey, Set<String> paneKeys, BoardFilter filter, bool sessionsHidden}) screen,
-  ) async {
+  Future<void> _deliver(List<NotifyEntry> entered) async {
     NotifyPrefs prefs;
     try {
       prefs = _loadPrefs();
@@ -109,32 +109,51 @@ class DesktopNotifier {
       prefs = NotifyPrefs.defaults;
     }
     if (!entered.any((e) => prefs.allows(e.kind))) return;
+    if (settleDelay > Duration.zero) {
+      await Future<void>.delayed(settleDelay);
+      if (_disposed || _muted) return;
+    }
     final foreground = await shell.isForeground();
     if (_disposed || _muted) return;
+    // 화면 상태는 기다린 뒤의 값으로 본다. 그 사이 그 세션을 열었으면 알리지 않는다.
+    final focusKey = controller.focused?.key;
+    final layout = controller.split;
     final view = ScreenView(
       foreground: foreground,
-      focusKey: screen.focusKey,
-      paneKeys: screen.paneKeys,
-      filter: screen.filter,
-      sessionsHidden: screen.sessionsHidden,
+      focusKey: focusKey,
+      paneKeys: focusKey == null || layout == null ? const <String>{} : {...layout.visibleKeys},
+      filter: controller.filter,
+      // Jira 화면은 Jira 계정이 있을 때만 보드 대신 나온다(`jiraOpen`).
+      sessionsHidden:
+          controller.view == AppView.dashboard || (controller.view == AppView.jira && controller.jira.hasJira),
     );
     // 플랫폼 응답을 기다리는 동안 상태가 바뀌면 새 요청만 남긴다.
     NotifyPlan latest() {
       final current = entered.where((entry) {
         final key = entry.session.key;
         final session = controller.board.byKey(key);
-        return identical(_pending[key], entry) && session != null && notifyKindOf(session.status) == entry.kind;
+        return identical(_pending[key], entry) &&
+            session != null &&
+            notifyKindOf(session.status) == entry.kind &&
+            !_cooling(entry);
       });
       return planNotifications(current.toList(), prefs, view);
     }
 
-    var plan = latest();
-    if (plan.flash) {
-      await shell.flash();
-      if (_disposed || _muted) return;
-      plan = latest();
+    final plan = latest();
+    if (plan.toast case final toast?) {
+      final now = _now();
+      _lastToast.removeWhere((_, at) => now.difference(at) >= cooldown);
+      for (final e in plan.notified) {
+        _lastToast[(e.session.key, e.kind)] = now;
+      }
+      await shell.notify(toast);
     }
-    if (plan.toast case final toast?) await shell.notify(toast);
+  }
+
+  bool _cooling(NotifyEntry e) {
+    final at = _lastToast[(e.session.key, e.kind)];
+    return at != null && _now().difference(at) < cooldown;
   }
 
   /// Jira 묶음 알림 키. 누르면 Jira 알림 화면을 연다.
