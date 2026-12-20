@@ -116,6 +116,8 @@ void main() {
         prefsReads++;
         return prefs;
       },
+      settleDelay: Duration.zero,
+      cooldown: Duration.zero,
     );
   });
   tearDown(() {
@@ -187,6 +189,48 @@ void main() {
     await settle();
     expect(shell.toasts.single.body, L.notifyPermission);
     expect(shell.flashes, 1);
+  });
+
+  test('상태가 1초 안에 다시 바뀌면 알리지 않는다. 1초 동안 그대로면 알린다 (herdr)', () async {
+    final slow = DesktopNotifier(controller: c, shell: shell, settleDelay: const Duration(milliseconds: 40));
+    addTearDown(slow.dispose);
+    c.board.replace(projects, [s('aaaa1111')]);
+    slow.start();
+    await settle();
+
+    await upsert(s('aaaa1111', status: Status.idle));
+    await upsert(s('aaaa1111'));
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(shell.toasts, isEmpty, reason: '잠깐 쉬었다 다시 작업하면 헛알림이 없다');
+    expect(shell.flashes, 0);
+
+    await upsert(s('aaaa1111', status: Status.idle));
+    expect(shell.toasts, isEmpty, reason: '기다리는 중');
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(shell.toasts.single.body, L.notifyDone);
+  });
+
+  test('같은 세션의 같은 종류 알림은 5초 안에 한 번만. 다른 종류·다른 세션은 막지 않는다 (orca)', () async {
+    var now = DateTime(2026, 12, 20, 9);
+    final cooled = DesktopNotifier(controller: c, shell: shell, settleDelay: Duration.zero, now: () => now);
+    addTearDown(cooled.dispose);
+    c.board.replace(projects, [s('aaaa1111'), s('bbbb2222')]);
+    cooled.start();
+    await settle();
+
+    await upsert(s('aaaa1111', status: Status.idle));
+    await upsert(s('aaaa1111'));
+    await upsert(s('aaaa1111', status: Status.idle));
+    expect(shell.toasts, hasLength(1), reason: '5초 안 같은 세션 완료');
+
+    await upsert(s('aaaa1111', status: Status.needsInput));
+    await upsert(s('bbbb2222', status: Status.idle));
+    expect(shell.toasts, hasLength(3), reason: '입력 대기와 다른 세션 완료는 따로');
+
+    now = now.add(const Duration(seconds: 5));
+    await upsert(s('aaaa1111'));
+    await upsert(s('aaaa1111', status: Status.idle));
+    expect(shell.toasts, hasLength(4), reason: '5초가 지나면 다시 알린다');
   });
 
   test('창 상태를 기다리다 음소거하면 전송을 중단한다', () async {
@@ -281,7 +325,12 @@ void main() {
 
   test('설정을 읽다 예외가 나면 기본값으로 알린다', () async {
     notifier.dispose();
-    notifier = DesktopNotifier(controller: c, shell: shell, loadPrefs: () => throw StateError('broken'));
+    notifier = DesktopNotifier(
+      controller: c,
+      shell: shell,
+      loadPrefs: () => throw StateError('broken'),
+      settleDelay: Duration.zero,
+    );
     notifier.start();
     await upsert(s('a1', status: Status.needsPermission));
     expect(shell.toasts, hasLength(1));

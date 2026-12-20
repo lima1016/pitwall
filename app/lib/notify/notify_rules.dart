@@ -106,10 +106,13 @@ class ToastSpec {
 }
 
 class NotifyPlan {
-  const NotifyPlan({this.toast, this.flash = false});
+  const NotifyPlan({this.toast, this.flash = false, this.notified = const []});
   static const none = NotifyPlan();
 
   final ToastSpec? toast;
+
+  /// [toast]에 들어간 항목. 쿨다운을 기록하는 데 쓴다.
+  final List<NotifyEntry> notified;
 
   /// 작업 표시줄 아이콘 깜빡임. 창이 앞에 없을 때만.
   final bool flash;
@@ -147,7 +150,7 @@ NotifyPlan planNotifications(List<NotifyEntry> entries, NotifyPrefs prefs, Scree
       body: rest > 0 ? '$names ${L.notifyMore(rest)}' : names,
     );
   }
-  return NotifyPlan(toast: toast, flash: !view.foreground);
+  return NotifyPlan(toast: toast, flash: !view.foreground, notified: hidden);
 }
 
 /// 창 제목. 대기 세션이 있으면 `pitwall (2)`.
