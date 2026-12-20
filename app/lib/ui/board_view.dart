@@ -370,6 +370,7 @@ class BoardGrid extends StatelessWidget {
       onDismiss: () => controller.dismissSession(s),
       now: now,
       live: controller,
+      unseen: controller.isUnseenDone(s),
       ),
     );
 
@@ -421,14 +422,15 @@ class BoardGrid extends StatelessWidget {
             ),
           ),
         ];
-        void section(Widget header, List<Session> sessions) {
+        // [asRow]인 세션은 카드 아래 목록 줄로 내린다.
+        void section(Widget header, List<Session> sessions, {required bool Function(Session) asRow}) {
           final active = [
             for (final s in sessions)
-              if (statusGroupOf(s.status) != StatusGroup.done) s,
+              if (!asRow(s)) s,
           ];
           final done = [
             for (final s in sessions)
-              if (statusGroupOf(s.status) == StatusGroup.done) s,
+              if (asRow(s)) s,
           ];
           items.add(() => Padding(padding: const EdgeInsets.only(bottom: 10), child: header));
           if (listMode) {
@@ -490,7 +492,7 @@ class BoardGrid extends StatelessWidget {
 
           bool visible(StatusGroup g) => (only == null || only == g) && groups[g]!.isNotEmpty;
           if (visible(StatusGroup.waiting)) {
-            section(heading(StatusGroup.waiting), groups[StatusGroup.waiting]!);
+            section(heading(StatusGroup.waiting), groups[StatusGroup.waiting]!, asRow: _inDoneGroup);
           }
           final rest = [for (final g in StatusGroup.values) if (g != StatusGroup.waiting && visible(g)) g];
           Widget column(StatusGroup g) => Column(
@@ -529,6 +531,7 @@ class BoardGrid extends StatelessWidget {
                 ),
               ),
               sessions,
+              asRow: _inDoneGroup,
             );
           }
         } else {
@@ -543,6 +546,8 @@ class BoardGrid extends StatelessWidget {
                 sessions: pg.sessions,
               ),
               pg.sessions,
+              // 턴만 끝난(idle) 세션은 카드 그대로: 턴마다 카드가 빠져 뒤 카드가 당겨지지 않게.
+              asRow: (s) => s.status.isFinished,
             );
           }
         }
@@ -555,6 +560,9 @@ class BoardGrid extends StatelessWidget {
     );
   }
 }
+
+/// GP·숲 테마: 상태 구역이 테마 개념이라 완료 묶음(idle 포함)은 목록 줄.
+bool _inDoneGroup(Session s) => statusGroupOf(s.status) == StatusGroup.done;
 
 /// 지금 범위에 끝난 세션이 있으면 [끝난 세션 지우기] (확인 후 하나씩 기존 DELETE). [compact]면 아이콘만(툴팁).
 Widget? _clearFinished(BuildContext context, BoardController controller, List<Session> scope, {bool compact = false}) {

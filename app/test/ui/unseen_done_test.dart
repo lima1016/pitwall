@@ -121,7 +121,7 @@ void main() {
     );
     c.debugApplyLive(SessionUpserted(session('obsb2222', status: Status.idle)));
     await tester.pump();
-    expect(find.byKey(const ValueKey('unseen-obsb2222')), findsOneWidget, reason: '보드 완료 목록 줄');
+    expect(find.byKey(const ValueKey('unseen-obsb2222')), findsOneWidget, reason: '보드 카드(턴만 끝난 세션은 카드 그대로)');
 
     c.openSession(c.board.byKey('obsa1111')!);
     await tester.pump();

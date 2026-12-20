@@ -527,12 +527,11 @@ void main() {
       tester,
       sessions: [session('zzzz9999', project: null, branch: null, status: Status.unknown)],
     );
-    // M6.0: 모르는 상태는 "완료" 묶음의 목록 줄. 브랜치가 없으면 뺀다.
-    final row = find.byKey(const ValueKey('row-zzzz9999'));
-    expect(find.descendant(of: row, matching: find.text(ko.status(Status.unknown))), findsOneWidget);
-    expect(find.descendant(of: row, matching: find.text(ko.projectsUnclassified)), findsOneWidget);
+    // 모르는 상태는 프로세스가 끝났는지 모르므로 카드로 둔다. 브랜치가 없으면 뺀다.
+    final card = find.byKey(const ValueKey('card-zzzz9999'));
+    expect(find.descendant(of: card, matching: find.text(ko.projectsUnclassified)), findsOneWidget);
     expect(find.text(ko.cardNoBranch), findsNothing);
-    // 사이드바 "미분류" 줄, 보드의 "미분류" 프로젝트 머리줄, 위 목록 줄의 메타
+    // 사이드바 "미분류" 줄, 보드의 "미분류" 프로젝트 머리줄, 위 카드의 메타
     expect(find.text(ko.projectsUnclassified), findsNWidgets(3));
     expect(find.descendant(of: find.byKey(const ValueKey('board-project--')), matching: find.text(ko.projectsUnclassified)), findsOneWidget);
   });
