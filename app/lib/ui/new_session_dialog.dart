@@ -3,6 +3,7 @@
 
 import 'dart:async';
 
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/hooks_types.dart';
@@ -29,7 +30,7 @@ Future<void> showNewSessionDialog(
   int? intoPane,
   String? initialBranch,
   String? initialPrompt,
-  LaunchLocation initialLocation = LaunchLocation.mainFolder,
+  LaunchLocation? initialLocation,
   String? team,
 }) => showDialog<void>(
   context: context,
@@ -39,7 +40,7 @@ Future<void> showNewSessionDialog(
     intoPane: intoPane,
     initialBranch: initialBranch,
     initialPrompt: initialPrompt,
-    initialLocation: initialLocation,
+    initialLocation: initialLocation ?? controller.lastLocation,
     team: team,
   ),
 );
@@ -95,6 +96,9 @@ class _TreesFailed extends _Trees {
 class _NewSessionDialogState extends State<NewSessionDialog> {
   late String _projectId;
   late LaunchLocation _location = widget.initialLocation;
+
+  /// 실행될 명령 미리보기. 처음엔 접어 둔다.
+  bool _preview = false;
   // 팀원은 팀을 만들 때 정한 에이전트를 따른다. 일반 세션의 최근 선택과는 무관하다.
   late Agent _agent = widget.team == null
       ? (_codexMissing ? Agent.claude : widget.controller.lastAgent)
@@ -314,6 +318,7 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
               },
       ),
     );
+    if (team == null) widget.controller.rememberLocation(form.location);
     // 팀원은 터미널 대신 채널에서 맞는다.
     if (team != null) widget.controller.openTeamChannel(team);
     Navigator.of(context).pop();
@@ -448,28 +453,51 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
               // 팀원에게 할 말은 채널에서 보낸다.
               if (widget.team == null) ...[
                 FieldLabel(L.newPrompt),
-                PwTextField(
-                  key: const ValueKey('new-prompt'),
-                  controller: _prompt,
-                  hint: L.newPromptPlaceholder,
-                  minLines: 3,
-                  maxLines: 6,
-                  onChanged: (_) => _changed(),
+                // 여러 줄 칸이라 Enter는 줄바꿈, Ctrl+Enter(macOS ⌘+Enter)가 [시작]. 대화창 안에서만 듣는다.
+                CallbackShortcuts(
+                  bindings: {
+                    const SingleActivator(LogicalKeyboardKey.enter, control: true): _submit,
+                    const SingleActivator(LogicalKeyboardKey.enter, meta: true): _submit,
+                  },
+                  child: PwTextField(
+                    key: const ValueKey('new-prompt'),
+                    controller: _prompt,
+                    hint: L.newPromptPlaceholder,
+                    autofocus: _location == LaunchLocation.mainFolder,
+                    minLines: 3,
+                    maxLines: 6,
+                    onChanged: (_) => _changed(),
+                  ),
                 ),
                 gap,
-                FieldLabel(L.newPreview),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: S.s3 - 4, vertical: S.s2 + 2),
-                  decoration: BoxDecoration(
-                    color: p.bg,
-                    borderRadius: BorderRadius.circular(R.sm),
-                    border: Border.all(color: p.lineSoft),
-                  ),
-                  child: SelectableText(
-                    commandPreview(project.path, _form),
-                    style: F.code(size: 12, color: p.fg2).copyWith(height: 1.6),
+                PwPressable(
+                  key: const ValueKey('new-preview-toggle'),
+                  onPressed: () => setState(() => _preview = !_preview),
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(_preview ? Icons.expand_more : Icons.chevron_right, size: 16, color: p.muted),
+                      const SizedBox(width: S.s1),
+                      Text(L.newPreview, style: F.text(size: 12, color: p.muted)),
+                    ],
                   ),
                 ),
+                if (_preview) ...[
+                  const SizedBox(height: S.s1),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: S.s3 - 4, vertical: S.s2 + 2),
+                    decoration: BoxDecoration(
+                      color: p.bg,
+                      borderRadius: BorderRadius.circular(R.sm),
+                      border: Border.all(color: p.lineSoft),
+                    ),
+                    child: SelectableText(
+                      commandPreview(project.path, _form),
+                      style: F.code(size: 12, color: p.fg2).copyWith(height: 1.6),
+                    ),
+                  ),
+                ],
               ],
               if (_error != null) ...[const SizedBox(height: S.s3 - 4), InlineError(_error!)],
             ],

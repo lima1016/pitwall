@@ -698,6 +698,29 @@ void main() {
       expect(c.created, [const CreateSessionRequest(projectId: 'p2', location: LaunchLocation.mainFolder)]);
     });
 
+    testWidgets('메인 폴더면 첫 지시 칸에 포커스, Ctrl+Enter로 시작', (tester) async {
+      final c = await openNew(tester, newTree: false);
+      final prompt = find.descendant(of: find.byKey(const ValueKey('new-prompt')), matching: find.byType(EditableText));
+      expect(tester.widget<EditableText>(prompt).focusNode.hasFocus, isTrue);
+      await tester.enterText(find.byKey(const ValueKey('new-prompt')), '고쳐줘');
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(c.created, [const CreateSessionRequest(projectId: 'p2', location: LaunchLocation.mainFolder, prompt: '고쳐줘')]);
+    });
+
+    testWidgets('마지막에 고른 위치로 다음 창이 열린다', (tester) async {
+      final c = await openNew(tester);
+      await tester.tap(find.text(ko.newSubmit));
+      await tester.pumpAndSettle();
+      expect(c.created.single.location, LaunchLocation.newWorktree);
+      await openMenu(tester, 'p2');
+      await tester.tap(find.text(ko.projectsNewSessionMenu));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('new-branch')), findsOneWidget, reason: '새 worktree로 열린다');
+    });
+
     EditableText field(WidgetTester tester, String key) => tester.widget<EditableText>(
       find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(EditableText)),
     );
@@ -706,7 +729,10 @@ void main() {
       final c = await openNew(tester);
       expect(find.byKey(const ValueKey('new-project-p2')), findsOneWidget);
       expect(field(tester, 'new-branch').controller.text, isEmpty);
-      expect(find.textContaining('worktree add'), findsOneWidget, reason: '명령 미리보기');
+      expect(find.textContaining('worktree add'), findsNothing, reason: '명령 미리보기는 접혀 있다');
+      await tester.tap(find.byKey(const ValueKey('new-preview-toggle')));
+      await tester.pump();
+      expect(find.textContaining('worktree add'), findsOneWidget, reason: '누르면 펼친다');
 
       await tester.enterText(find.byKey(const ValueKey('new-branch')), 'feat/login');
       await tester.enterText(find.byKey(const ValueKey('new-prompt')), '  테스트 고쳐줘 ');
