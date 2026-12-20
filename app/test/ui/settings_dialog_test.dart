@@ -652,6 +652,16 @@ void main() {
     expect(theme.spacing, LineSpacing.wide);
   });
 
+  testWidgets('검색으로 [세션까지 모두 종료]를 찾는다', (tester) async {
+    await pumpApp(tester);
+    await openSettings(tester);
+    for (final query in ['세션까지', '백그라운드에서']) {
+      await tester.enterText(find.byKey(const ValueKey('settings-search')), query);
+      await tester.pump();
+      expect(find.byKey(const ValueKey('settings-nav-general')), findsOneWidget, reason: query);
+    }
+  });
+
   test('종료 전 확인은 기본 끔이고, 켠 값만 저장된다', () async {
     final file = File('${dir.path}/app_settings.json');
     expect(ThemeController(SettingsStore(file)).confirmExit, isFalse);

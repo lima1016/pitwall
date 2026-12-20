@@ -210,7 +210,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
     final query = _search.text.trim();
     if (query.isEmpty) return true;
     final words = switch (s) {
-      SettingsSection.general => '${L.languageLabel} ${L.restoreTabs} ${L.confirmExit} ${L.confirmTabStop}',
+      SettingsSection.general => '${L.languageLabel} ${L.restoreTabs} ${L.confirmExit} ${L.confirmTabStop} ${L.exitStopAll} ${L.stopAllHint}',
       SettingsSection.appearance => [
         L.themeLabel,
         L.settingsGroupAppearance,
