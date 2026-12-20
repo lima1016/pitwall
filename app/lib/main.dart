@@ -23,6 +23,7 @@ import 'state/sidebar_tree.dart';
 import 'theme/day_phase.dart';
 import 'theme/palettes.dart';
 import 'theme/tokens.dart';
+import 'ui/terminal_faint.dart';
 import 'ui/theme_art.dart';
 import 'ui/beat.dart';
 import 'ui/board_view.dart';
@@ -85,6 +86,7 @@ Future<void> main(List<String> args) async {
     ..permissionStore = settings
     ..start();
   diag.liveTerminals = () => controller.pty.liveViews;
+  diag.terminalBuffers = FaintTerminal.liveBuffers;
   // 24시간 지난 터미널 출력 기록은 지운다(DESIGN.md 7장 10).
   unawaited(deleteStaleTerminalTrace());
   // 붙었던 서버가 죽으면 다시 띄운다 (DESIGN.md 7.2). 다시 붙으면 [이어서 하기]가 끊긴 세션을 보인다.

@@ -32,7 +32,6 @@ enum Incident {
   slowApi,
   restart,
   gap,
-  hook,
   queue,
   focus,
   resize,
@@ -64,7 +63,6 @@ enum Incident {
     Incident.slowApi => L.diagEventSlowApi,
     Incident.restart => L.diagEventRestart,
     Incident.gap => L.diagEventGap,
-    Incident.hook => L.diagEventHook,
     Incident.queue => L.diagEventQueue,
     Incident.focus => L.diagEventFocus,
     Incident.resize => L.diagEventResize,
@@ -212,6 +210,26 @@ class Timeline {
       _base = row[5];
       _growthAt = at;
     }
+  }
+
+  /// `/ws` 텍스트 메시지 종류별 [개수, 바이트]. 종류는 서버가 정한 `type` 값만(소문자·점·밑줄 40자까지).
+  final wsTypes = <String, List<int>>{};
+
+  void wsMessage(String data) {
+    final m = _wsType.matchAsPrefix(data) ?? _wsTypeAnywhere.firstMatch(data);
+    final type = m == null ? 'other' : m.group(1)!;
+    final a = wsTypes.putIfAbsent(wsTypes.length >= 40 && !wsTypes.containsKey(type) ? 'other' : type, () => [0, 0]);
+    a[0]++;
+    a[1] += data.length;
+  }
+
+  static final _wsType = RegExp(r'\{"type":"([a-z_.]{1,40})"');
+  static final _wsTypeAnywhere = RegExp(r'"type":"([a-z_.]{1,40})"');
+
+  /// 바이트가 큰 순으로 6개까지.
+  String wsTypesText(String Function(int bytes) size) {
+    final list = wsTypes.entries.toList()..sort((a, b) => b.value[1].compareTo(a.value[1]));
+    return [for (final e in list.take(6)) '${e.key} ${e.value[0]} (${size(e.value[1])})'].join(' · ');
   }
 
   void request(int at, String path, int ms, bool failed) {

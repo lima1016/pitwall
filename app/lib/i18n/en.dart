@@ -66,7 +66,6 @@ class EnStrings extends Strings {
   @override
   String get diagEventGap => 'Sample gap';
   @override
-  String get diagEventHook => 'Ignored hook';
   @override
   String get diagEventQueue => 'Input queue full';
   @override

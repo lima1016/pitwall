@@ -130,7 +130,7 @@ class TerminalKeep {
 
   /// 칸이 사라질 때. 남기면 true(구독은 그대로 둔다), 아니면 false(칸이 직접 뗀다).
   bool keep(String tag, KeptTerminal k) {
-    if (!(isOpen?.call(tag) ?? true)) return false;
+    if (!(isOpen?.call(tag) ?? true) || _expired.contains(tag)) return false;
     _drop(tag);
     k.relay.hide(k.decoder, () => _drop(tag));
     // 숨은 동안 키 입력은 없다. 터미널이 스스로 내는 응답(커서 위치 질의 등)은 그대로 보낸다.
@@ -143,6 +143,7 @@ class TerminalKeep {
 
   /// 칸이 다시 열릴 때. 남겨 둔 것이 있으면 꺼내 준다(구독째로).
   KeptTerminal? take(String tag) {
+    _expired.remove(tag);
     final k = _kept.remove(tag);
     if (k == null) return null;
     k.relay
@@ -159,7 +160,22 @@ class TerminalKeep {
     for (final tag in _kept.keys.where((t) => !open(t)).toList()) {
       _drop(tag);
     }
+    _expired.removeWhere((t) => !open(t));
   }
+
+  /// 숨은 채 이만큼 지난 탭은 터미널(스크롤백)과 구독을 버린다. 다시 열면 서버 화면을 새로 받는다(orca와 같다).
+  static const hiddenFor = Duration(minutes: 15);
+
+  /// [hiddenFor]가 지나 버린 tag. 다시 열 때([take])까지는 남기지 않는다.
+  final _expired = <String>{};
+
+  /// [hiddenFor]가 지났다: 남겨 둔 것을 버리고, 칸이 사라져도 남기지 않는다.
+  void expire(String tag) {
+    _expired.add(tag);
+    _drop(tag);
+  }
+
+  bool isExpired(String tag) => _expired.contains(tag);
 
   void _drop(String tag) {
     final k = _kept.remove(tag);

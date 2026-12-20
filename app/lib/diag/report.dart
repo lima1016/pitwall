@@ -162,6 +162,7 @@ Uint8List encodeReport(DiagSummary s, [String comparison = '']) {
   json('network.json', {
     'counters': t.server,
     'apiCountTotalMaxMsFailed': t.api,
+    'wsTypesCountBytes': t.wsTypes,
     'wsBytes': s.totalBytes[DiagWork.ws.index],
     'wsMessages': s.totalCount[DiagWork.ws.index],
   });
