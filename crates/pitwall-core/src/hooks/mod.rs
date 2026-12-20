@@ -7,6 +7,7 @@ use std::str::FromStr;
 use serde::Deserialize;
 
 use crate::session::SessionEvent;
+use crate::team::mask_approval_codes;
 
 /// pitwall이 등록하는 hook 이벤트.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,10 +119,13 @@ impl HookPayload {
             HookKind::SessionStart => SessionEvent::Started,
             HookKind::SessionEnd => SessionEvent::Ended,
             HookKind::UserPromptSubmit => SessionEvent::PromptSubmitted {
-                prompt: truncate(self.prompt.as_deref().unwrap_or_default(), PROMPT_MAX),
+                prompt: truncate(
+                    &mask_approval_codes(self.prompt.as_deref().unwrap_or_default()),
+                    PROMPT_MAX,
+                ),
             },
             HookKind::PreToolUse => SessionEvent::ToolStarting {
-                activity: tool_summary(&tool(), self.tool_input.as_ref()),
+                activity: mask_approval_codes(&tool_summary(&tool(), self.tool_input.as_ref())),
                 agent_id: self.agent_id.clone(),
             },
             HookKind::PostToolUse | HookKind::PostToolUseFailure => SessionEvent::ToolFinished {
@@ -134,11 +138,16 @@ impl HookPayload {
             HookKind::PermissionRequest => SessionEvent::PermissionRequested {
                 request_id: None,
                 tool_name: tool(),
-                summary: tool_summary(&tool(), self.tool_input.as_ref()),
+                summary: mask_approval_codes(&tool_summary(&tool(), self.tool_input.as_ref())),
                 agent_id: self.agent_id.clone(),
             },
             HookKind::Stop => {
-                let reply = self.last_assistant_message.as_deref().and_then(reply_line);
+                let reply = self
+                    .last_assistant_message
+                    .as_deref()
+                    .map(mask_approval_codes)
+                    .as_deref()
+                    .and_then(reply_line);
                 match self.background_tasks.as_ref().map_or(0, Vec::len) {
                     0 => SessionEvent::Stopped { reply },
                     tasks => SessionEvent::WaitingOnBackground { tasks, reply },
@@ -278,6 +287,33 @@ mod tests {
         assert!(p.cwd.is_none());
         let p = HookPayload::parse(b"{}").unwrap();
         assert_eq!(p.session_id, "");
+    }
+
+    #[test]
+    fn approval_codes_never_reach_the_board() {
+        let line = "허용 team approve ab12cd34 k7qx 이유 / 거절 team deny ab12cd34 k7qx 이유";
+        let p = HookPayload::parse(
+            serde_json::json!({
+                "session_id": "x",
+                "prompt": line,
+                "tool_name": "Bash",
+                "tool_input": { "command": "pitwall team approve ab12cd34 k7qx ok" },
+                "last_assistant_message": "team approve ab12cd34 k7qx 로 허용했다",
+            })
+            .to_string()
+            .as_bytes(),
+        )
+        .unwrap();
+        for kind in [
+            HookKind::UserPromptSubmit,
+            HookKind::PreToolUse,
+            HookKind::PermissionRequest,
+            HookKind::Stop,
+        ] {
+            let e = format!("{:?}", p.to_event(kind));
+            assert!(!e.contains("k7qx"), "{e}");
+            assert!(e.contains("••••"), "{e}");
+        }
     }
 
     #[test]

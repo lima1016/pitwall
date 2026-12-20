@@ -15,6 +15,8 @@ import 'package:pitwall_app/pet/pet_menu.dart';
 import 'package:pitwall_app/pet/pet_settings.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
+import 'package:pitwall_app/state/sidebar_tree.dart';
+import 'package:pitwall_app/ui/top_bar.dart' show SidebarRail;
 import 'package:pitwall_app/ui/sidebar.dart';
 
 import '../ui/language_test.dart' show expectClean, hangulTexts;
@@ -36,6 +38,7 @@ Future<PetController> pumpWithPet(
   Size size = const Size(1400, 900),
   ThemeController? theme,
   LanguageController? language,
+  SidebarTree? tree,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -51,7 +54,7 @@ Future<PetController> pumpWithPet(
     board.dispose();
   });
   await tester.pumpWidget(
-    PitwallApp(controller: c, theme: theme ?? ThemeController(SettingsStore(null)), language: language, pet: pet),
+    PitwallApp(controller: c, theme: theme ?? ThemeController(SettingsStore(null)), language: language, pet: pet, tree: tree),
   );
   await settle(tester);
   return pet;
@@ -74,6 +77,25 @@ void main() {
     expect(b.center.dy, closeTo(conn.center.dy, 2));
     expect(b.left, greaterThanOrEqualTo(conn.right - 1));
     expect(b.right, lessThanOrEqualTo(Sidebar.width));
+  });
+
+  testWidgets('사이드바를 접어도 띠 맨 아래 설정 위에 펫 버튼이 있고 패널이 열린다', (tester) async {
+    final tree = SidebarTree(SettingsStore(null))..toggleCollapsed();
+    addTearDown(tree.dispose);
+    await pumpWithPet(tester, tree: tree);
+    expect(find.byType(Sidebar), findsNothing);
+    final rail = find.byKey(const ValueKey('sidebar-rail'));
+    final button = find.descendant(of: rail, matching: find.byKey(_button));
+    expect(button, findsOneWidget);
+    expect(find.byTooltip(ko.petQuickOpen), findsOneWidget);
+    final settings = tester.getRect(find.descendant(of: rail, matching: find.byKey(const ValueKey('topbar-settings'))));
+    final b = tester.getRect(button);
+    expect(b.size, settings.size, reason: '설정과 같은 크기');
+    expect(b.center.dx, closeTo(settings.center.dx, 1));
+    expect(b.bottom, lessThanOrEqualTo(settings.top), reason: '설정 바로 위');
+    await openPanel(tester);
+    final panel = tester.getRect(find.byKey(_panel));
+    expect(panel.left, greaterThanOrEqualTo(SidebarRail.width), reason: '띠 바깥에 뜬다');
   });
 
   testWidgets('펫 컨트롤러가 없으면 버튼이 없다', (tester) async {

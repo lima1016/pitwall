@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../i18n/strings.dart';
 import '../theme/tokens.dart';
 import '../ui/common.dart';
+import '../ui/top_bar.dart' show TopBarIconButton;
 import 'pet_controller.dart';
 import 'pet_menu.dart';
 import 'pet_overlay.dart';
@@ -26,25 +27,29 @@ const _gap = 6.0;
 /// 사이드바 아래쪽 줄의 펫 버튼. 펫 컨트롤러가 없으면(테스트) 그리지 않는다.
 /// 켜져 있으면 채운 아이콘, 꺼져 있으면 윤곽 아이콘. 이 위젯만 컨트롤러를 들어 사이드바 전체는 다시 그리지 않는다.
 class PetQuickButton extends StatelessWidget {
-  const PetQuickButton({super.key, this.besideX});
+  const PetQuickButton({super.key, this.besideX, this.rail = false});
 
   /// 패널을 이 x(화면 좌표, 보통 사이드바 오른쪽 끝)의 오른쪽에 띄운다. 없으면 버튼 오른쪽 끝.
   final double? besideX;
+
+  /// 접힌 띠의 30px 버튼(설정 ⚙과 같은 모양). 아니면 사이드바 아래 줄 버튼.
+  final bool rail;
 
   @override
   Widget build(BuildContext context) {
     final pet = PetScope.maybeOf(context);
     if (pet == null) return const SizedBox.shrink();
-    return PwIconButton(
-      key: const ValueKey('pet-quick'),
-      icon: pet.settings.enabled ? Icons.pets : Icons.pets_outlined,
-      tooltip: L.petQuickOpen,
-      onPressed: () {
-        final box = context.findRenderObject();
-        if (box is! RenderBox || !box.hasSize) return;
-        showPetQuickPanel(context, pet: pet, anchor: box.localToGlobal(Offset.zero) & box.size, besideX: besideX);
-      },
-    );
+    final icon = pet.settings.enabled ? Icons.pets : Icons.pets_outlined;
+    void open() {
+      final box = context.findRenderObject();
+      if (box is! RenderBox || !box.hasSize) return;
+      showPetQuickPanel(context, pet: pet, anchor: box.localToGlobal(Offset.zero) & box.size, besideX: besideX);
+    }
+
+    if (rail) {
+      return TopBarIconButton(key: const ValueKey('pet-quick'), icon: icon, tooltip: L.petQuickOpen, onPressed: open);
+    }
+    return PwIconButton(key: const ValueKey('pet-quick'), icon: icon, tooltip: L.petQuickOpen, onPressed: open);
   }
 }
 

@@ -582,7 +582,8 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
         move || launcher.end_all(),
     );
     // 연결한 프로세스를 찾으려면 상대 주소가 있어야 한다 (DESIGN.md 7장 12).
-    let app = router(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
+    // 판정은 연결마다 한 번이라 연결 번호도 붙인다([`auth::Peer`]).
+    let app = router(state).into_make_service_with_connect_info::<auth::Peer>();
     let result = axum::serve(listener, app)
         .with_graceful_shutdown(async {
             stopped.await;
@@ -674,7 +675,9 @@ mod tests {
                 .body(Body::from("{}"))
                 .unwrap();
             if with_peer {
-                r.extensions_mut().insert(axum::extract::ConnectInfo(peer));
+                // 요청마다 새 연결이다.
+                r.extensions_mut()
+                    .insert(axum::extract::ConnectInfo(super::auth::Peer::new(peer)));
             }
             send(st, r).await
         }
@@ -715,9 +718,10 @@ mod tests {
                     b = b.header("X-Pitwall-Session-Tag", t);
                 }
                 let mut r = b.body(Body::from("{}")).unwrap();
-                r.extensions_mut().insert(axum::extract::ConnectInfo(
-                    "127.0.0.1:50000".parse::<std::net::SocketAddr>().unwrap(),
-                ));
+                r.extensions_mut()
+                    .insert(axum::extract::ConnectInfo(super::auth::Peer::new(
+                        "127.0.0.1:50000".parse().unwrap(),
+                    )));
                 let (status, _, body) = send(&st, r).await;
                 assert_eq!(
                     body.contains("tag_mismatch"),
@@ -732,7 +736,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         // 세션 밖 프로세스는 그대로.
         st.caller_in_session = |_, _| None;
-        st.caller_cache = Default::default(); // 같은 상대 주소의 앞 판정을 잊는다
+        // 같은 상대 주소라도 새 연결은 앞 판정을 물려받지 않는다.
         let (status, ..) = call(&st, "GET", "/api/accounts", true).await;
         assert_eq!(status, StatusCode::OK);
     }
@@ -752,8 +756,7 @@ mod tests {
             } else {
                 |_, _| None
             };
-            let app =
-                router(st.clone()).into_make_service_with_connect_info::<std::net::SocketAddr>();
+            let app = router(st.clone()).into_make_service_with_connect_info::<super::auth::Peer>();
             tokio::spawn(async move { axum::serve(listener, app).await });
             let mut request = format!("ws://127.0.0.1:{port}/ws")
                 .into_client_request()

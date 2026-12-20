@@ -1,6 +1,7 @@
 // 설정 : 일반(테마·언어), 알림(읽기 전용), 서버, 연결된 계정.
 // 상단 바의 테마·언어 전환은 여기로 옮겨 왔다. 펫 설정은 사이드바 아래쪽 빠른 패널에 있다(#30, test/pet/pet_quick_test.dart).
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -692,6 +693,33 @@ void main() {
     expect(stopped, 1);
   });
 
+  testWidgets('[세션까지 모두 종료]가 도는 동안 버튼은 진행 중 표시로 막혀 다시 눌리지 않는다', (tester) async {
+    var calls = 0;
+    final done = Completer<void>();
+    await openWithStopAll(tester, () {
+      calls++;
+      return done.future;
+    });
+    final button = find.byKey(const ValueKey('settings-stop-all'));
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+    expect(tester.widget<PwButton>(button).onPressed, isNull);
+    expect(tester.widget<PwButton>(button).label, ko.stopAllRunning);
+
+    await tester.tap(button, warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(find.text(ko.stopAllTitle), findsNothing, reason: '확인 창도 다시 뜨지 않는다');
+    expect(calls, 1);
+
+    done.complete();
+    await tester.pumpAndSettle();
+    expect(tester.widget<PwButton>(button).onPressed, isNotNull);
+    expect(tester.widget<PwButton>(button).label, ko.exitStopAll);
+  });
+
   testWidgets('앱이 띄운 서버가 아니면 [세션까지 모두 종료]가 없다', (tester) async {
     await openWithStopAll(tester, null);
     expect(find.byKey(const ValueKey('settings-stop-all')), findsNothing);
@@ -761,6 +789,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(ko.performanceHint(8, 60, slowOutput: false)), findsOneWidget);
     expect(find.byIcon(Icons.timer_outlined), findsNothing);
+  });
+
+  testWidgets('스크롤백이 길면 성능 모드 안내의 숨은 탭 수도 실제로 붙여 두는 수로 준다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    await theme.setPerformance(PerformanceMode.smooth);
+    await theme.setTerminalScrollback(10000);
+    await pumpApp(tester, theme: theme);
+    await openSettings(tester);
+    await section(tester, SettingsSection.performance);
+    expect(find.text(ko.performanceHint(4, 60, slowOutput: false)), findsOneWidget);
+    await theme.setTerminalScrollback(50000);
+    await tester.pumpAndSettle();
+    expect(find.text(ko.performanceHint(1, 60, slowOutput: false)), findsOneWidget);
+    await theme.setTerminalScrollback(terminalScrollbackDefault);
+    await tester.pumpAndSettle();
+    expect(find.text(ko.performanceHint(8, 60, slowOutput: false)), findsOneWidget);
   });
 
   testWidgets('외형과 성능은 각 칸을 열기 전 값으로 따로 되돌린다', (tester) async {

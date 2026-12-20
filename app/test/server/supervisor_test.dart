@@ -382,28 +382,46 @@ void main() {
     });
 
     group('설정 [세션까지 모두 종료] (stopAll)', () {
-      test('살아 있는 세션마다 stop을 보내고 서버를 끈 뒤 true', () async {
+      test('살아 있는 세션마다 stop을 보내고 서버를 끈 뒤 stopped', () async {
         final s = await owned();
         server.sessions = [sessionJson('s1', 'working', tag: 's1'), sessionJson('old', 'failed', tag: 'old')];
-        expect(await s.stopAll(), isTrue);
+        expect(await s.stopAll(), StopAllResult.stopped);
         expect(server.stopped, ['s1']);
         expect(ops.killed, [4242]);
       });
 
-      test('세션 목록을 못 받으면 아무것도 끄지 않고 false', () async {
+      test('끄는 중에 다시 부르면 같은 작업을 기다린다(두 번 돌지 않는다)', () async {
+        final s = await owned();
+        server.sessions = [sessionJson('s1', 'working', tag: 's1'), sessionJson('s2', 'idle', tag: 's2')];
+        final results = await Future.wait([s.stopAll(), s.stopAll()]);
+        expect(results, [StopAllResult.stopped, StopAllResult.stopped]);
+        expect(server.stopped, ['s1', 's2']);
+        expect(ops.killed, [4242]);
+        expect(server.sessionCalls, 1);
+      });
+
+      test('서버가 이미 꺼졌으면 noServer(세션 목록 실패와 구분한다)', () async {
+        final s = await owned();
+        server.sessions = [];
+        expect(await s.stopAll(), StopAllResult.stopped);
+        expect(await s.stopAll(), StopAllResult.noServer);
+        expect(ops.killed, [4242]);
+      });
+
+      test('세션 목록을 못 받으면 아무것도 끄지 않고 listFailed', () async {
         final s = await owned();
         await server.stop();
-        expect(await s.stopAll(), isFalse);
+        expect(await s.stopAll(), StopAllResult.listFailed);
         expect(ops.killed, isEmpty);
         await server.start(); // tearDown용
       });
 
-      test('앱이 띄우지 않은 서버는 건드리지 않고 false', () async {
+      test('앱이 띄우지 않은 서버는 건드리지 않고 noServer', () async {
         writeRuntime(port: server.port);
         final s = make();
         await s.ensure();
         server.sessions = [sessionJson('a', 'working', tag: 'a')];
-        expect(await s.stopAll(), isFalse);
+        expect(await s.stopAll(), StopAllResult.noServer);
         expect(server.stopped, isEmpty);
         expect(ops.killed, isEmpty);
       });

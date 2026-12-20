@@ -21,6 +21,20 @@ class FaintTerminal extends Terminal {
 
   static final _live = <WeakReference<FaintTerminal>>[];
 
+  /// 스크롤백 줄 수. 처음에는 [maxLines].
+  late int _scrollback = maxLines;
+  int get scrollback => _scrollback;
+
+  /// 스크롤백 줄 수를 그 자리에서 바꾼다(설정 변경). 줄이면 오래된 줄부터 버리고, 늘리면 지금 줄을 그대로 둔다.
+  set scrollback(int lines) {
+    if (lines == _scrollback) return;
+    _scrollback = lines;
+    for (final b in [mainBuffer, altBuffer]) {
+      b.lines.maxLength = lines < viewHeight ? viewHeight : lines;
+    }
+    notifyListeners();
+  }
+
   /// 진단: 살아 있는 터미널 수와 줄 버퍼 추정 크기(바이트, 칸 하나 16바이트 xterm2_core).
   /// 버린 터미널은 GC 전까지 수에 남을 수 있지만 줄은 이미 비워 크기는 작다.
   static (int, int) liveBuffers() {
