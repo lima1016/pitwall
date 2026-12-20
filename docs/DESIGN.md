@@ -99,6 +99,7 @@ M6.3·M6.9가 쓰는 위치:
   - 세션의 기준은 터미널이다. 살아 있는 터미널에서 새 대화 id로 바뀌면 이전 지시와 컨텍스트 사용률을 비운다. 프로세스 종료가 확인된 탭은 늦은 시작 hook으로 되살리지 않는다. 다시 묶는 조건과 버리는 hook은 `session` 모듈 테스트가 기준이다.
 - **세션 hook**: `--session` hook은 `X-Pitwall-Hook-Source: session`을 붙이고, owned tag가 있는데 이 헤더가 없는 hook은 204로 버린다. `PITWALL_SESSION_HOOKS=1` + tag면 `--session` 없는 `pitwall hook`은 접속 없이 exit 0. 파일을 못 쓰면 세션 hook을 끄고 전역 hook에 기댄다. 세션 hook은 `SessionStart`만 command(`pitwall hook`, http를 받지 않는 이벤트)이고 나머지 9개는 프로세스를 띄우지 않는 `"type": "http"`로 `POST http://127.0.0.1:<port>/hooks/<이벤트>`, 헤더 `Authorization: Bearer $PITWALL_HOOK_KEY`·`X-Pitwall-Session-Tag: $PITWALL_SESSION_TAG`·`X-Pitwall-Hook-Source: session`(`allowedEnvVars`는 그 둘). http hook은 async가 없어 Claude Code가 응답을 기다린다: 서버는 처리 뒤 바로 답하고(순서가 지켜진다) `timeout`은 2초, `PermissionRequest`는 310초. 서버가 없거나 응답이 없으면 Claude Code는 막지 않는다.
 - **컨텍스트**: `pitwall statusline`이 stdin(최대 1 MB)에서 `session_id`, `context_window.used_percentage`만 꺼내 `POST /statusline`(300 ms, 실패 무시). 사용자 원래 statusLine을 같은 stdin으로 이어 실행한다(5초). 서버 `Session.context_percent`(0~100, owned만, 모르면 `null`), 바뀔 때만 upsert, 상태 전환 아님.
+- **사용 한도**: 같은 요청에 입력의 `rate_limits`(`five_hour`·`seven_day`: `used_percentage`·`resets_at`, `spend_limit`: 그 둘과 `used_usd`·`limit_usd`·`period`)도 싣는다. 서버는 owned에서 온 마지막 값 하나만 메모리에 두고(디스크 없음), 읽을 때 `resets_at`이 지난 칸은 버린다. 값은 Pro·Max·Ultra 구독이나 지출 한도 게이트웨이일 때만 온다.
 
 ### 4.8 Codex CLI
 - Windows에서 서버는 Codex의 첫 출력 8 KiB 안에서 묶음 붙여넣기를 처음 켠 직후(포커스 보고 전환 포함) 이어지는 `ESC[?2004$p`와 `ESC[?9001$p`를 한 번만 떼고 바로 `ESC[?2004;1$y`와 `ESC[?9001;0$y`로 답한다. 앱의 출력 묶음을 기다리면 Codex가 늦게 온 응답을 입력칸에 넣을 수 있다. 모드 설정은 앱에 그대로 보낸다.
@@ -109,6 +110,7 @@ M6.3·M6.9가 쓰는 위치:
 - hook: `--agent codex`면 헤더 `X-Pitwall-Agent: codex`와 hook 자신의 pid `X-Pitwall-Pid`(서버가 부모를 따라 최대 16단계 올라간다, 숫자가 아니면 무시). 서버는 이 헤더나 본문 `turn_id`가 있으면 Codex로 보고, 세션 hook 헤더 없는 owned 이벤트도 버리지 않는다. 본문이 비었는데 tag가 있으면 그 owned 세션에 이벤트만 반영한다(한글 프롬프트에서 Codex가 빈 본문을 보낸 적이 있다). `SessionStart`는 첫 입력 때 오고, `source: fork`는 `resume`처럼 묶는다.
 - owned Codex 탭은 `SessionEnd` 때 대화의 입력·권한 대기를 결정 없이 정리한다. 그 뒤 새 `SessionStart`는 같은 탭에 묶는다. 늦게 온 이전 대화의 도구 이벤트는 전환을 취소하지 않고, 이전 대화에 새 지시가 오면 전환을 취소한다. 태그가 다른 탭의 대화 id와 엇갈리거나 어떤 탭에도 연결되지 않는 hook은 버린다(권한 요청은 결정 없이 204). 끝나거나 중지한 탭은 되살리지 않는다.
 - 컨텍스트: owned Codex를 `-c 'tui.terminal_title=["context-used"]'`로 띄우고, 서버 화면 해석기가 받은 터미널 제목 `Context N% used`를 `context_percent`로 넣는다(값이 바뀔 때만). 서버가 켜진 뒤 첫 Codex 세션에서 `codex -c … --version`으로 옵션을 받는지 보고, 안 받거나 `.cmd` 심 그대로 띄우면 옵션 없이 띄운다. 바깥에서 띄운 Codex는 값이 없다.
+- 사용 한도: `GET /api/usage-limits`가 부를 때만 `codex app-server`(stdio, `CODEX_HOME`)에 `initialize`→`initialized`→`account/rateLimits/read`를 보내고 답이 오면 끈다(5초, 프로세스 트리째). `rateLimits.primary`·`secondary`의 `usedPercent`·`windowDurationMins`·`resetsAt`만 쓰고 나머지(계정 id 등)는 버리며 로그에 남기지 않는다. 결과는 45초 캐시.
 - 신뢰: Codex는 새 hook을 CLI의 `/hooks` 또는 데스크톱 앱의 설정 → Hooks에서 사람이 승인해야 돌린다. pitwall은 사용자 요청으로 로컬 `codex://settings`만 열고 신뢰 설정은 쓰지 않는다. `config.toml`의 `hooks.state`에서 pitwall hook 자리마다 비어 있지 않은 `trusted_hash`가 있고 비활성화되지 않았는지 읽는다. 없거나 읽지 못하면 `needs_trust`로 알린다. 해시 일치 여부와 실제 실행 판단은 Codex가 한다.
 
 ### 4.6 새 세션 만들기
@@ -274,7 +276,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | GET | `/api/diag/counters` | 서버 시작 이후 Codex hook·PTY 입력 처리 누적 건수와 시간(숫자만). 카운터 초기화나 서버 교체 시 차이를 버린다. |
 | GET·PUT | `/api/diag/launch-timing` | `{ on }`. 세션 시작 시간 로그 켜기(기본 꺼짐, 메모리만) |
 | POST | `/hooks/:event` | `pitwall hook` 전용(4.4) |
-| POST | `/statusline` | `{ session_id, used_percentage }` → 204 |
+| POST | `/statusline` | `{ session_id, used_percentage, rate_limits? }` → 204 |
 | GET | `/api/codex/readiness` | 팀 시작 전 점검. `{state}`는 ready, missing, temp_home, login, unknown, hooks, trust 중 하나. 서버가 세션과 같은 CLI로 `login status`의 종료 코드만 보고 출력을 버린다. 샌드박스 설정과 폴더 신뢰는 Codex에서 직접 완료한다. |
 | GET | `/api/hooks/status` | `{ state: "installed"\|"missing"\|"outdated", settings_path, other_copy? }`. `?agent=codex`(네 API 모두): Codex 홈이 없으면 `{ state: "unavailable" }`(나머지 409), 상태에 `needs_trust` |
 | GET | `/api/hooks/preview` | `{ settings_path, changes: [{ event, command, action: "add"\|"update" }], diff, backup }` |
@@ -282,6 +284,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | POST | `/api/hooks/uninstall` | install과 같은 모양 |
 | GET | `/api/maintenance/disk?days=1&history_days=7&refresh=1` | `{ days, history_days, items: [{ id, root, total_bytes, total_files, removable_bytes, removable_files, protected_files, approximate, by_days: [{ days, removable_bytes, removable_files, protected_files }] }] }`. `days`는 1/3/5(기본 1), `history_days`는 1/3/5/7(기본 7, 체크포인트·대화 기록 줄에만 쓰고 그 줄의 `by_days`는 1/3/5/7), 아니면 400. 작업 중 409 |
 | POST | `/api/maintenance/disk/clean` | `{ ids, days, history_days? }` → `{ removed_files, removed_bytes, skipped_in_use, skipped_protected }`. 대상은 서버가 다시 고른다 |
+| GET | `/api/usage-limits?refresh=1` | `{ claude: { five_hour?, seven_day?: { used_percentage, resets_at }, spend_limit?: { used_percentage, resets_at, used_usd?, limit_usd?, period? } } \| null, codex: { windows: [{ used_percent, window_mins?, resets_at? }] } \| null }`. `resets_at`은 Unix 초. 값이 없으면 `null`(4.5, 4.8) |
 
 **연결된 계정·Jira** (외부 접속 규칙은 7.3)
 
@@ -537,6 +540,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-02 | owned 환경에서 부모 세션 변수를 뺌 | 대화 기록이 저장되지 않았다 |
 | 2026-12-08 | owned 환경에 `PYTHONUTF8=1`(사용자가 안 정했을 때만) | 한국어 Windows에서 Bash 도구의 Python 출력 한글이 cp949로 나와 깨졌다 |
 | 2026-12-02 | 컨텍스트는 statusLine으로 | hook에 없고 `.jsonl` 의존 회피 |
+| 2026-12-20 | 사용 한도: Claude는 statusLine `rate_limits`, Codex는 부를 때만 `codex app-server` | hook에 없고, 대화 기록 파일을 읽지 않는 공식 경로가 이것뿐 |
 | 2026-12-05 | 링버퍼 대신 화면 보관(1 MiB), 앱 스크롤백은 설정(기본 5천 줄, 5천~5만) | 원본은 다시 그리기라 대화가 잘림 |
 | 2026-12-05 | 앱 터미널 reflow 끔 | 크기 바뀌면 줄이 겹침 |
 | 2026-12-04 | `pty.output`은 JSON + base64 유지, 서버가 모아 보냄 | 원인은 89바이트마다 보낸 서버(CPU 52초 → 15초) |

@@ -1,8 +1,8 @@
 //! `pitwall statusline`: owned 세션의 statusLine 명령.
 //!
 //! Claude Code가 상태 줄을 그릴 때 이 명령을 실행하고 stdin으로 JSON을 준다.
-//! 1. 그중 `session_id`와 `context_window.used_percentage`만
-//!    서버에 보낸다(짧은 타임아웃, 실패는 무시).
+//! 1. 그중 `session_id`, `context_window.used_percentage`, `rate_limits`(사용 한도)만
+//!    서버에 보낸다(짧은 타임아웃, 실패는 무시). 한도 칸은 서버가 숫자만 골라 쓴다.
 //! 2. 사용자가 원래 쓰던 statusLine 명령이 있으면 같은 stdin으로 실행하고 그 출력을 그대로 내보낸다.
 //!    `--settings`의 statusLine이 사용자 설정을 덮으므로, 이어 실행하지 않으면 사용자 상태 줄이 사라진다.
 //!
@@ -35,6 +35,8 @@ pub struct Input {
     pub used_percentage: Option<f64>,
     /// 사용자 statusLine을 찾을 프로젝트 폴더: `workspace.project_dir`, 없으면 `cwd`.
     pub project_dir: Option<PathBuf>,
+    /// 사용 한도 객체 그대로 (DESIGN.md 4.5 "사용 한도"). 구독·게이트웨이가 아니면 없다.
+    pub rate_limits: Option<Value>,
 }
 
 pub fn parse(body: &[u8]) -> Option<Input> {
@@ -54,10 +56,12 @@ pub fn parse(body: &[u8]) -> Option<Input> {
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .map(PathBuf::from);
+    let rate_limits = v.get("rate_limits").filter(|r| r.is_object()).cloned();
     Some(Input {
         session_id,
         used_percentage,
         project_dir,
+        rate_limits,
     })
 }
 
@@ -205,12 +209,21 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
-/// 서버에 사용률을 알린다. 실패는 무시한다.
-fn report(rt: &Runtime, input: &Input, tag: Option<&str>) {
-    let body = serde_json::json!({
+/// `POST /statusline` 본문. 한도는 있을 때만 싣는다.
+fn report_body(input: &Input) -> Value {
+    let mut body = serde_json::json!({
         "session_id": input.session_id,
         "used_percentage": input.used_percentage,
     });
+    if let Some(limits) = &input.rate_limits {
+        body["rate_limits"] = limits.clone();
+    }
+    body
+}
+
+/// 서버에 사용률과 사용 한도를 알린다. 실패는 무시한다.
+fn report(rt: &Runtime, input: &Input, tag: Option<&str>) {
+    let body = report_body(input);
     let mut req = agent()
         .post(format!("http://127.0.0.1:{}/statusline", rt.port))
         .header("Authorization", format!("Bearer {}", rt.token))
@@ -274,6 +287,21 @@ fn report_and_chain(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parse_keeps_rate_limits_for_the_report() {
+        let i = parse(
+            br#"{"session_id":"abc","cwd":"/w",
+                 "rate_limits":{"five_hour":{"used_percentage":72,"resets_at":1800000000}}}"#,
+        )
+        .unwrap();
+        let body = report_body(&i);
+        assert_eq!(body["rate_limits"]["five_hour"]["used_percentage"], 72);
+        // 없으면 키를 싣지 않는다. 객체가 아니면 버린다.
+        let i = parse(br#"{"session_id":"abc","rate_limits":"x"}"#).unwrap();
+        assert_eq!(i.rate_limits, None);
+        assert!(report_body(&i).get("rate_limits").is_none());
+    }
 
     #[test]
     fn parse_reads_session_percent_and_project() {

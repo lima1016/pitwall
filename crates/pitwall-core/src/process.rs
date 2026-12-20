@@ -292,6 +292,71 @@ impl Tree {
     }
 }
 
+/// stdin에 `input`을 쓰고 열어 둔 채, stdout에서 `done`이 참인 줄이 나올 때까지 읽는다. 그 줄을 돌려주고
+/// 프로세스 트리째 끝낸다. 대화형 서버(`codex app-server`)처럼 stdin이 닫히면 답하기 전에 끝나는 프로그램에 쓴다.
+/// 시간이 지나거나, 출력이 끝나거나, 읽은 양이 `max_bytes`를 넘으면 None. stderr는 버린다.
+pub fn read_line_until(
+    cmd: &mut Command,
+    input: &[u8],
+    timeout: Duration,
+    max_bytes: usize,
+    done: impl Fn(&str) -> bool,
+) -> Option<String> {
+    use std::io::{BufRead, Write};
+    let deadline = Instant::now() + timeout;
+    Tree::prepare(cmd);
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let tree = Tree::attach(&child);
+    // stdin은 이 함수가 끝날 때까지 쥐고 있는다(닫으면 상대가 끝난다).
+    let mut stdin = child.stdin.take();
+    let wrote = stdin
+        .as_mut()
+        .is_some_and(|s| s.write_all(input).and_then(|_| s.flush()).is_ok());
+    let (tx, rx) = mpsc::channel::<String>();
+    if let Some(out) = child.stdout.take() {
+        std::thread::spawn(move || {
+            let mut reader = io::BufReader::new(out);
+            let mut total = 0usize;
+            let mut buf = Vec::new();
+            loop {
+                buf.clear();
+                match reader.read_until(b'\n', &mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => total += n,
+                }
+                if total > max_bytes {
+                    break;
+                }
+                if tx.send(String::from_utf8_lossy(&buf).into_owned()).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    let mut found = None;
+    if wrote {
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match rx.recv_timeout(left) {
+                Ok(line) if done(&line) => {
+                    found = Some(line);
+                    break;
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+    }
+    drop(stdin);
+    tree.kill(&mut child);
+    found
+}
+
 /// 출력은 버리고 끝날 때까지 기다린다. `timeout`이 지나면 None. Windows는 Job(`KILL_ON_JOB_CLOSE`)에 넣어
 /// 끝나거나 시간이 지나면 그 아래 프로세스까지 끝낸다(node가 띄운 codex.exe 등). Job에 못 넣으면 직접 자식만.
 pub fn status_with_timeout_tree(
@@ -455,6 +520,61 @@ mod tests {
             "0",
             "ping이 남았다"
         );
+    }
+
+    /// stdin을 열어 둔 채 원하는 줄을 받으면 그 줄을 돌려주고, 아직 도는 프로세스(손자 포함)를 끝낸다.
+    #[test]
+    fn read_line_until_returns_the_line_and_ends_the_tree() {
+        #[cfg(windows)]
+        let mut cmd = {
+            let mut c = command("cmd");
+            c.args([
+                "/v:on",
+                "/c",
+                "set /p x=& echo noise& echo got!x!& ping -n 43 127.0.0.1 > nul",
+            ]);
+            c
+        };
+        #[cfg(not(windows))]
+        let mut cmd = {
+            let mut c = command("sh");
+            c.args(["-c", "read x; echo noise; echo \"got$x\"; sleep 39"]);
+            c
+        };
+        let t = Instant::now();
+        let line = read_line_until(&mut cmd, b"HELLO\n", Duration::from_secs(20), 4096, |l| {
+            l.starts_with("got")
+        });
+        assert_eq!(line.as_deref().map(str::trim), Some("gotHELLO"));
+        assert!(t.elapsed() < Duration::from_secs(10));
+        #[cfg(windows)]
+        {
+            std::thread::sleep(Duration::from_millis(500));
+            assert_eq!(pings(43), "0", "ping이 남았다");
+        }
+    }
+
+    /// 원하는 줄이 오지 않으면 시간이 지나 None.
+    #[test]
+    fn read_line_until_gives_up_after_timeout() {
+        #[cfg(windows)]
+        let mut cmd = {
+            let mut c = command("cmd");
+            c.args(["/c", "echo noise& ping -n 44 127.0.0.1 > nul"]);
+            c
+        };
+        #[cfg(not(windows))]
+        let mut cmd = {
+            let mut c = command("sh");
+            c.args(["-c", "echo noise; sleep 40"]);
+            c
+        };
+        let t = Instant::now();
+        let line = read_line_until(&mut cmd, b"", Duration::from_millis(800), 4096, |l| {
+            l.starts_with("got")
+        });
+        assert_eq!(line, None);
+        assert!(t.elapsed() < Duration::from_secs(5));
     }
 
     /// `-n <n>`으로 띄운 ping 수 (Windows). 다른 시험과 겹치지 않게 시험마다 다른 n을 쓴다.

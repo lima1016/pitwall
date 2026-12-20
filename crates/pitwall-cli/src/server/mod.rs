@@ -11,6 +11,7 @@ mod pr_chip;
 mod restore;
 pub(crate) mod stop;
 mod team;
+mod usage_limits;
 mod ws;
 
 use std::net::{Ipv4Addr, SocketAddr};
@@ -95,6 +96,10 @@ pub struct AppState {
     /// 테스트 빌드의 기본값은 None이라 실제 `~/.codex`를 건드릴 수 없다.
     pub codex_home: Option<PathBuf>,
     pub codex_check: fn(&AppState) -> &'static str,
+    /// 사용 한도 (DESIGN.md 4.5, 4.8). Claude는 statusLine 값, Codex는 부를 때 읽는다.
+    pub(crate) usage: Arc<usage_limits::UsageLimits>,
+    /// Codex 한도 읽기. 테스트에서만 바꾼다(테스트 빌드는 Codex 홈이 없어 띄우지 않는다).
+    pub codex_limits: fn(&AppState) -> Option<Vec<pitwall_core::usage::CodexWindow>>,
     /// 연결한 프로세스가 든 세션의 tag (DESIGN.md 7장 12). 테스트에서만 바꾼다.
     pub caller_in_session: fn(&AppState, std::net::SocketAddr) -> Option<uuid::Uuid>,
     pub(crate) caller_cache: Arc<auth::CallerCache>,
@@ -159,6 +164,8 @@ impl AppState {
                 pitwall_core::paths::claude_user_settings()
             },
             codex_check: api::check_codex,
+            usage: Arc::default(),
+            codex_limits: usage_limits::read_codex,
             caller_in_session: auth::session_caller,
             caller_cache: Default::default(),
             codex_home: if cfg!(test) {
@@ -431,6 +438,7 @@ pub fn router(state: AppState) -> Router {
             get(jira::get_settings).put(jira::put_settings),
         )
         .route("/api/codex/readiness", get(api::codex_readiness))
+        .route("/api/usage-limits", get(usage_limits::usage_limits))
         .route("/api/hooks/status", get(api::hooks_status))
         .route("/api/hooks/preview", get(api::hooks_preview))
         .route("/api/hooks/install", post(api::hooks_install))
@@ -5261,6 +5269,108 @@ trusted_hash = \"sha256:x\"
             ))
             .unwrap();
         assert_eq!(send(&st, r).await.0, StatusCode::UNAUTHORIZED);
+    }
+
+    async fn usage_limits(st: &AppState, query: &str) -> serde_json::Value {
+        let (s, _, body) = send(
+            st,
+            authed("GET", &format!("/api/usage-limits{query}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        serde_json::from_str(&body).unwrap()
+    }
+
+    /// 한도는 owned 세션 statusLine에서만 받고, 마지막 값 하나만 둔다. 지난 칸은 읽을 때 뺀다.
+    #[tokio::test]
+    async fn statusline_rate_limits_reach_usage_limits_for_owned_sessions_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        assert_eq!(
+            usage_limits(&st, "").await,
+            json!({ "claude": null, "codex": null })
+        );
+
+        let later = jiff::Timestamp::now().as_second() + 3600;
+        // 바깥 세션(tag 없음)의 값은 버린다.
+        let r = statusline_req(
+            None,
+            json!({ "session_id": "outside", "rate_limits": {
+                "five_hour": { "used_percentage": 9, "resets_at": later } } }),
+        );
+        assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(usage_limits(&st, "").await["claude"], json!(null));
+
+        let tag = uuid::Uuid::new_v4();
+        st.board
+            .register_owned(tag, dir.path().to_owned(), None, jiff::Timestamp::now());
+        let r = statusline_req(
+            Some(&tag.to_string()),
+            json!({ "session_id": "claude-1", "used_percentage": 10, "rate_limits": {
+                "five_hour": { "used_percentage": 72, "resets_at": later },
+                "seven_day": { "used_percentage": 41, "resets_at": 100 },
+                "spend_limit": { "used_percentage": 61, "resets_at": later,
+                                 "used_usd": 182, "limit_usd": 300, "period": "monthly" } } }),
+        );
+        assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
+        let v = usage_limits(&st, "").await;
+        assert_eq!(v["claude"]["five_hour"]["used_percentage"], 72.0);
+        assert_eq!(v["claude"]["five_hour"]["resets_at"], later);
+        assert!(v["claude"].get("seven_day").is_none(), "지난 칸은 뺀다");
+        assert_eq!(v["claude"]["spend_limit"]["limit_usd"], 300.0);
+        assert_eq!(v["claude"]["spend_limit"]["period"], "monthly");
+
+        // 한도 없는 보고는 이전 값을 지우지 않는다(같은 계정, 한도 칸이 잠깐 빠질 수 있다).
+        let r = statusline_req(
+            Some(&tag.to_string()),
+            json!({ "session_id": "claude-1", "used_percentage": 11 }),
+        );
+        send(&st, r).await;
+        assert_eq!(
+            usage_limits(&st, "").await["claude"]["five_hour"]["used_percentage"],
+            72.0
+        );
+    }
+
+    static CODEX_READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    fn fake_codex(_: &AppState) -> Option<Vec<pitwall_core::usage::CodexWindow>> {
+        CODEX_READS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Some(vec![pitwall_core::usage::CodexWindow {
+            used_percent: 18.0,
+            window_mins: Some(300),
+            resets_at: Some(jiff::Timestamp::now().as_second() + 600),
+        }])
+    }
+
+    /// Codex는 부를 때 읽고 45초 동안 다시 읽지 않는다. `refresh=1`이면 다시 읽는다.
+    #[tokio::test]
+    async fn usage_limits_reads_codex_on_request_and_caches() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = state(dir.path());
+        st.codex_limits = fake_codex;
+        let before = CODEX_READS.load(std::sync::atomic::Ordering::SeqCst);
+        let v = usage_limits(&st, "").await;
+        assert_eq!(v["codex"]["windows"][0]["used_percent"], 18.0);
+        assert_eq!(v["codex"]["windows"][0]["window_mins"], 300);
+        usage_limits(&st, "").await;
+        let reads = || CODEX_READS.load(std::sync::atomic::Ordering::SeqCst) - before;
+        assert_eq!(reads(), 1, "캐시가 있으면 다시 읽지 않는다");
+        usage_limits(&st, "?refresh=1").await;
+        assert_eq!(reads(), 2);
+        st.usage.age_codex_by(Duration::from_secs(46)).await;
+        usage_limits(&st, "").await;
+        assert_eq!(reads(), 3);
+    }
+
+    /// 테스트 빌드의 기본 Codex 읽기는 Codex 홈이 없어 app-server를 띄우지 않는다.
+    #[tokio::test]
+    async fn usage_limits_default_codex_reader_needs_codex_home() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        assert_eq!(usage_limits(&st, "?refresh=1").await["codex"], json!(null));
     }
 
     #[tokio::test]

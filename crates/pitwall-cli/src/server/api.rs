@@ -1320,9 +1320,12 @@ fn body_is_large(body: &Bytes) -> bool {
 pub struct StatusLineReport {
     session_id: String,
     used_percentage: Option<f64>,
+    /// 사용 한도 (DESIGN.md 4.5). 숫자만 골라 쓴다.
+    #[serde(default)]
+    rate_limits: Option<serde_json::Value>,
 }
 
-/// `pitwall statusline` 전용. owned 세션의 컨텍스트 사용률을 넣는다.
+/// `pitwall statusline` 전용. owned 세션의 컨텍스트 사용률과 사용 한도를 넣는다.
 /// tag가 없으면(바깥 세션) 아무것도 하지 않는다. 늘 204: 상태 줄을 늦추지 않는다.
 pub async fn receive_statusline(
     State(st): State<AppState>,
@@ -1336,6 +1339,13 @@ pub async fn receive_statusline(
     if tag.is_some() {
         st.board
             .set_context(&body.session_id, tag, body.used_percentage);
+        if let Some(limits) = body
+            .rate_limits
+            .as_ref()
+            .and_then(pitwall_core::usage::ClaudeLimits::from_value)
+        {
+            st.usage.set_claude(limits);
+        }
     }
     StatusCode::NO_CONTENT.into_response()
 }

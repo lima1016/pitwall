@@ -32,6 +32,7 @@ pub mod ship;
 pub mod team;
 pub mod term_modes;
 pub mod term_screen;
+pub mod usage;
 pub mod worktree_include;
 
 /// pitwall 버전 (Cargo 패키지 버전).
