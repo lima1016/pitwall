@@ -414,6 +414,14 @@ void main() {
     expect(line.style?.decoration, TextDecoration.lineThrough);
   });
 
+  testWidgets('long_message_uses_the_full_chat_width', (tester) async {
+    final c = await pumpChat(tester, size: const Size(2400, 1000));
+    c.teams.apply(TeamMessageEvent(msg(1, to: const [], kind: TeamMessageKind.reply, text: '긴 글 ' * 300)));
+    await tester.pumpAndSettle();
+    final body = find.descendant(of: find.byKey(const ValueKey('team-msg-1')), matching: find.textContaining('긴 글'));
+    expect(tester.getSize(body.first).width, greaterThan(1000));
+  });
+
   testWidgets('tapping_a_face_changes_it', (tester) async {
     final c = await pumpChat(tester);
     c.teams.apply(

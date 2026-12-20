@@ -13,9 +13,6 @@ import 'team_plan_card.dart' show TaskNumber;
 /// 답은 5줄 안으로 쓰라고 안내한다. 조금 넘는 것까지는 접지 않는다.
 const _foldLines = 6;
 
-/// 넓은 화면에서 글줄이 끝없이 길어지지 않게.
-const _maxBody = 760.0;
-
 /// 같은 사람이 이 시간 안에 이어 쓴 말은 그림·이름 없이 붙인다.
 const _groupGap = Duration(minutes: 5);
 
@@ -95,10 +92,7 @@ class TeamSpeaker extends StatelessWidget {
                       ],
                     ),
                   ),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: _maxBody),
-                  child: child,
-                ),
+                child,
               ],
             ),
           ),
