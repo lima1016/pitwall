@@ -1066,6 +1066,14 @@ class KoStrings extends Strings {
   final exitStopAll = '세션까지 모두 종료';
   @override
   final exitCancel = '취소';
+  @override
+  final stopAllHint = '창을 닫으면 세션은 백그라운드에서 계속 실행됩니다.';
+  @override
+  final stopAllTitle = '세션까지 모두 종료할까요?';
+  @override
+  final stopAllBody = '실행 중인 세션과 서버를 끄고 pitwall을 닫습니다. 되돌릴 수 없습니다.';
+  @override
+  final stopAllFailed = '세션 목록을 읽지 못해 아무것도 끄지 않았습니다.';
 
   // Windows 알림. 세션 이름과 상태만 쓴다. 프롬프트·도구 입력은 넣지 않는다.
   @override

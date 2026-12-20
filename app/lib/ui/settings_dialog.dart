@@ -26,6 +26,7 @@ import '../update/update_controller.dart';
 import '../update/version.dart';
 import 'accounts_section.dart';
 import 'common.dart';
+import 'dialog_kit.dart' show showConfirm;
 import 'codex_review_settings.dart';
 import 'diag_controls.dart';
 import 'hooks_connect.dart';
@@ -51,6 +52,7 @@ Future<void> showSettingsDialog(
   WhatsNew? whatsNew,
   SettingsSection? section,
   Set<String>? expandVersions,
+  Future<void> Function()? onStopAll,
 }) => showDialog<void>(
   context: context,
   barrierColor: const Color(0x00000000),
@@ -64,6 +66,7 @@ Future<void> showSettingsDialog(
     whatsNew: whatsNew,
     section: section,
     expandVersions: expandVersions,
+    onStopAll: onStopAll,
   ),
 );
 
@@ -79,6 +82,7 @@ class SettingsDialog extends StatefulWidget {
     this.whatsNew,
     this.section,
     this.expandVersions,
+    this.onStopAll,
   });
   final BoardController controller;
   final ThemeController theme;
@@ -103,6 +107,9 @@ class SettingsDialog extends StatefulWidget {
 
   /// 새 기능 카드 [모두 보기]로 열 때 펼칠 버전. 있으면 기록까지 내려간다.
   final Set<String>? expandVersions;
+
+  /// [세션까지 모두 종료]. 앱이 띄운 서버일 때만 있다. 없으면 버튼도 없다.
+  final Future<void> Function()? onStopAll;
 
   @override
   State<SettingsDialog> createState() => _SettingsDialogState();
@@ -138,7 +145,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
       SettingsSection.notify: () => !mapEquals(notifications, _overrides),
     };
     _canReset = {
-      SettingsSection.general: () => !t.confirmExit || !t.restoreTabs ||
+      SettingsSection.general: () => t.confirmExit || !t.restoreTabs ||
           (widget.language?.choice ?? LanguageChoice.system) != LanguageChoice.system,
       SettingsSection.appearance: () => t.choice != ThemeChoice.system || t.styles != defaultStyles ||
           !t.showArt,
@@ -519,7 +526,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
     final theme = widget.theme;
     switch (_section) {
       case SettingsSection.general:
-        theme.setConfirmExit(true);
+        theme.setConfirmExit(false);
         theme.setRestoreTabs(true);
         widget.language?.setChoice(LanguageChoice.system);
       case SettingsSection.notify:
@@ -585,6 +592,26 @@ class _SettingsDialogState extends State<SettingsDialog> {
               first: lang == null,
             ),
             _option('confirm', L.confirmExit, L.confirmHint, widget.theme.confirmExit, widget.theme.setConfirmExit),
+            if (widget.onStopAll case final stopAll?)
+              _SettingRow(
+                title: L.exitStopAll,
+                hint: L.stopAllHint,
+                control: PwButton(
+                  key: const ValueKey('settings-stop-all'),
+                  label: L.exitStopAll,
+                  kind: ButtonKind.danger,
+                  onPressed: () async {
+                    final ok = await showConfirm(
+                      context,
+                      title: L.stopAllTitle,
+                      body: L.stopAllBody,
+                      confirmLabel: L.exitStopAll,
+                      danger: true,
+                    );
+                    if (ok) await stopAll();
+                  },
+                ),
+              ),
           ],
         ),
       ],

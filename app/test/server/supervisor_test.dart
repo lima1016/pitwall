@@ -381,6 +381,34 @@ void main() {
       await server.start(); // tearDown용
     });
 
+    group('설정 [세션까지 모두 종료] (stopAll)', () {
+      test('살아 있는 세션마다 stop을 보내고 서버를 끈 뒤 true', () async {
+        final s = await owned();
+        server.sessions = [sessionJson('s1', 'working', tag: 's1'), sessionJson('old', 'failed', tag: 'old')];
+        expect(await s.stopAll(), isTrue);
+        expect(server.stopped, ['s1']);
+        expect(ops.killed, [4242]);
+      });
+
+      test('세션 목록을 못 받으면 아무것도 끄지 않고 false', () async {
+        final s = await owned();
+        await server.stop();
+        expect(await s.stopAll(), isFalse);
+        expect(ops.killed, isEmpty);
+        await server.start(); // tearDown용
+      });
+
+      test('앱이 띄우지 않은 서버는 건드리지 않고 false', () async {
+        writeRuntime(port: server.port);
+        final s = make();
+        await s.ensure();
+        server.sessions = [sessionJson('a', 'working', tag: 'a')];
+        expect(await s.stopAll(), isFalse);
+        expect(server.stopped, isEmpty);
+        expect(ops.killed, isEmpty);
+      });
+    });
+
     test('pid의 이미지가 pitwall.exe가 아니면 끄지 않는다', () async {
       final s = await owned();
       ops.images[4242] = 'notepad.exe';

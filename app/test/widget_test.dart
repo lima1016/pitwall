@@ -570,11 +570,24 @@ void main() {
     expect(find.text('feat/aaaa1111'), findsOneWidget);
   });
 
+  testWidgets('기본은 창 X에 묻지 않고 서버를 둔 채 닫는다 (orca·herdr)', (tester) async {
+    final sup = FakeSupervisor()..set(LaunchPhase.ready);
+    addTearDown(sup.dispose);
+    await pumpApp(tester, supervisor: sup, sessions: [session('run1', tag: 'run1')]);
+    final pending = tester.binding.handleRequestAppExit();
+    await tester.pumpAndSettle();
+    expect(find.text(ko.exitTitle(1)), findsNothing);
+    expect(await pending, AppExitResponse.exit);
+  });
+
   testWidgets('macOS 2배율 작은 창에서 종료를 취소하면 세션과 권한 요청이 남는다', (tester) async {
     final sup = FakeSupervisor()..set(LaunchPhase.ready);
     addTearDown(sup.dispose);
+    final theme = ThemeController(SettingsStore(null));
+    await theme.setConfirmExit(true);
     final c = await pumpApp(
       tester,
+      theme: theme,
       supervisor: sup,
       size: const Size(1800, 1200),
       sessions: [session('mac1', tag: 'mac1', status: Status.needsPermission, pending: answerable)],
@@ -910,6 +923,7 @@ void main() {
       addTearDown(sup.dispose);
       final theme = ThemeController(SettingsStore(null));
       await theme.setChoice(ThemeChoice.light);
+      await theme.setConfirmExit(true);
       final owned = session('tag-9', tag: 'tag-9', status: Status.needsPermission, pending: answerable);
       final c = await pumpApp(tester, sessions: [owned], theme: theme, supervisor: sup);
 
