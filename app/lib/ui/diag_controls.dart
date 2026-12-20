@@ -104,7 +104,6 @@ void startDiag(BuildContext context, [BoardController? controller]) {
       for (final e in values.entries) {
         final delta = e.value - (prev[e.key] ?? e.value);
         totals[e.key] = (totals[e.key] ?? 0) + delta;
-        if (delta > 0 && e.key == 'ignored') diag.note(Incident.hook, delta);
         if (delta > 0 && e.key == 'dropped') diag.note(Incident.queue, delta);
         if (delta > 0 && (e.key == 'failed' || e.key == 'write_errors')) diag.note(Incident.session, delta);
       }

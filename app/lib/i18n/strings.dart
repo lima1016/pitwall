@@ -1147,7 +1147,6 @@ abstract class Strings {
   String get diagEventSlowApi;
   String get diagEventRestart;
   String get diagEventGap;
-  String get diagEventHook;
   String get diagEventQueue;
   String get diagEventFocus;
   String get diagEventResize;

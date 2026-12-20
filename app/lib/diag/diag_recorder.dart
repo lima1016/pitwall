@@ -483,6 +483,9 @@ class DiagSummary {
   /// 메모리가 마지막으로 남긴 값보다 100MB 넘게 오를 때마다 (때 ms, MB, 붙어 있던 터미널 수).
   final memRise = <(int, int, int?)>[];
 
+  /// 터미널 줄 버퍼 추정치가 가장 컸던 때(바이트, 터미널 수, ms).
+  int termBufferMaxBytes = 0, termBufferMaxCount = 0, termBufferMaxAtMs = 0;
+
   /// raster가 100ms 넘은 프레임 (raster ms, 때 ms). 긴 순으로 [_keepSpikes]개.
   final rasterSpikes = <(int, int)>[];
 
@@ -610,7 +613,8 @@ class DiagSummary {
       'size-mismatch $sizeMismatch',
       'frames $frames · slow(${refreshHz > 0 ? '${refreshHz.round()}Hz' : '>16ms'}) $slowFrames · max $max · stall max $stall (>100ms $stalls)'
           '${backgroundStalls == 0 ? '' : ' · background $backgroundStalls (max ${backgroundMaxMs}ms)'}',
-      'memory $mem',
+      'memory $mem'
+          '${termBufferMaxBytes == 0 ? '' : ' · term buffers max ${DiagStall._size(termBufferMaxBytes)}@${at(termBufferMaxAtMs)} (terms $termBufferMaxCount)'}',
       'raster ${_raster()} · build ${_build()} · fps ${_fps()} · beats $beats · heavy ${_heavy()}'
           '${spikes.isEmpty ? '' : ' · spikes ${spikes.join(' ')}'}',
       'stall work ${_stallWork()}',
@@ -619,6 +623,7 @@ class DiagSummary {
       'traffic ws ${totalCount[DiagWork.ws.index]} (${DiagStall._size(totalBytes[DiagWork.ws.index])})'
           ' · term ${DiagStall._size(totalBytes[DiagWork.term.index])}'
           ' · http ${totalCount[DiagWork.http.index]} (${DiagStall._size(totalBytes[DiagWork.http.index])})',
+      if (timeline.wsTypes.isNotEmpty) 'ws types ${timeline.wsTypesText(DiagStall._size)}',
       if (winSlow case final n?)
         'win32 slow $n${winDrag > 0 ? ' (drag $winDrag)' : ''}${[for (final m in winMessages) ' · ${m.toText(at)}'].join()}',
       ..._procLines(at),
@@ -742,6 +747,9 @@ class DiagRecorder extends ChangeNotifier {
 
   /// 지금 화면이나 숨은 탭으로 붙어 있는 터미널 수. 메모리가 오를 때 함께 남긴다(앱이 연결한다).
   int Function()? liveTerminals;
+
+  /// 살아 있는 터미널 수와 줄 버퍼 추정 바이트(앱이 연결한다). 표본마다 가장 큰 값을 남긴다.
+  (int, int) Function()? terminalBuffers;
 
   /// 런너에 CPU·메모리 누적값을 묻는다([_ProcRaw] 순서). 없거나 null을 주면 재지 않는다(앱이 연결한다).
   Future<List<int>?> Function()? procSample;
@@ -1211,6 +1219,11 @@ class DiagRecorder extends ChangeNotifier {
     ]);
     _build = 0;
     _raster = 0;
+    if (terminalBuffers?.call() case (final n, final bytes) when bytes > s.termBufferMaxBytes) {
+      s.termBufferMaxBytes = bytes;
+      s.termBufferMaxCount = n;
+      s.termBufferMaxAtMs = p.atMs;
+    }
     for (int i = 22; i + 3 < raw.length; i += 4) {
       final id = raw[i];
       final groups = s.timeline.sessions;

@@ -1849,6 +1849,7 @@ class BoardController extends ChangeNotifier {
   /// `/ws` 메시지 처리기. 진단 기록 중이면 메시지 하나를 처리하는 데 걸린 시간을 센다(멈춤 원인).
   static void Function(dynamic) _timedWs(void Function(dynamic) handle) => (data) {
     if (!diag.active) return handle(data);
+    if (data is String) diag.current?.timeline.wsMessage(data);
     diag.measure(DiagWork.ws, () => handle(data), bytes: data is String ? data.length : 0);
   };
 

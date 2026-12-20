@@ -102,6 +102,29 @@ void main() {
     expect(t.api['projects/git']![2], 1500);
   });
 
+  test('ws 메시지는 서버가 정한 종류별로 개수와 바이트를 세고, 그 밖의 글은 other로 묶는다', () {
+    final t = Timeline();
+    t.wsMessage('{"type":"pty.output","session_id":"secret-a","data":"AAAA"}');
+    t.wsMessage('{"type":"pty.output","session_id":"secret-b","data":"BB"}');
+    t.wsMessage('{"session":{"id":"secret-c"},"type":"session.upserted"}');
+    t.wsMessage('{"type":"Secret Text"}');
+    expect(t.wsTypes.keys.toSet(), {'pty.output', 'session.upserted', 'other'});
+    expect(t.wsTypes['pty.output']![0], 2);
+    expect(t.wsTypesText((b) => '${b}B'), startsWith('pty.output 2 ('));
+    expect(t.wsTypesText((b) => '${b}B'), isNot(contains('secret')));
+  });
+
+  test('터미널 줄 버퍼 추정치는 가장 컸던 때를 요약에 남긴다', () {
+    r.start(_env);
+    final s = r.stop()!;
+    expect(s.toText(), isNot(contains('term buffers')));
+    s
+      ..termBufferMaxBytes = 3 * 1024 * 1024
+      ..termBufferMaxCount = 2;
+    expect(s.toText(), contains('term buffers max 3.0MB'));
+    expect(s.toText(), contains('(terms 2)'));
+  });
+
   test('빌드 22000 이상이면 Windows 11로 적는다', () {
     expect(osLabel('"Windows 10 Home" 10.0 (Build 26100)'), '"Windows 11 Home" 10.0 (Build 26100)');
     expect(osLabel('"Windows 10 Enterprise" 10.0 (Build 19045)'), '"Windows 10 Enterprise" 10.0 (Build 19045)');

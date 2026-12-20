@@ -62,7 +62,6 @@ class KoStrings extends Strings {
   @override
   String get diagEventGap => '측정 공백';
   @override
-  String get diagEventHook => '무시한 Codex 이벤트';
   @override
   String get diagEventQueue => '입력 큐 초과';
   @override
