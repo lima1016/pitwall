@@ -31,6 +31,7 @@ import 'codex_review_settings.dart';
 import 'diag_controls.dart';
 import 'hooks_connect.dart';
 import 'sketchbook.dart';
+import 'terminal_keep.dart' show TerminalKeep;
 import 'terminal_pane.dart' show TerminalPane;
 import 'theme_art.dart' show PanoramaArt, lakeAsset;
 import 'update_dialog.dart';
@@ -559,6 +560,9 @@ class _SettingsDialogState extends State<SettingsDialog> {
     };
   }
 
+  /// [세션까지 모두 종료]가 도는 중.
+  bool _stoppingAll = false;
+
   Widget _general() {
     final lang = widget.language;
     return Column(
@@ -607,18 +611,27 @@ class _SettingsDialogState extends State<SettingsDialog> {
                 hint: L.stopAllHint,
                 control: PwButton(
                   key: const ValueKey('settings-stop-all'),
-                  label: L.exitStopAll,
+                  label: _stoppingAll ? L.stopAllRunning : L.exitStopAll,
                   kind: ButtonKind.danger,
-                  onPressed: () async {
-                    final ok = await showConfirm(
-                      context,
-                      title: L.stopAllTitle,
-                      body: L.stopAllBody,
-                      confirmLabel: L.exitStopAll,
-                      danger: true,
-                    );
-                    if (ok) await stopAll();
-                  },
+                  // 세션을 하나씩 끄는 동안은 다시 누를 수 없다.
+                  onPressed: _stoppingAll
+                      ? null
+                      : () async {
+                          final ok = await showConfirm(
+                            context,
+                            title: L.stopAllTitle,
+                            body: L.stopAllBody,
+                            confirmLabel: L.exitStopAll,
+                            danger: true,
+                          );
+                          if (!ok || !mounted || _stoppingAll) return;
+                          setState(() => _stoppingAll = true);
+                          try {
+                            await stopAll();
+                          } finally {
+                            if (mounted) setState(() => _stoppingAll = false);
+                          }
+                        },
                 ),
               ),
           ],
@@ -664,7 +677,8 @@ class _SettingsDialogState extends State<SettingsDialog> {
         first: true,
         title: L.hiddenTabs,
         hint: L.performanceHint(
-          widget.theme.performance.keep,
+          // 스크롤백이 길면 실제로 붙여 두는 수가 준다.
+          TerminalKeep.capacityFor(widget.theme.performance.keep, widget.theme.terminalScrollback),
           widget.theme.performance.seconds,
           slowOutput: widget.theme.performance != PerformanceMode.smooth,
         ),
