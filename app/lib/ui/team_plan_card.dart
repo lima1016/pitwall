@@ -94,6 +94,9 @@ class TaskNumber extends StatelessWidget {
   }
 }
 
+/// 계획마다 새 팀원 한도 (DESIGN.md 4.9).
+const _maxNew = 6;
+
 class TeamPlanCard extends StatefulWidget {
   const TeamPlanCard({
     super.key,
@@ -139,6 +142,9 @@ class _TeamPlanCardState extends State<TeamPlanCard> {
 
   bool get _edited => _dropped.isNotEmpty || _added.isNotEmpty;
 
+  /// 서버의 계획마다 새 팀원 한도(6명)에 닿았다.
+  bool get _full => widget.plan.newMembers.where((m) => !_dropped.contains(m.name)).length + _added.length >= _maxNew;
+
   @override
   void didUpdateWidget(TeamPlanCard old) {
     super.didUpdateWidget(old);
@@ -164,7 +170,11 @@ class _TeamPlanCardState extends State<TeamPlanCard> {
     final name = raw.trim();
     if (name.isEmpty || name.characters.length > 40 || name.contains(',') || name == 'all') return false;
     if (name.runes.any((r) => r < 0x20 || r == 0x7f)) return false;
-    final taken = {...widget.memberNames, for (final m in widget.plan.newMembers) m.name, for (final m in _added) m.name};
+    final taken = {
+      ...widget.memberNames,
+      for (final m in widget.plan.newMembers) m.name,
+      for (final m in _added) m.name,
+    };
     return !taken.contains(name);
   }
 
@@ -182,7 +192,7 @@ class _TeamPlanCardState extends State<TeamPlanCard> {
   }
 
   void _add() {
-    if (!_nameOk(_name.text)) return;
+    if (!_nameOk(_name.text) || _full) return;
     final duty = _duty.text.trim();
     setState(() {
       _added.add(NewMember(name: _name.text.trim(), duty: duty.isEmpty ? null : duty, face: _freeFace()));
@@ -193,7 +203,10 @@ class _TeamPlanCardState extends State<TeamPlanCard> {
   }
 
   String _replanText() => L.teamReplanText(
-    [for (final m in widget.plan.newMembers) if (_dropped.contains(m.name)) m.name],
+    [
+      for (final m in widget.plan.newMembers)
+        if (_dropped.contains(m.name)) m.name,
+    ],
     [for (final m in _added) m.duty == null ? m.name : '${m.name}(${m.duty})'],
   );
 
@@ -238,7 +251,9 @@ class _TeamPlanCardState extends State<TeamPlanCard> {
             const SizedBox(height: 6),
             Container(
               padding: const EdgeInsets.only(top: 8),
-              decoration: BoxDecoration(border: Border(top: BorderSide(color: p.line))),
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: p.line)),
+              ),
               child: Wrap(
                 spacing: 6,
                 runSpacing: 6,
@@ -262,8 +277,7 @@ class _TeamPlanCardState extends State<TeamPlanCard> {
                       added: true,
                       onTap: () => setState(() => _added.remove(m)),
                     ),
-                  if (!_adding)
-                    _AddChip(onTap: () => setState(() => _adding = true)),
+                  if (!_adding && !_full) _AddChip(onTap: () => setState(() => _adding = true)),
                 ],
               ),
             ),

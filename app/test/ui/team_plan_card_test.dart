@@ -97,6 +97,23 @@ void main() {
     expect(_key('team-plan-replan'), findsOneWidget);
   });
 
+  testWidgets('add_hides_at_six_new_members', (tester) async {
+    await _pump(tester);
+    for (final name in ['a', 'b', 'c', 'd']) {
+      await tester.tap(_key('team-plan-add'));
+      await tester.pump();
+      await tester.enterText(_key('team-plan-add-name'), name);
+      await tester.pump();
+      await tester.tap(_key('team-plan-add-ok'));
+      await tester.pump();
+    }
+    // 계획의 2명 + 더한 4명 = 6명(서버 한도): 더 넣을 수 없다.
+    expect(_key('team-plan-add'), findsNothing);
+    await tester.tap(_key('team-plan-drop-db'));
+    await tester.pump();
+    expect(_key('team-plan-add'), findsOneWidget);
+  });
+
   testWidgets('replan_sends_the_change_to_the_leader', (tester) async {
     final sent = await _pump(tester);
     await tester.tap(_key('team-plan-drop-db'));

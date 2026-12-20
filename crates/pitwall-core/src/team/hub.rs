@@ -891,6 +891,10 @@ impl TeamHub {
         if t.paused {
             return Err(TeamError::Paused);
         }
+        // 제안 뒤 [시작] 전에 사용자가 넣은 팀원이 계획이 잡아 둔 얼굴을 받았을 수 있다.
+        let used: Vec<u8> = t.profiles.values().map(|p| p.face).collect();
+        let names_ref: Vec<&str> = names.iter().map(String::as_str).collect();
+        plan.assign_faces(&used, &names_ref);
         plan.start();
         *generation += 1;
         let specs = plan
@@ -3526,6 +3530,36 @@ mod tests {
         assert!(faces.iter().all(Option::is_some), "{faces:?}");
         assert!(!faces.contains(&Some(used)), "{faces:?}");
         assert_ne!(faces[0], faces[1]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn start_refits_faces_taken_by_members_added_meanwhile() {
+        let e = Env::new();
+        let lead = e.session("sl", Some("대장"));
+        e.hub
+            .join_spawned(
+                &e.team,
+                lead,
+                false,
+                &MemberSpec::default(),
+                &[],
+                Some("ab".repeat(32)),
+            )
+            .unwrap();
+        let input = plan_input(serde_json::json!({
+            "tasks": [{"title": "t", "spec": "s", "assignee": "ui"}],
+            "new_members": [{"name": "ui"}]
+        }));
+        e.hub.submit_plan(lead, input).unwrap();
+        let planned = e.hub.team_of(lead).unwrap().plan.unwrap().new_members[0].face;
+        // [시작] 전에 사용자가 직접 넣은 팀원이 계획이 잡아 둔 얼굴을 받는다.
+        let b = e.session("sb", Some("spa"));
+        e.hub.add_member(&e.team, "sb").unwrap();
+        let taken = e.hub.team_of(b).unwrap().profiles[&b].face;
+        assert_eq!(Some(taken), planned, "재현 조건");
+        let (_, specs) = e.hub.start_plan(&e.team).unwrap();
+        assert_ne!(specs[0].face, Some(taken));
+        assert!(specs[0].face.is_some());
     }
 
     fn plan_input(json: serde_json::Value) -> super::super::PlanInput {
