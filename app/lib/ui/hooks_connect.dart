@@ -366,7 +366,7 @@ class _HooksPreviewDialogState extends State<HooksPreviewDialog> {
         future: _preview,
         builder: (context, snap) {
           final ready = snap.data != null && snap.data!.changes.isNotEmpty && !_busy;
-          return PwButton(key: const ValueKey('hooks-add'), label: L.hooksAdd, onPressed: ready ? _install : null);
+          return PwButton(key: const ValueKey('hooks-add'), label: L.hooksConnect, onPressed: ready ? _install : null);
         },
       ),
     ];

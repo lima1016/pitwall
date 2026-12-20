@@ -129,6 +129,8 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('hooks-connect')));
     await tester.pumpAndSettle();
+    // 카드 버튼과 미리보기 확인 버튼은 같은 이름.
+    expect(find.descendant(of: find.byKey(const ValueKey('hooks-add')), matching: find.text(ko.hooksConnect)), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('hooks-add')));
     await tester.pumpAndSettle();
     expect(c.hookWrites, ['install']);

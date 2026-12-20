@@ -226,7 +226,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
         'Claude Code Codex GitHub GitLab Jira ${L.settingsAccounts} ${L.agentDefault} ${L.codexReviewTitle}',
       SettingsSection.notify =>
         '${L.settingsNotifyPermission} ${L.settingsNotifyInput} ${L.settingsNotifyDone} ${L.settingsTestNotice} ${L.settingsJiraNotify}',
-      SettingsSection.performance => '${L.modeEco} ${L.modeBalanced} ${L.modeSmooth} ${L.hiddenTabs} ${L.idlePause}',
+      SettingsSection.performance => '${L.modeEco} ${L.modeBalanced} ${L.modeSmooth} ${L.hiddenTabs}',
       SettingsSection.update => '${L.updateAuto} ${L.whatsNewTitle}',
       _ => '',
     };
@@ -627,7 +627,11 @@ class _SettingsDialogState extends State<SettingsDialog> {
       _SettingRow(
         first: true,
         title: L.hiddenTabs,
-        hint: L.hiddenHint,
+        hint: L.performanceHint(
+          widget.theme.performance.keep,
+          widget.theme.performance.seconds,
+          slowOutput: widget.theme.performance != PerformanceMode.smooth,
+        ),
         control: Segmented<PerformanceMode>(
           keyPrefix: 'speed',
           semanticPrefix: L.performance,
@@ -638,11 +642,6 @@ class _SettingsDialogState extends State<SettingsDialog> {
               SegmentOption(m, '${[L.modeEco, L.modeBalanced, L.modeSmooth][m.index]} · ${m.keep}', id: m.name),
           ],
         ),
-      ),
-      _SettingRow(
-        title: L.idlePause,
-        hint: L.idleHint(widget.theme.performance.seconds),
-        control: Icon(Icons.timer_outlined, color: context.pal.brand, size: 19),
       ),
     ],
   );
