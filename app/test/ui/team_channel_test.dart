@@ -22,6 +22,7 @@ import 'package:pitwall_app/ui/focus_screen.dart' show FocusScreen;
 import 'package:pitwall_app/ui/team_channel.dart';
 import 'package:pitwall_app/ui/team_ask_card.dart';
 import 'package:pitwall_app/ui/team_face.dart';
+import 'package:pitwall_app/ui/team_message_row.dart' show TeamMemberEvent, TeamMemberLine;
 import 'package:pitwall_app/ui/team_plan_card.dart';
 
 import '../widget_test.dart' show FakeController;
@@ -398,6 +399,43 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(ko.teamJoined('b-s2')), findsOneWidget);
     expect(find.descendant(of: find.byKey(const ValueKey('team-msg-2')), matching: find.text('b-s2')), findsOneWidget);
+  });
+
+  testWidgets('leave_is_one_line_with_struck_name', (tester) async {
+    final c = await pumpChat(tester, focus: 'x1');
+    c.teams.apply(TeamMessageEvent(msg(1, to: const [], kind: TeamMessageKind.leave, text: 'removed')));
+    expect(c.teams.unread('t1'), 0, reason: '나감 줄은 안 읽음으로 세지 않는다');
+    c.openTeamChannel('t1');
+    c.teams.apply(TeamMessageEvent(msg(2, from: 's3', to: const [], kind: TeamMessageKind.leave, text: 'ended')));
+    await tester.pumpAndSettle();
+    expect(find.text(ko.teamLeft('b-s2')), findsOneWidget);
+    expect(find.text(ko.teamMemberEnded('b-s3')), findsOneWidget);
+    final line = tester.widget<Text>(find.text(ko.teamLeft('b-s2')));
+    expect(line.style?.decoration, TextDecoration.lineThrough);
+  });
+
+  testWidgets('long_message_uses_the_full_chat_width', (tester) async {
+    final c = await pumpChat(tester, size: const Size(2400, 1000));
+    c.teams.apply(TeamMessageEvent(msg(1, to: const [], kind: TeamMessageKind.reply, text: '긴 글 ' * 300)));
+    await tester.pumpAndSettle();
+    final body = find.descendant(of: find.byKey(const ValueKey('team-msg-1')), matching: find.textContaining('긴 글'));
+    expect(tester.getSize(body.first).width, greaterThan(1000));
+  });
+
+  testWidgets('left_member_keeps_their_face', (tester) async {
+    final c = await pumpChat(tester);
+    c.teams.apply(
+      const TeamUpserted(Team(id: 't1', projectId: 'p1', name: '결제 개편', profiles: {'s2': TeamProfile(face: 9)})),
+    );
+    // 빠졌다: 서버 팀에서 프로필이 없어지고 보드에서도 세션이 지워졌다.
+    c.teams.apply(const TeamUpserted(Team(id: 't1', projectId: 'p1', name: '결제 개편')));
+    c.board.replace(projects, [member('s1'), member('s3')]);
+    c.teams.apply(TeamMessageEvent(msg(1, to: const [], kind: TeamMessageKind.leave, text: 'removed')));
+    await tester.pumpAndSettle();
+    final face = tester.widget<TeamFace>(
+      find.descendant(of: find.byKey(const ValueKey('team-msg-1')), matching: find.byType(TeamFace)),
+    );
+    expect(face.face, 9);
   });
 
   testWidgets('tapping_a_face_changes_it', (tester) async {
@@ -994,6 +1032,57 @@ void main() {
       answer: answer,
     );
 
+    testWidgets('plan_card_replan_goes_to_the_leader_only', (tester) async {
+      final c = await pumpChat(tester);
+      lead(c);
+      c.teams.apply(TeamMessageEvent(special(1, TeamMessageKind.plan, '작업 2개 · 새 팀원 1명')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('team-plan-drop-api')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('team-plan-replan')));
+      await tester.pumpAndSettle();
+      expect(c.sends.last.$2, ['s1']);
+      expect(c.sends.last.$3, ko.teamReplanText(const ['api'], const []));
+      expect(c.planStarts, isEmpty);
+    });
+
+    testWidgets('leader_face_carries_a_mark_everywhere', (tester) async {
+      final c = await pumpChat(tester);
+      lead(c, plan: const TeamPlan(tasks: [TeamTask(id: 1, title: '고치기', spec: '-', assignee: 'b-s1')]));
+      c.teams.apply(TeamMessageEvent(msg(1, from: 's1', to: const [], kind: TeamMessageKind.reply, text: '리더 말')));
+      c.teams.apply(TeamMessageEvent(msg(2, from: 's2', to: const [], kind: TeamMessageKind.reply, text: '팀원 말')));
+      c.teams.apply(TeamMessageEvent(special(3, TeamMessageKind.plan, '작업 1개')));
+      await tester.pumpAndSettle();
+      final mark = find.byKey(const ValueKey('team-face-leader'));
+      expect(find.descendant(of: find.byKey(const ValueKey('team-msg-1')), matching: mark), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('team-msg-2')), matching: mark), findsNothing);
+      expect(find.descendant(of: find.byKey(const ValueKey('team-dot-s1')), matching: mark), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('team-plan-task-1')), matching: mark), findsOneWidget);
+      // 머리줄 알약은 가로로 넘기는 칸 안이라 밖으로 나간 부분이 잘린다: 표시는 알약 안에 있어야 한다.
+      final pill = tester.getRect(find.byKey(const ValueKey('team-dot-s1')));
+      final badge = tester.getRect(find.descendant(of: find.byKey(const ValueKey('team-dot-s1')), matching: mark));
+      expect(badge.top, greaterThanOrEqualTo(pill.top));
+      expect(badge.left, greaterThanOrEqualTo(pill.left));
+    });
+
+    testWidgets('plan_card_edits_survive_scrolling_away', (tester) async {
+      final c = await pumpChat(tester);
+      lead(c);
+      c.teams.apply(TeamMessageEvent(special(1, TeamMessageKind.plan, '작업 2개 · 새 팀원 1명')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('team-plan-drop-api')));
+      await tester.pumpAndSettle();
+      for (var i = 2; i < 60; i++) {
+        c.teams.apply(TeamMessageEvent(msg(i, to: const [], kind: TeamMessageKind.reply, text: List.filled(6, '줄 $i').join('\n'))));
+      }
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('team-plan-card')), findsNothing, reason: '카드가 화면 밖(목록에서 빠짐)');
+      final list = find.byKey(const ValueKey('team-chat-list'));
+      await tester.scrollUntilVisible(find.byKey(const ValueKey('team-plan-card')), 400, scrollable: find.descendant(of: list, matching: find.byType(Scrollable)).first);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('team-plan-replan')), findsOneWidget);
+    });
+
     testWidgets('plan_card_start_calls_startPlan_with_project_permission', (tester) async {
       final c = await pumpChat(tester);
       await c.setPermission('p1', ClaudePermission.acceptEdits);
@@ -1145,6 +1234,9 @@ void main() {
                     child: Column(
                       children: [
                         TeamPlanCard(plan: plan, faceOf: (_) => 1, onStart: () async {}, onCancel: () async {}),
+                        for (final e in TeamMemberEvent.values) TeamMemberLine(name: '아주긴이름의팀원입니다', face: 2, event: e),
+                        const TeamFace(1, leader: true),
+                        const TeamFace(2, size: 16, leader: true),
                         TeamAskCard(
                           message: TeamMessage(
                             id: 1,
@@ -1177,7 +1269,9 @@ void main() {
             of: find.byKey(const ValueKey('team-plan-card')),
             matching: find.byType(Transform),
           );
-          expect(tilted.evaluate().isNotEmpty, look == Look.sketchbook);
+          // 회전만 센다(그랑프리 칩의 기울임 skew는 아님): 회전 행렬은 위아래 sin 두 칸이 모두 0이 아니다.
+          final rotated = tester.widgetList<Transform>(tilted).where((t) => t.transform.storage[1] != 0);
+          expect(rotated.isNotEmpty, look == Look.sketchbook);
         }
       });
     }

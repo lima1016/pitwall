@@ -13,15 +13,12 @@ import 'team_plan_card.dart' show TaskNumber;
 /// 답은 5줄 안으로 쓰라고 안내한다. 조금 넘는 것까지는 접지 않는다.
 const _foldLines = 6;
 
-/// 넓은 화면에서 글줄이 끝없이 길어지지 않게.
-const _maxBody = 760.0;
-
 /// 같은 사람이 이 시간 안에 이어 쓴 말은 그림·이름 없이 붙인다.
 const _groupGap = Duration(minutes: 5);
 
 /// 이름 없이 한 줄로 보이는 메시지: 들어옴, 권한 처리, 작업 배정·보고.
 bool isTeamLine(TeamMessage m) => switch (m.kind) {
-  TeamMessageKind.join || TeamMessageKind.permission || TeamMessageKind.task => true,
+  TeamMessageKind.join || TeamMessageKind.leave || TeamMessageKind.permission || TeamMessageKind.task => true,
   _ => false,
 };
 
@@ -95,10 +92,7 @@ class TeamSpeaker extends StatelessWidget {
                       ],
                     ),
                   ),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: _maxBody),
-                  child: child,
-                ),
+                child,
               ],
             ),
           ),
@@ -109,30 +103,113 @@ class TeamSpeaker extends StatelessWidget {
 }
 
 /// 가운데 한 줄: `프론트 님이 들어왔습니다`.
-class TeamJoinRow extends StatelessWidget {
-  const TeamJoinRow({super.key, required this.name, required this.face});
+/// 들어옴·나감 줄의 종류.
+enum TeamMemberEvent { joined, removed, ended }
+
+/// 팀원 들어옴·나감 한 줄 (가운데). 나간 팀원은 그림을 흐리게, 글에 줄을 긋는다.
+/// 앞 표시는 테마마다: 기본 점, 그랑프리 섹터 막대, 낙서장 도장, 숲 새싹·잎, 파노라마 별.
+class TeamMemberLine extends StatelessWidget {
+  const TeamMemberLine({super.key, required this.name, required this.face, this.event = TeamMemberEvent.joined});
   final String name;
   final int face;
+  final TeamMemberEvent event;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: S.s3),
-    child: Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        TeamFace(face, size: 18),
-        const SizedBox(width: 6),
-        Flexible(
-          child: Text(
-            L.teamJoined(name),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: F.text(size: 12, color: context.pal.muted),
-          ),
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final gone = event != TeamMemberEvent.joined;
+    final text = switch (event) {
+      TeamMemberEvent.joined => L.teamJoined(name),
+      TeamMemberEvent.removed => L.teamLeft(name),
+      TeamMemberEvent.ended => L.teamMemberEnded(name),
+    };
+    Widget avatar = TeamFace(face, size: 18);
+    if (gone) {
+      avatar = Opacity(
+        opacity: .55,
+        child: ColorFiltered(
+          colorFilter: const ColorFilter.matrix([
+            .33, .33, .33, 0, 0, //
+            .33, .33, .33, 0, 0, //
+            .33, .33, .33, 0, 0, //
+            0, 0, 0, 1, 0,
+          ]),
+          child: avatar,
         ),
-      ],
-    ),
-  );
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: S.s3),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          _MemberMark(gone: gone, ended: event == TeamMemberEvent.ended),
+          const SizedBox(width: 6),
+          avatar,
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: F
+                  .text(size: 12, color: gone ? p.faint : p.muted)
+                  .copyWith(decoration: gone ? TextDecoration.lineThrough : null),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MemberMark extends StatelessWidget {
+  const _MemberMark({required this.gone, required this.ended});
+  final bool gone;
+  final bool ended;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final color = gone ? p.faint : p.ok;
+    if (p.racing) {
+      // 섹터 막대 셋: 들어오면 첫 칸 초록, 나가면 마지막 칸 빨강.
+      Widget bar(Color c) => Container(
+        width: 9,
+        height: 3,
+        margin: const EdgeInsets.only(right: 2),
+        decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(1)),
+      );
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [bar(gone ? p.faint : p.ok), bar(p.faint), bar(gone ? p.bad : p.faint)],
+      );
+    }
+    if (p.look == Look.sketchbook && gone) {
+      return Transform.rotate(
+        angle: -.14,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 5),
+          decoration: BoxDecoration(
+            border: Border.all(color: p.bad, width: 1.3),
+            borderRadius: BorderRadius.circular(R.pill),
+          ),
+          child: Text(ended ? L.teamStampEnded : L.teamStampLeft, style: F.text(size: 10.5, color: p.bad, height: 1.5)),
+        ),
+      );
+    }
+    if (p.look == Look.forest) {
+      return Icon(gone ? Icons.eco_outlined : Icons.spa_outlined, size: 13, color: color);
+    }
+    if (p.panorama != null) {
+      return Icon(gone ? Icons.star_border_rounded : Icons.star_rounded, size: 12, color: color);
+    }
+    return Container(
+      width: 5,
+      height: 5,
+      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+    );
+  }
 }
 
 /// 권한 처리·작업 줄: 작은 그림, (작업 번호), 첫 줄만. 권한 줄은 서버가 도구 입력을 빼고 보내지만

@@ -73,6 +73,7 @@ class SidebarTeam extends StatelessWidget {
       onOpen: onOpen,
       selected: selected,
       icon: const TeamMark(),
+      accent: true,
       trailing: unread > 0
           ? KeyedSubtree(
               key: ValueKey('team-unread-${team.id}'),

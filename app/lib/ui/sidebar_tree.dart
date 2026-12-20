@@ -10,6 +10,7 @@ import '../i18n/strings.dart';
 import '../theme/project_color.dart';
 import '../theme/tokens.dart';
 import 'common.dart' show StatusGlyph;
+import 'dashed.dart';
 import 'dialog_kit.dart' show PwPressable;
 import 'session_card.dart' show shownReply;
 import 'turn_chip.dart';
@@ -424,9 +425,13 @@ class SidebarGroupHeader extends StatelessWidget {
     this.trailing,
     this.onOpen,
     this.selected = false,
+    this.accent = false,
   });
   final String label;
   final int live;
+
+  /// 팀 줄: 옅은 브랜드색 바탕과 왼쪽 막대로 세션 줄과 갈린다.
+  final bool accent;
 
   /// 있으면 줄 누르기 = 열기(팀 채널), 화살표 칸만 [onToggle].
   final VoidCallback? onOpen;
@@ -509,6 +514,7 @@ class SidebarGroupHeader extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(S.s2, 5, 6, 5),
             child: content,
           );
+    if (accent) row = _teamAccent(p, row);
     final d = drag;
     if (d != null && !editing) {
       row = SlopDraggable<SidebarGroupDrag>(
@@ -524,6 +530,58 @@ class SidebarGroupHeader extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 1),
       child: SidebarGuide(color: guideColor, child: row),
     );
+  }
+}
+
+/// 팀 줄 강조. 기본은 옅은 바탕 + 왼쪽 막대, 그랑프리는 피트 레인처럼 옅어지는 바탕 + 굵은 막대,
+/// 낙서장은 연필 점선 막대, 숲은 막대 없는 둥근 돌 바탕, 파노라마는 별빛처럼 은은하게 빛난다.
+Widget _teamAccent(Palette p, Widget row) {
+  const key = ValueKey('team-head-accent');
+  if (p.panorama != null) {
+    return DecoratedBox(
+      key: key,
+      decoration: BoxDecoration(
+        color: p.accent.withValues(alpha: .1),
+        border: Border(left: BorderSide(color: p.accent, width: 2)),
+        boxShadow: [BoxShadow(color: p.accent.withValues(alpha: .18), blurRadius: 8)],
+      ),
+      child: row,
+    );
+  }
+  switch (p.look) {
+    case Look.grandPrix:
+      return DecoratedBox(
+        key: key,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(colors: [p.brand.withValues(alpha: .2), p.brand.withValues(alpha: 0)]),
+          border: Border(left: BorderSide(color: p.brand, width: 3)),
+        ),
+        child: row,
+      );
+    case Look.sketchbook:
+      return CustomPaint(
+        foregroundPainter: DashedLeftLine(color: p.brand),
+        child: DecoratedBox(
+          key: key,
+          decoration: BoxDecoration(color: p.brand.withValues(alpha: .08)),
+          child: row,
+        ),
+      );
+    case Look.forest:
+      return DecoratedBox(
+        key: key,
+        decoration: BoxDecoration(color: p.brand.withValues(alpha: .14), borderRadius: BorderRadius.circular(R.pill)),
+        child: row,
+      );
+    default:
+      return DecoratedBox(
+        key: key,
+        decoration: BoxDecoration(
+          color: p.brand.withValues(alpha: .1),
+          border: Border(left: BorderSide(color: p.brand, width: 2)),
+        ),
+        child: row,
+      );
   }
 }
 

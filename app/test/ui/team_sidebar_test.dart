@@ -3,6 +3,7 @@
 
 import 'package:flutter/gestures.dart' show kSecondaryMouseButton, PointerDeviceKind;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/client.dart' show ApiException;
@@ -14,6 +15,10 @@ import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/main.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
+import 'package:pitwall_app/theme/tokens.dart';
+import 'package:pitwall_app/ui/dashed.dart';
+import 'package:pitwall_app/ui/sidebar_tree.dart' show SidebarGroupHeader;
+import 'package:pitwall_app/ui/team_plan_card.dart';
 import 'package:pitwall_app/ui/dialog_kit.dart' show PwTextField;
 import 'package:pitwall_app/ui/team_sidebar.dart' show canJoinTeam;
 import 'package:pitwall_app/ui/team_mark.dart';
@@ -211,6 +216,18 @@ void main() {
     expect(canJoinTeam(const Team(id: 't1', projectId: 'p1', name: '결제 개편'), session('s3')), isTrue);
   });
 
+  testWidgets('team_head_stands_out_with_accent_bar_and_chat_mark', (tester) async {
+    await pumpApp(tester, sessions);
+    final bar = find.descendant(of: teamHead, matching: find.byKey(const ValueKey('team-head-accent')));
+    expect(bar, findsOneWidget);
+    final box = tester.widget<DecoratedBox>(bar).decoration as BoxDecoration;
+    final p = tester.element(teamHead).pal;
+    expect((box.border! as Border).left.color, p.brand);
+    expect(box.color, isNotNull);
+    // 말풍선 + #: 말풍선은 강조색, #는 그 위 글자색.
+    expect(find.descendant(of: teamHead, matching: find.byKey(const ValueKey('team-mark-hash'))), findsOneWidget);
+  });
+
   testWidgets('unread_badge_shows_count', (tester) async {
     final c = await pumpApp(tester, sessions);
     final badge = find.byKey(const ValueKey('team-unread-t1'));
@@ -386,5 +403,73 @@ void main() {
     // 팀 밖 세션 메뉴에는 없다.
     await rightClick(tester, row('s3'));
     expect(find.text(ko.teamLeave), findsNothing);
+  });
+
+  group('팀 줄 테마', () {
+    tearDown(() => Look.current = Look.basic);
+    final looks = {
+      'basic': (Palette.dark, Look.basic),
+      'grandPrix': (Palette.grandPrixDark, Look.grandPrix),
+      'sketchbook': (Palette.sketchbookLight, Look.sketchbook),
+      'forest': (Palette.forestDark, Look.forest),
+      'panorama': (Palette.aurora, Look.basic),
+    };
+    for (final MapEntry(key: name, value: (palette, look)) in looks.entries) {
+      testWidgets('team_head_accent_and_add_chip_follow_$name', (tester) async {
+        Look.current = look;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(extensions: [palette]),
+            home: Scaffold(
+              body: SizedBox(
+                width: 260,
+                child: Column(
+                  children: [
+                    SidebarGroupHeader(label: '결제 개편', live: 0, guideColor: palette.line, accent: true, icon: const TeamMark()),
+                    TeamPlanCard(
+                      plan: const TeamPlan(tasks: [TeamTask(id: 1, title: 't', spec: '-', assignee: 'ui')], newMembers: [NewMember(name: 'ui', face: 1)]),
+                      faceOf: (_) => 1,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        expect(tester.takeException(), isNull);
+        final accent = find.byKey(const ValueKey('team-head-accent'));
+        final box = tester.widget<DecoratedBox>(accent).decoration as BoxDecoration;
+        final dashed = find.descendant(of: find.byType(SidebarGroupHeader), matching: find.byWidgetPredicate((w) => w is CustomPaint && w.foregroundPainter is DashedLeftLine));
+        final chipDashed = find.descendant(of: find.byKey(const ValueKey('team-plan-add')), matching: find.byWidgetPredicate((w) => w is CustomPaint && w.foregroundPainter is DashedBorder));
+        final bubble = tester.widgetList<SvgPicture>(find.descendant(of: find.byType(TeamMark), matching: find.byType(SvgPicture))).first;
+        final asset = (bubble.bytesLoader as SvgAssetLoader).assetName;
+        expect(asset, switch (name) {
+          'grandPrix' => 'assets/team_bubble_gp.svg',
+          'sketchbook' => 'assets/team_bubble_sketch.svg',
+          'forest' => 'assets/team_bubble_forest.svg',
+          _ => 'assets/team_bubble.svg',
+        });
+        switch (name) {
+          case 'forest':
+            // 돌: 막대 없이 둥근 바탕.
+            expect(box.border, isNull);
+            expect(box.borderRadius, isNotNull);
+          case 'sketchbook':
+            expect(dashed, findsOneWidget, reason: '연필 점선 막대');
+            expect(chipDashed, findsOneWidget);
+          case 'grandPrix':
+            expect(box.gradient, isNotNull, reason: '피트 레인처럼 왼쪽에서 옅어지는 바탕');
+            expect((box.border! as Border).left.width, 3);
+          case 'panorama':
+            expect(box.boxShadow, isNotEmpty, reason: '별빛');
+          default:
+            expect((box.border! as Border).left.color, palette.brand);
+        }
+        if (name != 'sketchbook') {
+          expect(dashed, findsNothing);
+          expect(chipDashed, findsNothing);
+        }
+      });
+    }
   });
 }
