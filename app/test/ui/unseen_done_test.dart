@@ -173,6 +173,10 @@ void main() {
     await tester.pump();
     expect(find.byKey(ValueKey('pane-done-$paneA')), findsOneWidget);
     expect(identical(tester.element(find.byKey(ValueKey('pane-drop-$paneA'))), body), isTrue, reason: '켤 때');
+    final ring = find.descendant(of: find.byKey(ValueKey('pane-done-$paneA')), matching: find.byType(DecoratedBox));
+    final first = (tester.widget<DecoratedBox>(ring).decoration as BoxDecoration).border;
+    await tester.pump(const Duration(milliseconds: 350));
+    expect((tester.widget<DecoratedBox>(ring).decoration as BoxDecoration).border, first, reason: '숨쉬지 않는 선');
     await tester.pump(const Duration(seconds: 5));
 
     c.activatePane(paneA);

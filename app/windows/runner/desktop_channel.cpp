@@ -254,9 +254,6 @@ void DesktopChannel::HandleMethodCall(
     }
     SetTitle(Utf16FromUtf8(*title));
     result->Success();
-  } else if (method == "flash") {
-    Flash();
-    result->Success();
   } else if (method == "bringToFront") {
     BringToFront();
     result->Success();
@@ -543,20 +540,6 @@ void DesktopChannel::SetTitle(const std::wstring& title) {
   nid.uFlags = NIF_TIP | NIF_SHOWTIP;
   CopyTruncated(nid.szTip, tip_);
   ::Shell_NotifyIconW(NIM_MODIFY, &nid);
-}
-
-void DesktopChannel::Flash() {
-  if (IsForeground()) {
-    return;
-  }
-  // 창이 앞으로 올 때까지 작업 표시줄 아이콘만 깜빡인다 (Windows가 몇 번 깜빡인 뒤 강조 색으로 남긴다).
-  FLASHWINFO info{};
-  info.cbSize = sizeof(info);
-  info.hwnd = window_;
-  info.dwFlags = FLASHW_TRAY | FLASHW_TIMERNOFG;
-  info.uCount = 0;
-  info.dwTimeout = 0;
-  ::FlashWindowEx(&info);
 }
 
 void DesktopChannel::BringToFront() {
