@@ -5,7 +5,7 @@
 // `project_order`(사이드바 프로젝트 순서, 앱이 읽고 쓴다),
 // `pet`(펫 설정 객체, pet_settings.dart가 읽고 쓴다),
 // `language`("system" | "ko" | "en", 앱이 읽고 쓴다),
-// `update_check`(bool, 기본 true, 앱이 읽고 쓴다, DESIGN.md M6.6),
+// `update_check`(bool, 기본 true, 앱이 읽고 쓴다, DESIGN.md M6.6), `update_later`([나중에]를 누른 업데이트 단계 하나),
 // `jira_views`(`[{ site_id, name, jql }]`, 최대 30, 앱이 읽고 쓴다, DESIGN.md M6.5-J2),
 // `jira_detail_width`(Jira 상세 칸 폭 290~720, 끌어서 정함),
 // `jira_team_boards`(`{ site_id: [board id] }`, 사이트마다 최대 5, 앱이 읽고 쓴다, M6.5-J3),
@@ -417,6 +417,14 @@ class SettingsStore
 
   /// `update_check`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   Future<void> saveUpdateCheck(bool on) => _save('update_check', on);
+
+  /// 업데이트 말풍선에서 [나중에]를 누른 단계(`available:v1.5.0`, `ready:v1.5.0`). 그 단계는 다시 띄우지 않는다.
+  String? loadUpdateLater() => switch (_read()?['update_later']) {
+    final String v => v,
+    _ => null,
+  };
+
+  Future<void> saveUpdateLater(String stage) => _save('update_later', stage);
 
   /// 마지막으로 본 새 기능 버전 (`whats_new_seen`, DESIGN.md M6.6 "새 기능"). 문자열이 아니면 null.
   @override

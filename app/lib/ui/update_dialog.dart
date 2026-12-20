@@ -313,12 +313,12 @@ class _UpdateAvailableNoticeState extends State<UpdateAvailableNotice> {
         : null;
     if (stage == _stage) return;
     _stage = stage;
-    if (stage == null || !_shown.add(stage)) {
+    if (stage == null || !_shown.add(stage) || stage == u.laterStage) {
       // 단계가 지났다(받는 중·실패·최신): 남아 있던 말풍선을 내린다.
       notices.close(UpdateAvailableNotice.id);
       return;
     }
-    final later = NoticeAction(L.noticeLater, id: 'later', () {});
+    final later = NoticeAction(L.noticeLater, id: 'later', () => u.rememberLater(stage));
     notices.show(
       staged != null
           ? AppNotice(
