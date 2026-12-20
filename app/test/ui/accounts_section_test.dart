@@ -9,6 +9,7 @@ import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/main.dart' show themeFor;
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/accounts_section.dart';
+import 'package:pitwall_app/ui/common.dart' show PwButton;
 
 import '../state/jira_fake.dart';
 
@@ -24,6 +25,8 @@ class FakeAccountsApi implements AccountsApi {
   int loads = 0;
   final List<String> removed = [];
   String? lastToken;
+  String? lastBaseUrl;
+  JiraKind? lastKind;
 
   @override
   Future<AccountsOverview> accounts() async {
@@ -48,6 +51,8 @@ class FakeAccountsApi implements AccountsApi {
     bool allowInsecure = false,
   }) async {
     lastToken = token;
+    lastBaseUrl = baseUrl;
+    lastKind = kind;
     if (addError != null) throw ApiException(422, addError, {'error': addError});
     final a = ConnectedAccount(
       id: 'n${list.length}',
@@ -118,13 +123,14 @@ void main() {
     expect(api.githubChecks, 0);
   });
 
-  testWidgets('추가 실패: 문구를 보이고 토큰 칸을 비운다', (tester) async {
+  testWidgets('추가 실패: 문구를 보이고 토큰은 가린 채 남긴다 (orca)', (tester) async {
     final api = FakeAccountsApi(github: const GithubStatus(GithubState.loggedOut), addError: 'unreachable');
     await pumpSection(tester, api);
     await tester.tap(find.byKey(const ValueKey('account-add-gitlab')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('account-url')), 'https://gitlab.corp');
     await tester.enterText(find.byKey(const ValueKey('account-token')), 'glpat-secret');
+    await tester.pump(); // [연결]은 칸이 다 찬 뒤에 켜진다
     await tester.tap(find.byKey(const ValueKey('account-connect')));
     await tester.pumpAndSettle();
     expect(api.lastToken, 'glpat-secret');
@@ -132,9 +138,55 @@ void main() {
     final field = tester.widget<TextField>(
       find.descendant(of: find.byKey(const ValueKey('account-token')), matching: find.byType(TextField)),
     );
-    expect(field.controller!.text, isEmpty);
+    expect(field.controller!.text, 'glpat-secret', reason: '주소만 고쳐 다시 누를 수 있다');
     expect(field.obscureText, isTrue);
-    expect(find.text('glpat-secret'), findsNothing);
+
+    await tester.enterText(find.byKey(const ValueKey('account-url')), 'https://gitlab.corp2');
+    await tester.pump();
+    expect(find.text(ko.accCheckMessage(AccountCheck.unreachable)), findsNothing, reason: '고치기 시작하면 문구를 지운다');
+  });
+
+  testWidgets('주소와 토큰이 비어 있으면 [연결]이 꺼져 있다', (tester) async {
+    final api = FakeAccountsApi(github: const GithubStatus(GithubState.loggedOut));
+    await pumpSection(tester, api);
+    await tester.tap(find.byKey(const ValueKey('account-add-gitlab')));
+    await tester.pumpAndSettle();
+    PwButton connect() => tester.widget<PwButton>(find.byKey(const ValueKey('account-connect')));
+    expect(connect().onPressed, isNull);
+    await tester.enterText(find.byKey(const ValueKey('account-url')), 'gitlab.corp');
+    await tester.pump();
+    expect(connect().onPressed, isNull);
+    await tester.enterText(find.byKey(const ValueKey('account-token')), 'pat');
+    await tester.pump();
+    expect(connect().onPressed, isNotNull);
+  });
+
+  testWidgets('https://가 빠지면 붙여 보내고, atlassian.net 주소는 Jira Cloud로 고른다', (tester) async {
+    final api = FakeAccountsApi(github: const GithubStatus(GithubState.loggedOut));
+    await pumpSection(tester, api);
+    await tester.tap(find.byKey(const ValueKey('account-add-jira')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('account-url')), 'corp.atlassian.net/');
+    await tester.pump();
+    expect(find.byKey(const ValueKey('account-email')), findsOneWidget, reason: 'Cloud 칸(이메일)이 보인다');
+    await tester.enterText(find.byKey(const ValueKey('account-email')), 'kim@corp.com');
+    await tester.enterText(find.byKey(const ValueKey('account-token')), 'tok');
+    await tester.pump(); // [연결]은 칸이 다 찬 뒤에 켜진다
+    await tester.tap(find.byKey(const ValueKey('account-connect')));
+    await tester.pumpAndSettle();
+    expect(api.lastBaseUrl, 'https://corp.atlassian.net/');
+    expect(api.lastKind, JiraKind.cloud);
+  });
+
+  testWidgets('입력 중에는 바깥을 눌러도 창이 닫히지 않는다', (tester) async {
+    final api = FakeAccountsApi(github: const GithubStatus(GithubState.loggedOut));
+    await pumpSection(tester, api);
+    await tester.tap(find.byKey(const ValueKey('account-add-gitlab')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('account-token')), 'pat');
+    await tester.tapAt(const Offset(4, 4));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('account-connect')), findsOneWidget);
   });
 
   testWidgets('추가 성공: 창이 닫히고 목록에 보인다', (tester) async {
@@ -145,6 +197,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('account-url')), 'https://jira.corp');
     await tester.enterText(find.byKey(const ValueKey('account-token')), 'pat');
+    await tester.pump(); // [연결]은 칸이 다 찬 뒤에 켜진다
     await tester.tap(find.byKey(const ValueKey('account-connect')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('account-connect')), findsNothing);

@@ -1,5 +1,5 @@
 // GitLab·Jira 연결 / 토큰 바꾸기 대화상자 (DESIGN.md M6.5, spec 6장).
-// 토큰 칸은 가리고, [연결]을 누르면 성공·실패와 상관없이 비운다.
+// 토큰 칸은 가린다. 실패하면 남겨 고쳐 다시 누를 수 있고(orca), 창이 닫히면 함께 사라진다(메모리에만).
 
 import 'package:material_ui/material_ui.dart';
 
@@ -10,11 +10,32 @@ import '../theme/tokens.dart';
 import 'common.dart';
 import 'dialog_kit.dart';
 
+// 입력한 것을 잃지 않게 바깥을 눌러도 닫히지 않는다. [취소]·×·Esc로 닫는다.
 Future<void> showAddAccountDialog(BuildContext context, AccountsController c, AccountProvider provider) =>
-    showDialog<void>(context: context, builder: (_) => AddAccountDialog(controller: c, provider: provider));
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AddAccountDialog(controller: c, provider: provider),
+    );
 
 Future<void> showReplaceTokenDialog(BuildContext context, AccountsController c, ConnectedAccount a) =>
-    showDialog<void>(context: context, builder: (_) => ReplaceTokenDialog(controller: c, account: a));
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => ReplaceTokenDialog(controller: c, account: a),
+    );
+
+/// 주소 앞에 `http://`·`https://`가 없으면 `https://`를 붙인다.
+String withScheme(String url) {
+  final u = url.trim();
+  return u.isEmpty || RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*://').hasMatch(u) ? u : 'https://$u';
+}
+
+/// Atlassian이 호스팅하는 Jira(`*.atlassian.net`, `*.jira.com`)는 늘 Cloud다.
+bool isJiraCloudUrl(String url) {
+  final host = Uri.tryParse(withScheme(url))?.host.toLowerCase() ?? '';
+  return host.endsWith('.atlassian.net') || host.endsWith('.jira.com');
+}
 
 /// 토큰을 만드는 페이지 주소. 주소를 모르면 null.
 String? tokenPage(AccountProvider provider, JiraKind kind, String base) {
@@ -50,6 +71,12 @@ class _AddAccountDialogState extends State<AddAccountDialog> {
 
   bool get _jira => widget.provider == AccountProvider.jira;
   bool get _http => _url.text.trim().toLowerCase().startsWith('http://');
+  bool get _cloud => _jira && _kind == JiraKind.cloud;
+  bool get _filled =>
+      _url.text.trim().isNotEmpty && _token.text.isNotEmpty && (!_cloud || _email.text.trim().isNotEmpty);
+
+  /// 고치기 시작하면 지난 실패 문구를 지운다.
+  void _edited() => setState(() => _error = null);
 
   @override
   void dispose() {
@@ -61,8 +88,6 @@ class _AddAccountDialogState extends State<AddAccountDialog> {
   }
 
   Future<void> _submit() async {
-    final token = _token.text;
-    _token.clear();
     setState(() {
       _busy = true;
       _error = null;
@@ -70,9 +95,9 @@ class _AddAccountDialogState extends State<AddAccountDialog> {
     final err = await widget.controller.add(
       provider: widget.provider,
       kind: _jira ? _kind : null,
-      baseUrl: _url.text.trim(),
-      email: _jira && _kind == JiraKind.cloud ? _email.text.trim() : null,
-      token: token,
+      baseUrl: withScheme(_url.text),
+      email: _cloud ? _email.text.trim() : null,
+      token: _token.text,
       label: _label.text.trim().isEmpty ? null : _label.text.trim(),
       allowInsecure: _http && _allowInsecure,
     );
@@ -97,7 +122,11 @@ class _AddAccountDialogState extends State<AddAccountDialog> {
       onClose: () => Navigator.of(context).pop(),
       actions: [
         PwButton(label: L.permCancel, kind: ButtonKind.secondary, onPressed: () => Navigator.of(context).pop()),
-        PwButton(key: const ValueKey('account-connect'), label: L.settingsConnect, onPressed: _busy ? null : _submit),
+        PwButton(
+          key: const ValueKey('account-connect'),
+          label: L.settingsConnect,
+          onPressed: _busy || !_filled ? null : _submit,
+        ),
       ],
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -121,7 +150,10 @@ class _AddAccountDialogState extends State<AddAccountDialog> {
             mono: true,
             autofocus: true,
             hint: _jira ? 'https://jira.example.com' : 'https://gitlab.example.com',
-            onChanged: (_) => setState(() {}),
+            onChanged: (v) => setState(() {
+              _error = null;
+              if (_jira && isJiraCloudUrl(v)) _kind = JiraKind.cloud;
+            }),
           ),
           if (_http) ...[
             const SizedBox(height: S.s2),
@@ -135,11 +167,17 @@ class _AddAccountDialogState extends State<AddAccountDialog> {
           if (_jira && _kind == JiraKind.cloud) ...[
             const SizedBox(height: S.s3),
             FieldLabel(L.accEmail),
-            PwTextField(key: const ValueKey('account-email'), controller: _email),
+            PwTextField(key: const ValueKey('account-email'), controller: _email, onChanged: (_) => _edited()),
           ],
           const SizedBox(height: S.s3),
           FieldLabel(L.accToken),
-          PwTextField(key: const ValueKey('account-token'), controller: _token, obscure: true, mono: true),
+          PwTextField(
+            key: const ValueKey('account-token'),
+            controller: _token,
+            obscure: true,
+            mono: true,
+            onChanged: (_) => _edited(),
+          ),
           const SizedBox(height: S.s1 + 2),
           Text(
             [
@@ -193,13 +231,11 @@ class _ReplaceTokenDialogState extends State<ReplaceTokenDialog> {
   }
 
   Future<void> _submit() async {
-    final token = _token.text;
-    _token.clear();
     setState(() {
       _busy = true;
       _error = null;
     });
-    final err = await widget.controller.replaceToken(widget.account.id, token);
+    final err = await widget.controller.replaceToken(widget.account.id, _token.text);
     if (!mounted) return;
     if (err == null) {
       Navigator.of(context).pop();
@@ -218,13 +254,24 @@ class _ReplaceTokenDialogState extends State<ReplaceTokenDialog> {
     onClose: () => Navigator.of(context).pop(),
     actions: [
       PwButton(label: L.permCancel, kind: ButtonKind.secondary, onPressed: () => Navigator.of(context).pop()),
-      PwButton(key: const ValueKey('token-save'), label: L.accReplaceToken, onPressed: _busy ? null : _submit),
+      PwButton(
+        key: const ValueKey('token-save'),
+        label: L.accReplaceToken,
+        onPressed: _busy || _token.text.isEmpty ? null : _submit,
+      ),
     ],
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         FieldLabel(L.accToken),
-        PwTextField(key: const ValueKey('token-field'), controller: _token, obscure: true, mono: true, autofocus: true),
+        PwTextField(
+          key: const ValueKey('token-field'),
+          controller: _token,
+          obscure: true,
+          mono: true,
+          autofocus: true,
+          onChanged: (_) => setState(() => _error = null),
+        ),
         if (_error != null) ...[const SizedBox(height: S.s3), InlineError(L.accCheckMessage(_error!))],
       ],
     ),
