@@ -1058,6 +1058,11 @@ void main() {
       expect(find.descendant(of: find.byKey(const ValueKey('team-msg-2')), matching: mark), findsNothing);
       expect(find.descendant(of: find.byKey(const ValueKey('team-dot-s1')), matching: mark), findsOneWidget);
       expect(find.descendant(of: find.byKey(const ValueKey('team-plan-task-1')), matching: mark), findsOneWidget);
+      // 머리줄 알약은 가로로 넘기는 칸 안이라 밖으로 나간 부분이 잘린다: 표시는 알약 안에 있어야 한다.
+      final pill = tester.getRect(find.byKey(const ValueKey('team-dot-s1')));
+      final badge = tester.getRect(find.descendant(of: find.byKey(const ValueKey('team-dot-s1')), matching: mark));
+      expect(badge.top, greaterThanOrEqualTo(pill.top));
+      expect(badge.left, greaterThanOrEqualTo(pill.left));
     });
 
     testWidgets('plan_card_edits_survive_scrolling_away', (tester) async {

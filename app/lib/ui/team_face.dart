@@ -41,9 +41,10 @@ class TeamFace extends StatelessWidget {
         clipBehavior: Clip.none,
         children: [
           image,
+          // 큰 그림은 모서리 밖으로 살짝, 작은 그림(알약·카드 줄)은 잘리지 않게 그림 안에 둔다.
           Positioned(
-            right: -size * .14,
-            top: -size * .14,
+            right: size >= 30 ? -size * .14 : 0,
+            top: size >= 30 ? -size * .14 : 0,
             child: LeaderMark(key: const ValueKey('team-face-leader'), size: math.max(9, size * .42)),
           ),
         ],
