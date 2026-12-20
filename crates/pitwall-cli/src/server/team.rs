@@ -2866,7 +2866,7 @@ mod tests {
         st.port = port;
         st.caller_in_session = |_, _| *CALLER.lock().unwrap();
         let app = super::super::router(st.clone())
-            .into_make_service_with_connect_info::<std::net::SocketAddr>();
+            .into_make_service_with_connect_info::<crate::server::auth::Peer>();
         tokio::spawn(async move { axum::serve(listener, app).await });
         let tag = |s: &Session| Some(tag_of(s).parse::<uuid::Uuid>().unwrap());
         for (caller, target, refused) in [

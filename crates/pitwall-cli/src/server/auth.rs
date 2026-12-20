@@ -1,8 +1,10 @@
 //! 요청 검사: Host, Origin, 토큰 (DESIGN.md 7장).
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use axum::extract::connect_info::Connected;
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::Next;
@@ -50,27 +52,50 @@ fn claimed_tag(headers: &HeaderMap) -> Option<Uuid> {
         .and_then(|v| Uuid::parse_str(v.trim()).ok())
 }
 
-/// 연결(상대 주소)별 판정을 잠깐 기억한다. 판정에 TCP 표·프로세스 목록 읽기(약 5 ms)가 들어서
+/// TCP 연결 하나: 상대 주소와 연결을 받을 때 매긴 번호. 같은 주소(포트)를 다시 잡은 다른 프로세스의
+/// 연결은 번호가 달라 앞 연결의 판정을 물려받지 않는다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Peer {
+    pub addr: SocketAddr,
+    pub conn: u64,
+}
+
+impl Peer {
+    /// 새 번호를 매긴 연결.
+    pub fn new(addr: SocketAddr) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self {
+            addr,
+            conn: NEXT.fetch_add(1, Ordering::Relaxed),
+        }
+    }
+}
+
+impl Connected<axum::serve::IncomingStream<'_, tokio::net::TcpListener>> for Peer {
+    fn connect_info(stream: axum::serve::IncomingStream<'_, tokio::net::TcpListener>) -> Self {
+        Peer::new(*stream.remote_addr())
+    }
+}
+
+/// 연결별 판정을 잠깐 기억한다. 판정에 TCP 표·프로세스 목록 읽기(약 5 ms)가 들어서
 /// keep-alive로 이어지는 앱 요청마다 다시 하지 않는다.
 #[derive(Default)]
-pub struct CallerCache(
-    std::sync::Mutex<std::collections::HashMap<SocketAddr, (Instant, Option<Uuid>)>>,
-);
+pub struct CallerCache(std::sync::Mutex<std::collections::HashMap<u64, (Instant, Option<Uuid>)>>);
 
 const CALLER_CACHE_FOR: Duration = Duration::from_secs(10);
 
 impl CallerCache {
-    fn get(&self, addr: SocketAddr, now: Instant) -> Option<Option<Uuid>> {
+    fn get(&self, peer: Peer, now: Instant) -> Option<Option<Uuid>> {
         let map = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        map.get(&addr)
+        map.get(&peer.conn)
             .filter(|(at, _)| now.duration_since(*at) < CALLER_CACHE_FOR)
             .map(|(_, session)| *session)
     }
 
-    fn put(&self, addr: SocketAddr, session: Option<Uuid>, now: Instant) {
+    fn put(&self, peer: Peer, session: Option<Uuid>, now: Instant) {
         let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
         map.retain(|_, (at, _)| now.duration_since(*at) < CALLER_CACHE_FOR);
-        map.insert(addr, (now, session));
+        map.insert(peer.conn, (now, session));
     }
 }
 
@@ -127,18 +152,19 @@ pub async fn guard(State(st): State<AppState>, mut req: Request, next: Next) -> 
     let is_team = path.starts_with("/api/team/");
     if protected
         && (is_ws || is_team || !allowed_from_session(req.method(), path))
-        && let Some(ConnectInfo(addr)) = req.extensions().get::<ConnectInfo<SocketAddr>>().copied()
+        && let Some(ConnectInfo(peer)) = req.extensions().get::<ConnectInfo<Peer>>().copied()
     {
-        let session = match st.caller_cache.get(addr, Instant::now()) {
+        let session = match st.caller_cache.get(peer, Instant::now()) {
             Some(session) => session,
             None => {
                 // TCP 표·프로세스 목록 읽기는 blocking 스레드에서 한다.
                 let check = st.clone();
-                let session =
-                    tokio::task::spawn_blocking(move || (check.caller_in_session)(&check, addr))
-                        .await
-                        .unwrap_or(None);
-                st.caller_cache.put(addr, session, Instant::now());
+                let session = tokio::task::spawn_blocking(move || {
+                    (check.caller_in_session)(&check, peer.addr)
+                })
+                .await
+                .unwrap_or(None);
+                st.caller_cache.put(peer, session, Instant::now());
                 session
             }
         };
@@ -217,13 +243,26 @@ mod tests {
     #[test]
     fn caller_cache_forgets_after_a_while() {
         let cache = CallerCache::default();
-        let a: SocketAddr = "127.0.0.1:50001".parse().unwrap();
+        let a = Peer::new("127.0.0.1:50001".parse().unwrap());
         let t0 = Instant::now();
         assert_eq!(cache.get(a, t0), None);
         let tag = Uuid::new_v4();
         cache.put(a, Some(tag), t0);
         assert_eq!(cache.get(a, t0 + Duration::from_secs(9)), Some(Some(tag)));
         assert_eq!(cache.get(a, t0 + CALLER_CACHE_FOR), None);
+    }
+
+    /// 같은 주소(포트)에서 온 다른 연결은 앞 연결의 판정을 물려받지 않는다.
+    #[test]
+    fn caller_cache_is_per_connection_not_per_address() {
+        let cache = CallerCache::default();
+        let addr: SocketAddr = "127.0.0.1:50002".parse().unwrap();
+        let (first, second) = (Peer::new(addr), Peer::new(addr));
+        assert_ne!(first.conn, second.conn);
+        let t0 = Instant::now();
+        cache.put(first, None, t0);
+        assert_eq!(cache.get(first, t0), Some(None));
+        assert_eq!(cache.get(second, t0), None, "새 연결은 다시 판정한다");
     }
 
     #[test]
