@@ -751,6 +751,20 @@ void main() {
       await tester.pumpAndSettle();
       expect(c.stops, ['tag-3']);
     });
+
+    testWidgets('탭 × 확인창을 띄운 사이 세션이 끝나면 중지하지 않고 끝난 세션처럼 닫는다', (tester) async {
+      final c = await pumpApp(tester, sessions: [session('tag-3', tag: 'tag-3')]);
+      await tester.tap(find.text('feat/tag-3'));
+      await tester.pump();
+      await tester.tap(find.byTooltip(ko.sessionStop));
+      await tester.pumpAndSettle();
+      c.board.apply(SessionUpserted(session('tag-3', tag: 'tag-3', status: Status.ended)));
+      c.debugSet();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+      expect(c.stops, isEmpty);
+      expect(c.dismissals, ['tag-3']);
+    });
   });
 
   group('크게 보기 터미널 입력', () {

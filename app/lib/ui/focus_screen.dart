@@ -888,18 +888,24 @@ Future<void> closeFocusTab(BuildContext context, BoardController c, Session s) a
       final answer = await confirmTabStop(context, s);
       if (answer == null) return;
       if (answer.dontAsk) unawaited(settings?.setConfirmTabStop(false));
-      if (c.isStopping(s)) return;
+      // 확인창을 띄운 사이 세션이 끝났거나 사라졌으면 지금 상태로 닫는다.
+      final now = c.board.byKey(s.key);
+      if (now == null || !now.canStop) return _closeEndedTab(c, now ?? s);
+      if (c.isStopping(now)) return;
+      // stop이 실패했으면(오류 배너, 연결 없음 포함) 탭을 남겨 다시 시도할 수 있게 한다.
+      if (await c.stopSession(now)) c.hideTab(now.key);
+      return;
     }
-    // stop이 실패했으면(오류 배너, 연결 없음 포함) 탭을 남겨 다시 시도할 수 있게 한다.
     if (await c.stopSession(s)) c.hideTab(s.key);
     return;
   }
-  if (s.status.isFinished) {
-    c.hideTab(s.key);
-    await c.dismissSession(s);
-    return;
-  }
+  await _closeEndedTab(c, s);
+}
+
+/// 중지할 수 없는 탭 닫기: 끝남 = 보드에서 지우기, 그 밖 = 탭만 닫기.
+Future<void> _closeEndedTab(BoardController c, Session s) async {
   c.hideTab(s.key);
+  if (s.status.isFinished) await c.dismissSession(s);
 }
 
 /// 탭 × 툴팁: 닫으면 무슨 일이 생기는지 말한다.
