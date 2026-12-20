@@ -10,6 +10,7 @@ import '../api/team_types.dart';
 import '../i18n/strings.dart';
 import '../theme/tokens.dart';
 import 'common.dart' show ButtonKind, PwButton;
+import 'dashed.dart';
 import 'team_face.dart';
 
 /// 계획·질문 카드의 틀. [tilt]는 낙서장에서만 쓰는 기울기(도).
@@ -366,7 +367,7 @@ class _TeamPlanCardState extends State<TeamPlanCard> with AutomaticKeepAliveClie
 }
 
 /// 새 팀원 칩: 그림·이름·×(뺀 것은 ↺). 테마마다 모양이 다르다
-/// (그랑프리 기운 사각, 숲 둥근 돌, 낙서장 점선 느낌의 연한 선, 그 밖 둥근 알약).
+/// (그랑프리 기운 사각, 숲 둥근 돌, 낙서장 연필 점선, 파노라마 반투명, 그 밖 둥근 알약).
 class _MemberChip extends StatelessWidget {
   const _MemberChip({
     required this.name,
@@ -387,24 +388,12 @@ class _MemberChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.pal;
     final id = keyName ?? name;
-    final radius = switch (p.look) {
-      Look.grandPrix => BorderRadius.circular(3),
-      Look.forest => const BorderRadius.only(
-        topLeft: Radius.circular(14),
-        topRight: Radius.circular(11),
-        bottomLeft: Radius.circular(12),
-        bottomRight: Radius.circular(14),
-      ),
-      _ => BorderRadius.circular(R.pill),
-    };
     final border = added ? p.ok : (p.look == Look.sketchbook ? p.lineStrong : p.line);
-    Widget chip = Container(
+    return _chipFrame(
+      p,
+      color: p.panorama != null ? p.surface.withValues(alpha: .5) : p.surface,
+      line: border,
       padding: const EdgeInsets.fromLTRB(3, 2, 2, 2),
-      decoration: BoxDecoration(
-        color: p.panorama != null ? p.surface.withValues(alpha: .5) : p.surface,
-        border: Border.all(color: border),
-        borderRadius: radius,
-      ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -434,9 +423,37 @@ class _MemberChip extends StatelessWidget {
         ],
       ),
     );
-    if (p.racing) chip = Transform(transform: Matrix4.skewX(-.12), alignment: Alignment.center, child: chip);
-    return chip;
   }
+}
+
+/// 칩 모서리: 그랑프리 각진 판, 숲 둥근 돌, 그 밖 알약.
+BorderRadius _chipRadius(Palette p) => switch (p.look) {
+  Look.grandPrix => BorderRadius.circular(3),
+  Look.forest => const BorderRadius.only(
+    topLeft: Radius.circular(14),
+    topRight: Radius.circular(11),
+    bottomLeft: Radius.circular(12),
+    bottomRight: Radius.circular(14),
+  ),
+  _ => BorderRadius.circular(R.pill),
+};
+
+/// 칩 테두리. 낙서장은 연필 점선(테두리 대신 그 위에 그린다).
+Widget _chipFrame(Palette p, {required Color color, required Color line, required EdgeInsets padding, required Widget child}) {
+  final radius = _chipRadius(p);
+  final sketch = p.look == Look.sketchbook;
+  Widget box = Container(
+    padding: padding,
+    decoration: BoxDecoration(
+      color: color,
+      border: sketch ? null : Border.all(color: line),
+      borderRadius: radius,
+    ),
+    child: child,
+  );
+  if (sketch) box = CustomPaint(foregroundPainter: DashedBorder(color: line, radius: 12, width: 1.2), child: box);
+  if (p.racing) box = Transform(transform: Matrix4.skewX(-.12), alignment: Alignment.center, child: box);
+  return box;
 }
 
 class _AddChip extends StatelessWidget {
@@ -449,13 +466,12 @@ class _AddChip extends StatelessWidget {
     return InkWell(
       key: const ValueKey('team-plan-add'),
       onTap: onTap,
-      borderRadius: BorderRadius.circular(R.pill),
-      child: Container(
+      borderRadius: _chipRadius(p),
+      child: _chipFrame(
+        p,
+        color: p.panorama != null ? p.surface.withValues(alpha: .35) : const Color(0x00000000),
+        line: p.lineStrong,
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-        decoration: BoxDecoration(
-          border: Border.all(color: p.lineStrong),
-          borderRadius: BorderRadius.circular(R.pill),
-        ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [

@@ -16,6 +16,7 @@ import '../i18n/strings.dart';
 import '../theme/tokens.dart';
 import 'beat.dart';
 import 'common.dart' show BeatClock, RunSpinner;
+import 'dashed.dart';
 import 'team_face.dart';
 import 'team_plan_card.dart' show TaskNumber;
 
@@ -478,7 +479,7 @@ class _LinkPainter extends CustomPainter {
           final up = ((x - from) ~/ 8).isEven;
           path.quadraticBezierTo((x + end) / 2, y + (up ? -4 : 4), end, y);
         }
-        _dashed(
+        drawDashed(
           canvas,
           path,
           Paint()
@@ -524,14 +525,6 @@ class _LinkPainter extends CustomPainter {
       old.line != line ||
       old.faint != faint ||
       old.done != done;
-}
-
-void _dashed(Canvas canvas, Path path, Paint paint, double on, double off) {
-  for (final metric in path.computeMetrics()) {
-    for (var d = 0.0; d < metric.length; d += on + off) {
-      canvas.drawPath(metric.extractPath(d, math.min(d + on, metric.length)), paint);
-    }
-  }
 }
 
 // 작업 표시
@@ -708,7 +701,7 @@ class _MarkPainter extends CustomPainter {
     };
     canvas.drawPath(ring, _fill(fill));
     if (_waiting(status)) {
-      _dashed(canvas, ring, _stroke(border, 2), 3, 2.5);
+      drawDashed(canvas, ring, _stroke(border, 2), 3, 2.5);
     } else {
       canvas.drawPath(ring, _stroke(border, 2));
     }
@@ -753,7 +746,7 @@ class _MarkPainter extends CustomPainter {
         canvas.drawOval(stone.inflate(3), _fill(badBg));
         canvas.drawOval(stone, _fill(bad));
       case TaskStatus.asking:
-        _dashed(canvas, Path()..addOval(stone.deflate(1)), _stroke(ready, 2), 3, 2.5);
+        drawDashed(canvas, Path()..addOval(stone.deflate(1)), _stroke(ready, 2), 3, 2.5);
       default:
         canvas.drawOval(stone, _fill(line));
     }
@@ -1016,7 +1009,7 @@ class _TaskCell extends StatelessWidget {
     if (kind == _Kind.sketchbook) {
       // 연필로 그은 점선 테두리.
       cell = CustomPaint(
-        foregroundPainter: _DashedBorder(color: p.lineStrong, radius: radius),
+        foregroundPainter: DashedBorder(color: p.lineStrong, radius: radius),
         child: cell,
       );
     }
@@ -1033,26 +1026,3 @@ class _TaskCell extends StatelessWidget {
   }
 }
 
-class _DashedBorder extends CustomPainter {
-  const _DashedBorder({required this.color, required this.radius});
-  final Color color;
-  final double radius;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = RRect.fromRectAndRadius((Offset.zero & size).deflate(.75), Radius.circular(radius));
-    _dashed(
-      canvas,
-      Path()..addRRect(rect),
-      Paint()
-        ..color = color
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5,
-      5,
-      3,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_DashedBorder old) => old.color != color || old.radius != radius;
-}

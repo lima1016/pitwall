@@ -37,6 +37,7 @@ flutter:
     - assets/faces/
     - assets/team_bubble.svg
     - assets/team_bubble_gp.svg
+    - assets/team_bubble_forest.svg
     - assets/team_bubble_sketch.svg
     - assets/team_hash.svg
     - macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_64.png
