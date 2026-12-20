@@ -82,6 +82,32 @@ void main() {
     }
   });
 
+  test('서버 요청은 고정된 하위 경로까지 나눠 세고 식별자는 남기지 않는다', () {
+    final t = Timeline();
+    t.request(1, '/api/projects', 10, false);
+    t.request(1, '/api/projects/secret-a/git', 1500, false);
+    t.request(1, '/api/projects/secret-b/diff/file', 30, false);
+    t.request(1, '/api/projects/secret-c', 5, false);
+    t.request(1, '/api/sessions/secret-d/pr', 2700, false);
+    t.request(1, '/api/sessions/resumable/secret-e/resume', 40, false);
+    t.request(1, '/api/projects/secret-f/secret-g', 5, false);
+    expect(t.api.keys.toSet(), {
+      'projects',
+      'projects/git',
+      'projects/diff',
+      'sessions/pr',
+      'sessions/resumable',
+    });
+    expect(t.api['projects']![0], 3);
+    expect(t.api['projects/git']![2], 1500);
+  });
+
+  test('빌드 22000 이상이면 Windows 11로 적는다', () {
+    expect(osLabel('"Windows 10 Home" 10.0 (Build 26100)'), '"Windows 11 Home" 10.0 (Build 26100)');
+    expect(osLabel('"Windows 10 Enterprise" 10.0 (Build 19045)'), '"Windows 10 Enterprise" 10.0 (Build 19045)');
+    expect(osLabel('Version 15.1 (Build 24B83)'), 'Version 15.1 (Build 24B83)');
+  });
+
   test('표시 전 30초부터 이후 15초만 남기고 한도를 지킨다', () {
     final t = Timeline();
     void sample(int ms) => t.sample([ms, ...List.filled(26, 0)]);
