@@ -136,7 +136,7 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
-  Future<BoardController> connected() async {
+  Future<BoardController> connectedBoard() async {
     final rt = File('${dir.path}${Platform.pathSeparator}runtime.json')
       ..writeAsStringSync(jsonEncode({'port': server.port, 'token': token, 'pid': 1}));
     final c = controller = BoardController(
@@ -146,6 +146,8 @@ void main() {
     await until(() => c.status == ConnectionStatus.open && c.board.projects.isNotEmpty, what: 'connect');
     return c;
   }
+
+  Future<BoardController> connected() => connectedBoard();
 
   test('연결만 해서는 쓰기 요청을 하나도 보내지 않는다', () async {
     await connected();
@@ -397,6 +399,35 @@ void main() {
     };
     void cleanable(List<String> paths) => server.git[cleanableUrl] = (status: 200, body: {'paths': paths});
     Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 150));
+    // `stopped` 안내는 교체 틈만큼 미룬다. 여기서는 짧게.
+    Future<BoardController> connected() async => (await connectedBoard())..ownedSwapGraceOverride = const Duration(milliseconds: 20);
+
+    test('새 버전 적용으로 옮겨 간 세션은 정리 목록을 읽지도 묻지도 않는다', () async {
+      final c = await connected();
+      c.ownedSwapGraceOverride = const Duration(milliseconds: 300);
+      cleanable(['C:/git/app-monza']);
+      server.push({'type': 'session.upserted', 'session': inWorktree('working')});
+      await until(() => c.board.sessions.isNotEmpty);
+      server.push({'type': 'session.upserted', 'session': inWorktree('stopped')});
+      server.push({'type': 'session.upserted', 'session': inWorktree('starting', tag: 'tag-n')});
+      server.push({'type': 'session.restarted', 'old_tag': 'tag-w', 'new_tag': 'tag-n'});
+      server.push({'type': 'session.removed', 'session_id': 'id-tag-w'});
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      expect(c.cleanupOffer, isNull);
+      expect(server.gets, isNot(contains(cleanableUrl)));
+    });
+
+    test('옮겨 가지 않은 stopped 세션은 교체 틈 뒤에 묻는다', () async {
+      final c = await connected();
+      c.ownedSwapGraceOverride = const Duration(milliseconds: 300);
+      cleanable(['C:/git/app-monza']);
+      server.push({'type': 'session.upserted', 'session': inWorktree('working')});
+      await until(() => c.board.sessions.isNotEmpty);
+      server.push({'type': 'session.upserted', 'session': inWorktree('stopped')});
+      await settle();
+      expect(server.gets, isNot(contains(cleanableUrl)), reason: '아직 교체 틈');
+      await until(() => c.cleanupOffer != null, what: 'offer');
+    });
 
     test('owned 세션이 stopped로 바뀌고 그 worktree가 정리 가능이면 안내를 하나 만든다', () async {
       final c = await connected();

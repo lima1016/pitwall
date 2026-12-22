@@ -931,8 +931,21 @@ class BoardController extends ChangeNotifier {
     final project = board.projects.where((p) => p.id == projectId).firstOrNull;
     final key = pathKey(s.workspace);
     if (project == null || key == pathKey(project.path) || _cleanupAsked.contains(key)) return;
+    if (s.status == Status.stopped) {
+      // 새 버전 적용은 옛 세션을 끄고 곧 `session.restarted`로 옮긴다. 교체 틈만큼 기다려 옮겨 갔으면 묻지 않는다.
+      final tag = s.key;
+      _cleanupWaits.remove(tag)?.cancel();
+      _cleanupWaits[tag] = Timer(ownedSwapGraceOverride, () {
+        _cleanupWaits.remove(tag);
+        if (!_disposed) unawaited(_checkCleanup(projectId, s));
+      });
+      return;
+    }
     unawaited(_checkCleanup(projectId, s));
   }
+
+  /// `stopped`가 된 owned 세션의 정리 확인을 미루는 타이머(tag별). [_moveTab]이 버린다.
+  final _cleanupWaits = <String, Timer>{};
 
   Future<void> _checkCleanup(String projectId, Session s) async {
     final List<String> paths;
@@ -2463,7 +2476,12 @@ class BoardController extends ChangeNotifier {
     if (from == to) return;
     _swapTimers.remove(from)?.cancel();
     _closedSwapTimers.remove(from)?.cancel();
+    _cleanupWaits.remove(from)?.cancel(); // 다시 뜬 세션의 worktree는 그대로 쓴다
     _tabSeen.remove(from);
+    if (_diffReviews.remove(from) case final r?) {
+      _diffReviews[to] = r;
+      reviewsChanged.value++;
+    }
     if (_closedTabs.remove(from)) {
       if (_focusKey != to) _dropTab(to);
       return;
@@ -2473,10 +2491,6 @@ class BoardController extends ChangeNotifier {
     if (board.byKey(from) != null) _movedFrom.add(from); // 옛 세션이 지워질 때까지 칸에 다시 붙지 않게
     for (final layout in _layouts.values) {
       layout.replaceKey(from, to);
-    }
-    if (_diffReviews.remove(from) case final r? when created != null) {
-      _diffReviews[to] = r;
-      reviewsChanged.value++;
     }
     if (_focusKey == from && created != null) {
       final prev = _previousKey;
@@ -2543,7 +2557,7 @@ class BoardController extends ChangeNotifier {
     _resumableReload?.cancel();
     if (_saveTimer?.isActive ?? false) _saveLayouts();
     _saveTimer?.cancel();
-    for (final t in [..._swapTimers.values, ..._closedSwapTimers.values]) {
+    for (final t in [..._swapTimers.values, ..._closedSwapTimers.values, ..._cleanupWaits.values]) {
       t.cancel();
     }
     _generation++;

@@ -353,6 +353,16 @@ void main() {
       expect(c.focusKey, 't2');
     });
 
+    test('diff 리뷰는 새 세션이 아직 보드에 없어도 새 tag로 옮겨 간다', () {
+      final c = controller([s('a'), s('o1', tag: 't1')]);
+      c.openSession(at(c, 'a'));
+      c.dropTab(c.split!.activeId, at(c, 't1'), DropEdge.right);
+      c.openReview(at(c, 't1'), 'C:/fake/repo', 'src/a.rs');
+      c.debugApplyLive(const SessionRestarted('t1', 't2'));
+      expect(c.reviewOf('t1'), isNull);
+      expect(c.reviewOf('t2')?.path, 'src/a.rs');
+    });
+
     test('closed tab stays closed after restart', () {
       final c = controller([s('a'), s('o1', tag: 't1')]);
       c.openSession(at(c, 'a'));
