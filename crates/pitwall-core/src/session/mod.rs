@@ -113,6 +113,11 @@ pub struct Session {
 }
 
 impl Session {
+    /// 실제로 띄운 시각. 옛 세션의 `started_at`을 물려받았으면(새 버전 적용) 그 전 값이 아니라 이번에 띄운 때.
+    pub fn launched_at(&self) -> Timestamp {
+        self.launched_at.unwrap_or(self.started_at)
+    }
+
     /// pitwall이 `tag`로 띄운 세션. 첫 hook 전까지 `id`는 tag 문자열이다.
     pub fn new(id: SessionId, workspace: PathBuf, tag: Uuid, now: Timestamp) -> Self {
         Session {
