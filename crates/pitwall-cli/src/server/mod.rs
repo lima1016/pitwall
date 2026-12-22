@@ -124,6 +124,8 @@ pub struct AppState {
     pub ws_clients: Arc<std::sync::atomic::AtomicUsize>,
     /// git 패널 요약 캐시 (#199). worktree를 만들거나 지우면 비운다.
     pub git_cache: Arc<git_cache::GitCache>,
+    /// 도는 중인 diff 목록 읽기 (M6.2). 키는 (프로젝트, root, 기준).
+    pub diffs: Arc<api::Diffs>,
     /// PR·CI 칩 (M6.5-3). 테스트 빌드 기본값은 `gh`를 부르지 않는다.
     pub gh_pr: Arc<dyn pitwall_core::pr::GhPr>,
     pub pr_cache: Arc<pr_chip::PrCache>,
@@ -211,6 +213,7 @@ impl AppState {
             }),
             ws_clients: Arc::default(),
             git_cache: Arc::default(),
+            diffs: Arc::default(),
             gh_pr: if cfg!(test) {
                 Arc::new(pr_chip::NoGh)
             } else {

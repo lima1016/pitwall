@@ -73,6 +73,51 @@ impl GitCache {
     }
 }
 
+/// 키마다 한 번에 하나만 도는 읽기(diff 목록). 도는 동안 온 요청은 끝나기를 기다렸다가, 그 뒤 새로 읽은
+/// 결과 하나를 함께 쓴다. 요청보다 먼저 시작한 읽기의 결과는 주지 않는다(그 사이 바뀐 파일이 빠진다).
+/// 앱이 기다리다 끊은 읽기도 끝까지 자리를 쥐므로 느린 PC에서 git이 겹쳐 쌓이지 않는다.
+pub struct Latest<K, V> {
+    slots: Mutex<HashMap<K, LatestSlot<V>>>,
+}
+
+/// 마지막 읽기를 시작한 시각과 결과.
+type LatestSlot<V> = Arc<tokio::sync::Mutex<Option<(Instant, V)>>>;
+
+impl<K, V> Default for Latest<K, V> {
+    fn default() -> Self {
+        Latest {
+            slots: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+impl<K: Eq + Hash, V: Clone + Send + 'static> Latest<K, V> {
+    /// `load`는 블로킹 스레드에서 돈다. 그 작업이 끝나지 못하면 None.
+    pub(crate) async fn get(&self, key: K, load: impl FnOnce() -> V + Send + 'static) -> Option<V> {
+        let arrived = Instant::now();
+        let slot = {
+            let mut map = self.slots.lock().ok()?;
+            // 아무도 안 쓰는 결과는 이때 버린다.
+            map.retain(|_, s| Arc::strong_count(s) > 1);
+            map.entry(key).or_default().clone()
+        };
+        let mut last = slot.lock_owned().await;
+        if let Some((started, v)) = &*last
+            && *started >= arrived
+        {
+            return Some(v.clone());
+        }
+        tokio::task::spawn_blocking(move || {
+            let started = Instant::now();
+            let v = load();
+            *last = Some((started, v.clone()));
+            v
+        })
+        .await
+        .ok()
+    }
+}
+
 /// 한 번만 읽고 결과를 나눠 주는 칸. 끝난 시각과 함께 담는다.
 type Slot<V> = Arc<OnceCell<(Instant, V)>>;
 
@@ -158,6 +203,47 @@ mod tests {
             calls.fetch_add(1, Ordering::SeqCst);
             std::future::ready(value)
         }
+    }
+
+    /// 도는 동안 온 요청은 겹쳐 돌지 않고, 그 뒤 한 번 새로 읽은 결과를 함께 쓴다.
+    /// 먼저 온 요청이 끊겨도 그 읽기가 끝날 때까지 다음 읽기는 시작하지 않는다.
+    #[tokio::test]
+    async fn latest_runs_one_at_a_time_and_shares_the_next_run() {
+        let c: Arc<Latest<&str, usize>> = Arc::default();
+        let runs = Arc::new(AtomicUsize::new(0));
+        let (began, mut began_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let first = {
+            let (c, runs) = (c.clone(), runs.clone());
+            tokio::spawn(async move {
+                c.get("a", move || {
+                    let _ = began.send(());
+                    let _ = wait.recv();
+                    runs.fetch_add(1, Ordering::SeqCst)
+                })
+                .await
+            })
+        };
+        began_rx.recv().await.unwrap();
+        first.abort(); // 앱이 기다리다 끊었다.
+        let _ = first.await;
+        let next = |key| {
+            let runs = runs.clone();
+            c.get(key, move || runs.fetch_add(1, Ordering::SeqCst))
+        };
+        let (x, y) = {
+            let mut both = std::pin::pin!(async { tokio::join!(next("a"), next("a")) });
+            let early = tokio::time::timeout(Duration::from_millis(100), &mut both).await;
+            assert!(early.is_err(), "도는 읽기가 끝나기 전에 답했다");
+            assert_eq!(runs.load(Ordering::SeqCst), 0);
+            go.send(()).unwrap();
+            both.await
+        };
+        assert_eq!((x, y), (Some(1), Some(1)));
+        // 끝난 뒤 온 요청은 새로 읽고, 다른 키는 따로 돈다.
+        assert_eq!(next("a").await, Some(2));
+        assert_eq!(next("b").await, Some(3));
+        assert_eq!(c.slots.lock().unwrap().len(), 1, "안 쓰는 칸은 버린다");
     }
 
     #[tokio::test]

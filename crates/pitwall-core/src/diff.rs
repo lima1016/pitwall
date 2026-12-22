@@ -110,27 +110,25 @@ pub fn file_base(root: &Path, requested: Option<&str>) -> Result<BaseChoice, Fil
 }
 
 fn choose(root: &Path, requested: Option<&str>, menu: bool) -> Result<BaseChoice, FilesError> {
-    if !git::is_repo(root) {
-        return Err(FilesError::Git(git::GitError(
-            "not a git repository".into(),
-        )));
-    }
+    let head = Head::read(root)?;
     let requested = requested.filter(|r| !r.is_empty());
-    let (candidates, up) = if menu || requested.is_none() {
-        candidates(root)
+    let refs = if menu || requested.is_none() {
+        Refs::read(root, head.branch.as_deref())
     } else {
-        (Vec::new(), None)
+        Refs::default()
     };
+    let Refs {
+        candidates,
+        other_upstream,
+        same_upstream,
+    } = refs;
     // 커밋이 없는 저장소는 HEAD가 없다. 빈 트리와 비교한다.
-    let head = match run(root, &["rev-parse", "--verify", "--quiet", "HEAD"]) {
-        Ok(_) => UNCOMMITTED,
-        Err(_) => EMPTY_TREE,
-    };
+    let head_tree = if head.born { UNCOMMITTED } else { EMPTY_TREE };
     let uncommitted = |auto: bool, candidates: Vec<String>| BaseChoice {
         base: None,
         auto,
         candidates,
-        merge_base: head.into(),
+        merge_base: head_tree.into(),
     };
     match requested {
         Some(UNCOMMITTED) => return Ok(uncommitted(false, candidates)),
@@ -149,25 +147,12 @@ fn choose(root: &Path, requested: Option<&str>, menu: bool) -> Result<BaseChoice
         None => {}
     }
     // upstream은 거리와 상관없이 고른다. 없으면 HEAD에서 가장 가까운 후보.
-    let best = up.or_else(|| {
-        candidates
-            .iter()
-            .filter_map(|c| {
-                let n: u32 = run(root, &["rev-list", "--count", &format!("{c}..HEAD")])
-                    .ok()?
-                    .trim()
-                    .parse()
-                    .ok()?;
-                Some((n, c))
-            })
-            .min_by_key(|(n, _)| *n)
-            .map(|(_, c)| c.clone())
-    });
+    let best = other_upstream.or_else(|| nearest(root, &candidates));
     // 기준 브랜치 자신(`main`에서 `main`)이면 비교할 게 커밋 안 한 것뿐이다. 같은 이름 upstream(`origin/main`)이
     // 있으면 그것과 비교해 아직 올리지 않은 커밋도 보인다(그래야 내보내기 카드가 푸시 단계로 간다).
-    let best = match (best, git::current_branch(root)) {
-        (Some(b), Some(cur)) if b == cur => same_name_upstream(root).or(Some(b)),
-        (best, _) => best,
+    let best = match best {
+        Some(b) if head.branch.as_ref() == Some(&b) => same_upstream.or(Some(b)),
+        best => best,
     };
     Ok(
         match best.and_then(|b| merge_base(root, &b).map(|mb| (b, mb))) {
@@ -180,6 +165,59 @@ fn choose(root: &Path, requested: Option<&str>, menu: bool) -> Result<BaseChoice
             None => uncommitted(true, candidates),
         },
     )
+}
+
+/// HEAD에서 가장 가까운 후보. 거리가 같으면 앞의 것.
+fn nearest(root: &Path, candidates: &[String]) -> Option<String> {
+    let counts = git::parallel(candidates, |c| {
+        run(root, &["rev-list", "--count", &format!("{c}..HEAD")])
+            .ok()?
+            .trim()
+            .parse::<u32>()
+            .ok()
+    });
+    counts
+        .into_iter()
+        .zip(candidates)
+        .filter_map(|(n, c)| Some((n?, c)))
+        .min_by_key(|(n, _)| *n)
+        .map(|(_, c)| c.clone())
+}
+
+/// 지금 브랜치.
+struct Head {
+    /// 커밋이 있는지. 갓 만든 저장소면 false.
+    born: bool,
+    /// detached이거나 커밋이 없으면 None.
+    branch: Option<String>,
+}
+
+impl Head {
+    /// git 저장소가 아니면 오류. 보통은 git 한 번이고, 커밋이 없을 때만 저장소인지 한 번 더 본다.
+    fn read(root: &Path) -> Result<Head, FilesError> {
+        let not_git = || FilesError::Git(git::GitError("not a git repository".into()));
+        match run(
+            root,
+            &["rev-parse", "--is-inside-work-tree", "--abbrev-ref", "HEAD"],
+        ) {
+            Ok(out) => {
+                let mut lines = out.lines().map(str::trim);
+                if lines.next() != Some("true") {
+                    return Err(not_git());
+                }
+                let branch = lines
+                    .next()
+                    .filter(|b| !b.is_empty() && *b != UNCOMMITTED)
+                    .map(str::to_owned);
+                Ok(Head { born: true, branch })
+            }
+            Err(_) if git::is_repo(root) => Ok(Head {
+                born: false,
+                branch: None,
+            }),
+            Err(_) => Err(not_git()),
+        }
+    }
 }
 
 /// 읽기 전용 git. pathspec은 늘 글자 그대로 본다.
@@ -196,96 +234,105 @@ fn merge_base(root: &Path, base: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// 지금 브랜치의 upstream이 다른 이름의 브랜치면 그것(pitwall worktree는 따 온 기준을 upstream으로 둔다).
-fn upstream(root: &Path) -> Option<String> {
-    let branch = git::current_branch(root)?;
-    let up = run(
-        root,
-        &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
-    )
-    .ok()?;
-    let up = up.trim();
-    let same = up == branch || up.strip_prefix("origin/") == Some(branch.as_str());
-    (!up.is_empty() && !same).then(|| up.to_owned())
+/// 기준을 고를 때 보는 ref.
+#[derive(Default)]
+struct Refs {
+    /// 메뉴 후보: 다른 이름의 upstream(있으면 맨 앞) → `origin/develop`, `develop`, 기본 기준, `origin/main`,
+    /// `main` 중 있는 것.
+    candidates: Vec<String>,
+    /// 지금 브랜치의 upstream이 다른 이름의 브랜치면 그것(pitwall worktree는 따 온 기준을 upstream으로 둔다).
+    other_upstream: Option<String>,
+    /// 같은 이름(`main` ↔ `origin/main`)이면 그것.
+    same_upstream: Option<String>,
 }
 
-/// 지금 브랜치의 upstream이 같은 이름(`main` ↔ `origin/main`)이면 그것.
-fn same_name_upstream(root: &Path) -> Option<String> {
-    let branch = git::current_branch(root)?;
-    let up = run(
-        root,
-        &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
-    )
-    .ok()?;
-    let up = up.trim();
-    (up.strip_prefix("origin/") == Some(branch.as_str())).then(|| up.to_owned())
-}
-
-/// 메뉴 후보: upstream(있으면 맨 앞) → `origin/develop`, `develop`, 기본 기준, `origin/main`, `main` 중 있는 것.
-/// 두 번째 값은 upstream.
-fn candidates(root: &Path) -> (Vec<String>, Option<String>) {
-    let existing = run(
-        root,
-        &[
+impl Refs {
+    /// git 두 번을 동시에.
+    fn read(root: &Path, branch: Option<&str>) -> Refs {
+        // 앞은 `git::pick_default_base`가 읽는 모양 그대로 둔다.
+        let list: &[&str] = &[
             "for-each-ref",
-            "--format=%(refname:short)",
-            "refs/heads/develop",
+            "--format=%(refname)%09%(symref)",
+            "refs/remotes/origin",
             "refs/heads/main",
-            "refs/remotes/origin/develop",
-            "refs/remotes/origin/main",
-        ],
-    )
-    .unwrap_or_default();
-    let existing: Vec<&str> = existing.lines().map(str::trim).collect();
-    let mut out: Vec<String> = Vec::new();
-    let mut push = |c: String| {
-        if !c.is_empty() && !out.contains(&c) {
-            out.push(c);
+            "refs/heads/master",
+            "refs/heads/develop",
+        ];
+        let up: &[&str] = &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"];
+        let calls = [list, up];
+        let calls = if branch.is_some() {
+            &calls[..]
+        } else {
+            &calls[..1]
+        };
+        let mut out = git::parallel(calls, |args| run(root, args).ok()).into_iter();
+        let refs = out.next().flatten().unwrap_or_default();
+        let up = out
+            .next()
+            .flatten()
+            .map(|u| u.trim().to_owned())
+            .filter(|u| !u.is_empty() && Some(u.as_str()) != branch);
+        let (same_upstream, other_upstream) = match up {
+            Some(u) if u.strip_prefix("origin/") == branch => (Some(u), None),
+            up => (None, up),
+        };
+        let has = |name: &str| {
+            refs.lines()
+                .any(|l| l.split('\t').next().is_some_and(|r| r == name))
+        };
+        let known = |remote: bool, b: &str| {
+            let (dir, short) = if remote {
+                ("refs/remotes/origin/", "origin/")
+            } else {
+                ("refs/heads/", "")
+            };
+            has(&format!("{dir}{b}")).then(|| format!("{short}{b}"))
+        };
+        let mut candidates: Vec<String> = Vec::new();
+        for c in [
+            other_upstream.clone(),
+            known(true, "develop"),
+            known(false, "develop"),
+            git::pick_default_base(&refs),
+            known(true, "main"),
+            known(false, "main"),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !candidates.contains(&c) {
+                candidates.push(c);
+            }
         }
-    };
-    let up = upstream(root);
-    if let Some(up) = &up {
-        push(up.clone());
-    }
-    let default = git::default_base(root);
-    for c in ["origin/develop", "develop"] {
-        if existing.contains(&c) {
-            push(c.to_owned());
+        Refs {
+            candidates,
+            other_upstream,
+            same_upstream,
         }
     }
-    if let Some(d) = default {
-        push(d);
-    }
-    for c in ["origin/main", "main"] {
-        if existing.contains(&c) {
-            push(c.to_owned());
-        }
-    }
-    (out, up)
 }
 
 /// 기준 대비 바뀐 파일(커밋 + 커밋 안 함 + 추적 안 된 새 파일). `root` 기준 경로, 정렬.
 pub fn list(root: &Path, base: &BaseChoice) -> Result<DiffList, FilesError> {
-    let mb = base.merge_base.as_str();
-    let status = run(
-        root,
-        &[
-            "diff",
-            "--relative",
-            "-z",
-            "-M",
-            "--name-status",
-            mb,
-            "--",
-            ".",
-        ],
-    )?;
-    let numstat = run(
-        root,
-        &["diff", "--relative", "-z", "-M", "--numstat", mb, "--", "."],
-    )?;
-    let counts = parse_numstat_z(&numstat);
-    let mut files: Vec<DiffEntry> = parse_name_status_z(&status)
+    let diff: &[&str] = &[
+        "diff",
+        "--relative",
+        "-z",
+        "-M",
+        "--no-abbrev",
+        "--raw",
+        "--numstat",
+        &base.merge_base,
+        "--",
+        ".",
+    ];
+    let others: &[&str] = &["ls-files", "--others", "--exclude-standard", "-z"];
+    let mut out = git::parallel(&[diff, others], |args| run(root, args)).into_iter();
+    let mut next = || out.next().unwrap_or_else(|| Ok(String::new()));
+    let (diff, untracked) = (next()?, next()?);
+    let (changes, numstat) = parse_raw_z(&diff);
+    let counts = parse_numstat_z(numstat);
+    let mut files: Vec<DiffEntry> = changes
         .into_iter()
         .map(|(status, path, old_path)| {
             let (added, removed, binary) = counts.get(&path).copied().unwrap_or((0, 0, false));
@@ -299,37 +346,38 @@ pub fn list(root: &Path, base: &BaseChoice) -> Result<DiffList, FilesError> {
             }
         })
         .collect();
-    let untracked = run(root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
-    for path in untracked
-        .split('\0')
-        .filter(|p| !p.is_empty() && !p.ends_with('/'))
-    {
-        if files.iter().any(|f| f.path == path) {
-            continue;
-        }
-        let (added, binary) = match files::read(root, path) {
-            Ok(FileContent {
-                content: Some(c), ..
-            }) => (c.lines().count() as u32, false),
-            Ok(FileContent {
-                skipped: Some(SkipReason::Binary),
-                ..
-            }) => (0, true),
-            _ => (0, false),
-        };
-        files.push(DiffEntry {
-            path: path.to_owned(),
-            status: ChangeKind::Added,
-            old_path: None,
-            added,
-            removed: 0,
-            binary,
-        });
-    }
+    let tracked: std::collections::HashSet<String> = files.iter().map(|f| f.path.clone()).collect();
+    let is_new = |p: &str| !p.is_empty() && !p.ends_with('/') && !tracked.contains(p);
+    let new_files: std::collections::HashSet<&str> =
+        untracked.split('\0').filter(|p| is_new(p)).collect();
+    files.extend(new_files.iter().map(|path| DiffEntry {
+        path: (*path).to_owned(),
+        status: ChangeKind::Added,
+        old_path: None,
+        added: 0,
+        removed: 0,
+        binary: false,
+    }));
     files.retain(|f| !f.path.split('/').any(|s| s.eq_ignore_ascii_case(".git")));
     files.sort_by(|a, b| a.path.cmp(&b.path));
     let truncated = files.len() > MAX_DIFF_FILES;
     files.truncate(MAX_DIFF_FILES);
+    // 줄 수는 내줄 것만 센다.
+    for f in files
+        .iter_mut()
+        .filter(|f| new_files.contains(f.path.as_str()))
+    {
+        match files::read_listed(root, &f.path) {
+            Ok(FileContent {
+                content: Some(c), ..
+            }) => f.added = c.lines().count() as u32,
+            Ok(FileContent {
+                skipped: Some(SkipReason::Binary),
+                ..
+            }) => f.binary = true,
+            _ => {}
+        }
+    }
     Ok(DiffList {
         root: root.to_owned(),
         base: base.clone(),
@@ -338,38 +386,41 @@ pub fn list(root: &Path, base: &BaseChoice) -> Result<DiffList, FilesError> {
     })
 }
 
-/// `--name-status -z`: `X\0path\0`, 이름 바뀜은 `Rnn\0old\0new\0`.
-fn parse_name_status_z(out: &str) -> Vec<(ChangeKind, String, Option<String>)> {
+/// 바뀐 파일 하나: 종류, 경로, 옛 경로.
+type Change = (ChangeKind, String, Option<String>);
+
+/// `--raw --numstat -z`: 앞은 `:<mode> <mode> <id> <id> X\0path\0`(이름 바뀜은 `Rnn\0old\0new\0`),
+/// 이어서 numstat. numstat 부분은 그대로 돌려준다.
+fn parse_raw_z(out: &str) -> (Vec<Change>, &str) {
     let mut v = Vec::new();
-    let mut t = out.split('\0');
-    while let Some(code) = t.next() {
+    let mut rest = out;
+    while let Some(rec) = rest.strip_prefix(':') {
+        let mut t = rec.splitn(3, '\0');
+        let (Some(meta), Some(path), Some(tail)) = (t.next(), t.next(), t.next()) else {
+            break;
+        };
+        rest = tail;
+        let code = meta.rsplit(' ').next().unwrap_or("");
         let kind = match code.as_bytes().first() {
             Some(b'A') => ChangeKind::Added,
             Some(b'D') => ChangeKind::Deleted,
-            Some(b'R') | Some(b'C') => {
-                let (Some(old), Some(new)) = (t.next(), t.next()) else {
+            Some(c @ (b'R' | b'C')) => {
+                let Some((new, tail)) = rest.split_once('\0') else {
                     break;
                 };
-                let kind = if code.starts_with('R') {
-                    ChangeKind::Renamed
+                rest = tail;
+                v.push(if *c == b'R' {
+                    (ChangeKind::Renamed, new.to_owned(), Some(path.to_owned()))
                 } else {
-                    ChangeKind::Added
-                };
-                v.push((
-                    kind,
-                    new.to_owned(),
-                    (kind == ChangeKind::Renamed).then(|| old.to_owned()),
-                ));
+                    (ChangeKind::Added, new.to_owned(), None)
+                });
                 continue;
             }
-            Some(_) => ChangeKind::Modified,
-            None => continue,
+            _ => ChangeKind::Modified,
         };
-        if let Some(path) = t.next().filter(|p| !p.is_empty()) {
-            v.push((kind, path.to_owned(), None));
-        }
+        v.push((kind, path.to_owned(), None));
     }
-    v
+    (v, rest)
 }
 
 /// `--numstat -z`: `a\tr\tpath\0`, 이름 바뀜은 `a\tr\t\0old\0new\0`, 바이너리는 `-\t-`.
@@ -764,6 +815,73 @@ mod tests {
         let c = &l.files[2];
         assert_eq!((c.status, c.added, c.removed), (ChangeKind::Added, 3, 0));
         assert_eq!((l.files[1].added, l.files[1].removed), (2, 0));
+    }
+
+    /// 회사 PC는 git 하나 띄우는 데 약 1초가 든다. 새 파일이 많아도 git 수가 늘면 안 된다.
+    #[test]
+    fn git_calls_do_not_grow_with_untracked_files() {
+        let (_d, repo) = setup();
+        commit(&repo, "a.rs", "a\n", "a");
+        for i in 0..5 {
+            fs::write(repo.join(format!("n{i}.rs")), "1\n2\n").unwrap();
+        }
+        let before = git::calls_on_this_thread();
+        let l = list(&repo, &choose_base(&repo, None).unwrap()).unwrap();
+        assert_eq!(git::calls_on_this_thread() - before, 6);
+        assert_eq!(l.files.len(), 6);
+        assert!(l.files[1..].iter().all(|f| f.added == 2 && !f.binary));
+    }
+
+    #[test]
+    fn list_counts_modified_renamed_and_binary() {
+        let (_d, repo) = setup();
+        commit(&repo, "old.txt", "1\n2\n3\n4\n5\n6\n7\n", "old");
+        git(&repo, &["checkout", "-q", "develop"]);
+        git(&repo, &["merge", "-q", "--ff-only", "feat/x"]);
+        git(&repo, &["checkout", "-q", "feat/x"]);
+        git(&repo, &["mv", "old.txt", "새 파일.txt"]);
+        fs::write(repo.join("새 파일.txt"), "1\n2\n3\n4\nfive\n6\n7\n").unwrap();
+        fs::write(repo.join("dev.txt"), "dev\nmore\n").unwrap();
+        fs::write(repo.join("t.bin"), b"a\0b").unwrap();
+        git(&repo, &["add", "-A"]);
+        fs::write(repo.join("u.bin"), b"a\0b").unwrap();
+        let l = list(&repo, &choose_base(&repo, None).unwrap()).unwrap();
+        let got: Vec<_> = l
+            .files
+            .iter()
+            .map(|f| (f.path.as_str(), f.status, f.added, f.removed, f.binary))
+            .collect();
+        use ChangeKind::*;
+        assert_eq!(
+            got,
+            [
+                ("dev.txt", Modified, 1, 0, false),
+                ("t.bin", Added, 0, 0, true),
+                ("u.bin", Added, 0, 0, true),
+                ("새 파일.txt", Renamed, 1, 1, false),
+            ]
+        );
+        assert_eq!(l.files[3].old_path.as_deref(), Some("old.txt"));
+    }
+
+    /// upstream으로 둔 브랜치가 지워졌으면 후보에서 고른다.
+    #[test]
+    fn gone_upstream_falls_back_to_nearest_candidate() {
+        let (_d, repo) = setup();
+        git(&repo, &["checkout", "-q", "-b", "tmp", "develop"]);
+        git(&repo, &["checkout", "-q", "-b", "feat/z", "--track", "tmp"]);
+        git(&repo, &["branch", "-q", "-D", "tmp"]);
+        let b = choose_base(&repo, None).unwrap();
+        assert_eq!(b.base.as_deref(), Some("develop"));
+        assert!(!b.candidates.contains(&"tmp".to_owned()));
+    }
+
+    #[test]
+    fn detached_head_still_picks_a_base() {
+        let (_d, repo) = setup();
+        git(&repo, &["checkout", "-q", "--detach"]);
+        let b = choose_base(&repo, None).unwrap();
+        assert_eq!(b.base.as_deref(), Some("develop"));
     }
 
     #[test]

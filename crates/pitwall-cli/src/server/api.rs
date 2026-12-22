@@ -714,6 +714,10 @@ pub struct FileDiffQuery {
     old_path: Option<String>,
 }
 
+/// 도는 중인 diff 목록 읽기. 키는 프로젝트 id, 요청한 root, 기준.
+pub type Diffs =
+    super::git_cache::Latest<(String, PathBuf, Option<String>), Result<diff::DiffList, FilesError>>;
+
 /// 기준 대비 바뀐 파일 (DESIGN.md M6.2). 읽기 전용, 경로 검사는 파일 API와 같다.
 pub async fn get_diff(
     State(st): State<AppState>,
@@ -723,12 +727,13 @@ pub async fn get_diff(
     let Some(project) = st.board.project(&id) else {
         return project_not_found();
     };
-    let result = blocking(move || {
+    let key = (id, q.root.clone(), q.base.clone());
+    let load = move || {
         let root = files::find_worktree(&project.path, &q.root)?;
         let base = diff::choose_base(&root, q.base.as_deref())?;
         diff::list(&root, &base)
-    })
-    .await;
+    };
+    let result = st.diffs.get(key, load).await;
     match result {
         Some(Ok(list)) => Json(list).into_response(),
         Some(Err(e)) => files_error(e),
