@@ -19,7 +19,7 @@ use crate::git;
 use crate::launch::{LaunchError, Launcher, is_cmd_special};
 use crate::paths;
 use crate::project::ProjectId;
-use crate::session::registry::Board;
+use crate::session::registry::{Board, SessionPatch};
 use crate::session::{Session, Status};
 
 mod codex_history;
@@ -415,6 +415,9 @@ pub enum ResumeError {
     NotFound,
     #[error("a session with this id is already running")]
     Running,
+    /// 새 버전 적용: 지금은 다시 켤 때가 아니다(쓰는 중이거나 같은 세션을 이미 다루는 중). 나중에 다시 고를 수 있다.
+    #[error("session is busy; try later")]
+    NotReady,
     #[error("not the project folder or one of its worktrees: {0}")]
     UnknownWorktree(PathBuf),
     #[error(transparent)]
@@ -937,7 +940,7 @@ impl Restore {
             .ok_or(ResumeError::NotFound)?;
         let old_tag = old.origin.tag();
         if !self.lock().in_flight.insert(session_id.to_owned()) {
-            return Err(ResumeError::Running);
+            return Err(ResumeError::NotReady);
         }
         let _guard = InFlight(self, session_id);
         if !self.has_conversation(session_id) {
@@ -945,7 +948,7 @@ impl Restore {
             return Err(ResumeError::NotFound);
         }
         if !launcher.restart_ready(session_id, quiet) {
-            return Err(ResumeError::Running);
+            return Err(ResumeError::NotReady);
         }
         let result = self.restart_now(launcher, &board, &old, stop_wait);
         if result.is_err() {
@@ -973,9 +976,18 @@ impl Restore {
             &old.id,
             Agent::Claude,
             |new| {
-                // 이름을 먼저 붙인다: 앱이 옮긴 탭 이름이 잠깐 바뀌지 않는다.
-                carry_name(board, new.clone(), old.name.as_deref());
+                // 이름·그룹을 먼저 붙인다: 앱이 옮긴 탭의 이름·자리가 잠깐도 바뀌지 않는다.
+                // 붙이지 못하면(그사이 그룹이 지워짐 등) 그대로 둔다.
+                let _ = board.update_session(
+                    &new.id,
+                    SessionPatch {
+                        name: Some(old.name.clone()),
+                        group: Some(old.group.clone()),
+                    },
+                );
                 // 앱이 새 탭을 먼저 알아야 옛 탭을 옮길 수 있다 (DESIGN.md 6.2).
+                // 드물게 첫 hook이 `launch_in`과 이 콜백 사이에 와서 묶으면 옛 id의 `session.removed`가 먼저 간다.
+                // 그래도 앱은 tag로 옮긴다.
                 board.flush();
                 board.events().publish(BoardEvent::SessionRestarted {
                     old_tag,

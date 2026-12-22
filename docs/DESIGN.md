@@ -317,7 +317,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 서버 → 클라이언트:
 - `board.snapshot_begin` → 세션마다 `session.upserted` → 팀마다 `team.upserted` → `board.snapshot_end`: 연결 직후와 `Lagged` 때. 사이에 다른 이벤트는 끼지 않고, 클라이언트는 끝에서 목록을 통째로 바꾼다.
 - `session.upserted` (세션 전체. 선택 필드 `exit_code`는 프로세스 종료 코드 0~4294967295, 종료 확인 실패는 -1. `conversation_ended`는 터미널은 남고 대화만 끝난 직후(Codex 종료, Claude `/clear`·`/resume`)에만 true. 둘 다 서버 메모리에서만 유지), `session.removed` `{ session_id }`
-- `session.restarted` `{ old_tag, new_tag }`: 새 버전 적용(4.5)으로 다시 띄웠다. 새 세션 `session.upserted` 뒤, 옛 세션 `session.removed` 앞에 온다. 클라이언트는 옛 tag 탭을 새 tag로 옮긴다.
+- `session.restarted` `{ old_tag, new_tag }`: 새 버전 적용(4.5)으로 다시 띄웠다. 새 세션 `session.upserted` 뒤에 온다. 옛 세션 `session.removed`는 보통 그 뒤지만 드물게 앞선다. 클라이언트는 어느 쪽이든 옛 tag 탭을 새 tag로 옮긴다.
 - `request.created` `{ session_id, request_id, tool_name, summary }` (보드에서 답할 수 있는 것만)
 - `request.resolved` `{ session_id, request_id, resolution }`: `allow`, `deny`, `cleared`, `timed_out`
 - `memory.changed` `{ project_id, path }`. `path`가 비었으면 어떤 파일인지 모른다(감시 대기열이 넘침): 목록을 다시 읽는다.

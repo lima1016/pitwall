@@ -691,7 +691,7 @@ impl Launcher {
         let Some(tag) = self.board.owned_tag(id) else {
             return false;
         };
-        if self.stop(id).is_err() {
+        if self.stop(&tag.to_string()).is_err() {
             return false;
         }
         let deadline = Instant::now() + timeout;

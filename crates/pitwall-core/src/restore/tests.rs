@@ -1880,8 +1880,10 @@ fn restart_relaunches_with_resume_flag_in_same_folder() {
     let (launcher, old) = idle_owned(&f, SID);
     f.board.rename(SID, Some("로그인 고치기")).unwrap();
     let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    observe_all(&r, &f.board);
 
     let s = r.restart(&launcher, SID, Duration::ZERO).unwrap();
+    observe_all(&r, &f.board);
     assert_ne!(s.origin.tag(), old);
     assert_eq!(s.name.as_deref(), Some("로그인 고치기"), "이름 유지");
     assert_eq!(
@@ -1901,6 +1903,22 @@ fn restart_relaunches_with_resume_flag_in_same_folder() {
         .unwrap();
     assert_eq!(rec.resumed_from.as_deref(), Some(SID));
     assert!(rec.prompted);
+    // [이어서]와 같이 새 세션이 대화 id를 받으면 옛 tag 기록은 합쳐져 사라진다.
+    hook(
+        &f.board,
+        HookKind::SessionStart,
+        serde_json::json!({"session_id": SID, "cwd": f.repo, "source": "resume"}),
+        Some(s.origin.tag()),
+    );
+    observe_all(&r, &f.board);
+    let (store, _) = SessionStore::load(f.root.join(FILE_NAME));
+    assert!(
+        !store.records().iter().any(|x| x.tag == old),
+        "옛 tag 기록은 남지 않는다: {:?}",
+        store.records()
+    );
+    assert_eq!(store.records().len(), 1);
+    assert_eq!(store.records()[0].session_id.as_deref(), Some(SID));
     launcher.end_all();
 }
 
@@ -1909,6 +1927,8 @@ fn restart_publishes_new_session_before_restarted_event() {
     let f = fixture();
     let (launcher, old) = idle_owned(&f, SID);
     f.board.rename(SID, Some("이름")).unwrap();
+    let group = f.board.create_group(&f.project_id, "대응").unwrap();
+    f.board.set_group(SID, Some(&group.id)).unwrap();
     f.board.flush();
     let mut rx = f.board.events().subscribe();
     let (r, _) = Restore::open(f.root.join(FILE_NAME));
@@ -1923,6 +1943,11 @@ fn restart_publishes_new_session_before_restarted_event() {
                     session.name.as_deref(),
                     Some("이름"),
                     "처음부터 이름이 붙어 있다"
+                );
+                assert_eq!(
+                    session.group.as_deref(),
+                    Some(group.id.as_str()),
+                    "처음부터 같은 그룹"
                 );
                 seen.push("upserted-new".to_owned())
             }
@@ -1976,7 +2001,7 @@ fn restart_rechecks_and_leaves_busy_session() {
 
     assert!(matches!(
         r.restart(&launcher, SID, Duration::ZERO),
-        Err(ResumeError::Running)
+        Err(ResumeError::NotReady)
     ));
     let s = session_by_tag(&f.board, old).unwrap();
     assert_eq!(s.status, Status::Idle, "끄지 않는다");
