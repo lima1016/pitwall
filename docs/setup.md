@@ -53,7 +53,8 @@ Pitwall runs a token-protected server on `127.0.0.1` and collects no telemetry. 
 
 - **Permissions** — You decide how to answer requests shown in Pitwall. Your CLI's own approval settings, including Codex auto-review, still apply.
 - **Accounts** — GitHub and Jira integrations are optional. Account tokens are stored in Windows Credential Manager or macOS Keychain.
-- **Updates** — Pitwall checks GitHub Releases at startup and every six hours. You can disable these checks in settings.
+- **Pitwall updates** — Pitwall checks GitHub Releases at startup and every six hours. You can disable these checks in settings.
+- **Codex CLI updates** are off by default. Enable them in **Settings → Agents & accounts → Codex** to check GitHub for stable releases immediately and every six hours. If an update is available, Pitwall waits for all its Codex sessions to end and runs `codex update` on supported installations. This can restart the Codex server shared with other apps. Your model selection stays the same.
 
 ### Update or uninstall Pitwall
 

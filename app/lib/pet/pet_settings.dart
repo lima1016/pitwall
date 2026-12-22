@@ -112,6 +112,7 @@ class PetSettings {
     this.enabled = true,
     this.size = defaultPetSize,
     this.bubble = true,
+    this.mongChristmas,
     this.selected,
     this.pets = const [],
     this.x = defaultPetX,
@@ -122,6 +123,9 @@ class PetSettings {
   final bool enabled;
   final int size;
   final bool bubble;
+
+  /// null이면 기간에 맞춰 입고 벗는다. 펫 선택과는 따로 보관한다.
+  final bool? mongChristmas;
 
   /// 고른 펫 id. null이면 기본 펫(몽이).
   final String? selected;
@@ -147,6 +151,7 @@ class PetSettings {
     bool? enabled,
     int? size,
     bool? bubble,
+    bool? Function()? mongChristmas,
     String? Function()? selected,
     List<PetEntry>? pets,
     double? x,
@@ -156,6 +161,7 @@ class PetSettings {
     enabled: enabled ?? this.enabled,
     size: size == null ? this.size : clampPetSize(size),
     bubble: bubble ?? this.bubble,
+    mongChristmas: mongChristmas == null ? this.mongChristmas : mongChristmas(),
     selected: selected == null ? this.selected : selected(),
     pets: pets ?? this.pets,
     x: x == null ? this.x : clampPetFraction(x),
@@ -169,6 +175,7 @@ class PetSettings {
     'fade': fade,
     'size': size,
     'bubble': bubble,
+    if (mongChristmas != null) 'mongChristmas': mongChristmas,
     'selected': selected,
     'pets': [for (final p in pets) p.toJson()],
   };
@@ -189,6 +196,7 @@ class PetSettings {
     }
     final enabled = v['enabled'];
     final bubble = v['bubble'];
+    final christmas = v['mongChristmas'];
     final size = v['size'];
     final sel = v['selected'] == '@nori' ? BuiltinPet.mong.id : v['selected'];
     final fade = v['fade'];
@@ -201,6 +209,7 @@ class PetSettings {
       enabled: enabled is bool ? enabled : true,
       size: size is num && size.isFinite ? clampPetSize(size) : defaultPetSize,
       bubble: bubble is bool ? bubble : true,
+      mongChristmas: christmas is bool ? christmas : null,
       selected: sel is String && (seen.contains(sel) || BuiltinPet.find(sel) != null) ? sel : null,
       pets: List.unmodifiable(pets),
       x: x,

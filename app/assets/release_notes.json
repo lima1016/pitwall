@@ -1,5 +1,18 @@
 [
   {
+    "version": "1.5.1",
+    "date": "2026-12-22",
+    "features": [
+      { "head": true, "ko": "12월 25일까지 몽이가 산타 옷을 입고 눈밭에서 놉니다. 펫 메뉴에서 바꿀 수 있습니다.", "en": "Mongi wears a Santa coat and plays in the snow until December 25. Switch it in the pet menu." },
+      { "head": true, "ko": "Codex 세션이 모두 끝나면 Codex CLI를 자동으로 업데이트합니다(설정에서 켭니다).", "en": "Update the Codex CLI automatically once all Codex sessions end (turn it on in Settings)." }
+    ],
+    "fixes": [
+      { "ko": "Claude가 돌고 있는데 세션이 끝났다고 나오던 문제를 고쳤습니다.", "en": "Fixed sessions shown as ended while Claude was still running." },
+      { "ko": "느린 PC에서 바뀐 파일 목록이 빠지던 문제를 고치고 git을 덜 띄웁니다.", "en": "Fixed the changed files list going missing on slow PCs, and git now runs less often." },
+      { "ko": "이미 답한 팀원 권한 요청을 리더에게 다시 알리지 않습니다.", "en": "The leader is no longer told about teammate permission requests you already answered." }
+    ]
+  },
+  {
     "version": "1.5.0",
     "date": "2026-12-20",
     "features": [
@@ -82,27 +95,6 @@
       { "ko": "저장소 하위 폴더 프로젝트에서도 바뀐 파일이 보입니다.", "en": "Changed files show up in projects inside a repository subfolder." },
       { "ko": "Codex 화면에서 여러 줄로 나뉜 파일 경로도 Ctrl+클릭으로 엽니다.", "en": "Ctrl+click opens file paths split across lines in Codex." },
       { "ko": "macOS에서 오른쪽 클릭 메뉴가 열리고, 대시보드가 Mac의 임시 폴더를 정리합니다.", "en": "On macOS, right-click menus open and the dashboard cleans the Mac's temp folder." }
-    ]
-  },
-  {
-    "version": "1.1.0",
-    "date": "2026-12-16",
-    "features": [
-      { "head": true, "ko": "펫이 세션 상태에 따라 움직이고, 권한 요청을 말풍선으로 알려 줍니다.", "en": "Pets react to session status and show permission requests in a speech bubble." },
-      { "head": true, "ko": "숲·파노라마·펫 전용 테마를 고를 수 있습니다.", "en": "Choose forest, panorama and pet themes." },
-      { "ko": "승인함에서 권한 요청을 한꺼번에 허용할 수 있습니다.", "en": "Allow several permission requests at once in Approvals." },
-      { "ko": "터미널에서 Ctrl+클릭한 웹 주소를 브라우저로 엽니다.", "en": "Ctrl+click a web address in the terminal to open it in your browser." },
-      { "ko": "터미널 배경 투명도를 미리 보며 조절할 수 있습니다.", "en": "Preview and adjust terminal background transparency." },
-      { "ko": "세션 상태를 파형·체크·방패·말풍선 아이콘으로 보여 줍니다.", "en": "Session status shows as a waveform, check, shield or speech bubble icon." },
-      { "ko": "세션이 입력을 받지 못하면 터미널 위에 알려 줍니다.", "en": "A notice appears over the terminal when a session drops your input." }
-    ],
-    "fixes": [
-      { "ko": "한글 조합 중인 글자가 앞 글자 위에 겹쳐 보이던 문제를 고쳤습니다.", "en": "Fixed Korean composing text drawing over the previous character." },
-      { "ko": "터미널 드래그 선택이 스크롤 중 밀리거나 첫·마지막 줄에서 멈추던 문제를 고쳤습니다.", "en": "Fixed terminal drag selection shifting while scrolling or stopping at the first and last lines." },
-      { "ko": "Codex 화면에서도 드래그와 Shift+Enter 줄바꿈이 됩니다.", "en": "Drag and Shift+Enter line breaks now work in Codex." },
-      { "ko": "입력 중에 권한 요청이 잘못 승인되지 않게 했습니다.", "en": "Typing no longer approves a permission request by mistake." },
-      { "ko": "터치패드 스크롤이 끊기고 글꼴을 바꾼 뒤 휠 방향이 뒤집히던 문제를 고쳤습니다.", "en": "Fixed choppy touchpad scrolling and a reversed wheel after changing the font." },
-      { "ko": "끝난 터미널에서도 휠로 이전 기록을 볼 수 있습니다.", "en": "Scroll back through ended terminals with the wheel." }
     ]
   }
 ]

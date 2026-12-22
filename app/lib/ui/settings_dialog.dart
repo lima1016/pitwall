@@ -1,4 +1,5 @@
 // 일반 설정은 대화상자에, 터미널 설정은 작업 화면 옆에 표시한다.
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -232,7 +233,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
       ].join(' '),
       SettingsSection.terminal => '${L.terminalFontLabel} ${L.lineSpacing} ${L.terminalTransparency} ${L.terminalScrollback}',
       SettingsSection.claude =>
-        'Claude Code Codex GitHub GitLab Jira ${L.settingsAccounts} ${L.agentDefault} ${L.codexReviewTitle}',
+        'Claude Code Codex GitHub GitLab Jira ${L.settingsAccounts} ${L.agentDefault} ${L.codexReviewTitle} ${L.codexUpdateTitle}',
       SettingsSection.notify =>
         '${L.settingsNotifyPermission} ${L.settingsNotifyInput} ${L.settingsNotifyDone} ${L.settingsTestNotice} ${L.settingsJiraNotify}',
       SettingsSection.performance => '${L.modeEco} ${L.modeBalanced} ${L.modeSmooth} ${L.hiddenTabs}',
@@ -765,6 +766,8 @@ class _SettingsDialogState extends State<SettingsDialog> {
                 Padding(padding: const EdgeInsets.symmetric(horizontal: 14), child: CodexReadiness(controller: widget.controller)),
               HooksSettingsSection(controller: widget.controller, agent: agent),
               if (agent == Agent.codex) CodexReviewSettings(controller: widget.controller),
+              if (widget.controller.api case final api? when agent == Agent.codex)
+                CodexUpdateSetting(key: ObjectKey(api), load: api.codexUpdate, save: api.setCodexUpdate),
               if (agent == Agent.claude) ClaudePermissionSettings(controller: widget.controller),
               if (widget.controller.api case final api? when agent == Agent.claude)
                 LeaderApprovalSetting(load: api.leaderApprovals, save: api.setLeaderApprovals),
@@ -1275,6 +1278,97 @@ class _LeaderApprovalSettingState extends State<LeaderApprovalSetting> {
         label: L.leaderApprovalTitle,
         on: on,
         change: _put,
+      ),
+    );
+  }
+}
+
+/// 서버가 설치를 맡는다. 이 화면에서는 설정을 바꾸고 진행 상태만 조회한다.
+class CodexUpdateSetting extends StatefulWidget {
+  const CodexUpdateSetting({super.key, required this.load, required this.save});
+  final Future<CodexUpdate> Function() load;
+  final Future<CodexUpdate> Function(bool enabled) save;
+
+  @override
+  State<CodexUpdateSetting> createState() => _CodexUpdateSettingState();
+}
+
+class _CodexUpdateSettingState extends State<CodexUpdateSetting> {
+  CodexUpdate? _info;
+  Timer? _timer;
+  bool _saving = false;
+  bool _saveFailed = false;
+  int _request = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _refresh([bool? next]) async {
+    _timer?.cancel();
+    final id = ++_request;
+    if (next != null) setState(() => _saving = true);
+    try {
+      final result = await (next == null ? widget.load() : widget.save(next));
+      if (!mounted || _request != id) return;
+      setState(() {
+        _info = result;
+        _saveFailed = false;
+        _saving = false;
+      });
+    } catch (_) {
+      if (!mounted || _request != id) return;
+      // 이전 버전 서버에는 이 설정이 없다.
+      if (next != null) {
+        setState(() {
+          _saving = false;
+          _saveFailed = true;
+        });
+      }
+    }
+    final info = _info;
+    if (info != null && info.enabled) {
+      final seconds = switch (info.state) {
+        'checking' || 'updating' => 2,
+        'waiting' => 10,
+        _ => 60,
+      };
+      _timer = Timer(Duration(seconds: seconds), _refresh);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final info = _info;
+    if (info == null) return const SizedBox.shrink();
+    final status = switch (info.state) {
+      'off' => '',
+      'checking' => L.updateChecking,
+      'waiting' => L.codexUpdateWaiting(info.current ?? '…', info.latest ?? '…'),
+      'updating' => L.codexUpdating,
+      'current' => L.codexUpdateCurrent(info.current ?? '…'),
+      'updated' => L.codexUpdateDone(info.current ?? '…'),
+      'unsupported' => L.codexUpdateUnsupported,
+      _ => L.codexUpdateFailed,
+    };
+    return _SettingRow(
+      icon: Icons.system_update_alt_outlined,
+      title: L.codexUpdateTitle,
+      hint: [L.codexUpdateHint, if (_saveFailed) L.settingsSaveFailed else if (status.isNotEmpty) status].join('\n'),
+      control: SettingsSwitch(
+        key: const ValueKey('codex-update-switch'),
+        label: L.codexUpdateTitle,
+        on: info.enabled,
+        busy: _saving,
+        change: _refresh,
       ),
     );
   }

@@ -57,6 +57,43 @@ Future<List<int>> pixels(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('산타 옷은 정지 자세와 공놀이, 연결 장면까지 이어지며 벗기면 원본과 같다', (tester) async {
+    final clock = ValueNotifier(0.0);
+    addTearDown(clock.dispose);
+    Future<List<int>> draw(bool christmas, {bool still = false}) async {
+      await tester.pumpWidget(Center(
+        child: RepaintBoundary(
+          key: _frame,
+          child: crewPicture(
+            BuiltinPet.mong, PetMood.idle, 136,
+            clock: still ? null : clock, mongMotion: MongMotion.ball, christmas: christmas,
+          ),
+        ),
+      ));
+      final context = tester.element(find.byKey(_frame));
+      final names = christmas ? ['santa', 'santa-idle', 'santa-waiting', 'christmas'] : ['idle', 'actions-idle', 'actions-waiting'];
+      for (final name in names) {
+        await tester.runAsync(() => precacheImage(AssetImage('assets/pets/mong-$name.png'), context));
+      }
+      await tester.pump();
+      return pixels(tester);
+    }
+
+    for (final t in [0.0, .9, 4.55]) {
+      clock.value = t;
+      final original = await draw(false, still: t == 0);
+      final dressed = await draw(true, still: t == 0);
+      expect(dressed[(125 * 136 + 68) * 4 + 3], greaterThan(180), reason: '발밑 눈밭');
+      expect(original[(125 * 136 + 68) * 4 + 3], 0);
+      expect(painter(tester).christmas, isNotNull);
+      if (t == 0) expect(painter(tester).image.height, 1536);
+      if (t != 0) expect(painter(tester).playback!.originals.keys, everyElement(contains('mong-santa')));
+      if (t == 4.55) expect(painter(tester).frame().$1.link, MongLink.ball);
+      if (t == 0) expect(painter(tester).clock, isNull);
+      expect(await draw(false, still: t == 0), equals(original));
+    }
+  });
+
   testWidgets('솜이의 동작 줄이기는 점프를 건너뛰고 꽃을 안은 마지막 장면을 보여 준다', (tester) async {
     await showPet(tester, BuiltinPet.somi, PetMood.done);
     await tester.pump(const Duration(seconds: 2));

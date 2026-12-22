@@ -60,6 +60,16 @@ DiffList diffList() => const DiffList(
 );
 
 void main() {
+  // 넘침 검사는 실제 글꼴 폭으로 본다. 테스트를 나눠 돌리거나(CI shard) 하나만 돌려도 같게 처음에 불러온다.
+  setUpAll(() async {
+    final loader = FontLoader('Pitwall Sans');
+    for (final weight in ['Regular', 'Medium', 'SemiBold']) {
+      loader.addFont(rootBundle.load('assets/fonts/PitwallSans-$weight.otf'));
+    }
+    await loader.load();
+    await (FontLoader('JetBrains Mono')..addFont(rootBundle.load('assets/fonts/JetBrainsMono-Regular.ttf'))).load();
+  });
+
   late _C c;
   final s = session('taga1111', tag: 'taga1111', status: Status.idle, workspace: root);
 
@@ -122,14 +132,6 @@ void main() {
   });
 
   testWidgets('분할 최소 크기에서 두 대상과 입력 중 안내를 표시해도 넘치지 않는다', (tester) async {
-    await tester.runAsync(() async {
-      final loader = FontLoader('Pitwall Sans');
-      for (final weight in ['Regular', 'Medium', 'SemiBold']) {
-        loader.addFont(rootBundle.load('assets/fonts/PitwallSans-$weight.otf'));
-      }
-      await loader.load();
-      await (FontLoader('JetBrains Mono')..addFont(rootBundle.load('assets/fonts/JetBrainsMono-Regular.ttf'))).load();
-    });
     await pump(tester);
     c.board.replace(const [], [
       s,

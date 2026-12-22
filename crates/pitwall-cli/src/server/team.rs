@@ -875,16 +875,21 @@ mod tests {
         serve_on_random_port, state, ws_send,
     };
 
-    /// [`state`]와 같되 팀 실행 인자를 받아도 떠 있는 프로그램을 띄운다(unix의 `sh`는 모르는 인자에 바로 끝난다).
-    fn lasting_state(dir: &std::path::Path) -> AppState {
-        if cfg!(windows) {
-            return state(dir);
-        }
+    /// [`state`]와 같되 팀·리더 실행 인자를 받아도 떠 있는 가짜 claude를 띄운다. 셸(`sh`, `cmd`)은 그 인자에
+    /// 바로 끝나, 합류 전에 끝나면 팀에 못 든다(느린 CI에서만 드러난다).
+    fn holding_state(dir: &std::path::Path) -> AppState {
         let board = Arc::new(Board::load(dir.join("config.toml")).unwrap());
-        let program = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/server/testdata/lasting-claude"
-        );
+        let program = if cfg!(windows) {
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/src/server/testdata/lasting-claude.cmd"
+            )
+        } else {
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/src/server/testdata/lasting-claude"
+            )
+        };
         let launcher = Launcher::with_program(board.clone(), program);
         AppState::new(board, launcher, TOKEN.into(), 7311)
     }
@@ -1550,7 +1555,7 @@ mod tests {
     #[tokio::test]
     async fn codex_team_requires_login_before_creation() {
         let dir = tempfile::tempdir().unwrap();
-        let mut st = lasting_state(dir.path());
+        let mut st = holding_state(dir.path());
         let (_, project) = repo_project(&st, dir.path());
         st.codex_check = |_| "login";
         let (status, _, body) = send(
@@ -1577,7 +1582,7 @@ mod tests {
     #[tokio::test]
     async fn codex_team_members_send_by_tag() {
         let dir = tempfile::tempdir().unwrap();
-        let mut st = lasting_state(dir.path());
+        let mut st = holding_state(dir.path());
         st.codex_check = |_| "ready";
         let (_, project) = repo_project(&st, dir.path());
         let team = st
@@ -1614,7 +1619,7 @@ mod tests {
     #[tokio::test]
     async fn unknown_team_rejected_before_worktree() {
         let dir = tempfile::tempdir().unwrap();
-        let mut st = lasting_state(dir.path());
+        let mut st = holding_state(dir.path());
         st.codex_check = |_| "ready";
         let (repo, project) = repo_project(&st, dir.path());
         let other = dir.path().join("other");
@@ -1676,7 +1681,7 @@ mod tests {
     #[tokio::test]
     async fn leader_launch_rules() {
         let dir = tempfile::tempdir().unwrap();
-        let st = lasting_state(dir.path());
+        let st = holding_state(dir.path());
         let (_, project) = repo_project(&st, dir.path());
         let team = new_team(&st, &project, "리뷰").await;
         let leader = |name: &str| {
@@ -1734,7 +1739,7 @@ mod tests {
     #[tokio::test]
     async fn leader_losing_the_seat_is_ended_and_rejected() {
         let dir = tempfile::tempdir().unwrap();
-        let st = lasting_state(dir.path());
+        let st = holding_state(dir.path());
         let (_, project) = repo_project(&st, dir.path());
         let team = new_team(&st, &project, "리뷰").await;
         let req = LaunchRequest {
@@ -1790,7 +1795,7 @@ mod tests {
     #[tokio::test]
     async fn member_gets_name_duty_and_face() {
         let dir = tempfile::tempdir().unwrap();
-        let st = lasting_state(dir.path());
+        let st = holding_state(dir.path());
         let (_, project) = repo_project(&st, dir.path());
         let team = new_team(&st, &project, "리뷰").await;
         let body = |member: serde_json::Value| {
@@ -1870,7 +1875,7 @@ mod tests {
     #[tokio::test]
     async fn renaming_a_member_follows_member_name_rules() {
         let dir = tempfile::tempdir().unwrap();
-        let st = lasting_state(dir.path());
+        let st = holding_state(dir.path());
         let (_, project) = repo_project(&st, dir.path());
         let team = new_team(&st, &project, "리뷰").await;
         let mut ids = Vec::new();
@@ -1908,7 +1913,7 @@ mod tests {
     #[tokio::test]
     async fn deleting_a_team_ends_only_the_members_it_spawned() {
         let dir = tempfile::tempdir().unwrap();
-        let st = lasting_state(dir.path());
+        let st = holding_state(dir.path());
         let (_, project) = repo_project(&st, dir.path());
         let team = new_team(&st, &project, "리뷰").await;
         let mut ids = Vec::new();
@@ -1956,18 +1961,17 @@ mod tests {
 
     // ---- 리더 계획 (4.9) ----
 
-    /// [`lasting_state`]와 같되 Windows에서도 팀·리더 인자를 받고 떠 있는 프로그램을 띄운다(`cmd`는 그 인자에 끝난다).
-    fn holding_state(dir: &std::path::Path) -> AppState {
-        if !cfg!(windows) {
-            return lasting_state(dir);
-        }
-        let board = Arc::new(Board::load(dir.join("config.toml")).unwrap());
-        let program = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/server/testdata/lasting-claude.cmd"
-        );
-        let launcher = Launcher::with_program(board.clone(), program);
-        AppState::new(board, launcher, TOKEN.into(), 7311)
+    /// [`serve`]와 같되 [`holding_state`]로 띄운다.
+    async fn serve_holding(dir: &std::path::Path) -> (AppState, u16) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut st = holding_state(dir);
+        st.port = port;
+        let app = super::super::router(st.clone());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        // 돌려준 상태는 테스트 요청(`Host: 127.0.0.1:7311`)용 포트를 쓴다.
+        st.port = 7311;
+        (st, port)
     }
 
     /// 시험용 리더 비밀값.
@@ -2032,11 +2036,19 @@ mod tests {
         .await;
         assert_eq!(s, StatusCode::CREATED, "{out}");
         let id = parse(&out)["id"].as_str().unwrap().to_owned();
-        st.board
+        let s = st
+            .board
             .sessions(None)
             .into_iter()
             .find(|s| s.id == id)
-            .unwrap()
+            .unwrap();
+        // 합류 전에 끝난 세션도 201이다(팀에 못 들었다는 경고만 남는다). 여기서 잡아 원인을 바로 보인다.
+        assert!(
+            st.teams.team_of(s.origin.tag()).is_some(),
+            "{name} did not join {team}: {:?}",
+            s.status
+        );
+        s
     }
 
     fn plan_req(tag: Option<&str>, key: Option<&str>, body: String) -> Request<Body> {
@@ -2183,7 +2195,7 @@ mod tests {
     #[tokio::test]
     async fn plan_shows_card_and_waits_for_start() {
         let dir = tempfile::tempdir().unwrap();
-        let (st, port) = serve(dir.path()).await;
+        let (st, port) = serve_holding(dir.path()).await;
         let (_, project) = repo_project(&st, dir.path());
         let team = new_team(&st, &project, "리뷰").await;
         let leader = launch_leader(&st, &project, &team).await;
@@ -2854,6 +2866,29 @@ mod tests {
         (hook, id)
     }
 
+    /// [`ask_permission`]과 같되 리더 알림이 들어갈 때까지도 기다린다(최대 5초). 서버는 보드에 요청을 올린 뒤에
+    /// 따로 리더에게 알리므로, 보드 대기만 보고 답하면 알림보다 먼저 답할 수 있다.
+    async fn ask_leader(
+        st: &AppState,
+        who: &Session,
+        sid: &str,
+        tool: &str,
+        input: Value,
+    ) -> (
+        tokio::task::JoinHandle<(StatusCode, String, String)>,
+        String,
+    ) {
+        let (hook, id) = ask_permission(st, who, sid, tool, input).await;
+        let rid = id.parse().unwrap();
+        for _ in 0..500 {
+            if st.teams.permission_code_for_test(rid).is_some() {
+                return (hook, id);
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("leader was not told about {id}");
+    }
+
     /// 큐에 든 권한 알림들(배치 파일 claude면 소개 메시지도 큐에 있어 뺀다).
     async fn queue_texts(st: &AppState, team: &str) -> Vec<String> {
         let (s, _, out) = send(
@@ -3029,7 +3064,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (st, team, leader, api) = leader_team(dir.path()).await;
         let (hook, id) =
-            ask_permission(&st, &api, "c-api", "Bash", json!({"command": "npm test"})).await;
+            ask_leader(&st, &api, "c-api", "Bash", json!({"command": "npm test"})).await;
         let s8 = short(&id);
         let q = queue_texts(&st, &team).await;
         // 대기열 조회에는 확인 코드 줄이 없다(코드는 리더 터미널에만, DESIGN.md 4.9).
@@ -3167,7 +3202,7 @@ mod tests {
         let (st, team, leader, api) = leader_team(dir.path()).await;
         let lt = tag_of(&leader);
         // 사용자가 먼저 → 리더 404.
-        let (hook, id) = ask_permission(&st, &api, "c-api", "Bash", json!({"command": "ls"})).await;
+        let (hook, id) = ask_leader(&st, &api, "c-api", "Bash", json!({"command": "ls"})).await;
         let (s, _, _) = send(
             &st,
             json_req(
@@ -3204,7 +3239,7 @@ mod tests {
         );
         assert!(!texts.iter().any(|t| t.contains(" · 대장 · ")));
         // 리더가 먼저 → 사용자 404. 거절 이유가 Claude에게 간다.
-        let (hook, id) = ask_permission(&st, &api, "c-api", "Bash", json!({"command": "ls"})).await;
+        let (hook, id) = ask_leader(&st, &api, "c-api", "Bash", json!({"command": "ls"})).await;
         let (s, _, _) = send(
             &st,
             perm_req(
@@ -3238,7 +3273,7 @@ mod tests {
     async fn allow_without_reason_is_400() {
         let dir = tempfile::tempdir().unwrap();
         let (st, _team, leader, api) = leader_team(dir.path()).await;
-        let (hook, id) = ask_permission(&st, &api, "c-api", "Bash", json!({"command": "ls"})).await;
+        let (hook, id) = ask_leader(&st, &api, "c-api", "Bash", json!({"command": "ls"})).await;
         let (lt, at, s8) = (tag_of(&leader), tag_of(&api), short(&id));
         let allow = |reason: Value| json!({"request": s8, "code": perm_code(&st, &id), "decision": "allow", "reason": reason});
         for (tag, k, body, status, code) in [
@@ -3322,7 +3357,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (st, team, leader, api) = leader_team(dir.path()).await;
         let big = json!({"file_path": "a.txt", "content": "x".repeat(9000)});
-        let (hook, id) = ask_permission(&st, &api, "c-api", "Write", big).await;
+        let (hook, id) = ask_leader(&st, &api, "c-api", "Write", big).await;
         let s8 = short(&id);
         assert_eq!(
             queue_texts(&st, &team).await,
@@ -3413,7 +3448,7 @@ mod tests {
         assert!(plain_wait < Duration::from_millis(1000), "{plain_wait:?}");
         // 리더 팀의 팀원은 더 오래 기다린다. 끝나면 아직 안 넣은 알림은 취소된다.
         let t = std::time::Instant::now();
-        let (hook, _) = ask_permission(&st, &api, "c-api", "Bash", json!({"command": "ls"})).await;
+        let (hook, _) = ask_leader(&st, &api, "c-api", "Bash", json!({"command": "ls"})).await;
         assert_eq!(queue_texts(&st, &team).await.len(), 1);
         assert_eq!(hook.await.unwrap().0, StatusCode::NO_CONTENT);
         let lead_wait = t.elapsed();
@@ -3511,7 +3546,7 @@ mod tests {
     async fn leader_key_never_in_hook_or_channel_output() {
         let dir = tempfile::tempdir().unwrap();
         let (st, team, leader, api) = leader_team(dir.path()).await;
-        let (hook, id) = ask_permission(&st, &api, "c-api", "Bash", json!({"command": "ls"})).await;
+        let (hook, id) = ask_leader(&st, &api, "c-api", "Bash", json!({"command": "ls"})).await;
         let (s, _, out) = send(
             &st,
             perm_req(

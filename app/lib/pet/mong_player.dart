@@ -21,6 +21,7 @@ class MongPlayer extends StatefulWidget {
     required this.clock,
     required this.start,
     required this.fallback,
+    this.christmas,
   });
 
   final MongMotion motion;
@@ -29,6 +30,7 @@ class MongPlayer extends StatefulWidget {
   final ValueListenable<double> clock;
   final double start;
   final Widget fallback;
+  final ui.Image? christmas;
 
   @override
   State<MongPlayer> createState() => _MongPlayerState();
@@ -46,7 +48,9 @@ class _MongPlayerState extends State<MongPlayer> {
     _plan();
   }
 
-  void _plan() => _steps = MongSheet.timeline(widget.motion, continuing: widget.continuing);
+  void _plan() => _steps = MongSheet.timeline(
+    widget.motion, continuing: widget.continuing, christmas: widget.christmas != null,
+  );
 
   Set<String> get _needed => {for (final step in _steps) ...step.sheet.originals};
 
@@ -62,7 +66,8 @@ class _MongPlayerState extends State<MongPlayer> {
   @override
   void didUpdateWidget(MongPlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.motion != oldWidget.motion || widget.continuing != oldWidget.continuing) {
+    if (widget.motion != oldWidget.motion || widget.continuing != oldWidget.continuing ||
+        (widget.christmas == null) != (oldWidget.christmas == null)) {
       _plan();
       _resolve();
     }
@@ -121,6 +126,7 @@ class _MongPlayerState extends State<MongPlayer> {
       size: Size.square(widget.size),
       painter: CrewPainter(
         pet: BuiltinPet.mong,
+        christmas: widget.christmas,
         mood: base.mood,
         image: _images[base.originals.single]!,
         clock: widget.clock,

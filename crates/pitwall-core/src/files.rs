@@ -79,8 +79,11 @@ pub fn find_worktree(project: &Path, requested: &Path) -> Result<PathBuf, FilesE
     if !requested.is_absolute() {
         return Err(FilesError::NotWorktree);
     }
+    // 보통은 git 한 번으로 끝낸다. 실패했거나 bare가 섞였으면 git 작업 폴더인지 따로 본다.
+    let found = git::worktrees(project);
+    let sure = found.as_ref().is_ok_and(|l| l.iter().all(|w| !w.bare));
     // git 아닌 프로젝트는 그 폴더 하나가 worktree다.
-    if !git::is_repo(project) {
+    if !sure && !git::is_repo(project) {
         let root = paths::normalize(project);
         return match paths::is_within(requested, &root) {
             true => Ok(root),
@@ -88,7 +91,7 @@ pub fn find_worktree(project: &Path, requested: &Path) -> Result<PathBuf, FilesE
         };
     }
     // 돌려주는 값은 요청 문자열이 아니라 정규화한 worktree 경로다.
-    git::worktrees(project)?
+    found?
         .into_iter()
         .filter(|w| !w.bare)
         .map(|w| paths::normalize(&w.path))
@@ -162,6 +165,32 @@ fn walk(root: &Path, max: usize) -> std::io::Result<Vec<String>> {
 /// worktree `root` 안의 파일 `rel`을 내줘도 되는지 보고 실제 경로를 돌려준다. 링크를 푼 실제 경로도
 /// root 안, `.git` 밖이어야 하고 git 무시 대상이 아니어야 한다. `read`와 `read_raw`가 같이 쓴다.
 fn resolve(root: &Path, rel: &str) -> Result<PathBuf, FilesError> {
+    let Inside {
+        real_root,
+        real,
+        real_rel,
+    } = resolve_inside(root, rel)?;
+    // 목록에 안 나오는 파일(`.env` 등)은 경로를 알아도 꺼내지 못한다. 링크면 실제 위치도 본다.
+    // git 아닌 폴더에는 무시 규칙이 없다.
+    if git::is_repo(&real_root)
+        && (git::is_ignored(&real_root, rel)?
+            || (real_rel != rel && git::is_ignored(&real_root, &real_rel)?))
+    {
+        return Err(FilesError::Ignored);
+    }
+    Ok(real)
+}
+
+/// 링크를 푼 실제 위치.
+struct Inside {
+    real_root: PathBuf,
+    real: PathBuf,
+    /// `real_root` 기준 상대 경로. 링크를 거쳤으면 요청한 경로와 다르다.
+    real_rel: String,
+}
+
+/// [`resolve`]에서 git 무시 검사를 뺀 것. git을 띄우지 않는다.
+fn resolve_inside(root: &Path, rel: &str) -> Result<Inside, FilesError> {
     let segments = memory::check_rel_segments(rel)?;
     if segments.iter().any(|s| is_git_segment(s)) {
         return Err(FilesError::GitDir);
@@ -186,21 +215,30 @@ fn resolve(root: &Path, rel: &str) -> Result<PathBuf, FilesError> {
     if !real.is_file() {
         return Err(FilesError::NotAFile);
     }
-    // 목록에 안 나오는 파일(`.env` 등)은 경로를 알아도 꺼내지 못한다. 링크면 실제 위치도 본다.
-    // git 아닌 폴더에는 무시 규칙이 없다.
-    if git::is_repo(&real_root)
-        && (git::is_ignored(&real_root, rel)?
-            || (real_rel != rel && git::is_ignored(&real_root, &real_rel)?))
-    {
-        return Err(FilesError::Ignored);
-    }
-    Ok(real)
+    Ok(Inside {
+        real_root,
+        real,
+        real_rel,
+    })
 }
 
 /// worktree `root` 안의 텍스트 파일 하나.
 pub fn read(root: &Path, rel: &str) -> Result<FileContent, FilesError> {
-    let real = resolve(root, rel)?;
-    let text = memory::read_text(&real).map_err(|e| FilesError::Io(e.to_string()))?;
+    read_at(&resolve(root, rel)?, rel)
+}
+
+/// [`read`]와 같되, git이 방금 무시 파일을 빼고 내준 경로(`ls-files --exclude-standard`)에만 쓴다.
+/// 무시 검사를 다시 하지 않아 git을 띄우지 않는다. 링크는 가리키는 곳이 무시 대상일 수 있어 [`read`]로 읽는다.
+pub(crate) fn read_listed(root: &Path, rel: &str) -> Result<FileContent, FilesError> {
+    let inside = resolve_inside(root, rel)?;
+    if inside.real_rel != rel {
+        return read(root, rel);
+    }
+    read_at(&inside.real, rel)
+}
+
+fn read_at(real: &Path, rel: &str) -> Result<FileContent, FilesError> {
+    let text = memory::read_text(real).map_err(|e| FilesError::Io(e.to_string()))?;
     Ok(match text {
         Ok(content) => FileContent {
             path: rel.to_owned(),

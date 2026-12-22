@@ -3,6 +3,7 @@
 mod accounts;
 mod api;
 pub mod auth;
+mod codex_update;
 mod git_cache;
 mod instance;
 mod jira;
@@ -95,6 +96,7 @@ pub struct AppState {
     /// 테스트 빌드의 기본값은 None이라 실제 `~/.codex`를 건드릴 수 없다.
     pub codex_home: Option<PathBuf>,
     pub codex_check: fn(&AppState) -> &'static str,
+    codex_update: Arc<codex_update::Updater>,
     /// 연결한 프로세스가 든 세션의 tag (DESIGN.md 7장 12). 테스트에서만 바꾼다.
     pub caller_in_session: fn(&AppState, std::net::SocketAddr) -> Option<uuid::Uuid>,
     pub(crate) caller_cache: Arc<auth::CallerCache>,
@@ -122,6 +124,8 @@ pub struct AppState {
     pub ws_clients: Arc<std::sync::atomic::AtomicUsize>,
     /// git 패널 요약 캐시 (#199). worktree를 만들거나 지우면 비운다.
     pub git_cache: Arc<git_cache::GitCache>,
+    /// 도는 중인 diff 목록 읽기 (M6.2). 키는 (프로젝트, root, 기준).
+    pub diffs: Arc<api::Diffs>,
     /// PR·CI 칩 (M6.5-3). 테스트 빌드 기본값은 `gh`를 부르지 않는다.
     pub gh_pr: Arc<dyn pitwall_core::pr::GhPr>,
     pub pr_cache: Arc<pr_chip::PrCache>,
@@ -159,6 +163,10 @@ impl AppState {
                 pitwall_core::paths::claude_user_settings()
             },
             codex_check: api::check_codex,
+            codex_update: Arc::new(codex_update::Updater::new(
+                (!cfg!(test))
+                    .then(|| pitwall_core::paths::pitwall_home().join("codex_update.json")),
+            )),
             caller_in_session: auth::session_caller,
             caller_cache: Default::default(),
             codex_home: if cfg!(test) {
@@ -205,6 +213,7 @@ impl AppState {
             }),
             ws_clients: Arc::default(),
             git_cache: Arc::default(),
+            diffs: Arc::default(),
             gh_pr: if cfg!(test) {
                 Arc::new(pr_chip::NoGh)
             } else {
@@ -431,6 +440,10 @@ pub fn router(state: AppState) -> Router {
             get(jira::get_settings).put(jira::put_settings),
         )
         .route("/api/codex/readiness", get(api::codex_readiness))
+        .route(
+            "/api/codex/update",
+            get(codex_update::get).put(codex_update::put),
+        )
         .route("/api/hooks/status", get(api::hooks_status))
         .route("/api/hooks/preview", get(api::hooks_preview))
         .route("/api/hooks/install", post(api::hooks_install))
@@ -565,6 +578,7 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
     restore::spawn_recorder(board.clone(), restore.clone());
     state.restore = Some(restore);
     state.jira.clone().spawn(state.clone());
+    state.codex_update.clone().spawn(state.launcher.clone());
     // 신호가 오면 로그 → runtime.json 지우기 → 세션 프로세스 끝내기를 먼저 하고 연결 정리는 그 뒤
     // (콘솔 닫기는 약 5초만 준다).
     let launcher = state.launcher.clone();
@@ -654,6 +668,26 @@ mod tests {
         req(method, path).header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
     }
 
+    #[tokio::test]
+    async fn codex_update_is_opt_in_and_accepts_no_command_or_url() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let path = "/api/codex/update";
+        let (code, _, body) = send(&st, authed("GET", path).body(Body::empty()).unwrap()).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(
+            parse(&body),
+            serde_json::json!({"enabled":false,"state":"off"})
+        );
+        let request = authed("PUT", path)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                r#"{"enabled":true,"command":"other","url":"http://example.invalid"}"#,
+            ))
+            .unwrap();
+        assert!(send(&st, request).await.0.is_client_error());
+    }
+
     /// 세션 안에서 온 요청은 hook·상태 줄·팀 명령·조회만 받고 나머지는 403 `from_session` (DESIGN.md 7장 12).
     #[tokio::test]
     async fn requests_from_a_session_are_read_and_team_only() {
@@ -701,6 +735,7 @@ mod tests {
         for (method, path) in [
             ("POST", "/api/sessions"),
             ("POST", "/api/sessions/x/stop"),
+            ("PUT", "/api/codex/update"),
             ("GET", "/api/accounts"),
             ("POST", "/api/hooks/install"),
             ("POST", "/api/teams/abcd1234/plan/start"),
@@ -1236,8 +1271,9 @@ mod tests {
             let r = authed("POST", "/hooks/PreToolUse")
                 .body(json_body(body))
                 .unwrap();
-            // 한 번만 돌리고 버린다: 클라이언트가 끊긴 것과 같다.
-            assert!(router(st.clone()).oneshot(r).now_or_never().is_none());
+            // 한 번만 돌리고 버린다: 클라이언트가 끊긴 것과 같다. 느린 러너에서는 첫 poll 전에 blocking
+            // 작업이 끝나 바로 Ready일 수 있다(그때도 처리돼야 하므로 결과는 보지 않는다).
+            drop(router(st.clone()).oneshot(r).now_or_never());
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
             let working = |s: &pitwall_core::session::Session| {
                 s.id == id && s.status == pitwall_core::session::Status::Working

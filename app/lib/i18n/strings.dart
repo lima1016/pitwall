@@ -297,6 +297,7 @@ abstract class Strings {
   String filesCurrent(String name);
   String get filesNotWorktree;
   String filesLoadFailed(String m);
+  String get diffLoadFailed;
   String get filesTruncated;
   String get filesEmpty;
   String get filesSearchHint;
@@ -740,6 +741,8 @@ abstract class Strings {
   String get petBubbleHint;
   String get petList;
   String get petMong;
+  String get petMongChristmas;
+  String get petMongChristmasHint;
   String get petSomi;
   String get petInUse;
   String get petUse;
@@ -1113,6 +1116,14 @@ abstract class Strings {
   String get codexReviewUser;
   String get codexReviewAuto;
   String get codexReviewHint;
+  String get codexUpdateTitle;
+  String get codexUpdateHint;
+  String get codexUpdating;
+  String codexUpdateWaiting(String current, String latest);
+  String codexUpdateCurrent(String version);
+  String codexUpdateDone(String version);
+  String get codexUpdateUnsupported;
+  String get codexUpdateFailed;
   String get codexReviewScope;
   String get claudePermTitle;
   String get claudePermCli;

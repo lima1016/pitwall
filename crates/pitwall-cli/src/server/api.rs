@@ -141,6 +141,9 @@ pub(super) fn check_codex(st: &AppState) -> &'static str {
     {
         return "temp_home";
     }
+    let Ok(_usage) = st.launcher.acquire_codex() else {
+        return "updating";
+    };
     let Some(cli) = st.launcher.codex_cli() else {
         return "missing";
     };
@@ -711,6 +714,10 @@ pub struct FileDiffQuery {
     old_path: Option<String>,
 }
 
+/// 도는 중인 diff 목록 읽기. 키는 프로젝트 id, 요청한 root, 기준.
+pub type Diffs =
+    super::git_cache::Latest<(String, PathBuf, Option<String>), Result<diff::DiffList, FilesError>>;
+
 /// 기준 대비 바뀐 파일 (DESIGN.md M6.2). 읽기 전용, 경로 검사는 파일 API와 같다.
 pub async fn get_diff(
     State(st): State<AppState>,
@@ -720,12 +727,13 @@ pub async fn get_diff(
     let Some(project) = st.board.project(&id) else {
         return project_not_found();
     };
-    let result = blocking(move || {
+    let key = (id, q.root.clone(), q.base.clone());
+    let load = move || {
         let root = files::find_worktree(&project.path, &q.root)?;
         let base = diff::choose_base(&root, q.base.as_deref())?;
         diff::list(&root, &base)
-    })
-    .await;
+    };
+    let result = st.diffs.get(key, load).await;
     match result {
         Some(Ok(list)) => Json(list).into_response(),
         Some(Err(e)) => files_error(e),
@@ -956,6 +964,7 @@ pub async fn list_sessions(State(st): State<AppState>, Query(q): Query<SessionFi
 fn launch_error(e: LaunchError) -> Response {
     let status = match &e {
         LaunchError::ProjectNotFound => StatusCode::NOT_FOUND,
+        LaunchError::CodexUpdating => StatusCode::CONFLICT,
         LaunchError::Branch(_)
         | LaunchError::MissingWorktree
         | LaunchError::UnknownWorktree(_)
@@ -1415,13 +1424,21 @@ async fn wait_for_permission(
         decided: false,
     });
     let teams = st.teams.clone();
-    let to_leader = match tool {
+    // 보드에 올린 뒤 알리기 전에 사용자가 답했을 수 있다: 허브가 잠금 안에서 `wait`에 결정이 왔는지 본다.
+    let (to_leader, wait) = match tool {
         Some((tag, name, input)) => {
-            blocking(move || teams.permission_requested(tag, request_id, &name, &input))
-                .await
-                .unwrap_or(false)
+            match blocking(move || {
+                let to_leader =
+                    teams.permission_requested(tag, request_id, &name, &input, || wait.answered());
+                (to_leader, wait)
+            })
+            .await
+            {
+                Some(r) => r,
+                None => return internal(),
+            }
         }
-        None => false,
+        None => (false, wait),
     };
     // 앱이 없으면 리더만 답한다: 리더가 답할 수 없는 요청(입력이 큼)은 기다리지 않는다.
     if !has_ui(&st) {
@@ -1801,14 +1818,22 @@ pub async fn disk_clean(State(st): State<AppState>, Json(body): Json<DiskClean>)
     let Some(guard) = BusyGuard::take(&st.maintenance_busy) else {
         return busy();
     };
+    let usage = if body
+        .ids
+        .contains(&maintenance::DiskItemId::CodexTranscripts)
+    {
+        match st.launcher.acquire_codex() {
+            Ok(usage) => Some(usage),
+            Err(e) => return launch_error(e),
+        }
+    } else {
+        None
+    };
     let mut roots = disk_roots(&st);
     let cache = st.disk_cache.clone();
     let report = blocking(move || {
         let _guard = guard;
-        if body
-            .ids
-            .contains(&maintenance::DiskItemId::CodexTranscripts)
-        {
+        if usage.is_some() {
             roots.codex_cli = st.launcher.codex_cli();
         }
         let keep = protected_sessions(&st);

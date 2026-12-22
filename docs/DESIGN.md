@@ -67,7 +67,7 @@ M6.3·M6.9가 쓰는 위치:
 | `PermissionRequest` | `tool_name`, `tool_input` | `needs_permission`, 대기(4.4). `AskUserQuestion`이면 `needs_input`(첫 질문), 대기 없음 |
 | `Stop` | `last_assistant_message`, `background_tasks` | `idle`. `background_tasks`가 있으면 `current_activity` = `background: N task(s)`. 사용자 중단(Esc)에는 오지 않아 다음 hook까지 그대로. `last_assistant_message` 첫 줄 → `last_reply` |
 | `StopFailure` | (없음) | API 오류로 끝난 차례. `Stop`과 같이 `idle` |
-| `SessionEnd` | `reason` | `ended`. 보드에 없는 id면 카드를 만들지 않는다(지운 뒤 늦게 온 것, Codex는 쉰 지 30분 뒤에도 보낸다). 단, pitwall이 띄운 Codex는 대화 종료와 터미널 종료가 다를 수 있어 프로세스 종료 결과나 명시적인 중지 요청으로만 탭 종료를 판정한다. |
+| `SessionEnd` | `reason` | `ended`. `reason`이 `clear`·`resume`이면 대화만 끝난 것이라 탭은 그대로 두고 새 대화의 첫 hook을 기다린다. 보드에 없는 id면 카드를 만들지 않는다(지운 뒤 늦게 온 것, Codex는 쉰 지 30분 뒤에도 보낸다). 단, pitwall이 띄운 Codex는 대화 종료와 터미널 종료가 다를 수 있어 프로세스 종료 결과나 명시적인 중지 요청으로만 탭 종료를 판정한다. |
 
 - 공통 필드 `agent_id`?: 하위 에이전트 안에서 난 이벤트에만 있다(메인은 없음, [hooks](https://code.claude.com/docs/en/hooks)). 권한 대기를 누가 걸었는지 가리는 데만 쓴다(4.4).
 - `transcript_path`는 읽지 않는다. 모르는 필드는 허용. `cwd`가 프로젝트나 그 worktree 아래면 그 프로젝트, 아니면 미분류(정규화 후 비교).
@@ -96,11 +96,12 @@ M6.3·M6.9가 쓰는 위치:
 - **출력**: 바이트 그대로 `pty.output`. 서버가 화면을 그려 두고(`term_screen`, 밀려난 줄 1 MiB) attach 때 `reset`으로 보낸다. **입력**: PTY마다 큐 256조각·16 MiB, 차면 버린다. 쓰기가 한 번 실패하면 그 PTY 입력은 닫힌다. 큐에 넣지 못한 입력은 보낸 연결에 `pty.input_failed`로 알린다.
 - **종료**: 중지는 `stopped`로 바꾼 뒤 직접 자식과, Windows는 띄울 때 넣은 Job Object(`BREAKAWAY_OK`만, 빠져나간 프로세스는 안 끝냄) 안의 창 없는 프로세스를 끝낸다. unix는 직접 자식에 SIGHUP, 2초 뒤에도 살아 있으면 SIGKILL. 보이는 최상위 창이 있는 프로세스와 그 자식은 남긴다. 서버 정상 종료는 세션마다 같은 종료(`Launcher::end_all`, 상태도 종료도 보드에 안 알려 다음 실행 [이어서 하기]는 그냥 죽었을 때와 같음). 서버가 죽으면 다음 시작 때 `jobs.json`에 남은 프로세스 중 창 없는 것을 끝낸다(하루 넘은 목록은 지우기만, Windows만, macOS는 아직). 스스로 끝나면 아무것도 더 끝내지 않는다. 끝난 PTY는 최근 16개. 세션을 지우면 PTY도 지운다.
 - **묶기**: `pitwall hook`은 tag를 헤더 `X-Pitwall-Session-Tag`로 보낸다(uuid 아님·모르는 tag는 버림). 첫 hook 전 id는 tag 문자열, 첫 hook에서 `session.removed`(옛 id) + `session.upserted`(새 id). 클라이언트는 `origin.tag`로 잇는다.
-  - 세션의 기준은 터미널이다. 살아 있는 터미널에서 새 대화 id로 바뀌면 이전 지시와 컨텍스트 사용률을 비운다. 프로세스 종료가 확인된 탭은 늦은 시작 hook으로 되살리지 않는다. 다시 묶는 조건과 버리는 hook은 `session` 모듈 테스트가 기준이다.
+  - 세션의 기준은 터미널이다. 살아 있는 터미널에서 새 대화 id로 바뀌면 이전 지시와 컨텍스트 사용률을 비운다. 프로세스 종료가 확인된 탭은 늦은 시작 hook으로 되살리지 않는다. 이미 대화가 묶인 탭에 다른 id의 `source: startup`이 오면 세션 안에서 따로 띄운 claude라 버린다. `ended`여도 프로세스가 살아 있으면 다른 대화의 다음 hook이 탭을 되찾는다. 다시 묶는 조건과 버리는 hook은 `session` 모듈 테스트가 기준이다.
 - **세션 hook**: `--session` hook은 `X-Pitwall-Hook-Source: session`을 붙이고, owned tag가 있는데 이 헤더가 없는 hook은 204로 버린다. `PITWALL_SESSION_HOOKS=1` + tag면 `--session` 없는 `pitwall hook`은 접속 없이 exit 0. 파일을 못 쓰면 세션 hook을 끄고 전역 hook에 기댄다. 세션 hook은 `SessionStart`만 command(`pitwall hook`, http를 받지 않는 이벤트)이고 나머지 9개는 프로세스를 띄우지 않는 `"type": "http"`로 `POST http://127.0.0.1:<port>/hooks/<이벤트>`, 헤더 `Authorization: Bearer $PITWALL_HOOK_KEY`·`X-Pitwall-Session-Tag: $PITWALL_SESSION_TAG`·`X-Pitwall-Hook-Source: session`(`allowedEnvVars`는 그 둘). http hook은 async가 없어 Claude Code가 응답을 기다린다: 서버는 처리 뒤 바로 답하고(순서가 지켜진다) `timeout`은 2초, `PermissionRequest`는 310초. 서버가 없거나 응답이 없으면 Claude Code는 막지 않는다.
 - **컨텍스트**: `pitwall statusline`이 stdin(최대 1 MB)에서 `session_id`, `context_window.used_percentage`만 꺼내 `POST /statusline`(300 ms, 실패 무시). 사용자 원래 statusLine을 같은 stdin으로 이어 실행한다(5초). 서버 `Session.context_percent`(0~100, owned만, 모르면 `null`), 바뀔 때만 upsert, 상태 전환 아님.
 
 ### 4.8 Codex CLI
+- Codex CLI 자동 업데이트는 사용자 PC의 공용 설치를 바꾸므로 처음에는 끈다. 켜면 서버가 시작할 때와 켜는 즉시, 이후 6시간마다 설치 버전과 최신 정식 버전을 비교한다. 새 버전이 있을 때만 설치하며, 시작·복원 중이거나 프로세스가 살아 있는 Pitwall Codex 세션(팀원 포함)이 있으면 모두 끝날 때까지 보류한다. 설치 중 Codex 시작·복원은 409 `codex_updating`. 설치 뒤 버전을 재확인한다. 열린 세션을 끄거나 모델 선택을 바꾸지 않는다. 끄면 대기 중인 설치는 취소하고 이미 시작한 설치는 마친다.
 - Windows에서 서버는 Codex의 첫 출력 8 KiB 안에서 묶음 붙여넣기를 처음 켠 직후(포커스 보고 전환 포함) 이어지는 `ESC[?2004$p`와 `ESC[?9001$p`를 한 번만 떼고 바로 `ESC[?2004;1$y`와 `ESC[?9001;0$y`로 답한다. 앱의 출력 묶음을 기다리면 Codex가 늦게 온 응답을 입력칸에 넣을 수 있다. 모드 설정은 앱에 그대로 보낸다.
 - Pitwall 앱에서 새 Codex 세션을 만들 때(팀원·대화 선택 포함) `POST /api/sessions`의 선택 필드 `codex_reviewer`는 `user`(직접 승인) 또는 `auto_review`(Codex 자동 검토)다. 생략하면 기존 실행 옵션을 유지한다. 서버는 Codex에만 `--ask-for-approval on-request -c approvals_reviewer=<값>`을 첫 지시나 resume 앞에 전달한다. 샌드박스·hook 신뢰·Codex 설정 파일과 실행 중인 세션, 기록에서 id로 복원하는 세션은 바꾸지 않는다.
 - 앱은 `codex_reviewer` 기본값을 앱 설정에 둔다(지정 없으면 `auto_review`).
@@ -175,6 +176,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | `jira_seen.json` | 사이트별 마지막 확인 시각, 알린 키 최근 500개. 키가 바뀌었거나 시각이 1시간 넘게 지났을 때만 쓴다. Jira 계정을 지우면 그 사이트 항목을 빼고, 사이트가 없으면 파일도 없다 |
 | `jira_notify.json` | `{ enabled, interval_minutes }`(기본 켬, 5분) |
 | `team_settings.json` | `{ leader_approvals: false }`. 기본(켬)이면 파일을 지운다 |
+| `codex_update.json` | `{ enabled: bool }`. 없거나 읽을 수 없으면 끔 |
 | `logs/server.log` | 5MB, `server.log.1` 하나. 기본 `info`, `RUST_LOG`. 세션 시작 단계별 시간과 claude 첫 `SessionStart` hook까지 시간(숫자·위치 종류만)은 앱 개발자 칸에서 켤 때만, 서버를 다시 켜면 꺼진다 |
 
 - `config.toml`·`session-hooks.json`은 `<이름>.<pid>-<n>.tmp` → fsync → `rename`으로 쓴다(1분 넘은 남은 임시 파일은 다음 쓰기가 지움). `config.toml`이 깨졌으면 `.bak`(`.bak.N`, 최근 3개)로 옮기고 기본값.
@@ -275,13 +277,14 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | GET·PUT | `/api/diag/launch-timing` | `{ on }`. 세션 시작 시간 로그 켜기(기본 꺼짐, 메모리만) |
 | POST | `/hooks/:event` | `pitwall hook` 전용(4.4) |
 | POST | `/statusline` | `{ session_id, used_percentage }` → 204 |
-| GET | `/api/codex/readiness` | 팀 시작 전 점검. `{state}`는 ready, missing, temp_home, login, unknown, hooks, trust 중 하나. 서버가 세션과 같은 CLI로 `login status`의 종료 코드만 보고 출력을 버린다. 샌드박스 설정과 폴더 신뢰는 Codex에서 직접 완료한다. |
+| GET | `/api/codex/readiness` | 팀 시작 전 점검. `{state}`는 ready, missing, temp_home, login, unknown, hooks, trust, updating 중 하나. 서버가 세션과 같은 CLI로 `login status`의 종료 코드만 보고 출력을 버린다. 샌드박스 설정과 폴더 신뢰는 Codex에서 직접 완료한다. |
+| GET, PUT | `/api/codex/update` | GET은 저장된 설정과 메모리 상태만 조회. PUT은 `{enabled: bool}`만 받는다. 응답 `{enabled, state, current?, latest?}`. state는 off, checking, current, waiting, updating, updated, unsupported, failed 중 하나. 저장 실패는 500. |
 | GET | `/api/hooks/status` | `{ state: "installed"\|"missing"\|"outdated", settings_path, other_copy? }`. `?agent=codex`(네 API 모두): Codex 홈이 없으면 `{ state: "unavailable" }`(나머지 409), 상태에 `needs_trust` |
 | GET | `/api/hooks/preview` | `{ settings_path, changes: [{ event, command, action: "add"\|"update" }], diff, backup }` |
 | POST | `/api/hooks/install` | `{ state, settings_path, changed, backup_path }`(백업 없으면 null) |
 | POST | `/api/hooks/uninstall` | install과 같은 모양 |
 | GET | `/api/maintenance/disk?days=1&history_days=7&refresh=1` | `{ days, history_days, items: [{ id, root, total_bytes, total_files, removable_bytes, removable_files, protected_files, approximate, by_days: [{ days, removable_bytes, removable_files, protected_files }] }] }`. `days`는 1/3/5(기본 1), `history_days`는 1/3/5/7(기본 7, 체크포인트·대화 기록 줄에만 쓰고 그 줄의 `by_days`는 1/3/5/7), 아니면 400. 작업 중 409 |
-| POST | `/api/maintenance/disk/clean` | `{ ids, days, history_days? }` → `{ removed_files, removed_bytes, skipped_in_use, skipped_protected }`. 대상은 서버가 다시 고른다 |
+| POST | `/api/maintenance/disk/clean` | `{ ids, days, history_days? }` → `{ removed_files, removed_bytes, skipped_in_use, skipped_protected }`. 대상은 서버가 다시 고른다. Codex 기록 정리를 포함하면 CLI 설치 중에는 409 `codex_updating` |
 
 **연결된 계정·Jira** (외부 접속 규칙은 7.3)
 
@@ -312,7 +315,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 ### 6.2 WebSocket `/ws`
 서버 → 클라이언트:
 - `board.snapshot_begin` → 세션마다 `session.upserted` → 팀마다 `team.upserted` → `board.snapshot_end`: 연결 직후와 `Lagged` 때. 사이에 다른 이벤트는 끼지 않고, 클라이언트는 끝에서 목록을 통째로 바꾼다.
-- `session.upserted` (세션 전체. 선택 필드 `exit_code`는 프로세스 종료 코드 0~4294967295, 종료 확인 실패는 -1. `conversation_ended`는 Codex 대화 종료 직후에만 true. 둘 다 서버 메모리에서만 유지), `session.removed` `{ session_id }`
+- `session.upserted` (세션 전체. 선택 필드 `exit_code`는 프로세스 종료 코드 0~4294967295, 종료 확인 실패는 -1. `conversation_ended`는 터미널은 남고 대화만 끝난 직후(Codex 종료, Claude `/clear`·`/resume`)에만 true. 둘 다 서버 메모리에서만 유지), `session.removed` `{ session_id }`
 - `request.created` `{ session_id, request_id, tool_name, summary }` (보드에서 답할 수 있는 것만)
 - `request.resolved` `{ session_id, request_id, resolution }`: `allow`, `deny`, `cleared`, `timed_out`
 - `memory.changed` `{ project_id, path }`. `path`가 비었으면 어떤 파일인지 모른다(감시 대기열이 넘침): 목록을 다시 읽는다.
@@ -340,6 +343,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 6. 텔레메트리 없음.
 7. 앱의 외부 접속은 업데이트뿐: 확인 `GET https://api.github.com/repos/lima1016/pitwall/releases/latest`(시작 5초 뒤·6시간마다, `update_check` 끄면 [지금 확인] 전에는 접속 없음)와, [업데이트]를 눌렀을 때 `pitwall-windows-x64.zip`(macOS는 `pitwall-macos-arm64.zip`)·`.zip.sha256`·`.zip.sig` 내려받기. 세 `browser_download_url`은 `…/lima1016/pitwall/releases/download/<tag>/`만. 토큰·사용자 정보를 보내지 않는다. 앱이 sha256과 zip 전체의 ed25519 서명을 확인한다(M6.8).
 8. 연결된 계정의 외부 접속은 **서버**가 등록된 주소로만 한다(7.3). 앱은 `127.0.0.1`(과 7항)에만 접속한다.
+   - Codex CLI 자동 업데이트(4.8)를 켰을 때만 서버가 `GET https://api.github.com/repos/openai/codex/releases/latest`를 인증·리디렉트 없이 조회한다. 정식 버전 태그(`rust-v숫자.숫자.숫자`)만 비교한다. 설치는 세션과 같은 CLI의 `codex update`에 맡긴다(설치 방식에 따라 패키지 관리자가 외부에 접속하며 공유 백그라운드 서버가 재시작될 수 있음). 프로젝트 밖에서 고정 인자로만 실행하고 명령 출력은 로그·응답에 싣지 않는다. 미지원·시험판은 건드리지 않는다.
 9. 일괄 허용은 승인함 목록에서 두 번 눌러야 하고, 처음 누를 때 목록에 보이던 요청만 보낸다(단축키 없음).
 10. 앱 진단은 수치와 정해진 사건 종류를 메모리에 모은다. 진단을 시작한 동안 익명 순번별 세션 상태·경과 시간·종료 코드도 모으고, 실패 전후 구간을 자동 표시한다. 사용자가 내보내기를 누르면 `<PITWALL_HOME>/diag/report-*.zip`에 로컬 보고서를 쓴다. 앱 버전·화면 환경 수치·경과 시간·성능(창 활성 여부별 멈춤·세션 시작 단계별 시간 포함)·익명 순번별 프로세스 트리 집계·오류 분류만 허용한다. 경로·사용자명·프로젝트·실제 세션 id·PID·토큰·입출력 내용·예외 원문·터미널 기록은 포함하지 않는다. 자동 전송하지 않는다. 예외: 개발자 칸 [터미널 출력]을 켜고 기록하면 포커스된 터미널의 출력·화면·크기·키 이름(글자 내용 없음)을 `<PITWALL_HOME>/diag/terminal.jsonl` 하나에 덮어쓴다(UTF-8 기준 8MiB를 넘으면 오래된 앞부분부터 버리고, 남은 부분만으로 다시 그릴 수 있게 칸 화면을 다시 남김). 출력·화면은 쓰기 전에 글자를 가린다: 이스케이프 코드(CSI 매개변수·DCS 앞머리 포함)·제어 문자·칸 폭은 그대로, 글자·숫자는 폭이 같은 가짜 글자로, 선·도형 기호와 그림 문자는 그대로, OSC·DCS 내용은 `x`로, OSC 52(클립보드)는 내용을 뺀다. 쓴 지 24시간 지난 파일은 지운다(앱을 켜 둔 동안에도). 보내지 않는다.
 11. 팀: 실행 인자·리더 키는 4.5, 리더 승인·팀 메시지는 4.9.
@@ -445,7 +449,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-07 | npm `claude.cmd`는 안의 exe를 바로 띄운다 | cmd를 거치면 첫 지시에 흔한 문자(괄호·따옴표·줄바꿈)를 못 쓴다 |
 | 2026-12-08 | 새 worktree 준비 명령은 두지 않는다(#306 되돌림) | claude를 바로 띄우려면 따로 돌릴 칸이 필요하고, 없어도 Claude가 스스로 설치한다(사용자 결정) |
 | 2026-12-19 | 새 worktree에 프로젝트의 `.worktreeinclude` 무시 파일을 복사한다(목록은 저장소 파일, 준비 명령은 여전히 안 함) | `.env` 같은 비밀 값은 Claude가 만들 수 없고, Claude Code·orca와 같은 파일을 쓴다(사용자 결정) |
-| 2026-11-14 | 살아 있는 tag에 다른 id면 버림, 단 세션 hook의 `SessionStart`는 늘 다시 묶음(2026-12-18) | 하위 claude는 세션 hook이 없고, 터미널 안 `/resume`을 버리면 터미널을 못 봄(herdr처럼 터미널이 기준) |
+| 2026-11-14 | 살아 있는 tag에 다른 id면 버림, 단 세션 hook의 `SessionStart`는 `startup`만 빼고 다시 묶음(2026-12-22) | 터미널 안 `/resume`을 버리면 터미널을 못 보고, `startup`은 프로세스마다 처음 한 번이라 묶인 탭에 또 오면 세션 hook 파일로 띄운 하위 claude다 |
 | 2026-11-14 | 배치 `claude`에 cmd 특수 문자 인자 거부 | 명령 주입(BatBadBut) |
 | 2026-11-14 | 겹친 권한 요청은 앞 것을 결정 없이 터미널로 | 허용 경로를 만들지 않음 |
 | 2026-11-14 | hook 타임아웃 = 서버 대기 50초 + 5초 | 마지막 순간 경합 방지 |

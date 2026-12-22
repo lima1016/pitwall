@@ -8,6 +8,24 @@ fn main() {
     let dir = std::env::current_exe().unwrap();
     let dir = dir.parent().unwrap();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args == ["--help"] {
+        if !dir.join("FAKE_CODEX_OLD").exists() {
+            println!("  update  Update Codex");
+        }
+        return;
+    }
+    if args == ["update"] {
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("updates"))
+            .unwrap();
+        f.write_all(b"x").unwrap();
+        if let Ok(v) = std::fs::read(dir.join("next")) {
+            std::fs::write(dir.join("version"), v).unwrap();
+        }
+        return;
+    }
     if args.last().is_some_and(|a| a == "--version") {
         let mut f = std::fs::OpenOptions::new()
             .create(true)
@@ -21,7 +39,9 @@ fn main() {
         std::process::exit(2);
     }
     if args.last().is_some_and(|a| a == "--version") {
-        println!("codex-cli 0.0.0");
+        let version =
+            std::fs::read_to_string(dir.join("version")).unwrap_or_else(|_| "0.0.0".into());
+        println!("codex-cli {version}");
         return;
     }
     if has_title {

@@ -94,6 +94,9 @@ class _FilesTabState extends State<FilesTab> {
   DiffList? _diff;
   int _diffGen = 0;
 
+  /// 마지막 diff 읽기가 실패했다(시간 초과 등). 옛 서버(404)와 git 아님(422)은 실패로 보지 않는다.
+  bool _diffFailed = false;
+
   int get _changedCount => _diff?.files.length ?? _changed.length;
 
   /// 내보내기 상태(M6.2-2). 못 읽으면(옛 서버·git 아님) null이고 묶음·카드를 그리지 않는다.
@@ -168,6 +171,7 @@ class _FilesTabState extends State<FilesTab> {
       _listing = null;
       _tree = null;
       _diff = null;
+      _diffFailed = false;
       _ship = null;
       _dropDerived();
       // 다른 worktree로 바뀌면 검색어도 지운다.
@@ -214,13 +218,15 @@ class _FilesTabState extends State<FilesTab> {
       if (!mounted || gen != _diffGen) return;
       setState(() {
         _diff = d;
+        _diffFailed = false;
         _ship = st;
       });
-    } on Object {
+    } on Object catch (e) {
       await ship;
       if (!mounted || gen != _diffGen) return;
       setState(() {
         _diff = null;
+        _diffFailed = !(e is ApiException && (e.statusCode == 404 || e.statusCode == 422));
         _ship = null;
       });
     }
@@ -370,6 +376,7 @@ class _FilesTabState extends State<FilesTab> {
         if (listing != null && listing.files.isNotEmpty && !_notWorktree) _searchField(context),
         // 목록이 있는데 다시 읽기가 실패하면 목록은 두고 오류 한 줄만 더한다.
         if (_error case final e? when listing != null && !_notWorktree) _line(context, e, p.bad),
+        if (_diffFailed && listing != null && !_notWorktree) _line(context, L.diffLoadFailed, p.bad),
         Expanded(child: body),
       ],
     );

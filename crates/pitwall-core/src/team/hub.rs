@@ -1116,12 +1116,16 @@ impl TeamHub {
     /// 팀원의 권한 요청(이미 보드에 대기 중)을 리더 큐 맨 앞에 알린다. 리더 있는 팀의 리더 아닌 팀원이고 리더가
     /// 살아 있으면 true(서버가 더 오래 기다린다). 채널에는 `{이름} · {도구}`만 남기고 도구 입력은 리더 붙여넣기에만
     /// 넣는다. 반복 방지에 안 세고 로그에 남기지 않는다.
+    /// `answered`는 잠금 안에서 본다: 보드 등록과 이 알림 사이에 사용자가 먼저 답했으면 알리지 않는다
+    /// (그 답의 [`permission_answered`](Self::permission_answered)는 이 잠금 앞에서 아무것도 못 했다).
+    /// 잠금 뒤에 온 답은 이 알림을 찾아 정리한다.
     pub fn permission_requested(
         self: &Arc<Self>,
         tag: Uuid,
         request_id: Uuid,
         tool_name: &str,
         tool_input: &serde_json::Value,
+        answered: impl FnOnce() -> bool,
     ) -> bool {
         if !self.leader_approvals() {
             return false;
@@ -1165,6 +1169,7 @@ impl TeamHub {
                 .book
                 .get(&team.id)
                 .is_none_or(|t| t.leader != Some(leader) || !t.members.contains(&tag))
+                || answered()
             {
                 return false;
             }
@@ -4873,10 +4878,13 @@ mod tests {
         // 리더가 치다 만 줄이 있어 알림이 큐에 남는다.
         e.hub.on_user_input("sl", b"x");
         let input = serde_json::json!({"command": "ls\u{202E}\u{85}x"});
-        assert!(
-            e.hub
-                .permission_requested(api, Uuid::from_u128(1), "Ba\u{200B}sh\u{85}", &input)
-        );
+        assert!(e.hub.permission_requested(
+            api,
+            Uuid::from_u128(1),
+            "Ba\u{200B}sh\u{85}",
+            &input,
+            || false
+        ));
         let q = e.hub.queue(&e.team).unwrap();
         let notice = q.iter().find(|w| w.text.starts_with("[팀 · 권한")).unwrap();
         assert!(
@@ -4900,7 +4908,10 @@ mod tests {
         // 리더가 치다 만 줄이 있어 큐에서 기다린다.
         e.hub.on_user_input("sl", b"x");
         let rid = Uuid::from_u128(0x1234_5678_9abc_def0_1234_5678_9abc_def0);
-        assert!(e.hub.permission_requested(api, rid, "Bash", &bash_input()));
+        assert!(
+            e.hub
+                .permission_requested(api, rid, "Bash", &bash_input(), || false)
+        );
         for i in 0..MAX_QUEUE + 5 {
             tokio::time::advance(Duration::from_secs(5)).await;
             e.user(&["대장"], &format!("말 {i}")).unwrap();
@@ -4927,7 +4938,10 @@ mod tests {
         e.user(&["대장"], "먼저 온 말").unwrap();
         let chain = e.chain();
         let rid = Uuid::from_u128(0x1234_5678_9abc_def0_1234_5678_9abc_def0);
-        assert!(e.hub.permission_requested(api, rid, "Bash", &bash_input()));
+        assert!(
+            e.hub
+                .permission_requested(api, rid, "Bash", &bash_input(), || false)
+        );
         // 반복 방지에 안 센다.
         assert_eq!(e.chain(), chain);
         let q = e.hub.queue(&e.team).unwrap();
@@ -5008,7 +5022,10 @@ mod tests {
         let api = e.member("sa", "api");
         let rid = Uuid::from_u128(0x6666_6666 << 96);
         assert!(e.hub.may_ask_leader(api) && !e.hub.may_ask_leader(lead));
-        assert!(e.hub.permission_requested(api, rid, "Bash", &bash_input()));
+        assert!(
+            e.hub
+                .permission_requested(api, rid, "Bash", &bash_input(), || false)
+        );
         assert!(e.hub.leader_can_answer(rid));
         let code = e.code_of(rid);
         let wrong = if code == "aaaa" { "bbbb" } else { "aaaa" };
@@ -5033,7 +5050,10 @@ mod tests {
         let api = e.member("sa", "api");
         let mut events = e.hub.bus.subscribe();
         let rid = Uuid::from_u128(0x5555_5555 << 96);
-        assert!(e.hub.permission_requested(api, rid, "Bash", &bash_input()));
+        assert!(
+            e.hub
+                .permission_requested(api, rid, "Bash", &bash_input(), || false)
+        );
         let code = e.code_of(rid);
         let wrong = if code == "aaaa" { "bbbb" } else { "aaaa" };
         for bad in [wrong, "  "] {
@@ -5070,12 +5090,12 @@ mod tests {
         // 리더 없는 팀.
         assert!(
             !e.hub
-                .permission_requested(api, Uuid::new_v4(), "Bash", &bash_input())
+                .permission_requested(api, Uuid::new_v4(), "Bash", &bash_input(), || false)
         );
         let lead = e.leader();
         assert!(
             !e.hub
-                .permission_requested(lead, Uuid::new_v4(), "Bash", &bash_input())
+                .permission_requested(lead, Uuid::new_v4(), "Bash", &bash_input(), || false)
         );
         assert!(e.hub.queue(&e.team).unwrap().is_empty());
         assert!(e.said().iter().all(|m| m.kind != MessageKind::Permission));
@@ -5091,7 +5111,7 @@ mod tests {
         let before = Uuid::from_u128(0x3333_3333 << 96);
         assert!(
             e.hub
-                .permission_requested(api, before, "Bash", &bash_input())
+                .permission_requested(api, before, "Bash", &bash_input(), || false)
         );
         e.hub.set_leader_approvals(false);
         assert!(!e.hub.leader_approvals());
@@ -5100,7 +5120,8 @@ mod tests {
             api,
             Uuid::from_u128(0x4444_4444 << 96),
             "Bash",
-            &bash_input()
+            &bash_input(),
+            || false
         ));
         let perms = e
             .said()
@@ -5122,7 +5143,10 @@ mod tests {
         e.hub.on_user_input("sl", b"x");
         let rid = Uuid::from_u128(0xabcd_ef01 << 96);
         let big = serde_json::json!({"content": "가".repeat(3000)});
-        assert!(e.hub.permission_requested(api, rid, "Write", &big));
+        assert!(
+            e.hub
+                .permission_requested(api, rid, "Write", &big, || false)
+        );
         let q = e.hub.queue(&e.team).unwrap();
         assert_eq!(
             q[0].text,
@@ -5140,13 +5164,16 @@ mod tests {
         let a = Uuid::from_u128(0x1111_1111 << 96 | 1);
         let b = Uuid::from_u128(0x1111_1111 << 96 | 2);
         let c = Uuid::from_u128(0x2222_2222 << 96);
-        e.hub.permission_requested(api, a, "Bash", &bash_input());
+        e.hub
+            .permission_requested(api, a, "Bash", &bash_input(), || false);
         assert_eq!(e.find(lead, "11111111"), Ok((a, api)));
         assert_eq!(e.find(lead, " 11111111 "), Ok((a, api)));
         // 같은 앞 8자가 둘이면 누구인지 모른다.
-        e.hub.permission_requested(ui, b, "Bash", &bash_input());
+        e.hub
+            .permission_requested(ui, b, "Bash", &bash_input(), || false);
         assert_eq!(e.find(lead, "11111111"), Err(TeamError::NotFound));
-        e.hub.permission_requested(ui, c, "Bash", &bash_input());
+        e.hub
+            .permission_requested(ui, c, "Bash", &bash_input(), || false);
         assert_eq!(e.find(lead, "2222222"), Err(TeamError::NotFound));
         assert_eq!(e.find(lead, "22222222"), Ok((c, ui)));
         // 리더가 아닌 팀원은 찾지 못한다.
@@ -5160,7 +5187,8 @@ mod tests {
         let api = e.member("sa", "api");
         e.hub.on_user_input("sl", b"x");
         let (a, b) = (Uuid::from_u128(1 << 100), Uuid::from_u128(2 << 100));
-        e.hub.permission_requested(api, a, "Bash", &bash_input());
+        e.hub
+            .permission_requested(api, a, "Bash", &bash_input(), || false);
         e.hub.permission_answered(a, true, true, Some("테스트만"));
         assert!(e.hub.queue(&e.team).unwrap().is_empty());
         assert_eq!(
@@ -5171,7 +5199,8 @@ mod tests {
         assert_eq!(line.kind, MessageKind::Permission);
         assert_eq!(line.text, "허용 · 대장 · api · Bash · 테스트만");
         // 타임아웃·정리.
-        e.hub.permission_requested(api, b, "Bash", &bash_input());
+        e.hub
+            .permission_requested(api, b, "Bash", &bash_input(), || false);
         let notice = e.said().last().unwrap().id;
         e.hub.permission_closed(b);
         assert!(e.hub.queue(&e.team).unwrap().is_empty());
@@ -5182,13 +5211,36 @@ mod tests {
         );
         // 사용자 답(이유 없음).
         let c = Uuid::from_u128(3 << 100);
-        e.hub.permission_requested(api, c, "Bash", &bash_input());
+        e.hub
+            .permission_requested(api, c, "Bash", &bash_input(), || false);
         e.hub.permission_answered(c, false, false, None);
         assert_eq!(e.said().last().unwrap().text, "거절 · 나 · api · Bash");
         // 팀 요청이 아니면 아무것도 남기지 않는다.
         let n = e.said().len();
         e.hub.permission_answered(Uuid::new_v4(), false, true, None);
         assert_eq!(e.said().len(), n);
+    }
+
+    /// 보드 등록과 리더 알림 사이에 사용자가 먼저 답했으면 알리지 않는다: 답할 수 없는 알림·요청이 남지 않는다.
+    #[tokio::test(start_paused = true)]
+    async fn request_answered_before_notice_is_not_sent_to_leader() {
+        let e = Env::new();
+        let lead = e.leader();
+        let api = e.member("sa", "api");
+        let a = Uuid::from_u128(4 << 100);
+        // 앞선 사용자 답(`permission_answered`)은 알림이 없어 아무것도 못 했다.
+        e.hub.permission_answered(a, false, false, None);
+        let n = e.said().len();
+        assert!(
+            !e.hub
+                .permission_requested(api, a, "Bash", &bash_input(), || true)
+        );
+        assert!(e.hub.queue(&e.team).unwrap().is_empty());
+        assert_eq!(e.said().len(), n);
+        assert_eq!(
+            e.find(lead, &a.simple().to_string()[..8]),
+            Err(TeamError::NotFound)
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -5198,7 +5250,8 @@ mod tests {
         let api = e.member("sa", "api");
         e.hub.on_user_input("sl", b"x");
         let a = Uuid::from_u128(5 << 100);
-        e.hub.permission_requested(api, a, "Bash", &bash_input());
+        e.hub
+            .permission_requested(api, a, "Bash", &bash_input(), || false);
         e.hub.remove_member(&e.team, "sa").unwrap();
         assert!(e.hub.queue(&e.team).unwrap().is_empty());
         assert_eq!(
@@ -5361,8 +5414,13 @@ mod tests {
         let _lead = e.leader();
         let api = e.member("sa", "api");
         e.hub.on_user_input("sl", b"x");
-        e.hub
-            .permission_requested(api, Uuid::from_u128(7 << 100), "Bash", &bash_input());
+        e.hub.permission_requested(
+            api,
+            Uuid::from_u128(7 << 100),
+            "Bash",
+            &bash_input(),
+            || false,
+        );
         assert_eq!(e.hub.lock().perms.len(), 1);
         e.hub.delete(&e.team).unwrap();
         assert!(e.hub.lock().perms.is_empty());

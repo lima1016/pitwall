@@ -627,6 +627,8 @@ class EnStrings extends Strings {
   @override
   final filesNotWorktree = "This session's working folder is not a worktree of this project.";
   @override
+  final diffLoadFailed = 'Could not read the changes.';
+  @override
   String filesLoadFailed(String m) => 'Could not read the file list: $m';
   @override
   final filesTruncated = 'Too many files: only the first 20,000 are shown.';
@@ -1524,6 +1526,9 @@ class EnStrings extends Strings {
   @override
   final petList = 'Pets';
   @override
+  final petMongChristmas = 'Mongi’s Christmas outfit';
+  @override
+  final petMongChristmasHint = 'Toggle the Santa hat, coat, snow and Christmas toys together.';
   @override
   final petMong = 'Mongi';
   @override
@@ -2250,6 +2255,22 @@ class EnStrings extends Strings {
   final codexReviewAuto = 'Auto-review';
   @override
   final codexReviewHint = 'Applies to new Codex sessions. Auto-review lets Codex approve or deny eligible requests without changing sandbox permissions.';
+  @override
+  final codexUpdateTitle = 'Automatically update Codex CLI';
+  @override
+  final codexUpdateHint = 'Check every 6 hours and install when all Codex sessions in Pitwall have ended. This may restart the shared Codex server on this computer.';
+  @override
+  final codexUpdating = 'Codex CLI is updating. You can open sessions when installation finishes.';
+  @override
+  String codexUpdateWaiting(String current, String latest) => '$current → $latest · Waiting for Codex sessions to end';
+  @override
+  String codexUpdateCurrent(String version) => '$version is up to date.';
+  @override
+  String codexUpdateDone(String version) => 'Installed $version for new sessions.';
+  @override
+  final codexUpdateUnsupported = 'No Codex CLI installation with automatic update support found.';
+  @override
+  final codexUpdateFailed = 'Could not check for or install the update. Pitwall will retry at the next check.';
   @override
   final codexReviewScope = 'Applies to';
   @override

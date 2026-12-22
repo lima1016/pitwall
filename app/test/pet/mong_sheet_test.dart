@@ -48,6 +48,47 @@ Future<ui.Image> _placeholder() async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('크리스마스에는 모든 자세와 연결 장면에서 산타 원화와 눈밭만 그린다', () async {
+    final original = await _placeholder();
+    final decorations = await _placeholder();
+    final clock = ValueNotifier(0.0);
+    addTearDown(clock.dispose);
+    for (final motion in MongMotion.values) {
+      final sheet = MongSheet(motion);
+      final steps = MongSheet.timeline(motion, continuing: sheet.mood != PetMood.done, christmas: true);
+      for (final step in steps) {
+        expect(step.sheet.originals, everyElement(startsWith('assets/pets/mong-santa')));
+        for (final asset in step.sheet.originals) {
+          expect(File(asset).existsSync(), isTrue, reason: asset);
+        }
+      }
+      final painter = CrewPainter(
+        pet: BuiltinPet.mong,
+        mood: sheet.mood,
+        image: original,
+        clock: clock,
+        start: 0,
+        mongMotion: motion,
+        christmas: decorations,
+        playback: MongPlayback(steps, {for (final step in steps) for (final path in step.sheet.originals) path: original}),
+      );
+      for (var frame = 0; frame < (sheet.mood == PetMood.done ? 67 : 276); frame += 4) {
+        clock.value = frame / 60;
+        final canvas = TestRecordingCanvas();
+        painter.paint(canvas, const Size.square(320));
+        final sprites = canvas.invocations
+            .where((call) => call.invocation.memberName == #drawImageRect)
+            .map((call) => call.invocation.positionalArguments)
+            .where((args) => args.first == decorations)
+            .map((args) => (args[1] as Rect).center);
+        final reason = '${motion.name} $frame번째 장';
+        expect(sprites, hasLength(1), reason: '옷을 위에 덧그리지 않는다. $reason');
+        expect(canvas.invocations.any((call) => call.invocation.memberName == #drawImageRect &&
+            call.invocation.positionalArguments.first == original), isTrue, reason: reason);
+      }
+    }
+  });
+
   test('몽이의 11가지 동작에서 자세가 바뀌기 직전과 직후의 몸 기울기가 시안과 같다', () async {
     final image = await _placeholder();
     final clock = ValueNotifier(0.0);

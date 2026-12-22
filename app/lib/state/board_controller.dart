@@ -1613,6 +1613,7 @@ class BoardController extends ChangeNotifier {
     'ready' => L.codexReady,
     'missing' => L.newCodexMissing,
     'temp_home' => L.codexTemp,
+    'updating' => L.codexUpdating,
     'login' => L.codexLogin,
     'hooks' || 'trust' => L.teamCodexHooks,
     _ => L.codexCheckFailed,

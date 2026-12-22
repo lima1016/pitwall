@@ -622,6 +622,8 @@ class KoStrings extends Strings {
   @override
   final filesNotWorktree = '이 세션의 작업 위치는 이 프로젝트의 worktree가 아닙니다.';
   @override
+  final diffLoadFailed = '바뀐 내용을 읽지 못했습니다.';
+  @override
   String filesLoadFailed(String m) => '파일 목록을 읽지 못했습니다: $m';
   @override
   final filesTruncated = '파일이 많아 20,000개까지만 보입니다.';
@@ -1496,6 +1498,9 @@ class KoStrings extends Strings {
   @override
   final petList = '펫';
   @override
+  final petMongChristmas = '몽이 크리스마스 옷';
+  @override
+  final petMongChristmasHint = '산타 모자와 코트, 눈밭과 장난감을 함께 바꿉니다.';
   @override
   final petMong = '몽이';
   @override
@@ -2213,6 +2218,22 @@ class KoStrings extends Strings {
   final codexReviewAuto = '자동 검토';
   @override
   final codexReviewHint = '새 Codex 세션에 적용됩니다. 자동 검토를 선택하면 Codex가 검토 가능한 요청을 승인하거나 거절합니다. 샌드박스 권한은 유지됩니다.';
+  @override
+  final codexUpdateTitle = 'Codex CLI 자동 업데이트';
+  @override
+  final codexUpdateHint = '6시간마다 새 버전을 확인하고 Pitwall의 Codex 세션이 모두 끝나면 설치합니다. 이 PC에서 함께 쓰는 Codex 서버가 재시작될 수 있습니다.';
+  @override
+  final codexUpdating = 'Codex CLI 업데이트 중입니다. 설치가 끝나면 세션을 열 수 있습니다.';
+  @override
+  String codexUpdateWaiting(String current, String latest) => '$current → $latest · Codex 세션 종료 대기 중';
+  @override
+  String codexUpdateCurrent(String version) => '현재 $version · 최신 버전입니다.';
+  @override
+  String codexUpdateDone(String version) => '$version 설치 완료 · 새 세션부터 적용됩니다.';
+  @override
+  final codexUpdateUnsupported = '자동 업데이트를 지원하는 Codex CLI를 찾지 못했습니다.';
+  @override
+  final codexUpdateFailed = '업데이트를 확인하거나 설치하지 못했습니다. 다음 확인 때 다시 시도합니다.';
   @override
   final codexReviewScope = '적용 대상';
   @override
