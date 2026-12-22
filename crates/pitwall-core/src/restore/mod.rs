@@ -7,12 +7,14 @@ use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::agent::Agent;
+use crate::events::BoardEvent;
 use crate::git;
 use crate::launch::{LaunchError, Launcher, is_cmd_special};
 use crate::paths;
@@ -718,6 +720,7 @@ impl Restore {
             &record.workspace,
             session_id,
             record.agent,
+            |_| {},
         )
     }
 }
@@ -885,11 +888,110 @@ impl Restore {
             cwd,
             session_id,
             if codex { Agent::Codex } else { Agent::Claude },
+            |_| {},
         );
         let session = carry_name(&board, result?, name.as_deref());
         let tag = session.origin.tag();
         let location = location_of(session.project_id.as_deref(), &session.workspace, &board);
         let record = record_of(&session, tag, location, Some(session_id.to_owned()), true);
+        let mut inner = self.lock();
+        inner.store.upsert(record);
+        // 기록을 못 써도 세션은 이미 떴다. 다음 변화 때 다시 쓴다.
+        let _ = inner.store.save();
+        Ok(session)
+    }
+}
+
+/// 새 버전 적용에서 옛 프로세스가 끝나기를 기다리는 시간.
+const RESTART_STOP_WAIT: Duration = Duration::from_secs(5);
+
+impl Restore {
+    /// 새 버전 적용(DESIGN.md 4.5): 살아 있는 쉬는 owned Claude 세션을 끄고 같은 폴더에서 `claude --resume <id>`로
+    /// 다시 띄운다. 새 세션 `session.upserted` 뒤 `session.restarted`, 그 뒤 옛 세션 `session.removed`가 간다.
+    /// 끄기 직전에 [`Launcher::restart_ready`]를 다시 보고 아니면 건드리지 않는다(그 tag는 다음에 다시 고를 수 있다).
+    /// 그 밖의 실패는 그 tag를 다시 고르지 않게 한다. 블로킹.
+    pub fn restart(
+        &self,
+        launcher: &Launcher,
+        session_id: &str,
+        quiet: Duration,
+    ) -> Result<Session, ResumeError> {
+        self.restart_with(launcher, session_id, quiet, RESTART_STOP_WAIT)
+    }
+
+    pub(crate) fn restart_with(
+        &self,
+        launcher: &Launcher,
+        session_id: &str,
+        quiet: Duration,
+        stop_wait: Duration,
+    ) -> Result<Session, ResumeError> {
+        if !is_safe_session_id(session_id) {
+            return Err(ResumeError::InvalidId);
+        }
+        let board = launcher.board().clone();
+        let old = board
+            .sessions(None)
+            .into_iter()
+            .find(|s| s.id == session_id && !s.status.is_terminal() && s.agent == Agent::Claude)
+            .ok_or(ResumeError::NotFound)?;
+        let old_tag = old.origin.tag();
+        if !self.lock().in_flight.insert(session_id.to_owned()) {
+            return Err(ResumeError::Running);
+        }
+        let _guard = InFlight(self, session_id);
+        if !self.has_conversation(session_id) {
+            launcher.skip_restart(old_tag);
+            return Err(ResumeError::NotFound);
+        }
+        if !launcher.restart_ready(session_id, quiet) {
+            return Err(ResumeError::Running);
+        }
+        let result = self.restart_now(launcher, &board, &old, stop_wait);
+        if result.is_err() {
+            launcher.skip_restart(old_tag);
+        }
+        result
+    }
+
+    fn restart_now(
+        &self,
+        launcher: &Launcher,
+        board: &Board,
+        old: &Session,
+        stop_wait: Duration,
+    ) -> Result<Session, ResumeError> {
+        let old_tag = old.origin.tag();
+        if !launcher.stop_and_wait(&old.id, stop_wait) {
+            return Err(ResumeError::Running);
+        }
+        let session = launch_resume(
+            launcher,
+            board,
+            old.project_id.as_deref(),
+            &old.workspace,
+            &old.id,
+            Agent::Claude,
+            |new| {
+                // 이름을 먼저 붙인다: 앱이 옮긴 탭 이름이 잠깐 바뀌지 않는다.
+                carry_name(board, new.clone(), old.name.as_deref());
+                // 앱이 새 탭을 먼저 알아야 옛 탭을 옮길 수 있다 (DESIGN.md 6.2).
+                board.flush();
+                board.events().publish(BoardEvent::SessionRestarted {
+                    old_tag,
+                    new_tag: new.origin.tag(),
+                });
+            },
+        )?;
+        launcher.drop_leftover(old_tag);
+        let tag = session.origin.tag();
+        let session = board
+            .sessions(None)
+            .into_iter()
+            .find(|s| s.origin.tag() == tag)
+            .unwrap_or(session);
+        let location = location_of(session.project_id.as_deref(), &session.workspace, board);
+        let record = record_of(&session, tag, location, Some(old.id.clone()), true);
         let mut inner = self.lock();
         inner.store.upsert(record);
         // 기록을 못 써도 세션은 이미 떴다. 다음 변화 때 다시 쓴다.
@@ -906,6 +1008,7 @@ fn launch_resume(
     workspace: &Path,
     session_id: &str,
     agent: Agent,
+    on_spawned: impl FnOnce(&Session),
 ) -> Result<Session, ResumeError> {
     let project = project_id
         .and_then(|id| board.project(id))
@@ -929,6 +1032,7 @@ fn launch_resume(
         return Err(ResumeError::InvalidId);
     }
     let session = launcher.launch_in(&project.id, Some(session_id), workspace, agent, args)?;
+    on_spawned(&session);
     // 같은 id의 끝난 세션은 띄운 뒤에 지운다. 먼저 지우면 띄우기가 실패하거나 느릴 때 마지막 화면과 탭이 사라진다.
     // 첫 hook이 이보다 먼저 와도 된다: `resume` SessionStart가 끝난 세션을 빼고 묶이며, 그때 아래는 할 일이 없다.
     if board

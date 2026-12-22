@@ -685,6 +685,50 @@ impl Launcher {
         Ok(())
     }
 
+    /// [`Self::stop`] 뒤 프로세스가 끝나 보드에 반영될 때까지 50ms 간격으로 기다린다. 블로킹.
+    /// 시간 안에 끝났으면 true. 중지할 세션이 없으면 false.
+    pub fn stop_and_wait(&self, id: &str, timeout: Duration) -> bool {
+        let Some(tag) = self.board.owned_tag(id) else {
+            return false;
+        };
+        if self.stop(id).is_err() {
+            return false;
+        }
+        let deadline = Instant::now() + timeout;
+        loop {
+            let exited = self
+                .board
+                .sessions(None)
+                .iter()
+                .find(|s| s.origin.tag() == tag)
+                .map_or_else(
+                    // 그사이 보드에서 지웠으면 끝난 PTY만 지워지므로 PTY가 없을 때만 끝난 것으로 본다.
+                    || self.ptys.pid(tag).is_none(),
+                    |s| s.exit_code.is_some(),
+                );
+            if exited {
+                return true;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            std::thread::sleep((deadline - now).min(Duration::from_millis(50)));
+        }
+    }
+
+    /// 보드에서 빠진 세션의 남은 PTY(마지막 화면)와 재시작 기억을 지운다.
+    pub(crate) fn drop_leftover(&self, tag: Uuid) {
+        self.ptys.remove(tag);
+        self.forget_restart(tag);
+    }
+
+    /// 테스트용: 프로세스가 끝나도 보드에 알리지 않는다(끝나지 않는 프로세스 흉내).
+    #[cfg(test)]
+    pub(crate) fn hold_exit_reports(&self) {
+        self.shutting_down.store(true, Ordering::SeqCst);
+    }
+
     /// 서버를 정상 종료할 때: 살아 있는 세션 프로세스를 [`PtyManager::kill_all`]로 끝낸다.
     /// 상태는 바꾸지 않고, 끝난 세션의 종료도 보드에 알리지 않는다. 서버가 그냥 죽었을 때와 같이
     /// 다음 실행의 [이어서 하기]에 끊긴 세션으로 나온다(`stopped`·`failed`로 바꾸면 빠지거나 지워진다).

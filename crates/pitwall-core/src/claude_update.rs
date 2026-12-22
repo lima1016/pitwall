@@ -120,6 +120,17 @@ impl Launcher {
         }
     }
 
+    /// 지금 이 세션을 다시 켜도 되는지([`eligible`]). 후보를 고른 뒤 사용자가 쳤을 수 있어 끄기 직전에 다시 본다.
+    /// exe는 보지 않는다.
+    pub fn restart_ready(&self, id: &str, quiet: Duration) -> bool {
+        let Some(session) = self.board().sessions(None).into_iter().find(|s| s.id == id) else {
+            return false;
+        };
+        let map = self.restart.lock().unwrap_or_else(|e| e.into_inner());
+        map.get(&session.origin.tag())
+            .is_some_and(|t| eligible(&session, t, Timestamp::now(), Instant::now(), quiet))
+    }
+
     /// 새 claude로 다시 켤 세션 id들. 지금 시각 기준 [`eligible`]하고 exe가 띄울 때와 달라진 세션.
     /// 후보가 있을 때만 exe를 stat한다(경로당 한 번).
     pub fn restart_candidates(&self, now: Timestamp, quiet: Duration) -> Vec<SessionId> {
