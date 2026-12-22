@@ -326,10 +326,6 @@ sealed class BoardEvent {
       case 'session.removed':
         final id = _as<String>(m['session_id']);
         return id == null ? null : SessionRemoved(id);
-      case 'session.restarted':
-        final oldTag = _as<String>(m['old_tag']);
-        final newTag = _as<String>(m['new_tag']);
-        return oldTag == null || newTag == null ? null : SessionRestarted(oldTag, newTag);
       case 'board.snapshot_begin':
         return const BoardSnapshotBegin();
       case 'board.snapshot_end':
@@ -498,13 +494,6 @@ class BoardSnapshotEnd extends BoardEvent {
 class SessionRemoved extends BoardEvent {
   const SessionRemoved(this.sessionId);
   final String sessionId;
-}
-
-/// 새 버전 적용으로 owned 세션이 `--resume`으로 다시 떴다. 옛 tag의 탭·포커스가 새 tag로 옮겨 간다.
-class SessionRestarted extends BoardEvent {
-  const SessionRestarted(this.oldTag, this.newTag);
-  final String oldTag;
-  final String newTag;
 }
 
 /// 프로젝트 메모리 파일이 바뀌었다 (pitwall이 저장한 것 포함). 해시는 없다: 패널이 목록을 다시 읽어 비교한다.
