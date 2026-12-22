@@ -198,6 +198,7 @@ fn resume_status(e: &ResumeError) -> StatusCode {
         | ResumeError::NotReady
         | ResumeError::Launch(LaunchError::CodexUpdating) => StatusCode::CONFLICT,
         ResumeError::Launch(LaunchError::ProjectNotFound) => StatusCode::NOT_FOUND,
+        ResumeError::ShuttingDown => StatusCode::SERVICE_UNAVAILABLE,
         ResumeError::Launch(_) => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }

@@ -184,6 +184,11 @@ mod tests {
 
         // 새 버전이 깔린 것처럼 exe를 바꾼다. 경로는 그대로.
         lasting_claude(&root, "new version");
+        assert_eq!(
+            tick_with(&st, Duration::ZERO).await,
+            0,
+            "처음 본 새 exe는 아직 쓰는 중일 수 있다"
+        );
         assert_eq!(tick_with(&st, Duration::ZERO).await, 1);
         assert_eq!(tick_with(&st, Duration::ZERO).await, 1);
         assert_eq!(tick_with(&st, Duration::ZERO).await, 0);

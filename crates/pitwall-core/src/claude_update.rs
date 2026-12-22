@@ -132,7 +132,7 @@ impl Launcher {
     }
 
     /// 새 claude로 다시 켤 세션 id들. 지금 시각 기준 [`eligible`]하고 exe가 띄울 때와 달라진 세션.
-    /// 후보가 있을 때만 exe를 stat한다(경로당 한 번).
+    /// 후보가 있을 때만 exe를 stat한다(경로당 한 번). 새 모습은 두 번 잇달아 같아야 한다(아직 쓰는 중인 파일).
     pub fn restart_candidates(&self, now: Timestamp, quiet: Duration) -> Vec<SessionId> {
         self.candidates_at(now, Instant::now(), quiet)
     }
@@ -169,11 +169,20 @@ impl Launcher {
                 })
                 .collect()
         };
-        let mut now_stamp: HashMap<PathBuf, Option<ExeStamp>> = HashMap::new();
+        // 경로마다 한 번 stat하고, 지난번 본 모습과 같아야(다 써진 파일) 바뀐 것으로 본다.
+        let mut now_stamp: HashMap<PathBuf, (Option<ExeStamp>, bool)> = HashMap::new();
         let mut out = Vec::new();
         for (id, exe, launched) in picked {
-            let current = *now_stamp.entry(exe.clone()).or_insert_with(|| stamp(&exe));
-            if current.is_some() && current != launched {
+            let (current, settled) = *now_stamp.entry(exe.clone()).or_insert_with(|| {
+                let current = stamp(&exe);
+                let before = self
+                    .restart_seen
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(exe.clone(), current);
+                (current, before == Some(current))
+            });
+            if settled && current.is_some() && current != launched {
                 out.push(id);
             }
         }

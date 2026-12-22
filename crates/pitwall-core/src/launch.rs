@@ -197,6 +197,12 @@ pub struct Launcher {
     hook_secret: [u8; 32],
     /// 띄운 claude exe·입력 상태(tag별). 새 버전 적용 때 다시 켤 세션을 고른다 ([`crate::claude_update`]).
     pub(crate) restart: Mutex<std::collections::HashMap<Uuid, crate::claude_update::Tracked>>,
+    /// exe 경로마다 지난번 본 모습. 두 번 잇달아 같은 새 모습이어야 바뀐 것으로 본다(쓰는 중인 파일 거르기).
+    pub(crate) restart_seen:
+        Mutex<std::collections::HashMap<PathBuf, Option<crate::claude_update::ExeStamp>>>,
+    /// 테스트용: [`Self::stop_and_wait`]가 끝나자마자 서버가 끝나기 시작한 것처럼 한다.
+    #[cfg(test)]
+    shut_after_stop: AtomicBool,
 }
 
 impl Launcher {
@@ -229,6 +235,9 @@ impl Launcher {
             exe: None,
             hook_secret: new_hook_secret(),
             restart: Mutex::default(),
+            restart_seen: Mutex::default(),
+            #[cfg(test)]
+            shut_after_stop: AtomicBool::new(false),
         }
     }
 
@@ -707,6 +716,10 @@ impl Launcher {
                     |s| s.exit_code.is_some(),
                 );
             if exited {
+                #[cfg(test)]
+                if self.shut_after_stop.load(Ordering::SeqCst) {
+                    self.shutting_down.store(true, Ordering::SeqCst);
+                }
                 return true;
             }
             let now = Instant::now();
@@ -727,6 +740,12 @@ impl Launcher {
     #[cfg(test)]
     pub(crate) fn hold_exit_reports(&self) {
         self.shutting_down.store(true, Ordering::SeqCst);
+    }
+
+    /// 테스트용: 옛 프로세스가 끝난 직후 서버가 끝나기 시작한다.
+    #[cfg(test)]
+    pub(crate) fn shut_down_after_stop(&self) {
+        self.shut_after_stop.store(true, Ordering::SeqCst);
     }
 
     /// 서버를 정상 종료할 때: 살아 있는 세션 프로세스를 [`PtyManager::kill_all`]로 끝낸다.
@@ -783,12 +802,12 @@ impl Launcher {
         Ok((tag, self.ptys.attach(tag)?))
     }
 
-    /// 입력을 그대로 PTY 입력 큐에 넣는다. 기다리지 않는다 ([`PtyManager::write`]).
     /// 서버가 끝나는 중이다(`end_all` 이후). 새로 띄우지 않는다.
     pub fn is_shutting_down(&self) -> bool {
         self.shutting_down.load(Ordering::SeqCst)
     }
 
+    /// 입력을 그대로 PTY 입력 큐에 넣는다. 기다리지 않는다 ([`PtyManager::write`]).
     pub fn input(&self, id: &str, data: &[u8]) -> Result<(), PtyAccessError> {
         let tag = self.tag(id)?;
         self.note_input(tag, data);
@@ -2880,13 +2899,31 @@ mod restart_tests {
         r.launcher.candidates_at(n, i, RESTART_QUIET)
     }
 
+    /// 새 exe를 두 번 잇달아 본 뒤의 후보(첫 번째는 아직 쓰는 중일 수 있어 거른다).
+    fn settled(r: &Rig) -> Vec<String> {
+        let _ = cands(r);
+        cands(r)
+    }
+
+    #[test]
+    fn exe_still_being_written_is_not_a_candidate() {
+        let r = rig();
+        let (_, sid) = idle(&r, None);
+        write_exe(&r.exe, "half");
+        assert!(cands(&r).is_empty(), "처음 본 새 모습");
+        write_exe(&r.exe, "half and more: still copying");
+        assert!(cands(&r).is_empty(), "그사이 또 바뀜");
+        assert_eq!(cands(&r), vec![sid], "두 번 잇달아 같음");
+        r.launcher.end_all();
+    }
+
     #[test]
     fn idle_session_with_new_exe_is_a_candidate() {
         let r = rig();
         let (_, sid) = idle(&r, None);
         assert!(cands(&r).is_empty(), "exe 그대로");
         write_exe(&r.exe, "version two is longer");
-        assert_eq!(cands(&r), vec![sid]);
+        assert_eq!(settled(&r), vec![sid]);
         r.launcher.end_all();
     }
 
@@ -2900,6 +2937,9 @@ mod restart_tests {
                 .restart_candidates(Timestamp::now(), RESTART_QUIET)
                 .is_empty()
         );
+        let _ = r
+            .launcher
+            .restart_candidates(Timestamp::now(), Duration::ZERO);
         assert_eq!(
             r.launcher
                 .restart_candidates(Timestamp::now(), Duration::ZERO),
@@ -2967,7 +3007,7 @@ mod restart_tests {
         let r = rig();
         let (tag, sid) = idle(&r, None);
         write_exe(&r.exe, "version two is longer");
-        assert_eq!(cands(&r), vec![sid]);
+        assert_eq!(settled(&r), vec![sid]);
         r.launcher.skip_restart(tag);
         assert!(cands(&r).is_empty());
         r.launcher.end_all();
@@ -2981,7 +3021,7 @@ mod restart_tests {
         r.launcher.input(&sid, b"abc").unwrap();
         assert!(cands(&r).is_empty());
         r.launcher.input(&sid, b"\r").unwrap();
-        assert_eq!(cands(&r), vec![sid]);
+        assert_eq!(settled(&r), vec![sid]);
         r.launcher.end_all();
     }
 
@@ -2991,7 +3031,7 @@ mod restart_tests {
         let (_, sid) = idle(&r, None);
         write_exe(&r.exe, "version two is longer");
         r.launcher.input(&sid, b"\x1b[I").unwrap();
-        assert_eq!(cands(&r), vec![sid]);
+        assert_eq!(settled(&r), vec![sid]);
         r.launcher.end_all();
     }
 
@@ -3005,7 +3045,7 @@ mod restart_tests {
             .unwrap();
         assert!(cands(&r).is_empty());
         r.launcher.input(&sid, b"\r").unwrap();
-        assert_eq!(cands(&r), vec![sid]);
+        assert_eq!(settled(&r), vec![sid]);
         r.launcher.end_all();
     }
 

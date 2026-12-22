@@ -19,7 +19,7 @@ use crate::git;
 use crate::launch::{LaunchError, Launcher, is_cmd_special};
 use crate::paths;
 use crate::project::ProjectId;
-use crate::session::registry::{Board, SessionPatch};
+use crate::session::registry::{Board, RenameError, SessionPatch};
 use crate::session::{Session, Status};
 
 mod codex_history;
@@ -418,6 +418,9 @@ pub enum ResumeError {
     /// 새 버전 적용: 지금은 다시 켤 때가 아니다(쓰는 중이거나 같은 세션을 이미 다루는 중). 나중에 다시 고를 수 있다.
     #[error("session is busy; try later")]
     NotReady,
+    /// 새 버전 적용: 서버가 끝나는 중이라 다시 띄우지 않았다.
+    #[error("server is shutting down")]
+    ShuttingDown,
     #[error("not the project folder or one of its worktrees: {0}")]
     UnknownWorktree(PathBuf),
     #[error(transparent)]
@@ -432,6 +435,7 @@ impl ResumeError {
             ResumeError::NotFound => "not found",
             ResumeError::Running => "already running",
             ResumeError::NotReady => "not ready",
+            ResumeError::ShuttingDown => "shutting down",
             ResumeError::UnknownWorktree(_) => "unknown worktree",
             ResumeError::Launch(_) => "launch failed",
         }
@@ -444,6 +448,9 @@ struct Inner {
     candidates: Vec<SessionRecord>,
     /// 지금 [이어서 하기]가 진행 중인 id. 같은 항목을 두 번 띄우지 않는다.
     in_flight: HashSet<String>,
+    /// 새 버전 적용이 끈 옛 tag. 사용자가 끝낸 것이 아니라서 기록에 `stopped`를 쓰지 않는다.
+    /// 그래서 새 세션이 묶이기 전에 서버가 끝나거나 다시 띄우기가 실패해도 [이어서 하기]에 남는다.
+    restart_stops: HashSet<Uuid>,
 }
 
 /// 기록과 "이어서 할 수 있는 세션" 목록.
@@ -473,6 +480,7 @@ impl Restore {
                 store,
                 candidates,
                 in_flight: HashSet::new(),
+                restart_stops: HashSet::new(),
             }),
             transcripts: None,
             history: history::Cache::default(),
@@ -539,6 +547,9 @@ impl Restore {
         let tag = session.origin.tag();
         let location = location_of(session.project_id.as_deref(), &session.workspace, board);
         let mut inner = self.lock();
+        if session.status == Status::Stopped && inner.restart_stops.contains(&tag) {
+            return Ok(false);
+        }
         // 같은 터미널에서 /clear 등으로 대화가 바뀌면 이전 지시·복원 여부를 물려받지 않는다.
         let old = inner
             .store
@@ -967,8 +978,41 @@ impl Restore {
         let result = self.restart_now(launcher, &board, &old, stop_wait);
         if result.is_err() {
             launcher.skip_restart(old_tag);
+            self.keep_after_failed_restart(&board, &old);
         }
         result
+    }
+
+    /// 끈 뒤 다시 띄우지 못했다: 옛 기록을 [이어서 하기]에 남긴다(실패한 세션과 같이). 끄지도 못했으면 그대로 둔다.
+    fn keep_after_failed_restart(&self, board: &Board, old: &Session) {
+        let tag = old.origin.tag();
+        let stopped = board
+            .sessions(None)
+            .iter()
+            .find(|s| s.origin.tag() == tag)
+            .is_none_or(|s| s.status.is_terminal());
+        let mut inner = self.lock();
+        if !stopped {
+            inner.restart_stops.remove(&tag);
+            return;
+        }
+        let record = match inner.store.find_tag(tag) {
+            Some(r) if r.session_id.as_deref() == Some(old.id.as_str()) => r.clone(),
+            _ => {
+                let location = location_of(old.project_id.as_deref(), &old.workspace, board);
+                let record = record_of(old, tag, location, None, old.last_prompt.is_some());
+                inner.store.upsert(record.clone());
+                let _ = inner.store.save();
+                record
+            }
+        };
+        if !record.prompted {
+            return;
+        }
+        inner
+            .candidates
+            .retain(|r| r.session_id.as_deref() != Some(old.id.as_str()));
+        inner.candidates.insert(0, record);
     }
 
     fn restart_now(
@@ -979,8 +1023,13 @@ impl Restore {
         stop_wait: Duration,
     ) -> Result<Session, ResumeError> {
         let old_tag = old.origin.tag();
+        self.lock().restart_stops.insert(old_tag);
         if !launcher.stop_and_wait(&old.id, stop_wait) {
             return Err(ResumeError::Running);
+        }
+        // 기다리는 사이 서버가 끝나기 시작했으면 새로 띄우지 않는다.
+        if launcher.is_shutting_down() {
+            return Err(ResumeError::ShuttingDown);
         }
         let session = launch_resume(
             launcher,
@@ -990,15 +1039,10 @@ impl Restore {
             &old.id,
             Agent::Claude,
             |new| {
-                // 이름·그룹을 먼저 붙인다: 앱이 옮긴 탭의 이름·자리가 잠깐도 바뀌지 않는다.
-                // 붙이지 못하면(그사이 그룹이 지워짐 등) 그대로 둔다.
-                let _ = board.update_session(
-                    &new.id,
-                    SessionPatch {
-                        name: Some(old.name.clone()),
-                        group: Some(old.group.clone()),
-                    },
-                );
+                // 이름·그룹·시작 시각을 먼저 붙인다: 앱이 옮긴 탭의 이름·자리·순서가 잠깐도 바뀌지 않는다.
+                // 시작 시각을 먼저 바꾼다: 이름·그룹 반영이 그 upsert를 바로 보낸다.
+                board.carry_started_at(&new.id, old.started_at);
+                carry_name_group(board, &new.id, old.name.clone(), old.group.clone());
                 // 앱이 새 탭을 먼저 알아야 옛 탭을 옮길 수 있다 (DESIGN.md 6.2).
                 // 드물게 첫 hook이 `launch_in`과 이 콜백 사이에 와서 묶으면 옛 id의 `session.removed`가 먼저 간다.
                 // 그래도 앱은 tag로 옮긴다.
@@ -1023,6 +1067,31 @@ impl Restore {
         // 기록을 못 써도 세션은 이미 떴다. 다음 변화 때 다시 쓴다.
         let _ = inner.store.save();
         Ok(session)
+    }
+}
+
+/// 이름·그룹을 붙인다. 그사이 그룹이 지워졌으면 이름만 붙인다. 그 밖의 실패는 그대로 둔다.
+pub(crate) fn carry_name_group(
+    board: &Board,
+    id: &str,
+    name: Option<String>,
+    group: Option<String>,
+) {
+    let result = board.update_session(
+        id,
+        SessionPatch {
+            name: Some(name.clone()),
+            group: Some(group),
+        },
+    );
+    if matches!(result, Err(RenameError::UnknownGroup)) {
+        let _ = board.update_session(
+            id,
+            SessionPatch {
+                name: Some(name),
+                group: None,
+            },
+        );
     }
 }
 

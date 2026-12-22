@@ -101,6 +101,9 @@ pub struct Session {
     /// 복원 실행 뒤 첫 훅까지, 같은 대화의 중복 실행을 막는 원래 id.
     #[serde(skip)]
     pub(crate) resuming: Option<SessionId>,
+    /// 실제로 띄운 시각. `started_at`을 옛 세션에서 물려받았을 때만 있다(새 버전 적용). 첫 hook 시간 로그용.
+    #[serde(skip)]
+    pub(crate) launched_at: Option<Timestamp>,
     /// 터미널이 살아 있는 동안 대화 종료 직후의 새 시작만 같은 탭에 연결한다.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) conversation_ended: bool,
@@ -135,6 +138,7 @@ impl Session {
             status_since: now,
             late_guard_at: None,
             resuming: None,
+            launched_at: None,
             answered: None,
             conversation_ended: false,
             exit_code: None,
