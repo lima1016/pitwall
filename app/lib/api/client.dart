@@ -612,6 +612,11 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
 
   static bool _on(Object? json) => json is Map && json['on'] == true;
 
+  Future<CodexUpdate> codexUpdate() async => CodexUpdate.parse(await _json('GET', '/api/codex/update'));
+
+  Future<CodexUpdate> setCodexUpdate(bool enabled) async =>
+      CodexUpdate.parse(await _json('PUT', '/api/codex/update', {'enabled': enabled}));
+
   Future<String> codexReadiness() async {
     final data = await _json('GET', '/api/codex/readiness', null, null);
     return data is Map && data['state'] is String ? data['state'] as String : 'unknown';

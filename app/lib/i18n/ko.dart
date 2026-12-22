@@ -2214,6 +2214,22 @@ class KoStrings extends Strings {
   @override
   final codexReviewHint = '새 Codex 세션에 적용됩니다. 자동 검토를 선택하면 Codex가 검토 가능한 요청을 승인하거나 거절합니다. 샌드박스 권한은 유지됩니다.';
   @override
+  final codexUpdateTitle = 'Codex CLI 자동 업데이트';
+  @override
+  final codexUpdateHint = '6시간마다 새 버전을 확인하고 Pitwall의 Codex 세션이 모두 끝나면 설치합니다. 이 PC에서 함께 쓰는 Codex 서버가 재시작될 수 있습니다.';
+  @override
+  final codexUpdating = 'Codex CLI 업데이트 중입니다. 설치가 끝나면 세션을 열 수 있습니다.';
+  @override
+  String codexUpdateWaiting(String current, String latest) => '$current → $latest · Codex 세션 종료 대기 중';
+  @override
+  String codexUpdateCurrent(String version) => '현재 $version · 최신 버전입니다.';
+  @override
+  String codexUpdateDone(String version) => '$version 설치 완료 · 새 세션부터 적용됩니다.';
+  @override
+  final codexUpdateUnsupported = '자동 업데이트를 지원하는 Codex CLI를 찾지 못했습니다.';
+  @override
+  final codexUpdateFailed = '업데이트를 확인하거나 설치하지 못했습니다. 다음 확인 때 다시 시도합니다.';
+  @override
   final codexReviewScope = '적용 대상';
   @override
   final claudePermTitle = '권한 요청';

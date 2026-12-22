@@ -1113,6 +1113,14 @@ abstract class Strings {
   String get codexReviewUser;
   String get codexReviewAuto;
   String get codexReviewHint;
+  String get codexUpdateTitle;
+  String get codexUpdateHint;
+  String get codexUpdating;
+  String codexUpdateWaiting(String current, String latest);
+  String codexUpdateCurrent(String version);
+  String codexUpdateDone(String version);
+  String get codexUpdateUnsupported;
+  String get codexUpdateFailed;
   String get codexReviewScope;
   String get claudePermTitle;
   String get claudePermCli;
