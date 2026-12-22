@@ -43,27 +43,30 @@ pub(crate) async fn tick_with(st: &AppState, quiet: Duration) -> usize {
             .restart_candidates(Timestamp::now(), quiet)
             .into_iter()
             .next()?;
-        Some((restore.restart(&launcher, &id, quiet), id))
+        // 로그에는 대화 id 대신 옛 tag만 남긴다.
+        let old_tag = launcher.board().owned_tag(&id)?;
+        Some((restore.restart(&launcher, &id, quiet), old_tag))
     })
     .await;
     match done {
-        Ok(Some((Ok(s), _))) => {
-            tracing::info!(session = %s.origin.tag(), "claude updated; session restarted");
+        Ok(Some((Ok(s), old_tag))) => {
+            tracing::info!(session = %s.origin.tag(), old = %old_tag, "claude updated; session restarted");
             1
         }
         // 쓰는 중이거나 다른 곳에서 다루는 중. 실패가 아니고 다음 주기에 다시 본다.
-        Ok(Some((Err(ResumeError::NotReady), id))) => {
-            tracing::debug!(session = %id, "claude update restart deferred");
+        Ok(Some((Err(ResumeError::NotReady), old_tag))) => {
+            tracing::debug!(session = %old_tag, "claude update restart deferred");
             0
         }
-        Ok(Some((Err(e), id))) => {
+        Ok(Some((Err(e), old_tag))) => {
             // 오류 문구에는 경로가 들어갈 수 있다. 로그에는 고정 이름만 남긴다.
-            tracing::warn!(session = %id, "restart after claude update failed: {}", e.kind());
+            tracing::warn!(session = %old_tag, "restart after claude update failed: {}", e.kind());
             0
         }
         Ok(None) => 0,
-        Err(e) => {
-            tracing::warn!("claude update restart task failed: {e}");
+        // 패닉 문구에는 경로가 들어갈 수 있다. 고정 문구만 남긴다.
+        Err(_) => {
+            tracing::warn!("claude update restart task failed");
             0
         }
     }
@@ -195,8 +198,14 @@ mod tests {
         launcher.end_all();
     }
 
-    #[tokio::test]
-    async fn tick_skips_typing_and_shutdown() {
+    struct Rig {
+        _dir: tempfile::TempDir,
+        board: Arc<Board>,
+        st: AppState,
+    }
+
+    /// 쉬는 세션 하나(대화 A)와 이미 새로 깔린 claude.
+    fn rig_with_outdated_idle() -> Rig {
         let dir = tempfile::tempdir().unwrap();
         let root = paths::normalize(dir.path());
         let repo = git_repo(&root);
@@ -206,27 +215,60 @@ mod tests {
         let launcher = Launcher::with_program(board.clone(), exe.to_string_lossy());
         let mut st = AppState::new(board.clone(), launcher, "t".into(), 7311);
         st.restore = Some(Arc::new(Restore::open(root.join(FILE_NAME)).0));
-        let launcher = st.launcher.clone();
-        let s = launcher
+        let s = st
+            .launcher
             .launch_in(&project_id, None, repo.clone(), Agent::Claude, Vec::new())
             .unwrap();
         bind_idle(&board, s.origin.tag(), A);
         lasting_claude(&root, "new version");
+        Rig {
+            _dir: dir,
+            board,
+            st,
+        }
+    }
 
-        // 글을 쓰다 만 세션은 건드리지 않는다.
-        launcher.input(A, b"abc").unwrap();
-        assert_eq!(tick_with(&st, Duration::ZERO).await, 0);
-        let kept = board
+    fn status_of_a(board: &Board) -> Status {
+        board
             .sessions(None)
             .into_iter()
             .find(|x| x.id == A)
-            .unwrap();
-        assert_eq!(kept.status, Status::Idle);
+            .unwrap()
+            .status
+    }
 
-        // 끝나는 중에는 다시 띄우지 않는다.
+    #[tokio::test]
+    async fn tick_skips_typing() {
+        let r = rig_with_outdated_idle();
+        // 글을 쓰다 만 세션은 건드리지 않는다.
+        r.st.launcher.input(A, b"abc").unwrap();
+        for _ in 0..2 {
+            assert_eq!(tick_with(&r.st, Duration::ZERO).await, 0);
+        }
+        assert_eq!(status_of_a(&r.board), Status::Idle);
+        r.st.launcher.end_all();
+    }
+
+    #[tokio::test]
+    async fn tick_skips_shutdown() {
+        let r = rig_with_outdated_idle();
+        let launcher = r.st.launcher.clone();
+        // 새 exe를 한 번 봐 두어 다음 주기엔 다시 켤 수 있는 상태로 만든다.
+        assert_eq!(tick_with(&r.st, Duration::ZERO).await, 0);
+        assert_eq!(
+            launcher.restart_candidates(Timestamp::now(), Duration::ZERO),
+            vec![A.to_owned()],
+            "끄지 않았으면 다시 켤 세션"
+        );
+        // 끝나는 중에는 다시 띄우지 않는다: 끄지도 않는다.
         launcher.end_all();
         assert!(launcher.is_shutting_down());
-        assert_eq!(tick_with(&st, Duration::ZERO).await, 0);
+        assert_eq!(tick_with(&r.st, Duration::ZERO).await, 0);
+        assert_eq!(status_of_a(&r.board), Status::Idle, "끄지 않는다");
+        assert!(
+            launcher.restart_ready(A, Duration::ZERO),
+            "건너뛰지도 않는다"
+        );
     }
 
     #[test]
