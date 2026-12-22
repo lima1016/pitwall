@@ -586,6 +586,24 @@ impl Restore {
             }
             return Ok(removed);
         }
+        // 이어서(또는 새 버전 적용으로) 띄운 탭을 묶이기 전에 사용자가 끝냈다: 원래 대화도 끝낸 것으로 기록한다.
+        // 아니면 원래 기록이 다음 실행의 [이어서 하기]에 다시 나온다.
+        let mut ended_origin = false;
+        if let (Some(origin), None) = (&record.resumed_from, &record.session_id)
+            && ended_by_user(&record.last_status)
+        {
+            inner
+                .candidates
+                .retain(|r| r.session_id.as_deref() != Some(origin.as_str()));
+            for r in inner.store.records.iter_mut() {
+                if r.session_id.as_deref() == Some(origin.as_str())
+                    && r.last_status != record.last_status
+                {
+                    r.last_status = record.last_status.clone();
+                    ended_origin = true;
+                }
+            }
+        }
         // 기록에서 직접 복원한 대화도 처음 연결되면 이전 실패를 지운다. 다시 실패하면 새 기록을 넣는다
         // (DESIGN.md 2026-12-02).
         if (first_binding || session.status.is_terminal())
@@ -598,7 +616,7 @@ impl Restore {
                 inner.candidates.insert(0, record.clone());
             }
         }
-        if inner.store.upsert(record) {
+        if inner.store.upsert(record) || ended_origin {
             inner.store.save()?;
             return Ok(true);
         }

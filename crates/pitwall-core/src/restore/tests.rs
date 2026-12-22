@@ -2148,3 +2148,22 @@ fn restart_keeps_the_name_when_the_group_is_gone() {
     assert_eq!(got.group, None);
     launcher.end_all();
 }
+
+#[test]
+fn stopping_the_restarted_tab_before_binding_ends_the_conversation() {
+    let f = fixture();
+    let (launcher, _) = idle_owned(&f, SID);
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    observe_all(&r, &f.board);
+    let mut rx = f.board.events().subscribe();
+
+    let s = r.restart(&launcher, SID, Duration::ZERO).unwrap();
+    observe_events(&r, &f.board, &mut rx);
+    // 사용자가 묶이기 전의 새 탭을 껐다.
+    launcher.stop(&s.origin.tag().to_string()).unwrap();
+    f.board.flush();
+    observe_events(&r, &f.board, &mut rx);
+    assert!(ids(&r.list(&f.board)).is_empty(), "지금 목록");
+    launcher.end_all();
+    assert!(ids_after_restart(&f).is_empty(), "다시 켠 뒤 목록");
+}
