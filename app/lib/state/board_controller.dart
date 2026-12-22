@@ -1129,6 +1129,8 @@ class BoardController extends ChangeNotifier {
               snapshot![session.id] = session;
               return;
             }
+          case SessionRestarted():
+            if (snapshot != null) return; // 스냅샷은 이미 옮겨진 모습이다
           case SessionRemoved(:final sessionId):
             pty.forgetSession(sessionId);
             if (snapshot != null) {
@@ -1455,6 +1457,7 @@ class BoardController extends ChangeNotifier {
   }
 
   void _applyLive(BoardEvent e) {
+    if (e is SessionRestarted) return _moveTab(e.oldTag, e.newTag);
     final before = e is SessionUpserted ? board.byId(e.session.id) : null;
     final prevStatus = e is SessionUpserted ? board.byKey(e.session.key)?.status : null;
     final activityOnly = e is SessionUpserted && before != null && onlyActivityChanged(before, e.session);
@@ -2446,6 +2449,30 @@ class BoardController extends ChangeNotifier {
       _resuming.remove(r.sessionId);
       _notify();
     }
+  }
+
+  /// 새 버전 적용으로 다시 뜬 세션: 옛 tag의 탭·포커스를 새 tag로 옮긴다([_wake]와 같은 모양).
+  /// 옛 세션 removed가 먼저 와도 교체 틈 안이면 탭이 아직 칸에 있어 그대로 옮겨진다.
+  void _moveTab(String from, String to) {
+    if (from == to) return;
+    _swapTimers.remove(from)?.cancel();
+    _closedSwapTimers.remove(from)?.cancel();
+    final seen = _tabSeen.remove(from);
+    if (_closedTabs.remove(from)) {
+      if (_focusKey != to) _dropTab(to);
+      return;
+    }
+    final created = board.byKey(to);
+    if (created != null) {
+      _tabSeen[to] = created;
+    } else if (seen != null) {
+      _tabSeen[to] = seen;
+    }
+    for (final layout in _layouts.values) {
+      layout.replaceKey(from, to);
+    }
+    if (_focusKey == from && created != null) _focus(created);
+    _notify();
   }
 
   /// 크게 보기 프로젝트를 기억한다(앱을 다시 켜면 그 배치로 연다). 바뀔 때만 쓴다.
