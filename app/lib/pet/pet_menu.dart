@@ -117,6 +117,14 @@ class _PetSettingsPaneState extends State<PetSettingsPane> {
                         value: s.bubble,
                         onChanged: pet.setBubble,
                       ),
+                      if (s.builtin == BuiltinPet.mong)
+                        _ToggleRow(
+                          key: const ValueKey('pet-christmas'),
+                          title: L.petMongChristmas,
+                          hint: L.petMongChristmasHint,
+                          value: pet.mongChristmas,
+                          onChanged: pet.setMongChristmas,
+                        ),
                     ],
                   ),
                 ),
@@ -134,7 +142,7 @@ class _PetSettingsPaneState extends State<PetSettingsPane> {
                     BuiltinPet.somi => L.petSomi,
                   },
                   selected: s.builtin == option,
-                  thumb: crewPicture(option, PetMood.working, _thumbSize),
+                  thumb: crewPicture(option, PetMood.working, _thumbSize, christmas: pet.mongChristmas),
                   onSelect: () => pet.select(option.id),
                 ),
               ],

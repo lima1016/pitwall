@@ -49,6 +49,7 @@ extension _MongProps on _Mong {
       default:
         _paint(src);
     }
+    winter?.toys(motion, col, t);
     if (motion == MongMotion.read) {
       // 원화에 그려진 책장 앞뒤로만 종이를 넘긴다.
       if (col == 1 && t > .91) _page(554, .27 * _ease(t, .906, 1.157));
@@ -117,7 +118,12 @@ extension _MongProps on _Mong {
     c.translate(center.dx, center.dy);
     c.rotate(tilt);
     c.scale(scale);
-    c.drawImageRect(image, src, src.shift(-src.center), ink);
+    if (winter != null && src == _ball) {
+      winter!.peppermint(Offset.zero);
+    } else {
+      c.drawImageRect(image, src, src.shift(-src.center), ink);
+      if (src == _disc) winter?.disc(const Offset(0, -3), -.34);
+    }
     c.restore();
   }
 
@@ -149,6 +155,7 @@ extension _MongProps on _Mong {
     c.translate(-pivot.dx, -pivot.dy);
     c.clipPath(moving);
     _paint(src);
+    if (moving == _rabbit) winter?.bunny(2);
     c.restore();
     if (foreground != null) {
       c.save();

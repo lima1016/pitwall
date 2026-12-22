@@ -21,6 +21,7 @@ class MongPlayer extends StatefulWidget {
     required this.clock,
     required this.start,
     required this.fallback,
+    this.christmas,
   });
 
   final MongMotion motion;
@@ -29,6 +30,7 @@ class MongPlayer extends StatefulWidget {
   final ValueListenable<double> clock;
   final double start;
   final Widget fallback;
+  final ui.Image? christmas;
 
   @override
   State<MongPlayer> createState() => _MongPlayerState();
@@ -121,6 +123,7 @@ class _MongPlayerState extends State<MongPlayer> {
       size: Size.square(widget.size),
       painter: CrewPainter(
         pet: BuiltinPet.mong,
+        christmas: widget.christmas,
         mood: base.mood,
         image: _images[base.originals.single]!,
         clock: widget.clock,

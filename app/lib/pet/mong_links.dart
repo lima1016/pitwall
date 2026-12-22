@@ -1,9 +1,10 @@
 part of 'crew_painter.dart';
 
 /// 동작 사이 연결 장면. 시간을 동작 경계 기준으로 맞추고 원화는 한 자세만 그린다.
-class MongLinkPainter {
-  MongLinkPainter(this.original, this.actions, this.waiting);
+class _MongLinkPainter {
+  _MongLinkPainter(this.original, this.actions, this.waiting, this.winter);
   final ui.Image original, actions, waiting;
+  final _MongChristmas? winter;
 
   static final _toy = Path()
     ..moveTo(147, 290)
@@ -77,8 +78,8 @@ class MongLinkPainter {
     final end = MongMotion.cycle + t, start = max(0.0, t);
     double ease(double a, double b) => _ease(t, a, b);
     double bump(double a, double b) => _hop(t, a, b);
-    final actor = _Mong(c, actions);
-    final still = _Mong(c, original);
+    final actor = _Mong(c, actions, winter);
+    final still = _Mong(c, original, winter);
     void draw(
       MongMotion motion,
       double at, {
@@ -100,7 +101,7 @@ class MongLinkPainter {
       } else if (motion == MongMotion.tap) {
         actor.tap(at);
       } else {
-        final dog = motion == MongMotion.bark || motion == MongMotion.bell ? _Mong(c, waiting) : actor;
+        final dog = motion == MongMotion.bark || motion == MongMotion.bell ? _Mong(c, waiting, winter) : actor;
         dog.action(motion, at, cut: cut);
       }
       c.restore();
@@ -115,6 +116,8 @@ class MongLinkPainter {
       c.translate(-center.dx, -center.dy);
       c.clipPath(path);
       (base ? still : actor)._paint(path.getBounds());
+      if (path == _toy) winter?.bunny(0);
+      if (path == _MongTap._bellShape) winter?.bell(0);
       c.restore();
     }
 

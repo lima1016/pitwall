@@ -10,6 +10,7 @@ import 'pet_mood.dart';
 import 'pet_settings.dart';
 
 part 'mong_painter.dart';
+part 'mong_christmas.dart';
 part 'mong_actions.dart';
 part 'mong_props.dart';
 part 'mong_tap.dart';
@@ -35,6 +36,7 @@ class CrewPainter extends CustomPainter {
     required this.start,
     this.mongMotion,
     this.playback,
+    this.christmas,
   }) : super(repaint: clock);
   final MongMotion? mongMotion;
   /// 있으면 연결 장면까지 구간을 이어 그린다. [image]는 동작 구간의 원화.
@@ -42,12 +44,14 @@ class CrewPainter extends CustomPainter {
   final BuiltinPet pet;
   final PetMood mood;
   final ui.Image image;
+  final ui.Image? christmas;
   final ValueListenable<double>? clock;
   final double start;
   double get seconds => max(0, (clock?.value ?? start) - start);
   @override
   bool shouldRepaint(CrewPainter old) =>
       old.image != image ||
+      old.christmas != christmas ||
       old.playback != playback ||
       old.pet != pet ||
       old.mood != mood ||
@@ -64,42 +68,40 @@ class CrewPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final play = playback;
-    if (play == null) {
-      _paint(canvas, size, seconds);
-      return;
-    }
-    final (sheet, index) = frame();
-    final link = sheet.link;
-    if (link == null) {
-      _paint(canvas, size, index / sheet.fps);
-      return;
-    }
-    final [original, actions, waiting] = [for (final path in sheet.originals) play.originals[path]!];
-    canvas.save();
-    canvas.scale(size.width / 640, size.height / 640);
-    MongLinkPainter(original, actions, waiting).paint(canvas, link, (index - link.before) / link.fps);
-    canvas.restore();
-  }
-
-  void _paint(Canvas canvas, Size size, double seconds) {
     canvas.save();
     if (pet == BuiltinPet.somi) {
       canvas.scale(size.width / 400, size.height / 400);
       _drawSomi(canvas, image, mood, seconds, clock == null);
-      canvas.restore();
-      return;
-    }
-    canvas.scale(size.width / 640, size.height / 640);
-    final mong = _Mong(canvas, image);
-    final motion = mongMotion;
-    if (motion == MongMotion.tap) {
-      mong.tap(seconds % MongMotion.cycle);
-    } else if (motion == null || motion.row == null) {
-      mong.draw(mood, seconds);
     } else {
-      mong.action(motion, seconds);
+      canvas.scale(size.width / 640, size.height / 640);
+      final winter = christmas == null ? null : _MongChristmas(canvas, christmas!);
+      winter?.scene(clock?.value ?? 0);
+      _paintMong(canvas, winter);
     }
     canvas.restore();
+  }
+
+  void _paintMong(Canvas canvas, _MongChristmas? winter) {
+    final play = playback;
+    var t = seconds;
+    if (play != null) {
+      final (sheet, index) = frame();
+      final link = sheet.link;
+      if (link != null) {
+        final [original, actions, waiting] = [for (final path in sheet.originals) play.originals[path]!];
+        _MongLinkPainter(original, actions, waiting, winter).paint(canvas, link, (index - link.before) / link.fps);
+        return;
+      }
+      t = index / sheet.fps;
+    }
+    final mong = _Mong(canvas, image, winter);
+    final motion = mongMotion;
+    if (motion == MongMotion.tap) {
+      mong.tap(t % MongMotion.cycle);
+    } else if (motion == null || motion.row == null) {
+      mong.draw(mood, t);
+    } else {
+      mong.action(motion, t);
+    }
   }
 }

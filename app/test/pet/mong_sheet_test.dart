@@ -48,6 +48,44 @@ Future<ui.Image> _placeholder() async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('크리스마스에는 몽이의 모든 자세와 연결 장면에 트리와 모자를 하나씩만 그린다', () async {
+    final original = await _placeholder();
+    final decorations = await _placeholder();
+    final clock = ValueNotifier(0.0);
+    addTearDown(clock.dispose);
+    for (final motion in MongMotion.values) {
+      final sheet = MongSheet(motion);
+      final steps = MongSheet.timeline(motion, continuing: sheet.mood != PetMood.done);
+      final painter = CrewPainter(
+        pet: BuiltinPet.mong,
+        mood: sheet.mood,
+        image: original,
+        clock: clock,
+        start: 0,
+        mongMotion: motion,
+        christmas: decorations,
+        playback: MongPlayback(steps, {for (final step in steps) for (final path in step.sheet.originals) path: original}),
+      );
+      for (var frame = 0; frame < (sheet.mood == PetMood.done ? 67 : 276); frame += 4) {
+        clock.value = frame / 60;
+        final canvas = TestRecordingCanvas();
+        painter.paint(canvas, const Size.square(320));
+        final sprites = canvas.invocations
+            .where((call) => call.invocation.memberName == #drawImageRect)
+            .map((call) => call.invocation.positionalArguments)
+            .where((args) => args.first == decorations)
+            .map((args) => (args[1] as Rect).center);
+        final reason = '${motion.name} $frame번째 장';
+        expect(sprites.where((p) => p.dx < 627 && p.dy < 627), hasLength(1), reason: reason);
+        expect(sprites.where((p) => p.dx < 627 && p.dy > 627), hasLength(1), reason: reason);
+        if (motion == MongMotion.ball && frame == 56) {
+          expect(sprites.any((p) => p.dx > 627 && p.dy > 627), isTrue, reason: '튀어 오른 사탕 공');
+          expect(sprites.any((p) => p.dx > 627 && p.dy < 627), isTrue, reason: '공중에서도 목도리 유지');
+        }
+      }
+    }
+  });
+
   test('몽이의 11가지 동작에서 자세가 바뀌기 직전과 직후의 몸 기울기가 시안과 같다', () async {
     final image = await _placeholder();
     final clock = ValueNotifier(0.0);

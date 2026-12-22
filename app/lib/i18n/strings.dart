@@ -740,6 +740,8 @@ abstract class Strings {
   String get petBubbleHint;
   String get petList;
   String get petMong;
+  String get petMongChristmas;
+  String get petMongChristmasHint;
   String get petSomi;
   String get petInUse;
   String get petUse;

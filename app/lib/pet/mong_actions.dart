@@ -205,6 +205,7 @@ extension _MongActions on _Mong {
     } else {
       _without(src, cut);
     }
+    winter?.dress(motion, col);
     c.restore();
     _foreground(sheet, col, t);
   }
@@ -345,6 +346,7 @@ extension _MongActions on _Mong {
     c.rotate(-.03 * sin(2 * pi * t / .575));
     c.translate(-sealX, -sealY);
     _paint(src);
+    winter?.dress(MongMotion.delivery, k);
     c.restore();
   }
 

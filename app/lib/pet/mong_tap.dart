@@ -77,6 +77,7 @@ extension _MongTap on _Mong {
     c.save();
     pose.apply(c);
     _turn(src, _paw, _gap, const Offset(573, 586), angle, foreground: _scarf, scale: scale);
+    winter?.dress(MongMotion.bell, 1);
     c.restore();
     if (movingBell && t < .4) {
       final u = _ease(t, -.39, .4);
@@ -87,6 +88,7 @@ extension _MongTap on _Mong {
       c.translate(-281, -653);
       c.clipPath(_bellShape);
       _paint(const Rect.fromLTRB(229, 598, 338, 701));
+      winter?.bell(0);
       c.restore();
     }
     for (final at in const [.87, 1.4]) {

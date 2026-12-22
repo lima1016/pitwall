@@ -1496,6 +1496,9 @@ class KoStrings extends Strings {
   @override
   final petList = '펫';
   @override
+  final petMongChristmas = '몽이 크리스마스 옷';
+  @override
+  final petMongChristmasHint = '산타 모자와 목도리, 눈밭과 장난감을 함께 바꿉니다.';
   @override
   final petMong = '몽이';
   @override
