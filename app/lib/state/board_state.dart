@@ -174,6 +174,7 @@ class BoardState {
           TeamRemoved() ||
           TeamMessageEvent() ||
           TeamPausedEvent() ||
+          SessionRestarted() ||
           BoardSnapshotBegin() ||
           BoardSnapshotEnd():
         return false;

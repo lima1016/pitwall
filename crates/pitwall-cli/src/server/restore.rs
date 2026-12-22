@@ -194,9 +194,9 @@ fn resume_status(e: &ResumeError) -> StatusCode {
     match e {
         ResumeError::InvalidId | ResumeError::UnknownWorktree(_) => StatusCode::BAD_REQUEST,
         ResumeError::NotFound => StatusCode::NOT_FOUND,
-        ResumeError::Running | ResumeError::Launch(LaunchError::CodexUpdating) => {
-            StatusCode::CONFLICT
-        }
+        ResumeError::Running
+        | ResumeError::NotReady
+        | ResumeError::Launch(LaunchError::CodexUpdating) => StatusCode::CONFLICT,
         ResumeError::Launch(LaunchError::ProjectNotFound) => StatusCode::NOT_FOUND,
         ResumeError::Launch(_) => StatusCode::INTERNAL_SERVER_ERROR,
     }
