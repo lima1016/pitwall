@@ -3,6 +3,7 @@
 mod accounts;
 mod api;
 pub mod auth;
+mod codex_update;
 mod git_cache;
 mod instance;
 mod jira;
@@ -95,6 +96,7 @@ pub struct AppState {
     /// 테스트 빌드의 기본값은 None이라 실제 `~/.codex`를 건드릴 수 없다.
     pub codex_home: Option<PathBuf>,
     pub codex_check: fn(&AppState) -> &'static str,
+    codex_update: Arc<codex_update::Updater>,
     /// 연결한 프로세스가 든 세션의 tag (DESIGN.md 7장 12). 테스트에서만 바꾼다.
     pub caller_in_session: fn(&AppState, std::net::SocketAddr) -> Option<uuid::Uuid>,
     pub(crate) caller_cache: Arc<auth::CallerCache>,
@@ -159,6 +161,10 @@ impl AppState {
                 pitwall_core::paths::claude_user_settings()
             },
             codex_check: api::check_codex,
+            codex_update: Arc::new(codex_update::Updater::new(
+                (!cfg!(test))
+                    .then(|| pitwall_core::paths::pitwall_home().join("codex_update.json")),
+            )),
             caller_in_session: auth::session_caller,
             caller_cache: Default::default(),
             codex_home: if cfg!(test) {
@@ -431,6 +437,10 @@ pub fn router(state: AppState) -> Router {
             get(jira::get_settings).put(jira::put_settings),
         )
         .route("/api/codex/readiness", get(api::codex_readiness))
+        .route(
+            "/api/codex/update",
+            get(codex_update::get).put(codex_update::put),
+        )
         .route("/api/hooks/status", get(api::hooks_status))
         .route("/api/hooks/preview", get(api::hooks_preview))
         .route("/api/hooks/install", post(api::hooks_install))
@@ -565,6 +575,7 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
     restore::spawn_recorder(board.clone(), restore.clone());
     state.restore = Some(restore);
     state.jira.clone().spawn(state.clone());
+    state.codex_update.clone().spawn(state.launcher.clone());
     // 신호가 오면 로그 → runtime.json 지우기 → 세션 프로세스 끝내기를 먼저 하고 연결 정리는 그 뒤
     // (콘솔 닫기는 약 5초만 준다).
     let launcher = state.launcher.clone();
@@ -654,6 +665,26 @@ mod tests {
         req(method, path).header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
     }
 
+    #[tokio::test]
+    async fn codex_update_is_opt_in_and_accepts_no_command_or_url() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let path = "/api/codex/update";
+        let (code, _, body) = send(&st, authed("GET", path).body(Body::empty()).unwrap()).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(
+            parse(&body),
+            serde_json::json!({"enabled":false,"state":"off"})
+        );
+        let request = authed("PUT", path)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                r#"{"enabled":true,"command":"other","url":"http://example.invalid"}"#,
+            ))
+            .unwrap();
+        assert!(send(&st, request).await.0.is_client_error());
+    }
+
     /// 세션 안에서 온 요청은 hook·상태 줄·팀 명령·조회만 받고 나머지는 403 `from_session` (DESIGN.md 7장 12).
     #[tokio::test]
     async fn requests_from_a_session_are_read_and_team_only() {
@@ -701,6 +732,7 @@ mod tests {
         for (method, path) in [
             ("POST", "/api/sessions"),
             ("POST", "/api/sessions/x/stop"),
+            ("PUT", "/api/codex/update"),
             ("GET", "/api/accounts"),
             ("POST", "/api/hooks/install"),
             ("POST", "/api/teams/abcd1234/plan/start"),

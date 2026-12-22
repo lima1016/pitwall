@@ -9,7 +9,10 @@ use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 use serde::Deserialize;
+use tokio::sync::{OwnedRwLockReadGuard, RwLock};
 use uuid::Uuid;
+
+pub mod codex_update;
 
 use crate::agent::Agent;
 use crate::git::{self, BranchError, GitError};
@@ -152,6 +155,8 @@ pub enum LaunchError {
     Git(#[from] GitError),
     #[error("'{0}' was not found in PATH")]
     ProgramNotFound(String),
+    #[error("codex_updating")]
+    CodexUpdating,
     #[error(transparent)]
     Spawn(PtyError),
 }
@@ -172,6 +177,8 @@ pub struct Launcher {
     program: String,
     /// Codex 세션에 띄울 프로그램. 기본 `codex` (DESIGN.md 4.8).
     codex_program: String,
+    /// 시작 직전부터 프로세스 종료까지 공유한다. 업데이트 때만 배타적으로 잡는다.
+    codex_use: Arc<RwLock<()>>,
     /// codex가 [`CODEX_CONTEXT_TITLE`]을 받는지. 첫 Codex 세션에서 한 번 물어보고 기억한다.
     codex_context: Arc<Mutex<Option<bool>>>,
     /// 세션 hook 설정 파일 (DESIGN.md 4.5 "세션 hook"). 있으면 `claude --settings <이 파일>`로 띄운다.
@@ -211,6 +218,7 @@ impl Launcher {
             ptys: PtyManager::default(),
             program: claude.into(),
             codex_program: codex.into(),
+            codex_use: Arc::default(),
             codex_context: Arc::default(),
             session_settings: None,
             reserved: Mutex::new(HashSet::new()),
@@ -294,7 +302,21 @@ impl Launcher {
         })
     }
 
-    /// 디스크 정리가 `codex delete`를 부를 프로그램 (DESIGN.md M6.9). PATH에 codex가 없으면 None.
+    fn reserve_codex(&self, agent: Agent) -> Result<Option<OwnedRwLockReadGuard<()>>, LaunchError> {
+        (agent == Agent::Codex)
+            .then(|| self.acquire_codex())
+            .transpose()
+    }
+
+    /// 로그인 확인과 기록 정리도 CLI를 쓰는 동안 설치와 겹치지 않게 한다.
+    pub fn acquire_codex(&self) -> Result<OwnedRwLockReadGuard<()>, LaunchError> {
+        self.codex_use
+            .clone()
+            .try_read_owned()
+            .map_err(|_| LaunchError::CodexUpdating)
+    }
+
+    /// 디스크 정리와 업데이트에 쓸 프로그램. PATH에 codex가 없으면 None.
     /// 배치 파일(풀지 못한 npm 심)은 인자를 cmd가 다시 읽으므로 쓰지 않는다.
     pub fn codex_cli(&self) -> Option<crate::maintenance::CodexCli> {
         let (program, pre) = self.find_program(Agent::Codex).ok()?;
@@ -381,6 +403,7 @@ impl Launcher {
             .project(&req.project_id)
             .ok_or(LaunchError::ProjectNotFound)?;
         // worktree를 만들기 전에 실패할 수 있는 것을 먼저 검사한다.
+        let usage = self.reserve_codex(req.agent)?;
         let (program, pre) = self.find_program(req.agent)?;
         t.path_ms = ms(started);
         let git_started = Instant::now();
@@ -460,6 +483,7 @@ impl Launcher {
             &project.id,
             None,
             req.agent,
+            usage,
             (program, pre),
             workspace,
             branch,
@@ -484,12 +508,14 @@ impl Launcher {
         agent: Agent,
         args: Vec<String>,
     ) -> Result<Session, LaunchError> {
+        let usage = self.reserve_codex(agent)?;
         let program = self.find_program(agent)?;
         let branch = git::current_branch(&workspace);
         self.spawn_owned(
             project_id,
             resuming,
             agent,
+            usage,
             program,
             workspace,
             branch,
@@ -510,6 +536,7 @@ impl Launcher {
         project_id: &str,
         resuming: Option<&str>,
         agent: Agent,
+        usage: Option<OwnedRwLockReadGuard<()>>,
         (program, pre): (PathBuf, Vec<String>),
         workspace: PathBuf,
         branch: Option<String>,
@@ -553,6 +580,7 @@ impl Launcher {
                 tag,
                 spec,
                 Box::new(move |success, code| {
+                    let _usage = usage;
                     // 바로 실패했으면 그사이 codex가 바뀌었을 수 있다. 다음 세션에서 다시 물어본다.
                     if let Some(known) = codex_context
                         && !success
@@ -1411,6 +1439,98 @@ mod tests {
             .join(format!("codex{}", std::env::consts::EXE_SUFFIX));
         std::fs::copy(example_exe("fake_codex"), &exe).unwrap();
         (dir, exe)
+    }
+
+    #[test]
+    fn codex_update_waits_for_every_process_and_blocks_new_and_restored_sessions() {
+        use codex_update::Status as Update;
+        let (bin, exe) = fake_codex();
+        let f = fixture(&exe.to_string_lossy());
+        let l = &f.launcher;
+        let mut r = req(&f, Location::MainFolder);
+        r.agent = Agent::Codex;
+        std::fs::write(bin.path().join("version"), "1.1.9").unwrap();
+        std::fs::write(bin.path().join("next"), "1.1.10").unwrap();
+        let pending = l.check_codex_with(|| Some("1.1.10".into()));
+        assert!(matches!(pending, Update::Waiting { .. }));
+        let a = l.launch(&r).unwrap();
+        let b = l
+            .launch_in(&r.project_id, None, f.repo.clone(), Agent::Codex, vec![])
+            .unwrap();
+        l.board().handle_tag_only(
+            crate::hooks::HookKind::SessionEnd,
+            a.origin.tag(),
+            Timestamp::now(),
+        );
+        assert_eq!(l.install_codex_update(&pending, || panic!()), pending);
+        l.stop(&a.id).unwrap();
+        assert_eq!(l.install_codex_update(&pending, || panic!()), pending);
+        assert!(!bin.path().join("updates").exists());
+        l.stop(&b.id).unwrap();
+        let start = Instant::now();
+        while l.codex_use.try_write().is_err() {
+            assert!(start.elapsed() < Duration::from_secs(15));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let updated = l.install_codex_update(&pending, || {
+            assert!(matches!(l.acquire_codex(), Err(LaunchError::CodexUpdating)));
+            assert!(matches!(l.launch(&r), Err(LaunchError::CodexUpdating)));
+            assert!(matches!(
+                l.launch_in(
+                    &r.project_id,
+                    Some("id"),
+                    f.repo.clone(),
+                    Agent::Codex,
+                    vec![]
+                ),
+                Err(LaunchError::CodexUpdating)
+            ));
+            true
+        });
+        assert_eq!(
+            updated,
+            Update::Updated {
+                current: "1.1.10".into()
+            }
+        );
+        assert_eq!(
+            l.install_codex_update(&pending, || true),
+            Update::Current {
+                current: "1.1.10".into()
+            }
+        );
+        assert_eq!(std::fs::read(bin.path().join("updates")).unwrap(), b"x");
+    }
+
+    #[test]
+    fn codex_update_rejects_unsupported_and_unverified_installations() {
+        use codex_update::Status as Update;
+        let (bin, exe) = fake_codex();
+        let f = fixture(&exe.to_string_lossy());
+        let l = &f.launcher;
+        let version = bin.path().join("version");
+        for v in ["1.1.1-beta.1", "1.1", "0.0.0", "1.1.1 extra"] {
+            std::fs::write(&version, v).unwrap();
+            assert_eq!(l.check_codex_with(|| panic!()), Update::Unsupported);
+        }
+        std::fs::write(&version, "1.1.1").unwrap();
+        assert_eq!(l.check_codex_with(|| None), Update::Failed);
+        assert_eq!(
+            l.check_codex_with(|| Some("1.1.0".into())),
+            Update::Current {
+                current: "1.1.1".into()
+            }
+        );
+        let pending = l.check_codex_with(|| Some("1.1.2".into()));
+        assert_eq!(l.install_codex_update(&pending, || false), Update::Off);
+        assert!(!bin.path().join("updates").exists());
+        assert_eq!(l.install_codex_update(&pending, || true), Update::Failed);
+        std::fs::write(bin.path().join("FAKE_CODEX_OLD"), "").unwrap();
+        assert_eq!(
+            l.install_codex_update(&pending, || true),
+            Update::Unsupported
+        );
+        assert_eq!(std::fs::read(bin.path().join("updates")).unwrap(), b"x");
     }
 
     /// Codex가 제목으로 보낸 컨텍스트 사용률이 보드까지 간다. 옵션 확인은 세션이 여럿이어도 한 번.

@@ -141,6 +141,9 @@ pub(super) fn check_codex(st: &AppState) -> &'static str {
     {
         return "temp_home";
     }
+    let Ok(_usage) = st.launcher.acquire_codex() else {
+        return "updating";
+    };
     let Some(cli) = st.launcher.codex_cli() else {
         return "missing";
     };
@@ -956,6 +959,7 @@ pub async fn list_sessions(State(st): State<AppState>, Query(q): Query<SessionFi
 fn launch_error(e: LaunchError) -> Response {
     let status = match &e {
         LaunchError::ProjectNotFound => StatusCode::NOT_FOUND,
+        LaunchError::CodexUpdating => StatusCode::CONFLICT,
         LaunchError::Branch(_)
         | LaunchError::MissingWorktree
         | LaunchError::UnknownWorktree(_)
@@ -1809,14 +1813,22 @@ pub async fn disk_clean(State(st): State<AppState>, Json(body): Json<DiskClean>)
     let Some(guard) = BusyGuard::take(&st.maintenance_busy) else {
         return busy();
     };
+    let usage = if body
+        .ids
+        .contains(&maintenance::DiskItemId::CodexTranscripts)
+    {
+        match st.launcher.acquire_codex() {
+            Ok(usage) => Some(usage),
+            Err(e) => return launch_error(e),
+        }
+    } else {
+        None
+    };
     let mut roots = disk_roots(&st);
     let cache = st.disk_cache.clone();
     let report = blocking(move || {
         let _guard = guard;
-        if body
-            .ids
-            .contains(&maintenance::DiskItemId::CodexTranscripts)
-        {
+        if usage.is_some() {
             roots.codex_cli = st.launcher.codex_cli();
         }
         let keep = protected_sessions(&st);
