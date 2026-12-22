@@ -195,6 +195,8 @@ pub struct Launcher {
     exe: Option<PathBuf>,
     /// 세션 hook 비밀값의 바탕(256비트, 메모리만). tag와 섞어 [`Launcher::hook_key`]를 만든다 (DESIGN.md 4.5).
     hook_secret: [u8; 32],
+    /// 띄운 claude exe·입력 상태(tag별). 새 버전 적용 때 다시 켤 세션을 고른다 ([`crate::claude_update`]).
+    pub(crate) restart: Mutex<std::collections::HashMap<Uuid, crate::claude_update::Tracked>>,
 }
 
 impl Launcher {
@@ -226,6 +228,7 @@ impl Launcher {
             shutting_down: Arc::new(AtomicBool::new(false)),
             exe: None,
             hook_secret: new_hook_secret(),
+            restart: Mutex::default(),
         }
     }
 
@@ -490,6 +493,7 @@ impl Launcher {
             name,
             args,
             env,
+            req.claude_permission == Some(ClaudePermission::Bypass),
         )?;
         t.spawn_ms = ms(spawn_started);
         t.location = location.label();
@@ -522,6 +526,7 @@ impl Launcher {
             None,
             args,
             Vec::new(),
+            false,
         )
     }
 
@@ -543,6 +548,7 @@ impl Launcher {
         name: Option<String>,
         args: Vec<String>,
         env: Vec<(String, String)>,
+        bypass: bool,
     ) -> Result<Session, LaunchError> {
         if self.board.project(project_id).is_none() {
             return Err(LaunchError::ProjectNotFound);
@@ -564,6 +570,9 @@ impl Launcher {
             codex_context = Some(self.codex_context.clone());
         }
         let started = Instant::now();
+        // 띄우기 전에 exe 모습을 기억한다: 그 사이 업데이트돼도 옛 버전으로 뜬 것으로 본다.
+        let tracked = (agent == Agent::Claude)
+            .then(|| crate::claude_update::Tracked::new(program.clone(), bypass, started));
         let mut spec = agent_spec(
             agent,
             program,
@@ -611,6 +620,12 @@ impl Launcher {
             self.ptys.remove(tag);
             return Err(LaunchError::ProjectNotFound);
         };
+        if let Some(t) = tracked {
+            self.restart
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(tag, t);
+        }
         if let Some(success) = gate.registered() {
             report_exit(&self.board, &self.shutting_down, tag, success);
         }
@@ -695,6 +710,7 @@ impl Launcher {
         self.board.dismiss(id)?;
         if let Some(tag) = tag {
             self.ptys.remove(tag);
+            self.forget_restart(tag);
         }
         Ok(())
     }
@@ -726,6 +742,7 @@ impl Launcher {
     /// 입력을 그대로 PTY 입력 큐에 넣는다. 기다리지 않는다 ([`PtyManager::write`]).
     pub fn input(&self, id: &str, data: &[u8]) -> Result<(), PtyAccessError> {
         let tag = self.tag(id)?;
+        self.note_input(tag, data);
         Ok(self.ptys.write(tag, data)?)
     }
 
@@ -2690,5 +2707,264 @@ mod tests {
         ] {
             assert_eq!(serde_json::from_value::<Location>(s.into()).unwrap(), l);
         }
+    }
+}
+
+#[cfg(test)]
+mod restart_tests {
+    use super::*;
+    use crate::claude_update::RESTART_QUIET;
+    use crate::hooks::{HookKind, HookPayload};
+    use crate::session::Status;
+    use std::time::Instant;
+
+    struct Rig {
+        _dir: tempfile::TempDir,
+        exe: PathBuf,
+        project_id: String,
+        launcher: Launcher,
+    }
+
+    /// 가짜 claude: 임시 폴더의 스크립트(다시 쓸 수 있다). 인자는 무시하고 오래 산다.
+    fn rig() -> Rig {
+        let dir = tempfile::tempdir().unwrap();
+        let root = paths::normalize(dir.path());
+        let repo = git::tests::init_repo(&root);
+        let exe = root.join(if cfg!(windows) {
+            "fake-claude.cmd"
+        } else {
+            "fake-claude"
+        });
+        write_exe(&exe, "v1");
+        let board = Arc::new(Board::load(root.join("config.toml")).unwrap());
+        let project_id = board.add_project(&repo).unwrap().id;
+        let launcher = Launcher::with_program(board, exe.to_string_lossy());
+        Rig {
+            _dir: dir,
+            exe,
+            project_id,
+            launcher,
+        }
+    }
+
+    fn write_exe(path: &Path, marker: &str) {
+        let body = if cfg!(windows) {
+            format!("@echo off\r\nrem {marker}\r\nping -n 120 127.0.0.1 >nul\r\n")
+        } else {
+            format!("#!/bin/sh\n# {marker}\nsleep 120\n")
+        };
+        // 실행 중인 파일은 덮어쓰기가 막힐 수 있어 새 파일을 만들어 바꾼다.
+        let tmp = path.with_extension("new");
+        std::fs::write(&tmp, body).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        std::fs::rename(&tmp, path).unwrap();
+    }
+
+    fn launch(r: &Rig, perm: Option<ClaudePermission>) -> Session {
+        r.launcher
+            .launch(&LaunchRequest {
+                project_id: r.project_id.clone(),
+                location: Location::MainFolder,
+                branch: None,
+                base: None,
+                worktree: None,
+                prompt: None,
+                resume: false,
+                team: None,
+                member: None,
+                codex_reviewer: None,
+                claude_permission: perm,
+                agent: Agent::Claude,
+            })
+            .unwrap()
+    }
+
+    fn hook(r: &Rig, kind: HookKind, tag: Uuid, sid: &str) {
+        let p = HookPayload::parse(
+            serde_json::json!({"session_id": sid})
+                .to_string()
+                .as_bytes(),
+        )
+        .unwrap();
+        r.launcher
+            .board()
+            .handle_terminal_hook(kind, &p, tag, Timestamp::now());
+    }
+
+    /// hook으로 대화 id를 묶고 `Idle`로 만든다. 돌려주는 값은 (tag, 묶인 id).
+    fn idle(r: &Rig, perm: Option<ClaudePermission>) -> (Uuid, String) {
+        let s = launch(r, perm);
+        let tag = s.origin.tag();
+        let sid = format!("conv-{tag}");
+        hook(r, HookKind::SessionStart, tag, &sid);
+        hook(r, HookKind::UserPromptSubmit, tag, &sid);
+        hook(r, HookKind::Stop, tag, &sid);
+        let got = r
+            .launcher
+            .board()
+            .sessions(None)
+            .into_iter()
+            .find(|s| s.id == sid)
+            .unwrap();
+        assert_eq!(got.status, Status::Idle);
+        (tag, sid)
+    }
+
+    fn later() -> (Timestamp, Instant) {
+        (
+            Timestamp::now() + std::time::Duration::from_secs(61),
+            Instant::now() + std::time::Duration::from_secs(61),
+        )
+    }
+
+    fn cands(r: &Rig) -> Vec<String> {
+        let (n, i) = later();
+        r.launcher.candidates_at(n, i, RESTART_QUIET)
+    }
+
+    #[test]
+    fn idle_session_with_new_exe_is_a_candidate() {
+        let r = rig();
+        let (_, sid) = idle(&r, None);
+        assert!(cands(&r).is_empty(), "exe 그대로");
+        write_exe(&r.exe, "version two is longer");
+        assert_eq!(cands(&r), vec![sid]);
+        r.launcher.end_all();
+    }
+
+    #[test]
+    fn quiet_zero_makes_a_candidate_immediately() {
+        let r = rig();
+        let (_, sid) = idle(&r, None);
+        write_exe(&r.exe, "version two is longer");
+        assert!(
+            r.launcher
+                .restart_candidates(Timestamp::now(), RESTART_QUIET)
+                .is_empty()
+        );
+        assert_eq!(
+            r.launcher
+                .restart_candidates(Timestamp::now(), Duration::ZERO),
+            vec![sid]
+        );
+        r.launcher.end_all();
+    }
+
+    #[test]
+    fn working_session_is_not_a_candidate() {
+        let r = rig();
+        let (tag, sid) = idle(&r, None);
+        hook(&r, HookKind::UserPromptSubmit, tag, &sid);
+        write_exe(&r.exe, "version two is longer");
+        assert!(cands(&r).is_empty());
+        r.launcher.end_all();
+    }
+
+    #[test]
+    fn idle_under_60s_is_not_a_candidate() {
+        let r = rig();
+        idle(&r, None);
+        write_exe(&r.exe, "version two is longer");
+        let now = Timestamp::now() + std::time::Duration::from_secs(59);
+        let now_i = Instant::now() + std::time::Duration::from_secs(61);
+        assert!(
+            r.launcher
+                .candidates_at(now, now_i, RESTART_QUIET)
+                .is_empty()
+        );
+        r.launcher.end_all();
+    }
+
+    #[test]
+    fn team_session_is_not_a_candidate() {
+        let r = rig();
+        let (tag, _) = idle(&r, None);
+        r.launcher.board().set_team(tag, Some("t"));
+        write_exe(&r.exe, "version two is longer");
+        assert!(cands(&r).is_empty());
+        r.launcher.end_all();
+    }
+
+    #[test]
+    fn bypass_session_is_not_a_candidate() {
+        let r = rig();
+        idle(&r, Some(ClaudePermission::Bypass));
+        write_exe(&r.exe, "version two is longer");
+        assert!(cands(&r).is_empty());
+        r.launcher.end_all();
+    }
+
+    #[test]
+    fn unbound_session_is_not_a_candidate() {
+        let r = rig();
+        let s = launch(&r, None);
+        assert_eq!(s.id, s.origin.tag().to_string());
+        write_exe(&r.exe, "version two is longer");
+        assert!(cands(&r).is_empty());
+        r.launcher.end_all();
+    }
+
+    #[test]
+    fn skipped_tag_is_not_a_candidate() {
+        let r = rig();
+        let (tag, sid) = idle(&r, None);
+        write_exe(&r.exe, "version two is longer");
+        assert_eq!(cands(&r), vec![sid]);
+        r.launcher.skip_restart(tag);
+        assert!(cands(&r).is_empty());
+        r.launcher.end_all();
+    }
+
+    #[test]
+    fn typed_text_blocks_restart() {
+        let r = rig();
+        let (_, sid) = idle(&r, None);
+        write_exe(&r.exe, "version two is longer");
+        r.launcher.input(&sid, b"abc").unwrap();
+        assert!(cands(&r).is_empty());
+        r.launcher.input(&sid, b"\r").unwrap();
+        assert_eq!(cands(&r), vec![sid]);
+        r.launcher.end_all();
+    }
+
+    #[test]
+    fn escape_sequences_do_not_count_as_typing() {
+        let r = rig();
+        let (_, sid) = idle(&r, None);
+        write_exe(&r.exe, "version two is longer");
+        r.launcher.input(&sid, b"\x1b[I").unwrap();
+        assert_eq!(cands(&r), vec![sid]);
+        r.launcher.end_all();
+    }
+
+    #[test]
+    fn recent_input_blocks_restart() {
+        let r = rig();
+        let (_, sid) = idle(&r, None);
+        write_exe(&r.exe, "version two is longer");
+        r.launcher.input(&sid, b"\r").unwrap();
+        let now = Timestamp::now() + std::time::Duration::from_secs(61);
+        assert!(
+            r.launcher
+                .candidates_at(now, Instant::now(), RESTART_QUIET)
+                .is_empty()
+        );
+        r.launcher.end_all();
+    }
+
+    #[test]
+    fn dismiss_forgets_the_session() {
+        let r = rig();
+        let (tag, sid) = idle(&r, None);
+        assert_eq!(r.launcher.restart_tracked(), 1);
+        let _ = r.launcher.stop(&sid);
+        r.launcher.dismiss(&sid).unwrap();
+        assert_eq!(r.launcher.restart_tracked(), 0);
+        let _ = tag;
+        r.launcher.end_all();
     }
 }
