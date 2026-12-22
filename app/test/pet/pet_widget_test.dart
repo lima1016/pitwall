@@ -98,14 +98,53 @@ final figure = find.byKey(const ValueKey('pet-figure'));
 final bubble = find.byKey(const ValueKey('pet-bubble'));
 
 void main() {
-  test('내장 펫 두 마리의 상태별 원화만 앱에 포함한다', () {
+  test('몽이의 산타 옷 원화는 평상복 원화와 따로 둔다', () {
     expect(BuiltinPet.values, [BuiltinPet.mong, BuiltinPet.somi]);
     final files = Directory('assets/pets').listSync().whereType<File>().map((file) => file.uri.pathSegments.last);
     expect(files.where((name) => name.endsWith('.png')), unorderedEquals([
       for (final pet in BuiltinPet.values)
         for (final mood in PetMood.values) '${pet.name}-${mood.name}.png',
       for (final mood in PetMood.values) 'mong-actions-${mood.name}.png',
+      'mong-christmas.png',
+      'mong-santa.png',
+      for (final mood in PetMood.values) 'mong-santa-${mood.name}.png',
     ]));
+  });
+
+  testWidgets('크리스마스가 지나면 켜 둔 앱에서도 원래 몽이로 돌아간다', (tester) async {
+    var now = DateTime(2026, 12, 25, 23, 59, 59);
+    final h = await pumpLayer(
+      tester,
+      make: (board, store) => PetController(board: board, store: store, now: () => now),
+    );
+    const art = AssetImage('assets/pets/mong-christmas.png');
+    expect(find.image(art), findsOneWidget);
+    now = DateTime(2026, 12, 26);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.image(art), findsNothing);
+    expect(tester.widget<PetFigure>(figure).crew, BuiltinPet.mong);
+    expect(h.store.saves, isEmpty);
+  });
+
+  testWidgets('기간 중 원래 옷으로 바꾼 선택은 저장하고 다시 입히면 자동 종료를 유지한다', (tester) async {
+    final h = await pumpLayer(
+      tester,
+      make: (board, store) => PetController(board: board, store: store, now: () => DateTime(2026, 12, 22)),
+    );
+    const art = AssetImage('assets/pets/mong-christmas.png');
+    h.pet.setMongChristmas(false);
+    h.pet.setSize(120);
+    await tester.pump();
+    expect(find.image(art), findsNothing);
+    expect(PetSettings.fromJson(h.store.saves.last.toJson()).mongChristmas, isFalse);
+    h.pet.setMongChristmas(true);
+    await tester.pump();
+    expect(h.store.saves.last.toJson().containsKey('mongChristmas'), isFalse);
+    expect(find.image(art), findsOneWidget);
+    await h.pet.select('@somi');
+    await tester.pump();
+    expect(find.image(art), findsNothing);
+    expect(tester.widget<PetFigure>(figure).crew, BuiltinPet.somi);
   });
 
   for (final (id, name) in [(null, 'mong'), ('@mong', 'mong'), ('@somi', 'somi')]) {
@@ -498,6 +537,25 @@ void main() {
       await tester.pumpAndSettle();
       return (pet, store);
     }
+
+    testWidgets('크리스마스 옷을 바꿔도 몽이 선택과 크기는 그대로이고 솜이에게는 적용하지 않는다', (tester) async {
+      final (pet, store) = await pumpMenu(tester, settings: const PetSettings(selected: '@mong', size: 144));
+      final toggle = find.descendant(of: find.byKey(const ValueKey('pet-christmas')), matching: find.byType(Switch));
+      for (var i = 0; i < 2; i++) {
+        final before = tester.widget<Switch>(toggle).value;
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        final saved = PetSettings.fromJson(store.saves.last.toJson());
+        expect(saved.selected, '@mong');
+        expect(saved.size, 144);
+        expect(pet.mongChristmas, !before);
+        expect(saved.mongChristmas, pet.settings.mongChristmas);
+        expect(find.image(const AssetImage('assets/pets/mong-christmas.png')), before ? findsNothing : findsOneWidget);
+      }
+      await tester.tap(find.byKey(const ValueKey('pet-tile-@somi')));
+      await tester.pumpAndSettle();
+      expect(toggle, findsNothing);
+    });
 
     testWidgets('내장 펫을 바꿔도 가져온 펫 목록과 섞이지 않고 선택을 복원한다', (tester) async {
       final (pet, store) = await pumpMenu(tester);

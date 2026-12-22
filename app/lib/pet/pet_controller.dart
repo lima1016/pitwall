@@ -50,6 +50,10 @@ class PetController extends ChangeNotifier {
        _now = now ?? DateTime.now,
        _settings = store.load() {
     board.addListener(_onBoard);
+    final nowLocal = _now();
+    if (_inSeason(nowLocal)) {
+      _christmasEnd = Timer(_end.difference(nowLocal), _notify);
+    }
     _recompute();
     ready = _loaded = _start();
   }
@@ -75,6 +79,16 @@ class PetController extends ChangeNotifier {
 
   PetSettings _settings;
   PetSettings get settings => _settings;
+
+  // 이번 크리스마스에만 자동 적용한다. 기간 중 다시 켜도 26일에는 원래 모습으로 돌아간다.
+  static final _end = DateTime(2026, 12, 26);
+  static bool _inSeason(DateTime now) => !now.isBefore(DateTime(2026, 12, 22)) && now.isBefore(_end);
+  Timer? _christmasEnd;
+  bool get mongChristmas => _settings.mongChristmas ?? _inSeason(_now());
+
+  void setMongChristmas(bool value) {
+    _update(_settings.copyWith(mongChristmas: () => value == _inSeason(_now()) ? null : value));
+  }
 
   var _tracker = PetMoodTracker();
   PetMood _mood = PetMood.idle;
@@ -349,6 +363,7 @@ class PetController extends ChangeNotifier {
     _disposed = true;
     grip.dispose();
     approval.dispose();
+    _christmasEnd?.cancel();
     _doneTimer?.cancel();
     board.removeListener(_onBoard);
     super.dispose();

@@ -1526,6 +1526,9 @@ class EnStrings extends Strings {
   @override
   final petList = 'Pets';
   @override
+  final petMongChristmas = 'Mongi’s Christmas outfit';
+  @override
+  final petMongChristmasHint = 'Toggle the Santa hat, coat, snow and Christmas toys together.';
   @override
   final petMong = 'Mongi';
   @override
