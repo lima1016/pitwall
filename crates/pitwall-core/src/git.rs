@@ -43,6 +43,26 @@ pub fn calls_on_this_thread() -> u32 {
     CALLS.with(|c| c.get())
 }
 
+/// `f`를 `items`마다 동시에 부르고 차례대로 모은다. git을 하나씩 기다리면 느린 PC에서 그만큼 더해진다.
+/// 띄운 git 수는 부른 스레드에 더한다.
+pub(crate) fn parallel<I: Sync, T: Send>(items: &[I], f: impl Fn(&I) -> T + Sync) -> Vec<T> {
+    let f = &f;
+    std::thread::scope(|s| {
+        let running: Vec<_> = items
+            .iter()
+            .map(|i| s.spawn(move || (f(i), calls_on_this_thread())))
+            .collect();
+        running
+            .into_iter()
+            .map(|t| {
+                let (out, calls) = t.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
+                CALLS.with(|c| c.set(c.get().wrapping_add(calls)));
+                out
+            })
+            .collect()
+    })
+}
+
 /// 모든 git 실행이 거치는 곳. 물려받은 저장소 변수를 지우고,
 /// 시간 제한을 걸어 넘으면 프로세스를 죽인다.
 fn run_git(cmd: &mut Command, timeout: Duration) -> std::io::Result<Output> {
@@ -779,7 +799,7 @@ fn base_candidates(repo: &Path) -> Result<String, GitError> {
 }
 
 /// [`base_candidates`] 출력에서 [`default_base`] 순서대로 고른다.
-fn pick_default_base(out: &str) -> Option<String> {
+pub(crate) fn pick_default_base(out: &str) -> Option<String> {
     let mut refs = std::collections::HashSet::new();
     let mut head = None;
     for line in out.lines() {
