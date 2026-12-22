@@ -751,8 +751,13 @@ impl Launcher {
         let Ok(tag) = Uuid::parse_str(tag) else {
             return false;
         };
-        self.board
-            .with_review_target(conversation, tag, || self.ptys.write(tag, data).is_ok())
+        self.board.with_review_target(conversation, tag, || {
+            let ok = self.ptys.write(tag, data).is_ok();
+            if ok {
+                self.note_input(tag, data);
+            }
+            ok
+        })
     }
 
     pub fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<(), PtyAccessError> {
@@ -2942,6 +2947,20 @@ mod restart_tests {
     }
 
     #[test]
+    fn pasted_text_blocks_restart() {
+        let r = rig();
+        let (_, sid) = idle(&r, None);
+        write_exe(&r.exe, "version two is longer");
+        r.launcher
+            .input(&sid, b"\x1b[200~unsent prompt\x1b[201~")
+            .unwrap();
+        assert!(cands(&r).is_empty());
+        r.launcher.input(&sid, b"\r").unwrap();
+        assert_eq!(cands(&r), vec![sid]);
+        r.launcher.end_all();
+    }
+
+    #[test]
     fn recent_input_blocks_restart() {
         let r = rig();
         let (_, sid) = idle(&r, None);
@@ -2959,12 +2978,11 @@ mod restart_tests {
     #[test]
     fn dismiss_forgets_the_session() {
         let r = rig();
-        let (tag, sid) = idle(&r, None);
+        let (_, sid) = idle(&r, None);
         assert_eq!(r.launcher.restart_tracked(), 1);
         let _ = r.launcher.stop(&sid);
         r.launcher.dismiss(&sid).unwrap();
         assert_eq!(r.launcher.restart_tracked(), 0);
-        let _ = tag;
         r.launcher.end_all();
     }
 }

@@ -11,6 +11,7 @@ use uuid::Uuid;
 use crate::agent::Agent;
 use crate::launch::Launcher;
 use crate::session::{Session, SessionId, Status};
+use crate::team::delivery::{is_terminal_report, typing_after};
 
 /// 쉬는 세션이 이만큼 가만히 있으면(상태·입력 모두) 다시 켠다.
 pub const RESTART_QUIET: Duration = Duration::from_secs(60);
@@ -60,17 +61,14 @@ impl Tracked {
         }
     }
 
-    /// 사용자 입력 하나를 반영한다. 이스케이프 시퀀스(포커스·마우스)는 글자가 아니다.
+    /// 사용자 입력 하나를 반영한다. 터미널이 스스로 보낸 보고(포커스·마우스)는 입력이 아니다.
+    /// 쓰다 만 글 판단은 팀 전달과 같은 규칙(붙여넣기·지난 글 불러오기 포함).
     pub fn on_input(&mut self, data: &[u8], now: Instant) {
-        self.last_input = now;
-        if data.first() == Some(&0x1b) {
+        if data.is_empty() || is_terminal_report(data) {
             return;
         }
-        if data == b"\x03" || data.last() == Some(&b'\r') {
-            self.typed = false;
-        } else if !data.is_empty() {
-            self.typed = true;
-        }
+        self.last_input = now;
+        self.typed = typing_after(self.typed, data);
     }
 }
 
@@ -134,27 +132,30 @@ impl Launcher {
         now_i: Instant,
         quiet: Duration,
     ) -> Vec<SessionId> {
-        let mut map = self.restart.lock().unwrap_or_else(|e| e.into_inner());
-        if map.is_empty() {
-            return Vec::new();
-        }
         let sessions = self.board().sessions(None);
-        // 보드에서 사라진 세션의 기억은 여기서도 털어 낸다.
-        map.retain(|tag, _| sessions.iter().any(|s| s.origin.tag() == *tag));
+        // 잠금 안에서는 판단만 한다. stat은 놓은 뒤에.
+        let picked: Vec<(SessionId, PathBuf, Option<ExeStamp>)> = {
+            let mut map = self.restart.lock().unwrap_or_else(|e| e.into_inner());
+            if map.is_empty() {
+                return Vec::new();
+            }
+            // 보드에서 사라진 세션의 기억은 여기서도 털어 낸다.
+            map.retain(|tag, _| sessions.iter().any(|s| s.origin.tag() == *tag));
+            sessions
+                .iter()
+                .filter_map(|s| {
+                    let t = map.get(&s.origin.tag())?;
+                    eligible(s, t, now, now_i, quiet)
+                        .then(|| (s.id.clone(), t.exe.clone(), t.stamp))
+                })
+                .collect()
+        };
         let mut now_stamp: HashMap<PathBuf, Option<ExeStamp>> = HashMap::new();
         let mut out = Vec::new();
-        for s in &sessions {
-            let Some(t) = map.get(&s.origin.tag()) else {
-                continue;
-            };
-            if !eligible(s, t, now, now_i, quiet) {
-                continue;
-            }
-            let current = *now_stamp
-                .entry(t.exe.clone())
-                .or_insert_with(|| stamp(&t.exe));
-            if current.is_some() && current != t.stamp {
-                out.push(s.id.clone());
+        for (id, exe, launched) in picked {
+            let current = *now_stamp.entry(exe.clone()).or_insert_with(|| stamp(&exe));
+            if current.is_some() && current != launched {
+                out.push(id);
             }
         }
         out
@@ -189,13 +190,25 @@ mod tests {
         t.on_input(b"abc", now);
         assert!(t.typed);
         t.on_input(b"\x1b[I", now);
-        assert!(t.typed, "이스케이프는 그대로");
+        assert!(t.typed, "포커스 보고는 그대로");
         t.on_input(b"\r", now);
         assert!(!t.typed);
-        t.on_input(b"a", now);
+        t.on_input(b"\x1b[200~text\x1b[201~", now);
+        assert!(t.typed, "붙여넣기는 글자");
         t.on_input(b"\x03", now);
         assert!(!t.typed);
-        t.on_input(b"", now);
-        assert!(!t.typed);
+        t.on_input(b"\x1b[A", now);
+        assert!(t.typed, "위 화살표는 지난 글을 불러온다");
+    }
+
+    #[test]
+    fn terminal_reports_do_not_refresh_last_input() {
+        let t0 = Instant::now();
+        let mut t = Tracked::new(PathBuf::from("x"), false, t0);
+        let later = t0 + Duration::from_secs(30);
+        t.on_input(b"\x1b[I", later);
+        assert_eq!(t.last_input, t0);
+        t.on_input(b"\r", later);
+        assert_eq!(t.last_input, later);
     }
 }
