@@ -3,6 +3,7 @@
 mod accounts;
 mod api;
 pub mod auth;
+mod claude_update;
 mod codex_update;
 mod git_cache;
 mod instance;
@@ -577,6 +578,7 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
     );
     restore::spawn_recorder(board.clone(), restore.clone());
     state.restore = Some(restore);
+    claude_update::spawn(state.clone());
     state.jira.clone().spawn(state.clone());
     state.codex_update.clone().spawn(state.launcher.clone());
     // 신호가 오면 로그 → runtime.json 지우기 → 세션 프로세스 끝내기를 먼저 하고 연결 정리는 그 뒤
