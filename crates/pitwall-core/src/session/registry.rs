@@ -295,8 +295,8 @@ impl Board {
         self.ingest(kind, payload, tag, payload.to_event(kind), None, false, now)
     }
 
-    /// owned 터미널의 claude가 세션 hook(`--session`)으로 보낸 hook. 그 claude만 세션 hook을 가지므로
-    /// 새 id의 `SessionStart`는 source(`resume`·`fork` 포함)·지시 여부와 상관없이 그 탭을 옮긴다.
+    /// owned 터미널의 claude가 세션 hook(`--session`)으로 보낸 hook. 새 id의
+    /// `SessionStart`는 지시 여부와 상관없이 그 탭을 옮긴다(`resume`·`fork`·`clear`). `startup`은 첫 대화만 묶는다.
     /// 터미널이 세션의 기준이고 대화 id는 따라 바뀐다 (DESIGN.md 4.5).
     pub fn handle_terminal_hook(
         &self,
@@ -600,9 +600,40 @@ impl Board {
         {
             return None;
         }
+        // 끝난 것으로 보이지만 프로세스가 살아 있는 Claude 탭에 다른 대화의 hook이 왔다: 세션 안에서 띄운
+        // claude가 탭을 가져갔다 끝났거나 새 대화의 SessionStart가 사라졌다. 탭을 그 대화로 되돌린다.
+        let reviving = !matches!(kind, HookKind::SessionStart | HookKind::SessionEnd)
+            && tag.is_some_and(|tag| {
+                inner.sessions.values().any(|s| {
+                    s.origin.tag() == tag
+                        && s.agent == Agent::Claude
+                        && s.id != id
+                        && s.status == state::Status::Ended
+                        && s.exit_code.is_none()
+                })
+            });
         // owned 세션이 다른 id로 옮겨 간 뒤 옛 id로 늦게 온 hook (`/clear` 앞 세션의 SessionEnd 등).
         // SessionStart는 `/resume`으로 돌아온 것일 수 있어 받는다.
-        if tag.is_some() && kind != HookKind::SessionStart && inner.released.contains(&id) {
+        if tag.is_some()
+            && kind != HookKind::SessionStart
+            && !reviving
+            && inner.released.contains(&id)
+        {
+            return None;
+        }
+        // `startup`은 프로세스마다 처음 한 번이다. 이미 대화가 묶인 탭에 다른 id로 또 오면 그 세션 안에서
+        // 세션 hook 파일로 따로 띄운 claude다(tag를 물려받는다). 탭을 넘기지 않는다 (DESIGN.md 4.5).
+        if terminal
+            && payload.source.as_deref() == Some("startup")
+            && let Some(tag) = tag
+            && inner.sessions.values().any(|s| {
+                s.origin.tag() == tag
+                    && s.id != id
+                    && s.id != tag.to_string()
+                    && !s.status.is_terminal()
+                    && !s.conversation_ended
+            })
+        {
             return None;
         }
         // 끝난 프로세스의 늦은 시작은 같은 탭을 되살리거나 다른 대화로 옮길 수 없다.
@@ -615,12 +646,14 @@ impl Board {
         {
             return None;
         }
+        // 대화만 끝나고 터미널은 남는 끝: Codex는 늘, Claude는 `/clear`·`/resume`.
+        let switching = matches!(payload.reason.as_deref(), Some("clear" | "resume"));
         if kind == HookKind::SessionEnd
             && let Some(s) = inner.sessions.get_mut(&id)
-            && s.agent == Agent::Codex
+            && (s.agent == Agent::Codex || switching)
         {
             if !s.status.is_terminal() && tag.is_none_or(|t| t == s.origin.tag()) {
-                s.codex_conversation_ended = true;
+                s.conversation_ended = true;
                 let gone =
                     Self::apply_event(&mut inner, &id, &SessionEvent::ConversationEnded, now);
                 inner.dirty.insert(id.clone());
@@ -654,7 +687,7 @@ impl Board {
                 return None;
             }
             // 늦게 도착한 도구 결과가 다음 대화로 넘어갈 수 있는 상태를 취소하지 않게 한다.
-            if s.codex_conversation_ended
+            if s.conversation_ended
                 && !matches!(kind, HookKind::SessionStart | HookKind::UserPromptSubmit)
             {
                 return None;
@@ -669,7 +702,10 @@ impl Board {
             Some(Self::rebind(&mut inner, tag?, &id, rebind_when)?)
         };
 
-        inner.sessions.get_mut(&id)?.codex_conversation_ended = false;
+        inner.sessions.get_mut(&id)?.conversation_ended = false;
+        if reviving {
+            Self::apply_event(&mut inner, &id, &SessionEvent::Started, now);
+        }
         // 늦게 온 도구 hook은 상태에서는 무시돼도 차례 기록에는 넣는다 (DESIGN.md 4.10).
         turn_record(inner.sessions.get_mut(&id)?, kind, payload);
         match &event {
@@ -756,7 +792,7 @@ impl Board {
             .filter(|s| {
                 when.clearing
                     || when.terminal
-                    || (when.starting && s.codex_conversation_ended)
+                    || (s.conversation_ended && (when.starting || s.agent == Agent::Claude))
                     || s.id == unbound
                     || s.status.is_terminal()
                     || (when.resuming && s.last_prompt.is_none())
@@ -984,7 +1020,7 @@ impl Board {
         let inner = self.lock();
         inner.sessions.get(id).is_some_and(|s| {
             s.origin.tag() == tag
-                && !s.codex_conversation_ended
+                && !s.conversation_ended
                 && !s.status.is_terminal()
                 && !s.status.is_waiting()
                 && (s.status != state::Status::Starting || id != tag.to_string())
@@ -2428,7 +2464,7 @@ mod tests {
         assert_eq!(s.status, Status::Idle);
         assert_eq!(
             (
-                s.codex_conversation_ended,
+                s.conversation_ended,
                 state::pending_request_id(&s).is_some()
             ),
             (true, false)
@@ -2934,6 +2970,80 @@ mod tests {
         let mut p = payload(session, cwd);
         p.source = Some(source.into());
         b.handle_terminal_hook(HookKind::SessionStart, &p, tag, Timestamp::now());
+    }
+
+    fn terminal_event(b: &Board, kind: HookKind, session: &str, cwd: &Path, tag: Uuid) {
+        b.handle_terminal_hook(kind, &payload(session, cwd), tag, Timestamp::now());
+    }
+
+    fn terminal_end(b: &Board, session: &str, cwd: &Path, tag: Uuid, reason: &str) {
+        let mut p = payload(session, cwd);
+        p.reason = Some(reason.into());
+        b.handle_terminal_hook(HookKind::SessionEnd, &p, tag, Timestamp::now());
+    }
+
+    /// 세션 안에서 세션 hook 파일로 띄운 claude(`--settings session-hooks.json`)는 tag를 물려받는다.
+    /// 그 `startup`이 탭을 가져가거나 그 끝이 탭을 끝내면 안 된다 (DESIGN.md 4.5).
+    #[test]
+    fn nested_claude_with_session_hooks_does_not_take_the_tab() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
+        // SessionStart가 사라져 첫 지시로 묶인 탭도 같다.
+        terminal_event(&b, HookKind::UserPromptSubmit, "outer", dir.path(), tag);
+        terminal_start(&b, "inner", dir.path(), tag, "startup");
+        assert_eq!(b.session_id_for_tag(tag).as_deref(), Some("outer"));
+        terminal_end(&b, "inner", dir.path(), tag, "other");
+        assert_eq!(session(&b, "outer").status, Status::Working);
+        terminal_event(&b, HookKind::Stop, "outer", dir.path(), tag);
+        assert_eq!(session(&b, "outer").status, Status::Idle);
+        assert_eq!(b.sessions(None).len(), 1);
+    }
+
+    /// 세션 안에서 띄운 claude가 `resume`으로 탭을 가져갔다 끝나도, 원래 claude의 다음 hook이 탭을 되찾는다.
+    #[test]
+    fn live_claude_takes_the_tab_back_after_a_nested_resume_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
+        terminal_start(&b, "outer", dir.path(), tag, "startup");
+        terminal_event(&b, HookKind::UserPromptSubmit, "outer", dir.path(), tag);
+        terminal_start(&b, "inner", dir.path(), tag, "resume");
+        terminal_end(&b, "inner", dir.path(), tag, "other");
+        terminal_event(&b, HookKind::PostToolUse, "outer", dir.path(), tag);
+        assert_eq!(b.session_id_for_tag(tag).as_deref(), Some("outer"));
+        assert_eq!(session(&b, "outer").status, Status::Working);
+
+        // 프로세스가 끝난 탭은 늦은 hook으로 되살리지 않는다.
+        b.process_exited(tag, true, Timestamp::now());
+        terminal_event(&b, HookKind::PostToolUse, "inner", dir.path(), tag);
+        assert_eq!(b.session_id_for_tag(tag).as_deref(), Some("outer"));
+        assert_eq!(session(&b, "outer").status, Status::Ended);
+    }
+
+    /// `/clear`·`/resume`의 `SessionEnd`는 대화만 끝낸다. 새 `SessionStart`가 사라져도 탭은 살아 있고,
+    /// 새 대화의 첫 hook이 탭을 옮긴다 (DESIGN.md 4.5).
+    #[test]
+    fn conversation_switch_end_keeps_the_tab_alive_without_a_start() {
+        for reason in ["clear", "resume"] {
+            let dir = tempfile::tempdir().unwrap();
+            let b = board(dir.path());
+            let tag = Uuid::new_v4();
+            b.register_owned(tag, dir.path().to_owned(), None, Timestamp::now());
+            terminal_start(&b, "first", dir.path(), tag, "startup");
+            terminal_event(&b, HookKind::UserPromptSubmit, "first", dir.path(), tag);
+            terminal_event(&b, HookKind::Stop, "first", dir.path(), tag);
+            terminal_end(&b, "first", dir.path(), tag, reason);
+            assert_eq!(session(&b, "first").status, Status::Idle, "{reason}");
+            terminal_event(&b, HookKind::UserPromptSubmit, "second", dir.path(), tag);
+            assert_eq!(b.session_id_for_tag(tag).as_deref(), Some("second"));
+            assert_eq!(session(&b, "second").status, Status::Working, "{reason}");
+            // 진짜 종료는 그대로 끝난다.
+            terminal_end(&b, "second", dir.path(), tag, "prompt_input_exit");
+            assert_eq!(session(&b, "second").status, Status::Ended, "{reason}");
+        }
     }
 
     /// 세션 hook(그 터미널의 claude)에서 온 시작은 지시를 받은 뒤의 `/resume`·fork여도 탭이 따라간다.

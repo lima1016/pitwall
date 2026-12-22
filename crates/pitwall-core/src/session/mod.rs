@@ -102,11 +102,8 @@ pub struct Session {
     #[serde(skip)]
     pub(crate) resuming: Option<SessionId>,
     /// 터미널이 살아 있는 동안 대화 종료 직후의 새 시작만 같은 탭에 연결한다.
-    #[serde(
-        rename = "conversation_ended",
-        skip_serializing_if = "std::ops::Not::not"
-    )]
-    pub(super) codex_conversation_ended: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) conversation_ended: bool,
     /// 운영체제 종료 코드. 종료 확인 자체가 실패하면 -1.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i64>,
@@ -139,7 +136,7 @@ impl Session {
             late_guard_at: None,
             resuming: None,
             answered: None,
-            codex_conversation_ended: false,
+            conversation_ended: false,
             exit_code: None,
         }
     }
