@@ -417,6 +417,32 @@ void main() {
       expect(server.gets, isNot(contains(cleanableUrl)));
     });
 
+    test('정리 목록을 받았을 때 같은 폴더에 살아 있는 owned 세션이 있으면 묻지 않는다', () async {
+      final c = await connected();
+      cleanable(['C:/git/app-monza']);
+      server.push({'type': 'session.upserted', 'session': inWorktree('working')});
+      await until(() => c.board.sessions.isNotEmpty);
+      // 늦은 session.restarted: 새 세션은 먼저 떠 있다.
+      server.push({'type': 'session.upserted', 'session': inWorktree('stopped')});
+      server.push({'type': 'session.upserted', 'session': inWorktree('starting', tag: 'tag-n')});
+      await until(() => server.gets.contains(cleanableUrl), what: 'cleanable');
+      await settle();
+      expect(c.cleanupOffer, isNull);
+    });
+
+    test('안내가 뜬 뒤 session.restarted가 오면 안내를 거두고 다음에 다시 묻는다', () async {
+      final c = await connected();
+      cleanable(['C:/git/app-monza']);
+      server.push({'type': 'session.upserted', 'session': inWorktree('working')});
+      server.push({'type': 'session.upserted', 'session': inWorktree('stopped')});
+      await until(() => c.cleanupOffer != null, what: 'offer');
+      server.push({'type': 'session.upserted', 'session': inWorktree('starting', tag: 'tag-n')});
+      server.push({'type': 'session.restarted', 'old_tag': 'tag-w', 'new_tag': 'tag-n'});
+      await until(() => c.cleanupOffer == null, what: 'offer cleared');
+      server.push({'type': 'session.upserted', 'session': inWorktree('stopped', tag: 'tag-n')});
+      await until(() => c.cleanupOffer != null, what: 'asked again');
+    });
+
     test('옮겨 가지 않은 stopped 세션은 교체 틈 뒤에 묻는다', () async {
       final c = await connected();
       c.ownedSwapGraceOverride = const Duration(milliseconds: 300);

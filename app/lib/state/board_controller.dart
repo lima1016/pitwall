@@ -955,7 +955,10 @@ class BoardController extends ChangeNotifier {
       return; // 판단할 수 없으면 묻지 않는다.
     }
     final key = pathKey(s.workspace);
-    if (!paths.any((p) => pathKey(p) == key) || !_cleanupAsked.add(key)) return;
+    if (!paths.any((p) => pathKey(p) == key)) return;
+    // 그 폴더에서 owned 세션이 아직 돈다(새 버전 적용으로 다시 뜬 세션 등): 묻지 않는다.
+    if (board.sessions.any((x) => x.isOwned && !x.status.isFinished && pathKey(x.workspace) == key)) return;
+    if (!_cleanupAsked.add(key)) return;
     final parts = s.workspace.split(RegExp(r'[\\/]')).where((p) => p.isNotEmpty);
     final branch = s.branch;
     final label = branch != null && branch.isNotEmpty ? branch : (parts.isEmpty ? s.workspace : parts.last);
@@ -2477,6 +2480,15 @@ class BoardController extends ChangeNotifier {
     _swapTimers.remove(from)?.cancel();
     _closedSwapTimers.remove(from)?.cancel();
     _cleanupWaits.remove(from)?.cancel(); // 다시 뜬 세션의 worktree는 그대로 쓴다
+    // 옮기기 전에 이미 뜬 정리 안내는 거둔다. 새 세션이 끝날 때 다시 묻는다.
+    if (_cleanupOffer case final o?) {
+      final key = pathKey(o.path);
+      final moved = [board.byKey(from) ?? _tabSeen[from], board.byKey(to)];
+      if (moved.any((x) => x != null && pathKey(x.workspace) == key)) {
+        _cleanupOffer = null;
+        _cleanupAsked.remove(key);
+      }
+    }
     _tabSeen.remove(from);
     if (_diffReviews.remove(from) case final r?) {
       _diffReviews[to] = r;
