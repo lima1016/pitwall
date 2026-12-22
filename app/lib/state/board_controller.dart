@@ -2496,6 +2496,7 @@ class BoardController extends ChangeNotifier {
     }
     if (_closedTabs.remove(from)) {
       if (_focusKey != to) _dropTab(to);
+      _notify(); // 거둔 정리 안내를 바로 내린다
       return;
     }
     final created = board.byKey(to);

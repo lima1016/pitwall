@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/client.dart';
 import 'package:pitwall_app/api/launch_types.dart';
 import 'package:pitwall_app/api/runtime.dart';
+import 'package:pitwall_app/api/types.dart' show SessionRestarted;
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/board_state.dart';
 import 'package:pitwall_app/i18n/strings.dart';
@@ -441,6 +442,25 @@ void main() {
       await until(() => c.cleanupOffer == null, what: 'offer cleared');
       server.push({'type': 'session.upserted', 'session': inWorktree('stopped', tag: 'tag-n')});
       await until(() => c.cleanupOffer != null, what: 'asked again');
+    });
+
+    test('닫은 탭이 옮겨 가도 거둔 안내를 바로 알린다', () async {
+      final c = await connected();
+      cleanable(['C:/git/app-monza']);
+      server.push({'type': 'session.upserted', 'session': inWorktree('working')});
+      await until(() => c.board.sessions.isNotEmpty);
+      c.hideTab('tag-w');
+      server.push({'type': 'session.upserted', 'session': inWorktree('stopped')});
+      await until(() => c.cleanupOffer != null, what: 'offer');
+      var clearedSeen = false;
+      c.addListener(() => clearedSeen |= c.cleanupOffer == null);
+      server.push({'type': 'session.upserted', 'session': inWorktree('starting', tag: 'tag-n')});
+      await until(() => c.board.byKey('tag-n') != null, what: 'new session');
+      await settle(); // 앞 이벤트로 미뤄 둔 알림이 다 나간 뒤
+      clearedSeen = false;
+      c.debugApplyLive(const SessionRestarted('tag-w', 'tag-n'));
+      expect(c.cleanupOffer, isNull);
+      expect(clearedSeen, isTrue, reason: '듣는 쪽이 안내가 사라진 것을 바로 안다');
     });
 
     test('옮겨 가지 않은 stopped 세션은 교체 틈 뒤에 묻는다', () async {
