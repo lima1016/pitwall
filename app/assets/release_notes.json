@@ -4,8 +4,7 @@
     "date": "2026-12-22",
     "features": [
       { "head": true, "ko": "12월 25일까지 몽이가 산타 옷을 입고 눈밭에서 놉니다. 펫 메뉴에서 바꿀 수 있습니다.", "en": "Mongi wears a Santa coat and plays in the snow until December 25. Switch it in the pet menu." },
-      { "head": true, "ko": "Codex 세션이 모두 끝나면 Codex CLI를 자동으로 업데이트합니다(설정에서 켭니다).", "en": "Update the Codex CLI automatically once all Codex sessions end (turn it on in Settings)." },
-      { "ko": "Claude Code가 새 버전으로 바뀌면 쉬는 세션을 같은 대화로 다시 띄워 새 버전을 씁니다.", "en": "When Claude Code updates, idle sessions restart in the same conversation on the new version." }
+      { "head": true, "ko": "Codex 세션이 모두 끝나면 Codex CLI를 자동으로 업데이트합니다(설정에서 켭니다).", "en": "Update the Codex CLI automatically once all Codex sessions end (turn it on in Settings)." }
     ],
     "fixes": [
       { "ko": "Claude가 돌고 있는데 세션이 끝났다고 나오던 문제를 고쳤습니다.", "en": "Fixed sessions shown as ended while Claude was still running." },
