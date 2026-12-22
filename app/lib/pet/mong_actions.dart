@@ -195,7 +195,7 @@ extension _MongActions on _Mong {
     final edges = motion == MongMotion.plush || motion == MongMotion.roll || motion == MongMotion.ball
         ? const [0.0, 358.0, 717.0, 1073.0, 1448.0]
         : const [0.0, 358.0, 717.0, 1094.0, 1448.0];
-    final src = Rect.fromLTRB(edges[col], rows[row], edges[col + 1], rows[row + 1]);
+    final src = winter?.cell(motion, col) ?? Rect.fromLTRB(edges[col], rows[row], edges[col + 1], rows[row + 1]);
 
     _shadow(pose.shift, pose.lift);
     c.save();
@@ -205,7 +205,6 @@ extension _MongActions on _Mong {
     } else {
       _without(src, cut);
     }
-    winter?.dress(motion, col);
     c.restore();
     _foreground(sheet, col, t);
   }
@@ -346,7 +345,6 @@ extension _MongActions on _Mong {
     c.rotate(-.03 * sin(2 * pi * t / .575));
     c.translate(-sealX, -sealY);
     _paint(src);
-    winter?.dress(MongMotion.delivery, k);
     c.restore();
   }
 

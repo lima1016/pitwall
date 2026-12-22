@@ -15,12 +15,14 @@ extension _MongProps on _Mong {
     c.restore();
   }
 
-  static const _disc = Rect.fromLTRB(254, 757, 348, 811);
-  static const _secondDisc = Rect.fromLTRB(619, 733, 713, 793);
+  Rect get _disc => winter == null ? const Rect.fromLTRB(254, 757, 348, 811) : const Rect.fromLTRB(252, 753, 352, 815);
+  Rect get _secondDisc => winter == null ? const Rect.fromLTRB(619, 733, 713, 793) : const Rect.fromLTRB(618, 730, 713, 797);
 
-  static const _ball = Rect.fromLTRB(255, 962, 337, 1044);
-  static const _pawBall = Offset(655, 1003);
-  static const _heldBall = Offset(1295, 1010);
+  static const _normalBall = Rect.fromLTRB(255, 962, 337, 1044);
+  static const _santaBall = Rect.fromLTRB(254, 967, 342, 1055);
+  Rect get _ball => winter == null ? _normalBall : _santaBall;
+  Offset get _pawBall => winter == null ? const Offset(655, 1003) : const Offset(657, 1011);
+  Offset get _heldBall => winter == null ? const Offset(1295, 1010) : const Offset(1291, 1016);
 
   void _poseWithProps(MongMotion motion, int col, Rect src, double t) {
     switch (motion) {
@@ -41,15 +43,17 @@ extension _MongProps on _Mong {
       case MongMotion.horn when col == 2:
         _horn(src, t);
       case MongMotion.ball when col == 1 && t > 1.8:
-        _without(src, Path()..addOval(Rect.fromCircle(center: _pawBall, radius: 42)));
+        _without(src, Path()..addOval(Rect.fromCircle(center: _pawBall, radius: winter == null ? 42 : 46)));
       case MongMotion.ball when col == 2:
-        _without(src, Path()..addOval(Rect.fromCircle(center: const Offset(1013, 966), radius: 43)));
+        final ball = winter == null
+            ? Rect.fromCircle(center: const Offset(1013, 966), radius: 43)
+            : Rect.fromCircle(center: const Offset(1015, 968), radius: 48);
+        _without(src, Path()..addOval(ball));
       case MongMotion.frisbee when col < 2:
         _without(src, Path()..addRect(col == 0 ? _disc : _secondDisc));
       default:
         _paint(src);
     }
-    winter?.toys(motion, col, t);
     if (motion == MongMotion.read) {
       // 원화에 그려진 책장 앞뒤로만 종이를 넘긴다.
       if (col == 1 && t > .91) _page(554, .27 * _ease(t, .906, 1.157));
@@ -118,12 +122,7 @@ extension _MongProps on _Mong {
     c.translate(center.dx, center.dy);
     c.rotate(tilt);
     c.scale(scale);
-    if (winter != null && src == _ball) {
-      winter!.peppermint(Offset.zero);
-    } else {
-      c.drawImageRect(image, src, src.shift(-src.center), ink);
-      if (src == _disc) winter?.disc(const Offset(0, -3), -.34);
-    }
+    c.drawImageRect(image, src, src.shift(-src.center), ink);
     c.restore();
   }
 
@@ -155,7 +154,6 @@ extension _MongProps on _Mong {
     c.translate(-pivot.dx, -pivot.dy);
     c.clipPath(moving);
     _paint(src);
-    if (moving == _rabbit) winter?.bunny(2);
     c.restore();
     if (foreground != null) {
       c.save();

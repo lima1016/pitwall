@@ -48,14 +48,20 @@ Future<ui.Image> _placeholder() async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  test('크리스마스에는 몽이의 모든 자세와 연결 장면에 트리와 모자를 하나씩만 그린다', () async {
+  test('크리스마스에는 모든 자세와 연결 장면에서 산타 원화와 눈밭만 그린다', () async {
     final original = await _placeholder();
     final decorations = await _placeholder();
     final clock = ValueNotifier(0.0);
     addTearDown(clock.dispose);
     for (final motion in MongMotion.values) {
       final sheet = MongSheet(motion);
-      final steps = MongSheet.timeline(motion, continuing: sheet.mood != PetMood.done);
+      final steps = MongSheet.timeline(motion, continuing: sheet.mood != PetMood.done, christmas: true);
+      for (final step in steps) {
+        expect(step.sheet.originals, everyElement(startsWith('assets/pets/mong-santa')));
+        for (final asset in step.sheet.originals) {
+          expect(File(asset).existsSync(), isTrue, reason: asset);
+        }
+      }
       final painter = CrewPainter(
         pet: BuiltinPet.mong,
         mood: sheet.mood,
@@ -76,12 +82,9 @@ void main() {
             .where((args) => args.first == decorations)
             .map((args) => (args[1] as Rect).center);
         final reason = '${motion.name} $frame번째 장';
-        expect(sprites.where((p) => p.dx < 627 && p.dy < 627), hasLength(1), reason: reason);
-        expect(sprites.where((p) => p.dx < 627 && p.dy > 627), hasLength(1), reason: reason);
-        if (motion == MongMotion.ball && frame == 56) {
-          expect(sprites.any((p) => p.dx > 627 && p.dy > 627), isTrue, reason: '튀어 오른 사탕 공');
-          expect(sprites.any((p) => p.dx > 627 && p.dy < 627), isTrue, reason: '공중에서도 목도리 유지');
-        }
+        expect(sprites, hasLength(1), reason: '옷을 위에 덧그리지 않는다. $reason');
+        expect(canvas.invocations.any((call) => call.invocation.memberName == #drawImageRect &&
+            call.invocation.positionalArguments.first == original), isTrue, reason: reason);
       }
     }
   });

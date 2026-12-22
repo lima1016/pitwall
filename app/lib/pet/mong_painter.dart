@@ -46,8 +46,11 @@ class _Mong {
     } else if (done) {
       c.rotate(-.045 * flight + .022 * _pulse(t - .92, .17));
     }
-    c.drawImageRect(image, src, src.shift(-feet), ink);
-    winter?.still(mood, feet - src.topLeft, open);
+    if (winter == null) {
+      c.drawImageRect(image, src, src.shift(-feet), ink);
+    } else {
+      winter!.still(image, mood, open || smile);
+    }
     c.restore();
     if (done) {
       celebrate(t);
@@ -106,9 +109,12 @@ class _Mong {
     c.save();
     c.translate(320 + 5 * tap, 562);
     c.rotate(.005 * sin(phase * 2) + .029 * tap - .036 * peek);
-    c.scale(.38);
-    c.drawImage(image, const Offset(-605, -1230), ink);
-    winter?.still(PetMood.waiting, const Offset(605, 1230), false);
+    if (winter == null) {
+      c.scale(.38);
+      c.drawImage(image, const Offset(-605, -1230), ink);
+    } else {
+      winter!.still(image, PetMood.waiting, false);
+    }
     c.restore();
     for (final beat in const [.87, 1.4]) {
       final f = (q - beat + .04) / .38;

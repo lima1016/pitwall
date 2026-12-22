@@ -48,7 +48,9 @@ class _MongPlayerState extends State<MongPlayer> {
     _plan();
   }
 
-  void _plan() => _steps = MongSheet.timeline(widget.motion, continuing: widget.continuing);
+  void _plan() => _steps = MongSheet.timeline(
+    widget.motion, continuing: widget.continuing, christmas: widget.christmas != null,
+  );
 
   Set<String> get _needed => {for (final step in _steps) ...step.sheet.originals};
 
@@ -64,7 +66,8 @@ class _MongPlayerState extends State<MongPlayer> {
   @override
   void didUpdateWidget(MongPlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.motion != oldWidget.motion || widget.continuing != oldWidget.continuing) {
+    if (widget.motion != oldWidget.motion || widget.continuing != oldWidget.continuing ||
+        (widget.christmas == null) != (oldWidget.christmas == null)) {
       _plan();
       _resolve();
     }

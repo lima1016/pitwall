@@ -98,7 +98,7 @@ final figure = find.byKey(const ValueKey('pet-figure'));
 final bubble = find.byKey(const ValueKey('pet-bubble'));
 
 void main() {
-  test('내장 펫 두 마리의 상태별 원화와 몽이 장식 한 장만 앱에 포함한다', () {
+  test('몽이의 산타 옷 원화는 평상복 원화와 따로 둔다', () {
     expect(BuiltinPet.values, [BuiltinPet.mong, BuiltinPet.somi]);
     final files = Directory('assets/pets').listSync().whereType<File>().map((file) => file.uri.pathSegments.last);
     expect(files.where((name) => name.endsWith('.png')), unorderedEquals([
@@ -106,6 +106,8 @@ void main() {
         for (final mood in PetMood.values) '${pet.name}-${mood.name}.png',
       for (final mood in PetMood.values) 'mong-actions-${mood.name}.png',
       'mong-christmas.png',
+      'mong-santa.png',
+      for (final mood in PetMood.values) 'mong-santa-${mood.name}.png',
     ]));
   });
 

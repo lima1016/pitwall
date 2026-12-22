@@ -23,6 +23,7 @@ import '../ui/frame_cost.dart';
 import 'crew_painter.dart';
 import 'mong_motion.dart';
 import 'mong_player.dart';
+import 'mong_sheet.dart';
 import 'pet_affine.dart';
 import 'pet_anim.dart';
 import 'pet_mood.dart';
@@ -39,9 +40,10 @@ Widget crewPicture(
   bool christmas = false,
 }) {
   final motion = pet == BuiltinPet.mong && clock != null ? mongMotion : null;
-  final name = motion?.row == null ? pet.name : 'mong-actions';
-  final asset = 'assets/pets/$name-${mood.name}.png';
   Widget picture(ui.Image? decorations) {
+    final asset = pet == BuiltinPet.mong
+        ? MongSheet.asset(mood, action: motion?.row != null, christmas: decorations != null)
+        : 'assets/pets/${pet.name}-${mood.name}.png';
     final original = Image.asset(
       asset,
       width: size,
@@ -60,7 +62,7 @@ Widget crewPicture(
           ),
         );
       },
-      errorBuilder: (_, _, _) => SizedBox.square(dimension: size),
+      errorBuilder: (_, _, _) => decorations != null ? picture(null) : SizedBox.square(dimension: size),
     );
     if (motion == null || clock == null) return original;
     return MongPlayer(

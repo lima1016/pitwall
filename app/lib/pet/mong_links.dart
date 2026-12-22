@@ -24,6 +24,13 @@ class _MongLinkPainter {
     ..lineTo(343, 558)
     ..lineTo(258, 589)
     ..close();
+  static final _santaPen = Path()
+    ..moveTo(196, 647)
+    ..lineTo(355, 609)
+    ..lineTo(391, 618)
+    ..lineTo(363, 630)
+    ..lineTo(201, 667)
+    ..close();
   static final _pen = Path()
     ..moveTo(213, 224)
     ..lineTo(295, 202)
@@ -71,7 +78,8 @@ class _MongLinkPainter {
     ..lineTo(348, 676)
     ..lineTo(348, 704)
     ..close();
-  static final _ballCut = Path()..addOval(Rect.fromCircle(center: _MongProps._ball.center, radius: 42));
+  static final _ballCut = Path()..addOval(Rect.fromCircle(center: _MongProps._normalBall.center, radius: 42));
+  static final _santaBallCut = Path()..addOval(Rect.fromCircle(center: _MongProps._santaBall.center, radius: 46));
 
   void paint(Canvas c, MongLink link, double t) {
     final from = link.from, to = link.to;
@@ -113,19 +121,27 @@ class _MongLinkPainter {
       c.translate(x, y);
       c.rotate(angle);
       c.scale(scale);
+      if (base && winter != null) {
+        // 연필을 문 산타 원화는 두 번째 줄에 있다.
+        c.translate(-294, -639);
+        c.clipPath(_santaPen);
+        still._paint(_santaPen.getBounds());
+        c.restore();
+        return;
+      }
       c.translate(-center.dx, -center.dy);
       c.clipPath(path);
       (base ? still : actor)._paint(path.getBounds());
-      if (path == _toy) winter?.bunny(0);
-      if (path == _MongTap._bellShape) winter?.bell(0);
       c.restore();
     }
 
+    final ballCut = winter == null ? _ballCut : _santaBallCut;
+    final bellClear = winter == null ? _bellClear : _MongTap._santaBell;
     switch (link) {
       case MongLink.ball:
         final p = ease(-.17, .53), d = bump(-.16, .26);
         if (t < .065) {
-          draw(from, min(end, 4.59), cut: _ballCut, x: -34 * d, tilt: -.095 * d, h: 7 * d);
+          draw(from, min(end, 4.59), cut: ballCut, x: -34 * d, tilt: -.095 * d, h: 7 * d);
         } else {
           draw(
             to,
@@ -135,7 +151,7 @@ class _MongLinkPainter {
             h: -4 * (1 - ease(.065, .4)),
           );
         }
-        actor._flight(_MongProps._ball, Offset(458 - 530 * p, 512 + 20 * bump(-.15, .48)), -9 * p, 1.35);
+        actor._flight(actor._ball, Offset(458 - 530 * p, 512 + 20 * bump(-.15, .48)), -9 * p, 1.35);
       case MongLink.roll:
         // 구른 뒤 다시 고개를 드는 자세를 생략하고 눈을 감은 채 잠든다.
         final p = ease(-.86, .66), q = ease(-.59, -.06);
@@ -177,9 +193,9 @@ class _MongLinkPainter {
           draw(from, end, h: -5 * p, tilt: .03 * p, k: 1 - .02 * p);
         } else {
           if (t < .22) {
-            draw(to, start, cut: _ballCut, tilt: -.056 * h, x: 27 * h, h: 4 * h);
+            draw(to, start, cut: ballCut, tilt: -.056 * h, x: 27 * h, h: 4 * h);
             final u = ease(-.27, .22);
-            actor._flight(_MongProps._ball, Offset(731 - 273 * u, 512 - 12 * _jump(t, -.19, .16)), -5 * (u - 1), 1.35);
+            actor._flight(actor._ball, Offset(731 - 273 * u, 512 - 12 * _jump(t, -.19, .16)), -5 * (u - 1), 1.35);
           } else {
             draw(to, start);
           }
@@ -262,7 +278,7 @@ class _MongLinkPainter {
           if (t < .133) {
             draw(MongMotion.bark, .39, x: -8 * p, tilt: -.037 * h, k: .946 + .054 * p);
           } else if (t < .34) {
-            draw(MongMotion.bell, 0, cut: _bellClear, tilt: .038 * h, x: 5 * (1 - p));
+            draw(MongMotion.bell, 0, cut: bellClear, tilt: .038 * h, x: 5 * (1 - p));
             final v = ease(.14, .344);
             prop(_pen, const Offset(300, 211), -106 + 470 * v, 462 - 120 * v, .63 * (v - 1), scale: 1, base: true);
           } else {
@@ -283,15 +299,15 @@ class _MongLinkPainter {
         if (t < -.25) {
           draw(from, end, tilt: -.086 * p, x: -15 * p);
         } else if (t < .22) {
-          draw(to, start, cut: _bellClear, tilt: .055 * d, x: -7 * d);
+          draw(to, start, cut: bellClear, tilt: .055 * d, x: -7 * d);
         } else {
           draw(to, start);
         }
         if (t < .22) {
           final q = ease(-.57, .22);
           prop(
-            _MongTap._bellShape,
-            const Offset(281, 653),
+            winter == null ? _MongTap._bellShape : _MongTap._santaBell,
+            Offset(winter == null ? 281 : 270, 653),
             737 - 272 * q,
             507 - 59 * bump(-.57, .07) - 10 * bump(.07, .22),
             -.38 * (1 - q),
@@ -315,7 +331,7 @@ class _MongLinkPainter {
         if (t < -.22) {
           draw(from, end, tilt: .06 * v);
         } else if (t < -.027) {
-          draw(MongMotion.bell, 0, cut: _bellClear, tilt: .072 * v);
+          draw(MongMotion.bell, 0, cut: bellClear, tilt: .072 * v);
         } else {
           draw(to, start, tilt: -.025 * v, x: 8 * v);
         }
