@@ -488,9 +488,12 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
     await _json('GET', '/api/projects/${_seg(projectId)}/files/content', null, {'root': root, 'path': path}),
   );
 
+  /// git을 여러 번 띄우는 읽기. git 하나에 1초가 드는 PC가 있고, 서버는 같은 폴더의 앞 읽기가 끝나기를 기다린다.
+  static const _gitRead = Duration(seconds: 30);
+
   /// 기준 대비 바뀐 파일 (M6.2). [base] null = 자동, `HEAD` = 커밋 안 한 것만.
   Future<DiffList> diff(String projectId, String root, {String? base}) async => DiffList.parse(
-    await _json('GET', '/api/projects/${_seg(projectId)}/diff', null, {'root': root, 'base': ?base}),
+    await _json('GET', '/api/projects/${_seg(projectId)}/diff', null, {'root': root, 'base': ?base}, _gitRead),
   );
 
   /// 파일 하나의 diff (M6.2).
@@ -508,7 +511,7 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
 
   /// 브랜치·올릴 원격·앞섬·진행 중인 merge와 충돌·커밋 안 된 파일.
   Future<ShipState> ship(String projectId, String root) async =>
-      ShipState.parse(await _json('GET', '/api/projects/${_seg(projectId)}/ship', null, {'root': root}));
+      ShipState.parse(await _json('GET', '/api/projects/${_seg(projectId)}/ship', null, {'root': root}, _gitRead));
 
   /// 고른 파일만 커밋. 실패 코드는 [ApiException.serverMessage](`not_changed`·`in_progress`·`failed` 등).
   /// commit hook을 기다리므로 길게 둔다.

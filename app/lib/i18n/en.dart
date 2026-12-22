@@ -627,6 +627,8 @@ class EnStrings extends Strings {
   @override
   final filesNotWorktree = "This session's working folder is not a worktree of this project.";
   @override
+  final diffLoadFailed = 'Could not read the changes.';
+  @override
   String filesLoadFailed(String m) => 'Could not read the file list: $m';
   @override
   final filesTruncated = 'Too many files: only the first 20,000 are shown.';

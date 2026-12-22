@@ -622,6 +622,8 @@ class KoStrings extends Strings {
   @override
   final filesNotWorktree = '이 세션의 작업 위치는 이 프로젝트의 worktree가 아닙니다.';
   @override
+  final diffLoadFailed = '바뀐 내용을 읽지 못했습니다.';
+  @override
   String filesLoadFailed(String m) => '파일 목록을 읽지 못했습니다: $m';
   @override
   final filesTruncated = '파일이 많아 20,000개까지만 보입니다.';

@@ -1491,6 +1491,29 @@ void main() {
         expect(c.diffCalls.length, before + 1);
       });
 
+      testWidgets('diff를 못 읽으면 한 줄로 알리고, 다시 읽으면 지운다. 옛 서버(404)는 알리지 않는다', (tester) async {
+        final c = await pumpDiff(tester);
+        final line = find.text(ko.diffLoadFailed);
+        Future<void> finish() async {
+          c.debugApplyLive(SessionUpserted(session('obsa1111', status: Status.working)));
+          await settle(tester);
+          c.debugApplyLive(SessionUpserted(session('obsa1111', status: Status.idle)));
+          await settle(tester);
+        }
+
+        expect(line, findsNothing);
+        c.onDiff = (root, base) async => throw TimeoutException('response_timeout');
+        await finish();
+        expect(line, findsOneWidget);
+        c.onDiff = (root, base) async => diffList(base: 'origin/develop');
+        await finish();
+        expect(line, findsNothing);
+        c.onDiff = (root, base) async => throw const ApiException(404, null);
+        await finish();
+        expect(line, findsNothing);
+        expectClean(tester);
+      });
+
       testWidgets('파일을 누르면 그 세션의 리뷰 화면을 연다', (tester) async {
         final c = await pumpDiff(tester);
         await tester.tap(toggle);

@@ -297,6 +297,7 @@ abstract class Strings {
   String filesCurrent(String name);
   String get filesNotWorktree;
   String filesLoadFailed(String m);
+  String get diffLoadFailed;
   String get filesTruncated;
   String get filesEmpty;
   String get filesSearchHint;
