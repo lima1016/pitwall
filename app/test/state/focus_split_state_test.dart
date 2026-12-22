@@ -329,6 +329,30 @@ void main() {
       expect(c.focusKey, 't2');
     });
 
+    test('restarted 뒤 다른 upsert가 와도 옛 tag 탭은 다시 붙지 않는다', () {
+      final c = controller([s('a'), s('o1', tag: 't1')]);
+      c.openSession(at(c, 'a'));
+      c.dropTab(c.split!.activeId, at(c, 't1'), DropEdge.right);
+      c.debugApplyLive(SessionUpserted(s('n1', tag: 't2')));
+      final tabs = c.split!.allKeys.length - 1; // 옛·새 탭이 하나로 합쳐진다
+      c.debugApplyLive(const SessionRestarted('t1', 't2'));
+      void check() {
+        expect(c.split!.paneOf('t1'), isNull);
+        expect(c.split!.paneOf('t2'), isNotNull);
+        expect(c.split!.allKeys.length, tabs);
+      }
+
+      check();
+      c.debugApplyLive(SessionUpserted(s('n1', tag: 't2')));
+      check();
+      c.debugApplyLive(SessionUpserted(s('x', tag: 'tx')));
+      expect(c.split!.paneOf('t1'), isNull);
+      c.debugApplyLive(const SessionRemoved('o1'));
+      expect(c.split!.paneOf('t1'), isNull);
+      expect(c.split!.paneOf('t2'), isNotNull);
+      expect(c.focusKey, 't2');
+    });
+
     test('closed tab stays closed after restart', () {
       final c = controller([s('a'), s('o1', tag: 't1')]);
       c.openSession(at(c, 'a'));

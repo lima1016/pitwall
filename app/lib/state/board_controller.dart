@@ -293,7 +293,7 @@ class BoardController extends ChangeNotifier {
     final layout = SplitLayout.fromJson(saved, projectId: projectId) ?? SplitLayout(projectId: projectId);
     layout.prune((k) => _keepsTab(k) && !_closedTabs.contains(k));
     for (final s in board.sessions) {
-      if (s.projectId == projectId && !_closedTabs.contains(s.key)) layout.add(s.key);
+      if (s.projectId == projectId && !_closedTabs.contains(s.key) && !_movedFrom.contains(s.key)) layout.add(s.key);
     }
     for (final k in layout.allKeys) {
       if (board.byKey(k) case final s?) _tabSeen[k] = s;
@@ -365,7 +365,9 @@ class BoardController extends ChangeNotifier {
     Session? movedFocus;
     for (final layout in [..._layouts.values]) {
       for (final s in board.sessions) {
-        if (s.projectId == layout.projectId && !_closedTabs.contains(s.key)) layout.add(s.key);
+        if (s.projectId == layout.projectId && !_closedTabs.contains(s.key) && !_movedFrom.contains(s.key)) {
+          layout.add(s.key);
+        }
       }
       final gone = <String>[];
       for (final key in [...layout.allKeys]) {
@@ -1130,7 +1132,7 @@ class BoardController extends ChangeNotifier {
               return;
             }
           case SessionRestarted():
-            if (snapshot != null) return; // 스냅샷은 이미 옮겨진 모습이다
+            if (snapshot != null) return; // 드문 경우: 이때는 탭을 옮기지 않는다
           case SessionRemoved(:final sessionId):
             pty.forgetSession(sessionId);
             if (snapshot != null) {
@@ -1495,6 +1497,7 @@ class BoardController extends ChangeNotifier {
       }
     }
     final changed = board.apply(e);
+    if (_movedFrom.isNotEmpty) _movedFrom.removeWhere((k) => board.byKey(k) == null);
     if (ownedEnded) _scheduleResumableReload();
     if (e is SessionUpserted) {
       if (diag.active) {
@@ -2453,25 +2456,33 @@ class BoardController extends ChangeNotifier {
 
   /// 새 버전 적용으로 다시 뜬 세션: 옛 tag의 탭·포커스를 새 tag로 옮긴다([_wake]와 같은 모양).
   /// 옛 세션 removed가 먼저 와도 교체 틈 안이면 탭이 아직 칸에 있어 그대로 옮겨진다.
+  /// 새 tag로 옮겨 간 옛 tag. 옛 세션이 보드에서 지워질 때까지 칸에 다시 붙이지 않는다.
+  final _movedFrom = <String>{};
+
   void _moveTab(String from, String to) {
     if (from == to) return;
     _swapTimers.remove(from)?.cancel();
     _closedSwapTimers.remove(from)?.cancel();
-    final seen = _tabSeen.remove(from);
+    _tabSeen.remove(from);
     if (_closedTabs.remove(from)) {
       if (_focusKey != to) _dropTab(to);
       return;
     }
     final created = board.byKey(to);
-    if (created != null) {
-      _tabSeen[to] = created;
-    } else if (seen != null) {
-      _tabSeen[to] = seen;
-    }
+    if (created != null) _tabSeen[to] = created;
+    if (board.byKey(from) != null) _movedFrom.add(from); // 옛 세션이 지워질 때까지 칸에 다시 붙지 않게
     for (final layout in _layouts.values) {
       layout.replaceKey(from, to);
     }
-    if (_focusKey == from && created != null) _focus(created);
+    if (_diffReviews.remove(from) case final r? when created != null) {
+      _diffReviews[to] = r;
+      reviewsChanged.value++;
+    }
+    if (_focusKey == from && created != null) {
+      final prev = _previousKey;
+      _focus(created);
+      _previousKey = prev == to ? null : prev; // 옛 tag로 덮인 이전 세션을 되돌린다
+    }
     _notify();
   }
 
