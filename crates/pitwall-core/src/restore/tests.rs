@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use super::*;
 use crate::agent::Agent;
+use crate::events::BoardEvent;
 use crate::git;
 use crate::hooks::{HookKind, HookPayload};
 use crate::launch::Launcher;
@@ -1824,4 +1825,345 @@ fn codex_resume_cannot_be_claimed_by_an_unrelated_untagged_hook() {
     assert_eq!(bound.as_deref(), Some(CODEX_ID));
     assert!(matches!(second, Err(ResumeError::Running)));
     assert_eq!(count, 1);
+}
+
+// ---- 새 버전 적용 재시작 (DESIGN.md 4.5) ----
+
+/// 떠 있는 가짜 claude로 띄우고 hook으로 대화 id를 묶어 `Idle`로 만든다. 돌려주는 값은 (launcher, 옛 tag).
+fn idle_owned(f: &Fixture, sid: &str) -> (Launcher, Uuid) {
+    let launcher =
+        Launcher::with_program(f.board.clone(), lasting_claude(&f.root).to_string_lossy());
+    let s = launcher
+        .launch_in(
+            &f.project_id,
+            None,
+            f.repo.clone(),
+            Agent::Claude,
+            Vec::new(),
+        )
+        .unwrap();
+    let tag = s.origin.tag();
+    for kind in [
+        HookKind::SessionStart,
+        HookKind::UserPromptSubmit,
+        HookKind::Stop,
+    ] {
+        let p = HookPayload::parse(
+            serde_json::json!({"session_id": sid, "prompt": "hi"})
+                .to_string()
+                .as_bytes(),
+        )
+        .unwrap();
+        f.board
+            .handle_terminal_hook(kind, &p, tag, Timestamp::now());
+    }
+    let got = f
+        .board
+        .sessions(None)
+        .into_iter()
+        .find(|s| s.id == sid)
+        .unwrap();
+    assert_eq!(got.status, Status::Idle);
+    (launcher, tag)
+}
+
+fn session_by_tag(board: &Board, tag: Uuid) -> Option<Session> {
+    board
+        .sessions(None)
+        .into_iter()
+        .find(|s| s.origin.tag() == tag)
+}
+
+#[test]
+fn restart_relaunches_with_resume_flag_in_same_folder() {
+    let f = fixture();
+    let (launcher, old) = idle_owned(&f, SID);
+    f.board.rename(SID, Some("로그인 고치기")).unwrap();
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    observe_all(&r, &f.board);
+
+    let s = r.restart(&launcher, SID, Duration::ZERO).unwrap();
+    observe_all(&r, &f.board);
+    assert_ne!(s.origin.tag(), old);
+    assert_eq!(s.name.as_deref(), Some("로그인 고치기"), "이름 유지");
+    assert_eq!(
+        paths::compare_key(&s.workspace),
+        paths::compare_key(&f.repo)
+    );
+    wait_output(&launcher, &s.id, &format!("ARGS=--resume {SID}"));
+    assert!(
+        session_by_tag(&f.board, old).is_none(),
+        "옛 세션은 보드에서 빠진다"
+    );
+    let (store, _) = SessionStore::load(f.root.join(FILE_NAME));
+    let rec = store
+        .records()
+        .iter()
+        .find(|x| x.tag == s.origin.tag())
+        .unwrap();
+    assert_eq!(rec.resumed_from.as_deref(), Some(SID));
+    assert!(rec.prompted);
+    // [이어서]와 같이 새 세션이 대화 id를 받으면 옛 tag 기록은 합쳐져 사라진다.
+    hook(
+        &f.board,
+        HookKind::SessionStart,
+        serde_json::json!({"session_id": SID, "cwd": f.repo, "source": "resume"}),
+        Some(s.origin.tag()),
+    );
+    observe_all(&r, &f.board);
+    let (store, _) = SessionStore::load(f.root.join(FILE_NAME));
+    assert!(
+        !store.records().iter().any(|x| x.tag == old),
+        "옛 tag 기록은 남지 않는다: {:?}",
+        store.records()
+    );
+    assert_eq!(store.records().len(), 1);
+    assert_eq!(store.records()[0].session_id.as_deref(), Some(SID));
+    launcher.end_all();
+}
+
+#[test]
+fn restart_publishes_new_session_before_restarted_event() {
+    let f = fixture();
+    let (launcher, old) = idle_owned(&f, SID);
+    f.board.rename(SID, Some("이름")).unwrap();
+    let group = f.board.create_group(&f.project_id, "대응").unwrap();
+    f.board.set_group(SID, Some(&group.id)).unwrap();
+    f.board.flush();
+    let mut rx = f.board.events().subscribe();
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+
+    let s = r.restart(&launcher, SID, Duration::ZERO).unwrap();
+    let new = s.origin.tag();
+    let mut seen = Vec::new();
+    while let Ok(e) = rx.try_recv() {
+        match e {
+            BoardEvent::SessionUpserted { session } if session.origin.tag() == new => {
+                assert_eq!(
+                    session.name.as_deref(),
+                    Some("이름"),
+                    "처음부터 이름이 붙어 있다"
+                );
+                assert_eq!(
+                    session.group.as_deref(),
+                    Some(group.id.as_str()),
+                    "처음부터 같은 그룹"
+                );
+                seen.push("upserted-new".to_owned())
+            }
+            BoardEvent::SessionRestarted { old_tag, new_tag } => {
+                assert_eq!((old_tag, new_tag), (old, new));
+                seen.push("restarted".to_owned())
+            }
+            BoardEvent::SessionRemoved { session_id } if session_id == SID => {
+                seen.push("removed-old".to_owned())
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(seen, ["upserted-new", "restarted", "removed-old"]);
+    launcher.end_all();
+}
+
+#[test]
+fn restart_keeps_session_without_conversation() {
+    let f = fixture();
+    let (launcher, old) = idle_owned(&f, SID);
+    let projects = f.root.join("claude-projects");
+    std::fs::create_dir_all(projects.join("x")).unwrap();
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let r = r.with_transcripts(projects);
+
+    assert!(matches!(
+        r.restart(&launcher, SID, Duration::ZERO),
+        Err(ResumeError::NotFound)
+    ));
+    let s = session_by_tag(&f.board, old).unwrap();
+    assert_eq!(s.status, Status::Idle, "옛 세션 그대로");
+    assert!(
+        launcher
+            .restart_candidates(Timestamp::now(), Duration::ZERO)
+            .is_empty(),
+        "다시 고르지 않는다"
+    );
+    assert!(!launcher.restart_ready(SID, Duration::ZERO));
+    launcher.end_all();
+}
+
+#[test]
+fn restart_rechecks_and_leaves_busy_session() {
+    let f = fixture();
+    let (launcher, old) = idle_owned(&f, SID);
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    assert!(launcher.restart_ready(SID, Duration::ZERO));
+    // 후보로 고른 뒤 사용자가 글자를 쳤다.
+    launcher.input(SID, b"abc").unwrap();
+
+    assert!(matches!(
+        r.restart(&launcher, SID, Duration::ZERO),
+        Err(ResumeError::NotReady)
+    ));
+    let s = session_by_tag(&f.board, old).unwrap();
+    assert_eq!(s.status, Status::Idle, "끄지 않는다");
+    assert_eq!(s.exit_code, None);
+    // 건너뛰지 않았다: Enter를 치고 나면 다시 준비된다.
+    launcher.input(SID, b"\r").unwrap();
+    assert!(launcher.restart_ready(SID, Duration::ZERO));
+    launcher.end_all();
+}
+
+#[test]
+fn restart_gives_up_when_old_process_lingers() {
+    let f = fixture();
+    let (launcher, old) = idle_owned(&f, SID);
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    // 끝났다는 보고가 오지 않는다(끝나지 않는 프로세스와 같다).
+    launcher.hold_exit_reports();
+
+    assert!(matches!(
+        r.restart_with(&launcher, SID, Duration::ZERO, Duration::from_millis(200)),
+        Err(ResumeError::Running)
+    ));
+    let owned: Vec<Session> = f.board.sessions(None);
+    assert_eq!(owned.len(), 1, "새 프로세스를 띄우지 않는다: {owned:?}");
+    assert_eq!(owned[0].origin.tag(), old);
+    assert!(!launcher.restart_ready(SID, Duration::ZERO));
+}
+
+/// 기록 작업처럼 받은 `session.upserted`를 순서대로 기록에 반영한다(옛 세션의 `stopped`도 지나간다).
+fn observe_events(
+    r: &Restore,
+    board: &Board,
+    rx: &mut tokio::sync::broadcast::Receiver<BoardEvent>,
+) {
+    while let Ok(e) = rx.try_recv() {
+        if let BoardEvent::SessionUpserted { session } = e {
+            r.observe(&session, board).unwrap();
+        }
+    }
+}
+
+/// 서버가 끝나고 다시 켜졌을 때: 같은 설정의 새 보드(세션 없음)와 같은 파일로 연 목록.
+fn ids_after_restart(f: &Fixture) -> Vec<String> {
+    let board = Board::load(f.root.join("config.toml")).unwrap();
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    ids(&r.list(&board))
+}
+
+#[test]
+fn restart_gap_keeps_the_conversation_resumable() {
+    let f = fixture();
+    let (launcher, _) = idle_owned(&f, SID);
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    observe_all(&r, &f.board);
+    let mut rx = f.board.events().subscribe();
+
+    let s = r.restart(&launcher, SID, Duration::ZERO).unwrap();
+    observe_events(&r, &f.board, &mut rx);
+    assert_eq!(s.id, s.origin.tag().to_string(), "첫 hook 전");
+    // 새 세션이 대화 id를 받기 전에 서버가 끝났다.
+    launcher.end_all();
+    assert_eq!(ids_after_restart(&f), vec![SID]);
+}
+
+#[test]
+fn failed_restart_after_stop_stays_resumable() {
+    let f = fixture();
+    let (launcher, old) = idle_owned(&f, SID);
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    observe_all(&r, &f.board);
+    let mut rx = f.board.events().subscribe();
+    launcher.hold_exit_reports();
+
+    assert!(matches!(
+        r.restart_with(&launcher, SID, Duration::ZERO, Duration::from_millis(200)),
+        Err(ResumeError::Running)
+    ));
+    observe_events(&r, &f.board, &mut rx);
+    assert_eq!(
+        session_by_tag(&f.board, old).unwrap().status,
+        Status::Stopped
+    );
+    assert_eq!(ids(&r.list(&f.board)), vec![SID], "지금 목록");
+    assert_eq!(ids_after_restart(&f), vec![SID], "다시 켠 뒤 목록");
+    launcher.end_all();
+}
+
+#[test]
+fn restart_does_not_launch_when_server_ends_after_stop() {
+    let f = fixture();
+    let (launcher, old) = idle_owned(&f, SID);
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    observe_all(&r, &f.board);
+    let mut rx = f.board.events().subscribe();
+    launcher.shut_down_after_stop();
+
+    assert!(matches!(
+        r.restart(&launcher, SID, Duration::ZERO),
+        Err(ResumeError::ShuttingDown)
+    ));
+    observe_events(&r, &f.board, &mut rx);
+    let owned: Vec<Session> = f.board.sessions(None);
+    assert_eq!(owned.len(), 1, "새 프로세스를 띄우지 않는다: {owned:?}");
+    assert_eq!(owned[0].origin.tag(), old);
+    assert_eq!(ids_after_restart(&f), vec![SID]);
+    launcher.end_all();
+}
+
+#[test]
+fn restarted_session_keeps_the_old_started_at() {
+    let f = fixture();
+    let (launcher, old) = idle_owned(&f, SID);
+    let started = session_by_tag(&f.board, old).unwrap().started_at;
+    std::thread::sleep(Duration::from_millis(20));
+    let mut rx = f.board.events().subscribe();
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+
+    let s = r.restart(&launcher, SID, Duration::ZERO).unwrap();
+    let new = s.origin.tag();
+    let first = std::iter::from_fn(|| rx.try_recv().ok())
+        .find_map(|e| match e {
+            BoardEvent::SessionUpserted { session } if session.origin.tag() == new => Some(session),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(first.started_at, started, "첫 upsert부터 옛 시각");
+    assert_eq!(s.started_at, started);
+    launcher.end_all();
+}
+
+#[test]
+fn restart_keeps_the_name_when_the_group_is_gone() {
+    let f = fixture();
+    let (launcher, old) = idle_owned(&f, SID);
+    // 옛 세션을 고른 뒤 그 그룹이 지워졌다: 없는 그룹 id를 붙이려 한다.
+    carry_name_group(
+        &f.board,
+        SID,
+        Some("이름".to_owned()),
+        Some("deleted-group".to_owned()),
+    );
+    let got = session_by_tag(&f.board, old).unwrap();
+    assert_eq!(got.name.as_deref(), Some("이름"));
+    assert_eq!(got.group, None);
+    launcher.end_all();
+}
+
+#[test]
+fn stopping_the_restarted_tab_before_binding_ends_the_conversation() {
+    let f = fixture();
+    let (launcher, _) = idle_owned(&f, SID);
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    observe_all(&r, &f.board);
+    let mut rx = f.board.events().subscribe();
+
+    let s = r.restart(&launcher, SID, Duration::ZERO).unwrap();
+    observe_events(&r, &f.board, &mut rx);
+    // 사용자가 묶이기 전의 새 탭을 껐다.
+    launcher.stop(&s.origin.tag().to_string()).unwrap();
+    f.board.flush();
+    observe_events(&r, &f.board, &mut rx);
+    assert!(ids(&r.list(&f.board)).is_empty(), "지금 목록");
+    launcher.end_all();
+    assert!(ids_after_restart(&f).is_empty(), "다시 켠 뒤 목록");
 }

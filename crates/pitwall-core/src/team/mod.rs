@@ -1,7 +1,7 @@
 //! 팀: 한 프로젝트 안에서 세션을 묶는 메모리 모델 (DESIGN.md 4.9).
 
 mod book;
-mod delivery;
+pub(crate) mod delivery;
 mod hub;
 mod limit;
 mod log;

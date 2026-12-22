@@ -287,4 +287,92 @@ void main() {
     expect(c.split!.paneIds, hasLength(1));
     expect(c.focusKey, 'a');
   });
+
+  group('session.restarted (새 버전 적용으로 다시 뜸)', () {
+    test('이벤트 파싱: 필드가 빠지면 무시', () {
+      final e = BoardEvent.parse('{"type":"session.restarted","old_tag":"a","new_tag":"b"}');
+      expect(e, isA<SessionRestarted>());
+      expect((e! as SessionRestarted).oldTag, 'a');
+      expect((e as SessionRestarted).newTag, 'b');
+      expect(BoardEvent.parse('{"type":"session.restarted","old_tag":"a"}'), isNull);
+      expect(BoardEvent.parse('{"type":"session.restarted","new_tag":"b"}'), isNull);
+    });
+
+    test('session.restarted moves the split tab and focus to the new tag', () {
+      final c = controller([s('a'), s('o1', tag: 't1')]);
+      c.openSession(at(c, 'a'));
+      c.dropTab(c.split!.activeId, at(c, 't1'), DropEdge.right);
+      expect(c.focusKey, 't1');
+      final tabs = c.split!.allKeys.length;
+      c.debugApplyLive(SessionUpserted(s('n1', tag: 't2')));
+      c.debugApplyLive(const SessionRestarted('t1', 't2'));
+      c.debugApplyLive(const SessionRemoved('o1'));
+      final l = c.split!;
+      expect(l.paneOf('t1'), isNull);
+      expect(l.paneOf('t2'), isNotNull);
+      expect(l.paneIds, hasLength(2));
+      expect(l.allKeys.length, tabs);
+      expect(c.focusKey, 't2');
+    });
+
+    test('session.restarted after the old removal still moves the tab', () {
+      final c = controller([s('a'), s('o1', tag: 't1')]);
+      c.openSession(at(c, 'a'));
+      c.dropTab(c.split!.activeId, at(c, 't1'), DropEdge.right);
+      c.debugApplyLive(const SessionRemoved('o1'));
+      c.debugApplyLive(SessionUpserted(s('n1', tag: 't2')));
+      c.debugApplyLive(const SessionRestarted('t1', 't2'));
+      final l = c.split!;
+      expect(l.paneOf('t1'), isNull);
+      expect(l.paneOf('t2'), isNotNull);
+      expect(l.paneIds, hasLength(2));
+      expect(c.focusKey, 't2');
+    });
+
+    test('restarted 뒤 다른 upsert가 와도 옛 tag 탭은 다시 붙지 않는다', () {
+      final c = controller([s('a'), s('o1', tag: 't1')]);
+      c.openSession(at(c, 'a'));
+      c.dropTab(c.split!.activeId, at(c, 't1'), DropEdge.right);
+      c.debugApplyLive(SessionUpserted(s('n1', tag: 't2')));
+      final tabs = c.split!.allKeys.length - 1; // 옛·새 탭이 하나로 합쳐진다
+      c.debugApplyLive(const SessionRestarted('t1', 't2'));
+      void check() {
+        expect(c.split!.paneOf('t1'), isNull);
+        expect(c.split!.paneOf('t2'), isNotNull);
+        expect(c.split!.allKeys.length, tabs);
+      }
+
+      check();
+      c.debugApplyLive(SessionUpserted(s('n1', tag: 't2')));
+      check();
+      c.debugApplyLive(SessionUpserted(s('x', tag: 'tx')));
+      expect(c.split!.paneOf('t1'), isNull);
+      c.debugApplyLive(const SessionRemoved('o1'));
+      expect(c.split!.paneOf('t1'), isNull);
+      expect(c.split!.paneOf('t2'), isNotNull);
+      expect(c.focusKey, 't2');
+    });
+
+    test('diff 리뷰는 새 세션이 아직 보드에 없어도 새 tag로 옮겨 간다', () {
+      final c = controller([s('a'), s('o1', tag: 't1')]);
+      c.openSession(at(c, 'a'));
+      c.dropTab(c.split!.activeId, at(c, 't1'), DropEdge.right);
+      c.openReview(at(c, 't1'), 'C:/fake/repo', 'src/a.rs');
+      c.debugApplyLive(const SessionRestarted('t1', 't2'));
+      expect(c.reviewOf('t1'), isNull);
+      expect(c.reviewOf('t2')?.path, 'src/a.rs');
+    });
+
+    test('closed tab stays closed after restart', () {
+      final c = controller([s('a'), s('o1', tag: 't1')]);
+      c.openSession(at(c, 'a'));
+      c.hideTab('t1');
+      c.debugApplyLive(SessionUpserted(s('n1', tag: 't2')));
+      c.debugApplyLive(const SessionRestarted('t1', 't2'));
+      c.debugApplyLive(const SessionRemoved('o1'));
+      expect(c.split!.paneOf('t2'), isNull);
+      expect(c.split!.paneOf('t1'), isNull);
+      expect(c.focusKey, 'a');
+    });
+  });
 }

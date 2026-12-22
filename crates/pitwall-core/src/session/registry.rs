@@ -828,7 +828,9 @@ impl Board {
         let mut session = inner.sessions.remove(&old)?;
         if old == tag.to_string() && crate::launch::timing_log() {
             // 띄운 세션의 첫 hook(보통 SessionStart): 등록부터 Claude Code가 hook을 부를 때까지 (세션 시작 시간, 숫자만).
-            let ms = (Timestamp::now() - session.started_at).as_millis().max(0);
+            let ms = (Timestamp::now() - session.launched_at())
+                .as_millis()
+                .max(0);
             tracing::info!(%tag, ms, "owned session first hook");
         }
         if old != tag.to_string() {
@@ -977,6 +979,24 @@ impl Board {
         session.context_percent = value;
         inner.dirty.insert(key);
         true
+    }
+
+    /// 다시 띄운 세션에 옛 세션의 시작 시각을 물려준다(새 버전 적용). 목록 순서가 바뀌지 않는다.
+    /// 실제로 띄운 시각은 첫 hook 시간 로그용으로 따로 둔다. 상태 전환이 아니다.
+    pub fn carry_started_at(&self, id_or_tag: &str, started_at: Timestamp) {
+        let mut inner = self.lock();
+        let Some(key) = Self::find_key(&inner, id_or_tag) else {
+            return;
+        };
+        let Some(session) = inner.sessions.get_mut(&key) else {
+            return;
+        };
+        if session.started_at == started_at {
+            return;
+        }
+        session.launched_at.get_or_insert(session.started_at);
+        session.started_at = started_at;
+        inner.dirty.insert(key);
     }
 
     /// 현재 id 또는 tag 문자열로 세션 키를 찾는다 (id가 바뀌는 사이의 경합 대비).
@@ -1872,6 +1892,24 @@ mod tests {
 
     fn tagged(b: &Board, kind: HookKind, session: &str, cwd: &Path, tag: Uuid) {
         b.handle_hook_tagged(kind, &payload(session, cwd), Some(tag), Timestamp::now());
+    }
+
+    #[test]
+    fn carried_started_at_keeps_the_real_launch_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let proj = dir.path().join("app");
+        std::fs::create_dir_all(&proj).unwrap();
+        let b = board(dir.path());
+        b.add_project(&proj).unwrap();
+        let tag = Uuid::new_v4();
+        let now = Timestamp::now();
+        let s = b.register_owned(tag, proj, None, now);
+        assert_eq!(s.launched_at(), now, "물려받지 않았으면 started_at");
+        let old = now - std::time::Duration::from_secs(3600);
+        b.carry_started_at(&s.id, old);
+        let s = b.sessions(None).into_iter().find(|x| x.id == s.id).unwrap();
+        assert_eq!(s.started_at, old);
+        assert_eq!(s.launched_at(), now, "첫 hook 시간은 실제로 띄운 때부터");
     }
 
     #[test]

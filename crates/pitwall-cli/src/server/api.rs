@@ -1313,7 +1313,8 @@ fn log_claude_start(
     let Some(s) = id.and_then(|id| board.sessions(None).into_iter().find(|s| s.id == id)) else {
         return;
     };
-    let ms = (now - s.started_at).as_millis().max(0);
+    // 새 버전 적용으로 다시 띄운 세션은 started_at을 물려받는다. 실제로 띄운 때부터 잰다.
+    let ms = (now - s.launched_at()).as_millis().max(0);
     tracing::info!(session = %s.id, first_hook_ms = ms, "claude start timing");
 }
 
