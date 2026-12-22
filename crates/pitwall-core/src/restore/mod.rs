@@ -424,6 +424,20 @@ pub enum ResumeError {
     Launch(#[from] LaunchError),
 }
 
+impl ResumeError {
+    /// 로그용 고정 이름. 경로가 들어갈 수 있는 `Display` 대신 이것만 로그에 남긴다.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            ResumeError::InvalidId => "invalid id",
+            ResumeError::NotFound => "not found",
+            ResumeError::Running => "already running",
+            ResumeError::NotReady => "not ready",
+            ResumeError::UnknownWorktree(_) => "unknown worktree",
+            ResumeError::Launch(_) => "launch failed",
+        }
+    }
+}
+
 struct Inner {
     store: SessionStore,
     /// 서버가 켜질 때 읽은, `session_id`가 있는 기록. 최근 순.

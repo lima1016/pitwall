@@ -143,6 +143,14 @@ impl Launcher {
         now_i: Instant,
         quiet: Duration,
     ) -> Vec<SessionId> {
+        if self
+            .restart
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
+        {
+            return Vec::new();
+        }
         let sessions = self.board().sessions(None);
         // 잠금 안에서는 판단만 한다. stat은 놓은 뒤에.
         let picked: Vec<(SessionId, PathBuf, Option<ExeStamp>)> = {

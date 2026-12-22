@@ -784,6 +784,11 @@ impl Launcher {
     }
 
     /// 입력을 그대로 PTY 입력 큐에 넣는다. 기다리지 않는다 ([`PtyManager::write`]).
+    /// 서버가 끝나는 중이다(`end_all` 이후). 새로 띄우지 않는다.
+    pub fn is_shutting_down(&self) -> bool {
+        self.shutting_down.load(Ordering::SeqCst)
+    }
+
     pub fn input(&self, id: &str, data: &[u8]) -> Result<(), PtyAccessError> {
         let tag = self.tag(id)?;
         self.note_input(tag, data);

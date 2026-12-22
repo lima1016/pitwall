@@ -34,6 +34,9 @@ pub(crate) async fn tick_with(st: &AppState, quiet: Duration) -> usize {
     let Some(restore) = st.restore.clone() else {
         return 0;
     };
+    if st.launcher.is_shutting_down() {
+        return 0;
+    }
     let launcher = st.launcher.clone();
     let done = tokio::task::spawn_blocking(move || {
         let id = launcher
@@ -54,7 +57,8 @@ pub(crate) async fn tick_with(st: &AppState, quiet: Duration) -> usize {
             0
         }
         Ok(Some((Err(e), id))) => {
-            tracing::warn!(session = %id, "restart after claude update failed: {e}");
+            // 오류 문구에는 경로가 들어갈 수 있다. 로그에는 고정 이름만 남긴다.
+            tracing::warn!(session = %id, "restart after claude update failed: {}", e.kind());
             0
         }
         Ok(None) => 0,
@@ -184,5 +188,50 @@ mod tests {
         assert_eq!(tick_with(&st, Duration::ZERO).await, 1);
         assert_eq!(tick_with(&st, Duration::ZERO).await, 0);
         launcher.end_all();
+    }
+
+    #[tokio::test]
+    async fn tick_skips_typing_and_shutdown() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = paths::normalize(dir.path());
+        let repo = git_repo(&root);
+        let board = Arc::new(Board::load(root.join("config.toml")).unwrap());
+        let project_id = board.add_project(&repo).unwrap().id;
+        let exe = lasting_claude(&root, "");
+        let launcher = Launcher::with_program(board.clone(), exe.to_string_lossy());
+        let mut st = AppState::new(board.clone(), launcher, "t".into(), 7311);
+        st.restore = Some(Arc::new(Restore::open(root.join(FILE_NAME)).0));
+        let launcher = st.launcher.clone();
+        let s = launcher
+            .launch_in(&project_id, None, repo.clone(), Agent::Claude, Vec::new())
+            .unwrap();
+        bind_idle(&board, s.origin.tag(), A);
+        lasting_claude(&root, "new version");
+
+        // 글을 쓰다 만 세션은 건드리지 않는다.
+        launcher.input(A, b"abc").unwrap();
+        assert_eq!(tick_with(&st, Duration::ZERO).await, 0);
+        let kept = board
+            .sessions(None)
+            .into_iter()
+            .find(|x| x.id == A)
+            .unwrap();
+        assert_eq!(kept.status, Status::Idle);
+
+        // 끝나는 중에는 다시 띄우지 않는다.
+        launcher.end_all();
+        assert!(launcher.is_shutting_down());
+        assert_eq!(tick_with(&st, Duration::ZERO).await, 0);
+    }
+
+    #[test]
+    fn error_kind_has_no_path() {
+        let p = PathBuf::from("/fake-user/secret-folder");
+        let e = ResumeError::UnknownWorktree(p);
+        assert!(!e.kind().contains("secret-folder"));
+        assert!(
+            e.to_string().contains("secret-folder"),
+            "Display엔 경로가 있다"
+        );
     }
 }
