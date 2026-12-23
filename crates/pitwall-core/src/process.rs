@@ -349,7 +349,7 @@ pub fn parent_map() -> std::collections::HashMap<u32, u32> {
 }
 
 /// 이 서버(`127.0.0.1:<server_port>`)로 붙은 루프백 연결 중 상대 포트가 `peer_port`인 것을 연 프로세스 id
-/// (DESIGN.md 7장 12). TCP 표를 못 읽거나 없으면 None. Windows만 본다(그 밖은 늘 None = 세션 밖).
+/// (DESIGN.md 7장 12). TCP 표를 못 읽거나 없으면 None. Windows·macOS만 본다(그 밖은 늘 None = 세션 밖).
 #[cfg(windows)]
 pub fn loopback_peer_pid(peer_port: u16, server_port: u16) -> Option<u32> {
     use netstat_esr::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo};
@@ -368,8 +368,38 @@ pub fn loopback_peer_pid(peer_port: u16, server_port: u16) -> Option<u32> {
     })
 }
 
-/// Windows 밖은 아직 판정하지 않는다(macOS에서 netstat-esr가 연결을 찾지 못함, Linux는 빌드 안 됨).
-#[cfg(not(windows))]
+/// macOS는 netstat-esr가 연결을 찾지 못해 `lsof`로 본다. `PATH`의 다른 `lsof`를 쓰지 않게 절대 경로로 띄운다.
+#[cfg(target_os = "macos")]
+pub fn loopback_peer_pid(peer_port: u16, server_port: u16) -> Option<u32> {
+    let mut cmd = command("/usr/sbin/lsof");
+    cmd.args(["-nPw", "-a", "-sTCP:ESTABLISHED", "-Fpn"])
+        .arg(format!("-iTCP@127.0.0.1:{peer_port}"));
+    let out = output_with_timeout(&mut cmd, Duration::from_secs(2)).ok()?;
+    parse_lsof_owner(
+        &String::from_utf8_lossy(&out.stdout),
+        peer_port,
+        server_port,
+    )
+}
+
+/// `lsof -Fpn` 출력에서 `127.0.0.1:<peer_port>->127.0.0.1:<server_port>` 소켓을 가진 프로세스.
+/// 같은 연결의 서버 쪽 소켓은 방향이 반대라 걸리지 않는다.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn parse_lsof_owner(text: &str, peer_port: u16, server_port: u16) -> Option<u32> {
+    let want = format!("127.0.0.1:{peer_port}->127.0.0.1:{server_port}");
+    let mut pid = None;
+    for line in text.lines() {
+        if let Some(p) = line.strip_prefix('p') {
+            pid = p.parse().ok();
+        } else if line.strip_prefix('n') == Some(want.as_str()) {
+            return pid;
+        }
+    }
+    None
+}
+
+/// Windows·macOS 밖은 판정하지 않는다(netstat-esr가 Linux에서 빌드되지 않음).
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn loopback_peer_pid(_peer_port: u16, _server_port: u16) -> Option<u32> {
     None
 }
@@ -408,7 +438,7 @@ mod tests {
     use super::*;
 
     /// 같은 프로세스가 연 루프백 연결의 주인은 이 프로세스다. 없는 연결은 None.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn loopback_peer_pid_finds_this_process() {
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -526,6 +556,14 @@ mod tests {
             String::from_utf8_lossy(&left.stdout).trim().is_empty(),
             "sleep이 남았다"
         );
+    }
+
+    #[test]
+    fn lsof_owner_is_the_client_side() {
+        let text = "p10\nf9\nn127.0.0.1:7311->127.0.0.1:50001\np20\nf4\nn127.0.0.1:50001->127.0.0.1:9\nf5\nn127.0.0.1:50001->127.0.0.1:7311\n";
+        assert_eq!(parse_lsof_owner(text, 50001, 7311), Some(20));
+        assert_eq!(parse_lsof_owner(text, 5000, 7311), None);
+        assert_eq!(parse_lsof_owner("", 50001, 7311), None);
     }
 
     #[test]
