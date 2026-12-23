@@ -1284,6 +1284,101 @@ class _WarmTabKey extends GlobalKey {
   int get hashCode => Object.hash(identityHashCode(controller), tag);
 }
 
+/// 붙여 둔 탭 하나의 자리. 칸([_WarmTabs])과 선반([WarmShelf])이 같은 key를 써서 그리기 객체째로 옮긴다.
+Widget _warmSlot(BoardController c, String key, {required bool show, required Widget child}) => KeyedSubtree(
+  key: _WarmTabKey(c, key),
+  child: Offstage(
+    offstage: !show,
+    child: TickerMode(
+      enabled: show,
+      child: ExcludeFocus(excluding: !show, child: child),
+    ),
+  ),
+);
+
+bool _warmable(BoardController c, Session s) => s.origin is OwnedOrigin && !c.isSleeping(s.key);
+
+/// 지금 크게 보기에 없는 최근 탭(다른 프로젝트의 탭, 대시보드로 나가 사라진 칸의 탭)을 화면 뒤에 붙여 둔다.
+/// 버리면 돌아올 때 글자 모양을 모두 다시 계산해 회사 PC에서 100ms 넘게 걸렸다(2026-12-23 진단).
+/// 크게 보기에 있는 탭은 칸([_WarmTabs])이 맡는다. 붙여 두는 수는 둘을 합쳐 [TerminalKeep.capacity]를 따른다.
+class WarmShelf extends StatefulWidget {
+  const WarmShelf({super.key, required this.controller, required this.child});
+  final BoardController controller;
+  final Widget child;
+
+  @override
+  State<WarmShelf> createState() => _WarmShelfState();
+}
+
+class _WarmShelfState extends State<WarmShelf> {
+  final _parked = <String, Widget>{};
+  TerminalKeep? _keep;
+
+  void _listen() {
+    final keep = TerminalKeep.of(widget.controller.pty);
+    if (identical(keep, _keep)) return;
+    _unlisten();
+    _keep = keep
+      ..capacityChanged.addListener(_changed)
+      ..expired.addListener(_changed);
+  }
+
+  void _unlisten() {
+    _keep?.capacityChanged.removeListener(_changed);
+    _keep?.expired.removeListener(_changed);
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _listen();
+  }
+
+  @override
+  void didUpdateWidget(WarmShelf old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.controller, widget.controller)) _parked.clear();
+    _listen();
+  }
+
+  @override
+  void dispose() {
+    _unlisten();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.controller, keep = _keep!;
+    final layout = widget.child is FocusScreen ? c.split : null;
+    final onScreen = {...?layout?.allKeys};
+    final tabs = <String, Session>{
+      for (final k in keep.recentHidden({...?layout?.visibleKeys}))
+        if (!onScreen.contains(k) && c.tagHasTab(k))
+          if (c.tabSession(k) case final s? when _warmable(c, s)) k: s,
+    };
+    keep.handoff = {for (final k in _parked.keys) if (onScreen.contains(k)) k};
+    _parked.removeWhere((k, _) => !tabs.containsKey(k));
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        for (final MapEntry(:key, value: s) in tabs.entries)
+          _warmSlot(
+            c,
+            key,
+            show: false,
+            child: _parked[key] ??= FocusView(controller: c, session: s, autofocus: false, hidden: true),
+          ),
+        KeyedSubtree(key: const ValueKey('shelf-front'), child: widget.child),
+      ],
+    );
+  }
+}
+
 /// 칸 본문: 활성 탭과, 최근에 본 탭 몇 개([TerminalKeep.capacity])의 터미널을 뒤에 붙여 둔다.
 /// 탭을 바꿀 때 터미널 그리기 객체를 새로 만들면 글자 모양을 모두 다시 계산해 회사 PC에서 100ms 넘게 걸렸다
 /// (2026-12-18 진단, orca와 같은 방식). 숨은 것은 그리지 않고 포커스·애니메이션도 막는다([TerminalPane.hidden]).
@@ -1311,8 +1406,6 @@ class _WarmTabsState extends State<_WarmTabs> {
 
   /// 숨은 탭의 위젯. 같은 인스턴스를 넘겨 칸이 다시 빌드돼도 숨은 탭은 다시 빌드하지 않는다.
   final _parked = <String, Widget>{};
-
-  bool _warmable(Session s) => s.origin is OwnedOrigin && !widget.controller.isSleeping(s.key);
 
   /// 붙여 둘 수([TerminalKeep.capacityChanged])와 숨은 시간이 다 된 탭([TerminalKeep.expired]).
   /// 숨은 시간은 [TerminalKeep]이 잰다: 크게 보기를 떠나 이 칸이 사라져도 이어서 잰다.
@@ -1354,32 +1447,27 @@ class _WarmTabsState extends State<_WarmTabs> {
   Widget build(BuildContext context) {
     final c = widget.controller;
     final current = widget.session;
-    if (current != null && _warmable(current)) {
+    final byKey = {for (final t in widget.tabs) t.key: t};
+    final keep = TerminalKeep.of(c.pty);
+    _recent.removeWhere((k) => byKey[k] == null);
+    // 다른 프로젝트나 대시보드에서 돌아왔다: 선반에 있던 이 칸의 탭을 이어서 붙여 둔다.
+    _recent.insertAll(0, [
+      for (final k in keep.handoff)
+        if (byKey.containsKey(k) && !_recent.contains(k)) k,
+    ]);
+    if (current != null && _warmable(c, current)) {
       _recent
         ..remove(current.key)
         ..add(current.key);
+      keep.sawTab(current.key);
     }
-    final byKey = {for (final t in widget.tabs) t.key: t};
-    _recent.removeWhere((k) => byKey[k] == null);
-    final keep = TerminalKeep.of(c.pty);
     final hidden = [
       for (final k in _recent)
-        if (k != current?.key && _warmable(byKey[k]!) && !keep.isExpired(k)) k,
+        if (k != current?.key && _warmable(c, byKey[k]!) && !keep.isExpired(k)) k,
     ];
     final capacity = keep.capacity;
     if (hidden.length > capacity) hidden.removeRange(0, hidden.length - capacity);
     _parked.removeWhere((k, _) => !hidden.contains(k));
-
-    Widget slot(String key, {required bool show, required Widget child}) => KeyedSubtree(
-      key: _WarmTabKey(c, key),
-      child: Offstage(
-        offstage: !show,
-        child: TickerMode(
-          enabled: show,
-          child: ExcludeFocus(excluding: !show, child: child),
-        ),
-      ),
-    );
 
     final Widget visible = switch (current) {
       null => const SizedBox.expand(),
@@ -1391,7 +1479,8 @@ class _WarmTabsState extends State<_WarmTabs> {
       fit: StackFit.expand,
       children: [
         for (final k in hidden)
-          slot(
+          _warmSlot(
+            c,
             k,
             show: false,
             child: _parked[k] ??= FocusView(
@@ -1402,8 +1491,8 @@ class _WarmTabsState extends State<_WarmTabs> {
               hidden: true,
             ),
           ),
-        if (current != null && _warmable(current))
-          slot(current.key, show: true, child: visible)
+        if (current != null && _warmable(c, current))
+          _warmSlot(c, current.key, show: true, child: visible)
         else
           KeyedSubtree(key: const ValueKey('warm-none'), child: visible),
       ],
