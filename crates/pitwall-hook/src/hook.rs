@@ -385,10 +385,17 @@ mod tests {
             std::thread::sleep(Duration::from_millis(350));
             let l = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
             let (mut sock, _) = l.accept().unwrap();
+            sock.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            // 본문은 헤더와 따로 올 수 있다. 덜 읽고 닫으면 연결이 끊겨 클라이언트가 답을 못 받는다.
+            let mut got = Vec::new();
             let mut buf = [0u8; 4096];
-            let n = sock.read(&mut buf).unwrap();
+            while !got.ends_with(b"{}") {
+                let n = sock.read(&mut buf).unwrap();
+                assert!(n > 0, "본문이 오기 전에 끊겼다");
+                got.extend_from_slice(&buf[..n]);
+            }
             let _ = sock.write_all(no_content().as_bytes());
-            String::from_utf8_lossy(&buf[..n]).into_owned()
+            String::from_utf8_lossy(&got).into_owned()
         });
         let mut out = Vec::new();
         let wait = timeout_for(START_EVENT);
