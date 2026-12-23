@@ -27,6 +27,10 @@ const PROBE_TIMEOUT: Duration = Duration::from_millis(300);
 const PERMISSION_SEND_TIMEOUT: Duration =
     LEADER_WAIT_TIMEOUT.saturating_add(Duration::from_secs(10));
 const PERMISSION_EVENT: &str = "PermissionRequest";
+const START_EVENT: &str = "SessionStart";
+/// `SessionStart` 접속이 안 되면(바쁜 PC에서 250 ms를 넘김) 이만큼씩 쉬고 다시 붙는다. 이 이벤트를 놓치면
+/// 첫 지시까지 탭이 대화에 묶이지 않는다. 접속한 뒤의 실패는 서버가 처리했을 수 있어 다시 보내지 않는다.
+const START_RETRIES: [Duration; 2] = [Duration::from_millis(200), Duration::from_millis(500)];
 /// stdin 최대 크기. 이보다 큰 입력은 잘라내지 않고 보내지 않는다.
 /// 서버의 `/hooks/{event}` 본문 한도도 이 값을 쓴다 (둘이 어긋나면 큰 요청이 413으로 사라진다).
 pub const MAX_HOOK_BODY: u64 = 4 * 1024 * 1024;
@@ -138,7 +142,7 @@ fn skip_global_hook(
 fn timeout_for(event: &str) -> Duration {
     match event {
         PERMISSION_EVENT => PERMISSION_SEND_TIMEOUT,
-        "SessionStart" => SESSION_START_TIMEOUT,
+        START_EVENT => SESSION_START_TIMEOUT,
         _ => SEND_TIMEOUT,
     }
 }
@@ -175,7 +179,17 @@ pub fn deliver_with(
     timeout: Duration,
     out: &mut impl Write,
 ) -> Result<(), ureq::Error> {
-    let mut resp = send_with(rt, event, body, tag, session, codex, timeout)?;
+    let mut sent = send_with(rt, event, body, tag, session, codex, timeout);
+    if event == START_EVENT {
+        for wait in START_RETRIES {
+            if !sent.as_ref().is_err_and(not_connected) {
+                break;
+            }
+            std::thread::sleep(wait);
+            sent = send_with(rt, event, body, tag, session, codex, timeout);
+        }
+    }
+    let mut resp = sent?;
     if event != PERMISSION_EVENT {
         return Ok(());
     }
@@ -190,6 +204,16 @@ pub fn deliver_with(
         out.flush()?;
     }
     Ok(())
+}
+
+/// 접속도 못 했는지: 서버가 이벤트를 받지 않은 것이 확실하다.
+fn not_connected(e: &ureq::Error) -> bool {
+    match e {
+        ureq::Error::Timeout(t) => matches!(t, ureq::Timeout::Connect),
+        ureq::Error::ConnectionFailed => true,
+        ureq::Error::Io(e) => e.kind() == std::io::ErrorKind::ConnectionRefused,
+        _ => false,
+    }
 }
 
 /// 서버 응답에서 Claude Code에 넘길 결정. 200이고 올바른 PermissionRequest 결정일 때만.
@@ -349,6 +373,31 @@ mod tests {
         assert!(req.starts_with("post /hooks/sessionstart "), "{req}");
         assert!(req.contains("x-pitwall-session-tag: abc-123\r\n"), "{req}");
         assert!(req.contains("authorization: bearer t\r\n"), "{req}");
+    }
+
+    /// 접속이 안 된 `SessionStart`만 다시 보낸다. 다른 이벤트는 한 번에 끝낸다(도구 호출을 늦추지 않게).
+    #[test]
+    fn session_start_retries_until_the_server_accepts() {
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+        let late = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(350));
+            let l = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+            let (mut sock, _) = l.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = sock.read(&mut buf).unwrap();
+            let _ = sock.write_all(no_content().as_bytes());
+            String::from_utf8_lossy(&buf[..n]).into_owned()
+        });
+        let mut out = Vec::new();
+        let wait = timeout_for(START_EVENT);
+        deliver(&rt(port), START_EVENT, b"{}", None, wait, &mut out).unwrap();
+        assert!(late.join().unwrap().starts_with("POST /hooks/SessionStart"));
+
+        let started = std::time::Instant::now();
+        assert!(deliver(&rt(port), "Stop", b"{}", None, SEND_TIMEOUT, &mut out).is_err());
+        assert!(started.elapsed() < Duration::from_millis(600));
     }
 
     #[test]

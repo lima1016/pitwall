@@ -196,7 +196,7 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // 머리 줄은 창 맨 위 줄을 겸한다(제목은 여기 한 번, 2026-12-05).
-        // 열 때는 서버 캐시(45초), [새로고침]만 서버가 다시 잰다. 재거나 정리하는 중에는 끈다(서버가 409로 거절한다).
+        // 열 때는 서버 캐시(10분), [새로고침]만 서버가 다시 잰다. 재거나 정리하는 중에는 끈다(서버가 409로 거절한다).
         WindowTopRow(
           child: _DashHead(
             controller: widget.controller,

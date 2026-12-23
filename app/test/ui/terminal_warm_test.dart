@@ -165,21 +165,81 @@ void main() {
     await tester.pump(const Duration(minutes: 10));
     c.setView(AppView.dashboard);
     await tester.pump();
-    expect(find.byType(TerminalView, skipOffstage: false), findsNothing);
-    expect(keep.keptTags, containsAll(['aaaa1111', 'bbbb2222']), reason: '칸이 사라지면 터미널만 남긴다');
+    expect(find.byType(TerminalView), findsNothing);
+    expect(_view('aaaa1111'), findsOneWidget, reason: '화면 뒤 선반에 붙여 둔다');
+    expect(_view('bbbb2222'), findsOneWidget);
 
     await tester.pump(const Duration(minutes: 5, seconds: 1));
-    expect(keep.keptTags, ['bbbb2222'], reason: '칸 뒤에 숨어 있던 10분을 이어서 잰다');
+    await tester.pump();
+    expect(_view('aaaa1111'), findsNothing, reason: '칸 뒤에 숨어 있던 10분을 이어서 잰다');
+    expect(_view('bbbb2222'), findsOneWidget);
     expect(keep.isExpired('aaaa1111'), isTrue);
 
     await tester.pump(const Duration(minutes: 10));
-    expect(keep.keptTags, isEmpty, reason: '보고 있던 탭은 칸이 사라진 때부터 15분');
+    await tester.pump();
+    expect(_view('bbbb2222'), findsNothing, reason: '보고 있던 탭은 칸이 사라진 때부터 15분');
+    expect(keep.keptTags, isEmpty);
 
     c.setView(AppView.board);
     c.openSession(c.board.byKey('aaaa1111')!);
     await tester.pump();
     expect(_view('aaaa1111'), findsOneWidget, reason: '다시 열면 새로 만든다');
     expect(keep.isExpired('aaaa1111'), isFalse);
+  });
+
+  testWidgets('대시보드에 갔다 와도 모든 탭의 그리기 객체를 그대로 쓴다', (tester) async {
+    final (c, sent) = await _open(tester);
+    final a = tester.renderObject(_view('aaaa1111')), b = tester.renderObject(_view('bbbb2222'));
+    sent.clear();
+    c.setView(AppView.dashboard);
+    await tester.pump();
+    expect(find.byType(TerminalView), findsNothing);
+    tester.view.physicalSize = const Size(1200, 800);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(sent.where((m) => m['type'] == 'pty.resize'), isEmpty, reason: '선반에 있는 동안 크기를 보내지 않는다');
+
+    c.setView(AppView.board);
+    c.openSession(c.board.byKey('bbbb2222')!);
+    await tester.pump();
+    expect(tester.renderObject(_view('bbbb2222')), same(b));
+    expect(tester.renderObject(_view('aaaa1111')), same(a), reason: '보이지 않는 탭도 칸이 이어받는다');
+    c.openSession(c.board.byKey('aaaa1111')!);
+    await tester.pump();
+    expect(tester.renderObject(_view('aaaa1111')), same(a));
+    expect(sent.where((m) => m['type'] == 'pty.attach'), isEmpty, reason: '새로 붙지 않는다');
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('다른 프로젝트에 갔다 와도 그리기 객체를 그대로 쓰고, 합쳐서 상한만큼만 붙여 둔다', (tester) async {
+    final c = await pumpApp(
+      tester,
+      sessions: [
+        session('aaaa1111', tag: 'aaaa1111', project: 'p1'),
+        session('bbbb2222', tag: 'bbbb2222', project: 'p2'),
+        session('cccc3333', tag: 'cccc3333', project: 'p2'),
+      ],
+    );
+    Future<void> open(String t) async {
+      c.openSession(c.board.byKey(t)!);
+      await tester.pump();
+    }
+
+    await open('aaaa1111');
+    final a = tester.renderObject(_view('aaaa1111'));
+    await open('bbbb2222');
+    expect(tester.renderObject(_view('aaaa1111')), same(a));
+    expect(find.byType(TerminalView), findsOneWidget);
+    await open('aaaa1111');
+    expect(tester.renderObject(_view('aaaa1111')), same(a));
+    expect(_view('bbbb2222'), findsOneWidget);
+
+    TerminalKeep.of(c.pty).capacity = 1;
+    addTearDown(() => TerminalKeep.of(c.pty).capacity = 4);
+    await open('bbbb2222');
+    await open('cccc3333');
+    expect(_view('bbbb2222'), findsOneWidget);
+    expect(_view('aaaa1111'), findsNothing);
   });
 
   testWidgets('숨은 시간이 다 된 직후 탭을 눌러도, 그 탭을 다시 숨기면 남긴다', (tester) async {

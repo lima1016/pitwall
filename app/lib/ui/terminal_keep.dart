@@ -145,6 +145,22 @@ class TerminalKeep {
 
   final _kept = <String, KeptTerminal>{}; // 뒤가 최근
 
+  /// 크게 보기에서 본 탭 key, 뒤가 최근. 화면 뒤 선반([WarmShelf])이 무엇을 붙여 둘지 고른다.
+  final _seen = <String>[];
+
+  void sawTab(String key) => _seen
+    ..remove(key)
+    ..add(key);
+
+  /// [visible]이 아닌 최근 탭 중 붙여 둘 [capacity]개.
+  List<String> recentHidden(Iterable<String> visible) {
+    final hidden = [for (final k in _seen) if (!visible.contains(k) && !isExpired(k)) k];
+    return hidden.length > capacity ? hidden.sublist(hidden.length - capacity) : hidden;
+  }
+
+  /// 선반이 이번 빌드에 칸으로 돌려보낸 탭. 같은 프레임에 칸이 가져가 이어서 붙여 둔다.
+  Set<String> handoff = const {};
+
   @visibleForTesting
   Iterable<String> get keptTags => _kept.keys;
 
@@ -187,6 +203,7 @@ class TerminalKeep {
       _drop(tag);
     }
     _expired.removeWhere((t) => !open(t));
+    _seen.removeWhere((t) => !open(t));
     _hiddenAt.removeWhere((t, _) => !open(t));
   }
 

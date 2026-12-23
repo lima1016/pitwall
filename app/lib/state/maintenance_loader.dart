@@ -34,7 +34,7 @@ class Failed<T> extends Load<T> {
 
 /// 패널이 쓰는 서버·OS 호출. 테스트는 가짜로 바꿔 끼운다.
 abstract class MaintenanceBackend {
-  /// [refresh]면 서버 캐시(45초)를 건너뛰고 다시 잰다.
+  /// [refresh]면 서버 캐시(10분)를 건너뛰고 다시 잰다.
   Future<DiskScan> diskScan(int days, {int historyDays = DiskScan.defaultHistoryDays, bool refresh = false});
   Future<CleanReport> cleanDisk(Set<DiskItemId> ids, int days, {int historyDays = DiskScan.defaultHistoryDays});
   Future<ServerStatus> status();

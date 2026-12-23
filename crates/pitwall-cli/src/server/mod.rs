@@ -5274,6 +5274,9 @@ trusted_hash = \"sha256:x\"
         assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
         assert_eq!(st.board.sessions(None)[0].context_percent, Some(72));
 
+        // SessionStart hook이 사라졌어도 상태 줄의 대화 id로 묶인다.
+        assert_eq!(st.board.sessions(None)[0].id, "claude-9");
+
         // tag가 없으면(바깥 세션) 아무것도 바꾸지 않는다.
         session_hook(&st, pitwall_core::hooks::HookKind::SessionStart, "outside");
         let r = statusline_req(

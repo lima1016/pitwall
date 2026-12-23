@@ -185,7 +185,10 @@ class MainArea extends StatelessWidget {
             child: ErrorBannerHost(
               message: error,
               onClose: controller.clearActionError,
-              child: ApprovalPopupHost(controller: controller, child: body),
+              child: ApprovalPopupHost(
+                controller: controller,
+                child: WarmShelf(controller: controller, child: body),
+              ),
             ),
           ),
         ],

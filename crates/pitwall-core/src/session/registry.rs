@@ -317,6 +317,32 @@ impl Board {
         )
     }
 
+    /// 상태 줄이 알려 준 대화 id로 아직 묶이지 않은 Claude 탭을 묶는다. `SessionStart` hook이 사라져도
+    /// 첫 지시 전에 "준비됨"이 되게 한다 (DESIGN.md 4.5). 이미 묶인 탭은 그대로 둔다. 묶었으면 true.
+    pub fn bind_from_statusline(&self, session_id: &str, tag: Uuid, now: Timestamp) -> bool {
+        let workspace = {
+            let inner = self.lock();
+            let Some(s) = inner.sessions.values().find(|s| s.origin.tag() == tag) else {
+                return false;
+            };
+            let unbound = s.agent == Agent::Claude
+                && s.id == tag.to_string()
+                && !s.status.is_terminal()
+                && s.resuming.as_deref().is_none_or(|id| id == session_id);
+            if !unbound {
+                return false;
+            }
+            s.workspace.clone()
+        };
+        let payload = HookPayload {
+            session_id: session_id.to_owned(),
+            cwd: Some(workspace),
+            ..Default::default()
+        };
+        self.handle_terminal_hook(HookKind::SessionStart, &payload, tag, now)
+            .is_some()
+    }
+
     /// [`Board::handle_hook_tagged`]와 같고, tag 없는 Codex hook이면 묶을 탭을 짐작한다 (DESIGN.md 4.8).
     /// 에이전트는 띄울 때 정한 것을 그대로 둔다.
     pub fn handle_hook_agent(
@@ -2986,6 +3012,38 @@ mod tests {
         tagged_start(&b, "old", dir.path(), tag, "resume");
         assert_ne!(session(&b, "old").origin, Origin::Owned { tag });
         assert_eq!(b.session_id_for_tag(tag), Some(tag.to_string()));
+    }
+
+    /// 상태 줄은 아직 묶이지 않은 탭만 묶는다. 묶인 탭, 다른 대화를 여는 중인 탭은 그대로다.
+    #[test]
+    fn statusline_binds_only_an_unbound_tab() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let now = Timestamp::now();
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, now);
+        assert!(b.bind_from_statusline("first", tag, now));
+        assert_eq!(b.session_id_for_tag(tag).as_deref(), Some("first"));
+        assert!(!b.bind_from_statusline("inner", tag, now));
+        assert_eq!(b.session_id_for_tag(tag).as_deref(), Some("first"));
+        // 늦게 온 진짜 SessionStart는 같은 대화라 그대로 받는다.
+        tagged_start(&b, "first", dir.path(), tag, "startup");
+        assert_eq!(b.sessions(None).len(), 1);
+
+        let resuming = Uuid::new_v4();
+        b.register_owned_with(
+            None,
+            resuming,
+            dir.path().to_owned(),
+            None,
+            None,
+            Agent::Claude,
+            now,
+            Some("old"),
+        );
+        assert!(!b.bind_from_statusline("other", resuming, now));
+        assert!(b.bind_from_statusline("old", resuming, now));
+        assert!(!b.bind_from_statusline("x", Uuid::new_v4(), now));
     }
 
     /// 하위 claude가 물려받은 tag로 `startup`·`resume`하면 살아 있는 owned 세션을 가져가지 않고 버린다.
