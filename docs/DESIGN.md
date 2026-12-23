@@ -49,7 +49,7 @@ M6.3·M6.9가 쓰는 위치:
 ### 4.2 `pitwall hook <event>`
 - stdin의 hook JSON을 그대로 `POST http://127.0.0.1:<port>/hooks/<event>`. 포트·토큰은 `runtime.json`.
 - **서버가 없거나 응답이 없으면 출력 없이 exit 0.** 인자 오류도 exit 0(`hook`·`statusline` 공통, exit 2는 "막기"로 읽힌다).
-- 일반 이벤트는 응답 기다리기 300 ms(`SessionStart` 500 ms), 본문 올리기는 그만큼 + 4 MiB에 1초, `PermissionRequest`만 기다린다. 서버는 끊긴 요청도 끝까지 처리한다(파싱·처리를 blocking 작업 하나로, 256 KiB 넘는 본문 파싱도 blocking). 접속 250 ms, 본문 4 MiB 상한.
+- 일반 이벤트는 응답 기다리기 300 ms(`SessionStart` 500 ms, 접속이 안 됐을 때만 두 번 더), 본문 올리기는 그만큼 + 4 MiB에 1초, `PermissionRequest`만 기다린다. 서버는 끊긴 요청도 끝까지 처리한다(파싱·처리를 blocking 작업 하나로, 256 KiB 넘는 본문 파싱도 blocking). 접속 250 ms, 본문 4 MiB 상한.
 - 토큰을 보내기 전(Windows): `runtime.json`의 `pid`가 실행 중인 `pitwall.exe`(열 수 없으면 아님)이고 `127.0.0.1:<port>` 리스너가 모두 그 pid일 때만(`GetExtendedTcpTable`). macOS는 `ps`로 본 pid의 실행 파일 이름이 `pitwall`일 때만(리스너는 안 봄). 아니면 접속 없이 exit 0. `statusline`도 같다.
 - `PermissionRequest`는 먼저 `GET /api/health`(300 ms)가 200이고 `pid`가 같아야 기다린다. 아니면 결정 없이 exit 0.
 - 루프백 클라이언트(`hook`, `statusline`, CLI, health 확인)는 프록시 환경 변수를 따르지 않는다.
@@ -99,7 +99,7 @@ M6.3·M6.9가 쓰는 위치:
   - 세션의 기준은 터미널이다. 살아 있는 터미널에서 새 대화 id로 바뀌면 이전 지시와 컨텍스트 사용률을 비운다. 프로세스 종료가 확인된 탭은 늦은 시작 hook으로 되살리지 않는다. 이미 대화가 묶인 탭에 다른 id의 `source: startup`이 오면 세션 안에서 따로 띄운 claude라 버린다. `ended`여도 프로세스가 살아 있으면 다른 대화의 다음 hook이 탭을 되찾는다. 다시 묶는 조건과 버리는 hook은 `session` 모듈 테스트가 기준이다.
 - **새 버전 적용**: 띄운 claude exe의 크기·수정 시각이 바뀌고 다음 주기에도 같으면, 쉬는(`idle` 60초, 입력 60초 없음, 친 글자 없음) owned Claude 세션을 팀·`bypass`가 아니고 대화 id가 있을 때만 끄고 같은 폴더에서 `claude --resume <id>`로 다시 띄운다. 새 세션은 옛 세션의 이름·그룹·`started_at`을 받는다. 1분마다 보고, 한 번에 하나, 실패한 탭은 다시 하지 않고 [이어서 하기]에 남긴다(이렇게 끈 세션은 `stopped`로 기록하지 않는다).
 - **세션 hook**: `--session` hook은 `X-Pitwall-Hook-Source: session`을 붙이고, owned tag가 있는데 이 헤더가 없는 hook은 204로 버린다. `PITWALL_SESSION_HOOKS=1` + tag면 `--session` 없는 `pitwall hook`은 접속 없이 exit 0. 파일을 못 쓰면 세션 hook을 끄고 전역 hook에 기댄다. 세션 hook은 `SessionStart`만 command(`pitwall hook`, http를 받지 않는 이벤트)이고 나머지 9개는 프로세스를 띄우지 않는 `"type": "http"`로 `POST http://127.0.0.1:<port>/hooks/<이벤트>`, 헤더 `Authorization: Bearer $PITWALL_HOOK_KEY`·`X-Pitwall-Session-Tag: $PITWALL_SESSION_TAG`·`X-Pitwall-Hook-Source: session`(`allowedEnvVars`는 그 둘). http hook은 async가 없어 Claude Code가 응답을 기다린다: 서버는 처리 뒤 바로 답하고(순서가 지켜진다) `timeout`은 2초, `PermissionRequest`는 310초. 서버가 없거나 응답이 없으면 Claude Code는 막지 않는다.
-- **컨텍스트**: `pitwall statusline`이 stdin(최대 1 MB)에서 `session_id`, `context_window.used_percentage`만 꺼내 `POST /statusline`(300 ms, 실패 무시). 사용자 원래 statusLine을 같은 stdin으로 이어 실행한다(5초). 서버 `Session.context_percent`(0~100, owned만, 모르면 `null`), 바뀔 때만 upsert, 상태 전환 아님.
+- **컨텍스트**: `pitwall statusline`이 stdin(최대 1 MB)에서 `session_id`, `context_window.used_percentage`만 꺼내 `POST /statusline`(300 ms, 실패 무시). 사용자 원래 statusLine을 같은 stdin으로 이어 실행한다(5초). 서버 `Session.context_percent`(0~100, owned만, 모르면 `null`), 바뀔 때만 upsert, 상태 전환 아님. 아직 대화에 묶이지 않은 Claude 탭이면 이 `session_id`로 묶는다(`SessionStart` hook이 사라진 경우).
 
 ### 4.8 Codex CLI
 - Codex CLI 자동 업데이트는 사용자 PC의 공용 설치를 바꾸므로 처음에는 끈다. 켜면 서버가 시작할 때와 켜는 즉시, 이후 6시간마다 설치 버전과 최신 정식 버전을 비교한다. 새 버전이 있을 때만 설치하며, 시작·복원 중이거나 프로세스가 살아 있는 Pitwall Codex 세션(팀원 포함)이 있으면 모두 끝날 때까지 보류한다. 설치 중 Codex 시작·복원은 409 `codex_updating`. 설치 뒤 버전을 재확인한다. 열린 세션을 끄거나 모델 선택을 바꾸지 않는다. 끄면 대기 중인 설치는 취소하고 이미 시작한 설치는 마친다.

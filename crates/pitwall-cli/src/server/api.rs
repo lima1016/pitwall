@@ -1329,7 +1329,7 @@ pub struct StatusLineReport {
     used_percentage: Option<f64>,
 }
 
-/// `pitwall statusline` 전용. owned 세션의 컨텍스트 사용률을 넣는다.
+/// `pitwall statusline` 전용. owned 세션의 컨텍스트 사용률을 넣고, 아직 묶이지 않은 탭이면 대화 id로 묶는다.
 /// tag가 없으면(바깥 세션) 아무것도 하지 않는다. 늘 204: 상태 줄을 늦추지 않는다.
 pub async fn receive_statusline(
     State(st): State<AppState>,
@@ -1340,7 +1340,10 @@ pub async fn receive_statusline(
         .get(TAG_HEADER)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| Uuid::parse_str(v.trim()).ok());
-    if tag.is_some() {
+    if let Some(t) = tag {
+        // 첫 hook이 사라졌으면 여기서 묶는다.
+        st.board
+            .bind_from_statusline(&body.session_id, t, jiff::Timestamp::now());
         st.board
             .set_context(&body.session_id, tag, body.used_percentage);
     }
@@ -1667,7 +1670,8 @@ pub struct DiskQuery {
 }
 
 /// 재기 결과를 이만큼 서버 메모리에 둔다. 대시보드를 열 때마다 `%TEMP%`를 다시 돌지 않게.
-const DISK_CACHE_TTL: Duration = Duration::from_secs(45);
+/// 회사 PC에서 한 번 재는 데 40초 동안 코어 하나를 썼다(2026-12-23). 새 값은 [다시 재기]와 정리 뒤에 잰다.
+const DISK_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
 
 /// `refresh=1`이어도 결과가 이보다 새것이면 다시 재지 않는다(연달아 누름).
 const DISK_REFRESH_MIN: Duration = Duration::from_secs(2);
