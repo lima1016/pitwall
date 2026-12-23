@@ -2834,7 +2834,14 @@ mod restart_tests {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        std::fs::rename(&tmp, path).unwrap();
+        // Windows: 막 뜬 cmd.exe나 백신이 잠깐 파일을 쥐고 있으면 바꾸기가 거절된다
+        // (CI에서 Access is denied). 실제 업데이트처럼 잠시 뒤 다시 한다.
+        let mut tries = 0;
+        while let Err(e) = std::fs::rename(&tmp, path) {
+            tries += 1;
+            assert!(tries < 100, "가짜 claude를 바꾸지 못함: {e}");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
     }
 
     fn launch(r: &Rig, perm: Option<ClaudePermission>) -> Session {
