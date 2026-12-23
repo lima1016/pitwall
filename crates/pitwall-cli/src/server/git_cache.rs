@@ -242,6 +242,14 @@ mod tests {
         assert_eq!((x, y), (Some(1), Some(1)));
         // 끝난 뒤 온 요청은 새로 읽고, 다른 키는 따로 돈다.
         assert_eq!(next("a").await, Some(2));
+        // 읽기 스레드는 잠금을 푼 바로 뒤에 칸 참조를 놓는다. 그 사이에 밀렸으면 놓을 때까지 기다린다.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while Arc::strong_count(&c.slots.lock().unwrap()["a"]) > 1 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("끝난 읽기가 칸을 계속 쥐고 있다");
         assert_eq!(next("b").await, Some(3));
         assert_eq!(c.slots.lock().unwrap().len(), 1, "안 쓰는 칸은 버린다");
     }
