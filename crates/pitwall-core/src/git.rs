@@ -762,18 +762,35 @@ pub fn branch_exists(repo: &Path, name: &str) -> bool {
 
 /// 로컬 브랜치 이름 전부(`refs/heads/` 뒤). git 한 번. 실패하면 빈 목록.
 pub fn local_branches(repo: &Path) -> Vec<String> {
-    git_readonly(
+    branches_and_current(repo).0
+}
+
+/// 로컬 브랜치와 지금 브랜치([`current_branch`]와 같다)를 git 한 번으로 읽는다.
+/// git 하나 띄우는 데 1초 넘게 걸리는 PC가 있어 세션을 시작할 때 두 번 띄우지 않는다.
+pub fn branches_and_current(repo: &Path) -> (Vec<String>, Option<String>) {
+    // `%(HEAD)`는 지금 브랜치면 `*`, 아니면 빈칸.
+    let Ok(out) = git_readonly(
         repo,
-        &["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"],
-    )
-    .map(|o| {
-        o.lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .map(str::to_owned)
-            .collect()
-    })
-    .unwrap_or_default()
+        &[
+            "for-each-ref",
+            "--format=%(HEAD)%(refname:lstrip=2)",
+            "refs/heads",
+        ],
+    ) else {
+        return (Vec::new(), None);
+    };
+    let mut current = None;
+    let names = out
+        .lines()
+        .filter_map(|l| {
+            let name = l.get(1..)?.trim();
+            if l.starts_with('*') {
+                current = Some(name.to_owned());
+            }
+            (!name.is_empty()).then(|| name.to_owned())
+        })
+        .collect();
+    (names, current)
 }
 
 /// 새 worktree 기본 기준 (DESIGN.md 4.6, Orca와 같은 순서): `origin/HEAD`가 가리키는 브랜치 →
@@ -1855,6 +1872,26 @@ pub(crate) mod tests {
         assert_eq!(got, vec!["feat/login".to_owned(), "main".to_owned()]);
         // 저장소가 아니면 빈 목록.
         assert!(local_branches(&dir.path().join("none")).is_empty());
+    }
+
+    #[test]
+    fn branches_and_current_matches_current_branch() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = init_repo(dir.path());
+        out(&repo, &["branch", "-M", "main"]);
+        out(&repo, &["branch", "feat/login"]);
+        let wt = dir.path().join("wt");
+        out(
+            &repo,
+            &["worktree", "add", "-q", wt.to_str().unwrap(), "feat/login"],
+        );
+        assert_eq!(branches_and_current(&repo).1.as_deref(), Some("main"));
+        assert_eq!(branches_and_current(&wt).1.as_deref(), Some("feat/login"));
+        assert_eq!(branches_and_current(&wt).1, current_branch(&wt));
+        out(&repo, &["checkout", "-q", "--detach"]);
+        let (names, current) = branches_and_current(&repo);
+        assert_eq!((names.len(), current), (2, None));
+        assert_eq!(current_branch(&repo), None);
     }
 
     #[test]

@@ -314,6 +314,11 @@ impl Launcher {
         })
     }
 
+    /// 지금 띄우게 될 claude exe. 없으면 None.
+    pub fn claude_exe(&self) -> Option<PathBuf> {
+        self.find_program(Agent::Claude).ok().map(|(exe, _)| exe)
+    }
+
     fn reserve_codex(&self, agent: Agent) -> Result<Option<OwnedRwLockReadGuard<()>>, LaunchError> {
         (agent == Agent::Codex)
             .then(|| self.acquire_codex())
@@ -452,6 +457,7 @@ impl Launcher {
             location,
             req,
             auto_name.clone(),
+            auto.as_ref().and_then(|r| r.current.clone()),
             &self.worktree_add,
             &mut t,
         )?;
@@ -1164,6 +1170,8 @@ fn session_names(board: &Board, project_id: &str) -> HashSet<String> {
 pub(crate) struct ReservedName<'a> {
     set: &'a Mutex<HashSet<String>>,
     name: String,
+    /// 이름을 고르며 함께 읽은 프로젝트 폴더의 지금 브랜치.
+    current: Option<String>,
 }
 
 impl ReservedName<'_> {
@@ -1188,10 +1196,8 @@ impl Launcher {
     /// 세션 이름은 잠금 안에서 읽는다: 먼저 시작한 세션은 이름을 놓기 전에 보드에 등록되므로 둘 중 하나에 늘 보인다.
     pub(crate) fn reserve_name(&self, project: &Project) -> ReservedName<'_> {
         let seed = Uuid::new_v4().as_u128() as u64;
-        let used: HashSet<String> = git::local_branches(&project.path)
-            .into_iter()
-            .map(|b| b.to_lowercase())
-            .collect();
+        let (branches, current) = git::branches_and_current(&project.path);
+        let used: HashSet<String> = branches.into_iter().map(|b| b.to_lowercase()).collect();
         let mut reserved = self.reserved.lock().unwrap_or_else(|e| e.into_inner());
         let sessions = session_names(&self.board, &project.id);
         let name = names::pick(seed, |name| {
@@ -1205,6 +1211,7 @@ impl Launcher {
         ReservedName {
             set: &self.reserved,
             name,
+            current,
         }
     }
 }
@@ -1254,6 +1261,7 @@ fn resolve_workspace(
     location: Location,
     req: &LaunchRequest,
     new_branch: Option<String>,
+    current: Option<String>,
     add_lock: &Mutex<()>,
     t: &mut LaunchTiming,
 ) -> Result<(PathBuf, Option<String>), LaunchError> {
@@ -1299,10 +1307,8 @@ fn resolve_workspace(
             let branch = git::current_branch(&dir);
             Ok((dir, branch))
         }
-        Location::MainFolder => {
-            let branch = git::current_branch(&project.path);
-            Ok((project.path.clone(), branch))
-        }
+        // 메인 폴더는 늘 이름을 잡으므로 `current`를 그때 읽었다.
+        Location::MainFolder => Ok((project.path.clone(), current)),
     }
 }
 
@@ -1702,7 +1708,7 @@ mod tests {
             .launch_timed(&req(&f, Location::MainFolder))
             .unwrap();
         assert_eq!(t.location, "main_folder");
-        assert!(t.git_calls >= 1, "{}", t.git_calls);
+        assert_eq!(t.git_calls, 1, "메인 폴더 시작은 git을 한 번만 띄운다");
         assert_eq!(t.worktree_add_ms, None);
     }
 
