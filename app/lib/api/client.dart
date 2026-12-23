@@ -584,7 +584,7 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   // %TEMP%에 파일이 많으면 처음 재는 데 15초를 넘길 수 있어(디스크 캐시가 비어 있을 때) 디스크만 2분까지 기다린다.
 
   /// 디스크 항목 다섯 개. `days`는 1/3/5, 체크포인트·대화 기록 줄은 [historyDays] 1/3/5/7.
-  /// 서버는 결과를 45초 둔다. [refresh]면(사용자가 [다시 재기]를 눌렀을 때) 다시 잰다.
+  /// 서버는 결과를 10분 둔다. [refresh]면(사용자가 [다시 재기]를 눌렀을 때) 다시 잰다.
   Future<DiskScan> diskScan(int days, {int historyDays = DiskScan.defaultHistoryDays, bool refresh = false}) async =>
       DiskScan.parse(
         await _json('GET', '/api/maintenance/disk', null, {
@@ -596,13 +596,17 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
 
   static const _diskTimeout = Duration(minutes: 2);
 
+  /// 정리는 파일을 하나씩 지우고 `codex delete`에만 2분까지 쓴다. 회사 PC에서 110초 걸렸다(2026-12-23).
+  /// 먼저 끊으면 서버는 계속 지우는데 화면은 실패로 보인다.
+  static const cleanTimeout = Duration(minutes: 15);
+
   /// 고른 항목에서 기간이 지난 파일만 지운다.
   Future<CleanReport> cleanDisk(Set<DiskItemId> ids, int days, {int historyDays = DiskScan.defaultHistoryDays}) async =>
       CleanReport.parse(await _json('POST', '/api/maintenance/disk/clean', {
         'ids': [for (final id in ids) id.wire],
         'days': days,
         'history_days': historyDays,
-      }, null, _diskTimeout));
+      }, null, cleanTimeout));
 
   /// 서버 pid·가동 시간·세션·PTY 수.
   Future<ServerStatus> serverStatus() async => ServerStatus.parse(await _json('GET', '/api/status'));

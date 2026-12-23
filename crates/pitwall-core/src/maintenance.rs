@@ -871,14 +871,14 @@ fn sub_dirs(dir: &Path) -> Vec<(String, PathBuf)> {
 /// `dir` 아래를 `MAX_DEPTH`까지 돌며 파일을 `sink`에 넘긴다. `dirs`면(`temp`) 하위 폴더도 넘긴다(자식 먼저).
 /// `dirs`면 하위 폴더를 한 덩어리로 본다: 폴더 자신과 바로 아래 항목의 시각 중 가장 늦은 것을
 /// 그 안 모든 파일·폴더의 시각에 접는다. 막 풀었거나 쓰는 중인 폴더는 안의 오래된 파일까지 남겨
-/// 반쯤 지워진 폴더를 만들지 않는다. 그래서 폴더마다 바로 아래 목록을 한 번 더 읽는다.
+/// 반쯤 지워진 폴더를 만들지 않는다. 시각을 재며 읽은 목록을 그대로 써서 폴더를 한 번만 읽는다([`Listed`]).
 /// 링크·재분석 지점은 세지도 들어가지도 않는다. 읽을 수 없는 것은 건너뛴다. `sink`가 차면 멈춘다.
 /// 크기·수정 시각·속성은 `DirEntry::metadata`로 얻는다. 링크를 따라가지 않고, Windows에서는 폴더
 /// 목록에 함께 온 값이라 파일을 따로 열지 않는다(파일마다 `symlink_metadata`를 부르면 그 수만큼 연다).
 /// 쓰는 중인 파일은 크기가 조금 늦게 보일 수 있지만, 지울 때는 그 자리에서 다시 잰다.
 fn walk(dir: &Path, root: &Path, rule: Rule, dirs: bool, sink: &mut dyn Sink) {
     let walk = Walk { root, rule, dirs };
-    walk_at(&walk, dir, 0, Some(SystemTime::UNIX_EPOCH), sink);
+    walk_at(&walk, dir, None, 0, Some(SystemTime::UNIX_EPOCH), sink);
 }
 
 /// `walk_at`이 내내 같은 값으로 넘기는 것.
@@ -888,8 +888,33 @@ struct Walk<'a> {
     dirs: bool,
 }
 
+/// 폴더 바로 아래 항목의 이름과 메타데이터(못 읽으면 None). `DirEntry`보다 훨씬 작다.
+type Listed = Vec<(std::ffi::OsString, Option<fs::Metadata>)>;
+
+/// 이보다 항목이 많은 폴더는 목록을 들고 있지 않고 다시 읽는다(메모리).
+const LISTED_LIMIT: usize = 10_000;
+
 /// `floor`: 감싼 폴더들의 가장 늦은 시각(`dirs`일 때만 올라간다). 모르면 None.
-fn walk_at(w: &Walk, dir: &Path, depth: usize, floor: Option<SystemTime>, sink: &mut dyn Sink) {
+/// `listed`: 이미 읽은 `dir`의 목록. 없으면 여기서 읽는다.
+fn walk_at(
+    w: &Walk,
+    dir: &Path,
+    listed: Option<Listed>,
+    depth: usize,
+    floor: Option<SystemTime>,
+    sink: &mut dyn Sink,
+) {
+    if let Some(listed) = listed {
+        for (name, md) in listed {
+            if sink.full() {
+                return;
+            }
+            if let Some(md) = md {
+                walk_entry(w, dir.join(name), &md, depth, floor, sink);
+            }
+        }
+        return;
+    }
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -897,47 +922,67 @@ fn walk_at(w: &Walk, dir: &Path, depth: usize, floor: Option<SystemTime>, sink: 
         if sink.full() {
             return;
         }
-        let Ok(md) = entry.metadata() else {
-            continue;
-        };
-        if is_link(&md) {
-            continue;
-        }
-        if md.is_dir() {
-            if depth + 1 >= MAX_DEPTH {
-                continue;
-            }
-            let path = entry.path();
-            if !w.dirs {
-                walk_at(w, &path, depth + 1, floor, sink);
-                continue;
-            }
-            let inner = later(floor, dir_stamp(&path, &md));
-            walk_at(w, &path, depth + 1, inner, sink);
-            let mut d = Found::new(path, &md);
-            d.stamp = inner;
-            sink.dir(d, w.root);
-        } else if md.is_file() {
-            let mut f = Found::new(entry.path(), &md);
-            f.stamp = later(f.stamp, floor);
-            sink.file(f, w.root, w.rule);
+        if let Ok(md) = entry.metadata() {
+            walk_entry(w, entry.path(), &md, depth, floor, sink);
         }
     }
 }
 
-/// 폴더 자신과 바로 아래 항목(파일·폴더·링크) 중 가장 늦은 시각. 하나라도 모르면 None.
-/// 폴더 목록에 함께 온 값만 본다(파일을 열지 않는다).
-fn dir_stamp(dir: &Path, md: &fs::Metadata) -> Option<SystemTime> {
+fn walk_entry(
+    w: &Walk,
+    path: PathBuf,
+    md: &fs::Metadata,
+    depth: usize,
+    floor: Option<SystemTime>,
+    sink: &mut dyn Sink,
+) {
+    if is_link(md) {
+        return;
+    }
+    if md.is_dir() {
+        if depth + 1 >= MAX_DEPTH {
+            return;
+        }
+        if !w.dirs {
+            walk_at(w, &path, None, depth + 1, floor, sink);
+            return;
+        }
+        let (stamp, listed) = list_dir(&path, md, LISTED_LIMIT);
+        let inner = later(floor, stamp);
+        walk_at(w, &path, listed, depth + 1, inner, sink);
+        let mut d = Found::new(path, md);
+        d.stamp = inner;
+        sink.dir(d, w.root);
+    } else if md.is_file() {
+        let mut f = Found::new(path, md);
+        f.stamp = later(f.stamp, floor);
+        sink.file(f, w.root, w.rule);
+    }
+}
+
+/// 폴더 자신과 바로 아래 항목(파일·폴더·링크) 중 가장 늦은 시각(하나라도 모르면 None)과, 읽은 목록.
+/// 항목이 `limit`개를 넘거나 폴더를 못 읽으면 목록은 None. 폴더 목록에 함께 온 값만 본다(파일을 열지 않는다).
+fn list_dir(dir: &Path, md: &fs::Metadata, limit: usize) -> (Option<SystemTime>, Option<Listed>) {
     let mut newest = stamp(md);
-    if let Ok(entries) = fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            if newest.is_none() {
-                break;
+    let Ok(entries) = fs::read_dir(dir) else {
+        return (newest, None);
+    };
+    let mut listed = Some(Listed::new());
+    for entry in entries.flatten() {
+        let md = entry.metadata().ok();
+        newest = later(newest, md.as_ref().and_then(stamp));
+        if let Some(l) = &mut listed {
+            if l.len() < limit {
+                l.push((entry.file_name(), md));
+            } else {
+                listed = None;
             }
-            newest = later(newest, entry.metadata().ok().as_ref().and_then(stamp));
+        }
+        if newest.is_none() && listed.is_none() {
+            break;
         }
     }
-    newest
+    (newest, listed)
 }
 
 /// 링크가 아닌 실제 폴더면 true.
@@ -1724,6 +1769,22 @@ mod tests {
     }
 
     /// 재기는 항목마다 상한까지만 세고 `approximate`를 켠다. 정리는 상한 없이 모두 지운다.
+    /// 목록을 들고 돌아도, 항목이 많아 다시 읽어도 시각은 같다. 넘친 목록은 남기지 않는다.
+    #[test]
+    fn list_dir_keeps_small_listings_only() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..5 {
+            fs::write(dir.path().join(format!("{i}.tmp")), b"x").unwrap();
+        }
+        let md = fs::symlink_metadata(dir.path()).unwrap();
+        let (kept, listed) = list_dir(dir.path(), &md, 5);
+        assert_eq!(listed.unwrap().len(), 5);
+        let (dropped, listed) = list_dir(dir.path(), &md, 4);
+        assert!(listed.is_none());
+        assert_eq!(kept, dropped);
+        assert!(kept.is_some());
+    }
+
     #[test]
     fn scan_stops_at_limit_and_marks_approximate() {
         let fx = Fixture::new();
