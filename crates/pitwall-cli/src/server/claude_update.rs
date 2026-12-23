@@ -126,7 +126,13 @@ mod tests {
         if cfg!(windows) {
             let p = dir.join("lasting-claude.cmd");
             let body = format!("@echo ARGS=%*\r\n@ping -n 120 127.0.0.1 > nul\r\nrem {extra}\r\n");
-            std::fs::write(&p, body).unwrap();
+            // 실행 중인 cmd.exe나 백신이 잠깐 쥐고 있으면 쓰기가 거절된다(CI). 잠시 뒤 다시 한다.
+            let mut tries = 0;
+            while let Err(e) = std::fs::write(&p, &body) {
+                tries += 1;
+                assert!(tries < 100, "가짜 claude를 바꾸지 못함: {e}");
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
             p
         } else {
             let p = dir.join("lasting-claude");
