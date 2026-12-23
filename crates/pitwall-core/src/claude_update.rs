@@ -1,5 +1,5 @@
 //! Claude Code가 스스로 업데이트됐을 때 다시 켤 쉬는 세션 고르기.
-//! 세션을 띄운 claude exe의 (길이, 수정 시각)과 입력 상태를 tag별로 기억한다. 프로세스 실행·파일 읽기는 없다.
+//! 세션을 띄운 claude exe의 (길이, 수정 시각)과 입력 상태를 tag별로 기억한다. 프로세스 실행은 [`warm`]뿐이다.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -30,6 +30,36 @@ pub fn stamp(path: &Path) -> Option<ExeStamp> {
         len: m.len(),
         modified: m.modified().ok()?,
     })
+}
+
+/// 한 번 실행을 기다리는 시간. 회사 PC에서 첫 실행이 52초 걸렸다(2026-12-23 진단).
+#[cfg(windows)]
+const WARM_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// 새 claude exe를 처음 실행할 때만 오래 걸리는 PC가 있어(백신 검사로 추정) 사용자보다 먼저 `--version`으로
+/// 한 번 실행한다. `warmed`와 같은 파일이면 하지 않는다. 실행했으면 true. 블로킹. Windows만.
+#[cfg(windows)]
+pub fn warm(exe: &Path, warmed: &mut Option<(PathBuf, ExeStamp)>) -> bool {
+    let Some(now) = stamp(exe).map(|s| (exe.to_owned(), s)) else {
+        return false;
+    };
+    let (Some(dir), Some(name)) = (exe.parent(), exe.file_name()) else {
+        return false;
+    };
+    if warmed.as_ref() == Some(&now) {
+        return false;
+    }
+    *warmed = Some(now);
+    // 직접 띄우지 않는다: std는 프로세스 만들기를 전역 잠금으로 하나씩 해서, 그 한 번이 느리면 그동안 서버의 git도
+    // 모두 멈춘다. 바로 뜨는 cmd가 대신 띄운다. 경로는 cmd가 풀지 않게 작업 폴더로 준다.
+    let mut cmd = crate::process::command("cmd");
+    cmd.args(["/d", "/c"])
+        .arg(Path::new(".").join(name))
+        .arg("--version")
+        .current_dir(dir)
+        .env("DISABLE_AUTOUPDATER", "1");
+    crate::process::status_with_timeout_tree(&mut cmd, WARM_TIMEOUT);
+    true
 }
 
 /// owned Claude 세션 하나에 대해 기억하는 값.
@@ -198,6 +228,32 @@ impl Launcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 폴더 이름의 빈칸·`&`·`%`에도 그 파일이 실행되고, 파일이 바뀔 때만 다시 실행한다.
+    #[cfg(windows)]
+    #[test]
+    fn warm_runs_once_per_exe_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("a b & %TEMP%");
+        std::fs::create_dir(&bin).unwrap();
+        let exe = bin.join("claude.cmd");
+        let runs = || {
+            std::fs::read_to_string(bin.join("runs.txt"))
+                .unwrap_or_default()
+                .lines()
+                .map(|l| l.trim().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let mut warmed = None;
+        assert!(!warm(&exe, &mut warmed), "없는 파일");
+        std::fs::write(&exe, "@echo %*>>runs.txt\r\n").unwrap();
+        assert!(warm(&exe, &mut warmed));
+        assert!(!warm(&exe, &mut warmed));
+        assert_eq!(runs(), ["--version"]);
+        std::fs::write(&exe, "@echo %*>>runs.txt\r\n@rem new\r\n").unwrap();
+        assert!(warm(&exe, &mut warmed));
+        assert_eq!(runs().len(), 2);
+    }
 
     #[test]
     fn stamp_changes_when_file_is_rewritten() {
