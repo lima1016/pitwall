@@ -788,6 +788,11 @@ impl Launcher {
         self.ptys.tag_of_process(pid)
     }
 
+    /// 살아 있는 세션 프로세스가 있는지. 없으면 세션 안에서 온 요청도 없다.
+    pub fn any_live(&self) -> bool {
+        self.ptys.any_live()
+    }
+
     /// `pid`가 든 살아 있는 세션의 tag (DESIGN.md 7장 12).
     pub fn session_of_process(&self, pid: u32) -> Option<Uuid> {
         self.ptys.session_of_process(pid)
