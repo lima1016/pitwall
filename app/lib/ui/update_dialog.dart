@@ -63,7 +63,12 @@ Future<void> confirmApply(BuildContext context, UpdateController update, BoardCo
       ),
     ),
   );
-  if (ok != true || !identical(staged, update.staged)) return;
+  if (ok != true) return;
+  if (!identical(staged, update.staged)) {
+    // 확인창이 떠 있는 사이 더 높은 버전이 나왔다. 그 버전을 받는다.
+    if (context.mounted) await startUpdate(context, update);
+    return;
+  }
   await update.apply();
   _reportFailure(notices, update);
 }

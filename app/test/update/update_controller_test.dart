@@ -61,6 +61,7 @@ void main() {
   late File file;
   late String install;
   late int fetches;
+  late bool offline;
   Completer<void>? gate;
   late String tag;
   late List<UpdateLaunch> launched;
@@ -84,6 +85,8 @@ void main() {
     File('$install${sep}pitwall.exe').writeAsStringSync('old server');
     File('$install${sep}uninstall.ps1').writeAsStringSync('u');
     fetches = 0;
+    gate = null;
+    offline = false;
     tag = 'v0.3.0';
     launched = [];
     downloads = [];
@@ -114,6 +117,7 @@ void main() {
     fetch: (_, _) async {
       fetches++;
       await gate?.future;
+      if (offline) throw const SocketException('offline');
       return (status: 200, body: releaseBody(tag));
     },
     log: UpdateLog(logFile),
@@ -140,6 +144,14 @@ void main() {
     registry: registry,
     quit: () => quits++,
   );
+
+  /// 준비까지 마친 컨트롤러. 파일을 쓰므로 가짜 시계 밖에서 만든다(안에서 만든 Future를 밖에서 기다리면 멈춘다).
+  Future<UpdateController> makeReady(WidgetTester tester) async => (await tester.runAsync(() async {
+    final c = make();
+    await c.checkNow();
+    await c.prepare();
+    return c;
+  }))!;
 
   test('서버를 멈추지 못하면 교체하지 않고 재시도할 수 있다', () async {
     final c = make();
@@ -202,10 +214,96 @@ void main() {
     await tester.pump(const Duration(hours: 6));
     expect(fetches, 3);
     expect(c.phase, UpdatePhase.available);
-    // 새 버전을 찾았으면 더 묻지 않는다.
-    await tester.pump(const Duration(hours: 24));
-    expect(fetches, 3);
     c.dispose();
+  });
+
+  testWidgets('새 버전을 찾은 뒤에도 6시간마다 확인해 더 높은 버전으로 바꾸고, 실패하면 그대로 둔다', (tester) async {
+    final c = make();
+    c.scheduleAutoCheck();
+    await tester.pump(const Duration(seconds: 6));
+    expect(c.available?.tag, 'v0.3.0');
+    final phases = <UpdatePhase>{};
+    c.addListener(() => phases.add(c.phase));
+    offline = true;
+    await tester.pump(const Duration(hours: 6));
+    expect(fetches, 2);
+    expect(c.available?.tag, 'v0.3.0');
+    offline = false;
+    tag = 'v0.4.0';
+    await tester.pump(const Duration(hours: 6));
+    expect(c.available?.tag, 'v0.4.0');
+    expect(phases, {UpdatePhase.available}, reason: '확인 중 화면으로 깜빡이지 않는다');
+    c.dispose();
+  });
+
+  testWidgets('받아 둔 것보다 높은 버전이 나오면 새 버전 있음으로 돌아가고, 같거나 실패하면 준비됨 그대로', (tester) async {
+    final c = await makeReady(tester);
+    expect(c.phase, UpdatePhase.ready);
+    c.scheduleAutoCheck();
+    await tester.pump(const Duration(seconds: 6));
+    expect(c.staged?.version?.tag, 'v0.3.0');
+    offline = true;
+    await tester.pump(const Duration(hours: 6));
+    expect(c.staged?.version?.tag, 'v0.3.0');
+    offline = false;
+    tag = 'v0.4.0';
+    downloads.clear();
+    await tester.pump(const Duration(hours: 6));
+    expect(c.staged, isNull);
+    expect(c.available?.tag, 'v0.4.0');
+    expect(downloads, isEmpty, reason: '받는 것은 누를 때만');
+    c.dispose();
+  });
+
+  testWidgets('자동 확인 응답을 기다리는 사이 적용을 시작했으면 준비된 것을 거두지 않는다', (tester) async {
+    final c = await makeReady(tester);
+    gate = Completer<void>();
+    tag = 'v0.4.0';
+    c.scheduleAutoCheck();
+    await tester.pump(const Duration(seconds: 6));
+    final applying = c.apply();
+    gate!.complete();
+    await applying;
+    await tester.pump();
+    expect(launched.single.args, contains('0.3.0'));
+    expect(c.staged?.version?.tag, 'v0.3.0');
+    c.dispose();
+  });
+
+  testWidgets('손으로 고른 zip이 준비됐으면 자동 확인하지 않는다', (tester) async {
+    late UpdateController c;
+    await tester.runAsync(() async {
+      c = make();
+      final f = File('${dir.path}/local.zip')..writeAsBytesSync(zip);
+      File('${f.path}.sig').writeAsStringSync(sig);
+      await c.prepareZip(f.path);
+    });
+    tag = 'v0.4.0';
+    c.scheduleAutoCheck();
+    await tester.pump(const Duration(hours: 7));
+    expect(fetches, 0);
+    expect(c.phase, UpdatePhase.ready);
+    c.dispose();
+  });
+
+  test('[업데이트]는 받기 직전에 다시 확인해 그 사이 나온 최신 버전을 받는다', () async {
+    final c = make();
+    await c.checkNow();
+    tag = 'v0.4.0';
+    zip = releaseZip(version: '0.4.0');
+    sum = '${sha256Hex(zip)}  $releaseAsset';
+    sig = (await testSign(zip)).sig;
+    await c.prepare();
+    expect(c.staged?.version?.tag, 'v0.4.0');
+    expect(downloads.every((u) => u.path.contains('/v0.4.0/')), isTrue);
+  });
+
+  test('받기 직전 확인이 실패하면 이미 찾은 버전을 받는다', () async {
+    final c = make();
+    await c.checkNow();
+    offline = true;
+    await c.prepare();
+    expect(c.staged?.version?.tag, 'v0.3.0');
   });
 
   testWidgets('켜 둔 동안 자동 확인을 끄면 다음 주기에 묻지 않고, 다시 켜면 다음 주기부터 묻는다', (tester) async {
@@ -278,13 +376,14 @@ void main() {
     expect(quits, 1);
   });
 
-  test('준비됨인 동안은 확인하지 않는다', () async {
+  test('준비됨인 동안 [지금 확인]은 무시한다', () async {
     final c = make();
     await c.checkNow();
     await c.prepare();
     tag = 'v0.4.0';
+    final before = fetches;
     await c.checkNow();
-    expect(fetches, 1);
+    expect(fetches, before);
     expect(c.phase, UpdatePhase.ready);
   });
 
@@ -583,6 +682,18 @@ void main() {
       expect(File('$install.update/new/pitwall_app.exe').lengthSync(), greaterThan(7));
       expect(downloads, isEmpty);
       expect(serverStops, 0);
+    });
+
+    test('받아 둔 것을 되살리는 중에 자동 확인 차례가 와도 끝난 뒤 확인한다', () async {
+      final c = make();
+      await c.checkNow();
+      await c.prepare();
+      tag = 'v0.4.0';
+      final next = make()..recover();
+      expect(next.phase, UpdatePhase.preparing);
+      await next.autoCheckNow();
+      expect(next.available?.tag, 'v0.4.0');
+      expect(next.staged, isNull);
     });
 
     test('지난 결과를 한 번 알리고 작업 폴더를 치우고 등록 버전을 맞춘다', () async {
