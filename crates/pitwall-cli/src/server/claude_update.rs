@@ -12,8 +12,39 @@ use super::AppState;
 
 const PERIOD: Duration = Duration::from_secs(60);
 
+/// 서버가 켜지면 바로, 그 뒤로는 exe가 바뀌었을 때 claude를 한 번 미리 실행한다
+/// ([`pitwall_core::claude_update::warm`]). 1분에 한 번 파일 정보만 본다.
+#[cfg(windows)]
+fn spawn_warm(st: &AppState) {
+    let launcher = st.launcher.clone();
+    tokio::spawn(async move {
+        let mut timer = time::interval(PERIOD);
+        timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut warmed = None;
+        loop {
+            timer.tick().await;
+            if launcher.is_shutting_down() {
+                return;
+            }
+            let l = launcher.clone();
+            let run = tokio::task::spawn_blocking(move || {
+                if let Some(exe) = l.claude_exe() {
+                    pitwall_core::claude_update::warm(&exe, &mut warmed);
+                }
+                warmed
+            });
+            match run.await {
+                Ok(w) => warmed = w,
+                Err(_) => return,
+            }
+        }
+    });
+}
+
 /// 1분 루프를 띄운다. 켜자마자 돌지 않고 한 주기 뒤부터 본다.
 pub fn spawn(st: AppState) {
+    #[cfg(windows)]
+    spawn_warm(&st);
     tokio::spawn(async move {
         let mut timer = time::interval(PERIOD);
         timer.set_missed_tick_behavior(MissedTickBehavior::Skip);
