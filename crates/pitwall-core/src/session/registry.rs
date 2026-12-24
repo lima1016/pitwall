@@ -1611,7 +1611,10 @@ fn turn_record(session: &mut Session, kind: HookKind, payload: &HookPayload) {
     use super::turn::{self, Outcome};
     let outcome = match kind {
         HookKind::SessionStart | HookKind::UserPromptSubmit => {
-            session.turn_log.clear();
+            let prompt = payload.prompt.as_deref().unwrap_or_default();
+            if kind == HookKind::SessionStart || !session.turn_log.background_notice(prompt) {
+                session.turn_log.clear();
+            }
             return;
         }
         // Codex는 실패 이벤트가 없어 결과를 모른다(`turn_id`는 Codex만 보낸다).
@@ -1739,6 +1742,13 @@ mod tests {
             b.sessions(None)[0].turn_log.files,
             vec!["src/a.rs".to_owned()]
         );
+        // 백그라운드 작업이 끝났다는 알림은 새 지시가 아니다.
+        let notice = HookPayload {
+            prompt: Some("<task-notification>\n<task-id>x</task-id>".into()),
+            ..payload("s1", &ws)
+        };
+        hook(&b, HookKind::UserPromptSubmit, &notice, now);
+        assert_eq!(b.sessions(None)[0].turn_log.files.len(), 1);
         // 새 지시는 기록을 비운다.
         hook(&b, HookKind::UserPromptSubmit, &payload("s1", &ws), now);
         assert_eq!(b.sessions(None)[0].turn_log, Default::default());

@@ -20,7 +20,11 @@ pub enum Outcome {
 /// 도구 hook 하나에서 뽑은 기록거리.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToolRecord {
-    Command { command: String, outcome: Outcome },
+    /// 테스트 명령. 결과를 백그라운드 알림에서 받을 수 있으면 `background`는 그 작업 id.
+    Test {
+        outcome: Outcome,
+        background: Option<String>,
+    },
     Files(Vec<String>),
 }
 
@@ -29,6 +33,8 @@ pub enum ToolRecord {
 pub struct TurnLog {
     /// 마지막 테스트 명령의 결과.
     pub test: Option<Outcome>,
+    /// 그 테스트가 아직 백그라운드에서 돌면 작업 id.
+    background: Option<String>,
     pub files: Vec<String>,
 }
 
@@ -51,7 +57,6 @@ pub enum TestState {
     None,
 }
 
-pub const COMMAND_MAX_CHARS: usize = 200;
 const FILES_MAX: usize = 200;
 
 impl TurnLog {
@@ -61,10 +66,12 @@ impl TurnLog {
 
     pub fn record(&mut self, record: ToolRecord) {
         match record {
-            ToolRecord::Command { command, outcome } => {
-                if is_test_command(&command) {
-                    self.test = Some(outcome);
-                }
+            ToolRecord::Test {
+                outcome,
+                background,
+            } => {
+                self.test = Some(outcome);
+                self.background = background;
             }
             ToolRecord::Files(paths) => {
                 for path in paths {
@@ -78,6 +85,28 @@ impl TurnLog {
                 }
             }
         }
+    }
+
+    /// `UserPromptSubmit`의 글이 백그라운드 작업 알림이면 기다리던 테스트의 결과를 넣고 true.
+    /// Claude Code는 이 알림을 새 지시처럼 보낸다.
+    pub fn background_notice(&mut self, prompt: &str) -> bool {
+        let prompt = prompt.trim_start();
+        if !prompt.starts_with("<task-notification>") {
+            return false;
+        }
+        for notice in prompt.split("<task-notification>").skip(1) {
+            let id = tag_text(notice, "task-id");
+            if id.is_none() || id != self.background.as_deref() {
+                continue;
+            }
+            self.background = None;
+            self.test = Some(match tag_text(notice, "status") {
+                Some("completed") => Outcome::Pass,
+                Some("failed") => Outcome::Fail,
+                _ => Outcome::Ran,
+            });
+        }
+        true
     }
 
     /// 테스트도 고친 파일도 없으면 None.
@@ -100,9 +129,16 @@ impl TurnLog {
     }
 }
 
+/// 첫 `<name>글</name>`의 글.
+fn tag_text<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    let (_, rest) = text.split_once(&format!("<{name}>"))?;
+    let (inner, _) = rest.split_once(&format!("</{name}>"))?;
+    Some(inner.trim())
+}
+
 /// hook의 도구 이름·입력·출력에서 기록거리를 뽑는다. `workspace` 안의 파일은 상대 경로(`/`)로 바꾼다.
 /// `output`은 명령의 출력(`PostToolUse`의 stdout·stderr, `PostToolUseFailure`의 `error`)이다.
-/// `response`는 `tool_response`(Bash가 바꾼 파일 `bashEditDiff.changedFiles`를 읽는다).
+/// `response`는 `tool_response`(Bash가 바꾼 파일 `bashEditDiff.changedFiles`와 `backgroundTaskId`를 읽는다).
 pub fn tool_records(
     tool_name: &str,
     input: Option<&serde_json::Value>,
@@ -121,15 +157,23 @@ pub fn tool_records(
             let Some(full) = text("command").map(str::trim).filter(|c| !c.is_empty()) else {
                 return Vec::new();
             };
-            let outcome = if is_test_command(full) {
-                test_outcome(full, outcome, output)
-            } else {
-                outcome
-            };
-            let mut out = vec![ToolRecord::Command {
-                command: one_line(full),
-                outcome,
-            }];
+            let mut out = Vec::new();
+            if is_test_command(full) {
+                let task = response
+                    .and_then(|r| r.get("backgroundTaskId"))
+                    .and_then(|v| v.as_str());
+                out.push(match task {
+                    // 아직 도는 중이다. 알림의 상태는 종료 코드라, 테스트가 마지막 조각일 때만 기다린다.
+                    Some(id) => ToolRecord::Test {
+                        outcome: Outcome::Ran,
+                        background: ends_with_test(full).then(|| id.to_owned()),
+                    },
+                    None => ToolRecord::Test {
+                        outcome: test_outcome(full, outcome, output),
+                        background: None,
+                    },
+                });
+            }
             let changed: Vec<String> = response
                 .and_then(|r| r.get("bashEditDiff"))
                 .and_then(|d| d.get("changedFiles"))
@@ -165,10 +209,14 @@ pub fn tool_records(
 /// 테스트 명령의 결과. 종료 코드는 마지막 조각의 것이라, 테스트가 마지막 조각일 때만 믿는다
 /// (`npm test; echo $?`, `cargo test | tail`은 뒤 명령의 코드). 아니면 출력의 결과 줄로 보고, 모르면 `Ran`.
 fn test_outcome(command: &str, outcome: Outcome, output: &str) -> Outcome {
-    if outcome == Outcome::Ran || segments(command).last().is_some_and(|s| is_test_part(s)) {
+    if outcome == Outcome::Ran || ends_with_test(command) {
         return outcome;
     }
     output_verdict(output).unwrap_or(Outcome::Ran)
+}
+
+fn ends_with_test(command: &str) -> bool {
+    segments(command).last().is_some_and(|s| is_test_part(s))
 }
 
 /// 셸 명령을 `;`·`&`·`&&`·`|`·`||`·줄 바꿈으로 나눈다(빈 조각은 뺀다). 따옴표·주석·heredoc 본문 안은
@@ -284,16 +332,6 @@ fn output_verdict(output: &str) -> Option<Outcome> {
     } else {
         None
     }
-}
-
-/// 여러 줄 명령은 첫 줄만, 200자에서 자른다.
-fn one_line(command: &str) -> String {
-    let first = command.trim().lines().next().unwrap_or_default().trim();
-    let mut out: String = first.chars().take(COMMAND_MAX_CHARS).collect();
-    if first.chars().count() > COMMAND_MAX_CHARS || command.trim().lines().nth(1).is_some() {
-        out.push('…');
-    }
-    out
 }
 
 /// Codex `apply_patch` 본문에서 고친 파일 경로.
@@ -412,10 +450,10 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn cmd(c: &str, outcome: Outcome) -> ToolRecord {
-        ToolRecord::Command {
-            command: c.into(),
+    fn test_ran(outcome: Outcome) -> ToolRecord {
+        ToolRecord::Test {
             outcome,
+            background: None,
         }
     }
 
@@ -477,8 +515,6 @@ mod tests {
     fn summary_follows_last_test_and_files() {
         let mut log = TurnLog::default();
         assert_eq!(log.summary(), None);
-        log.record(cmd("git status", Outcome::Pass));
-        assert_eq!(log.summary(), None, "명령만 있으면 요약 없음");
         log.record(ToolRecord::Files(vec!["a.rs".into(), "a.rs".into()]));
         assert_eq!(
             log.summary(),
@@ -487,10 +523,10 @@ mod tests {
                 files: 1
             })
         );
-        log.record(cmd("cargo test", Outcome::Pass));
-        log.record(cmd("cargo test worktree", Outcome::Fail));
+        log.record(test_ran(Outcome::Pass));
+        log.record(test_ran(Outcome::Fail));
         assert_eq!(log.summary().unwrap().test, Some(TestState::Fail));
-        log.record(cmd("cargo test", Outcome::Pass));
+        log.record(test_ran(Outcome::Pass));
         assert_eq!(log.summary().unwrap().test, Some(TestState::Pass));
         log.clear();
         assert_eq!(log, TurnLog::default());
@@ -564,12 +600,12 @@ mod tests {
         // 마지막 조각이 테스트면 종료 코드를 믿는다.
         assert_eq!(
             run("cd x && npm test", Outcome::Fail, ""),
-            cmd("cd x && npm test", Outcome::Fail)
+            test_ran(Outcome::Fail)
         );
         // `; echo`가 코드를 덮었다: 출력에 결과 줄이 없으면 모른다.
         assert_eq!(
             run("npm test; echo \"exit=$?\"", Outcome::Pass, "exit=1"),
-            cmd("npm test; echo \"exit=$?\"", Outcome::Ran)
+            test_ran(Outcome::Ran)
         );
         assert_eq!(
             run(
@@ -577,7 +613,7 @@ mod tests {
                 Outcome::Pass,
                 "test result: FAILED. 3 passed; 1 failed"
             ),
-            cmd("cargo test 2>&1 | tail -5", Outcome::Fail)
+            test_ran(Outcome::Fail)
         );
         assert_eq!(
             run(
@@ -585,12 +621,12 @@ mod tests {
                 Outcome::Pass,
                 "test result: ok. 4 passed"
             ),
-            cmd("cargo test 2>&1 | tail -5", Outcome::Pass)
+            test_ran(Outcome::Pass)
         );
         // 따옴표 안의 `|`는 나누지 않는다.
         assert_eq!(
             run("pytest -k \"a|b\"", Outcome::Pass, ""),
-            cmd("pytest -k \"a|b\"", Outcome::Pass)
+            test_ran(Outcome::Pass)
         );
     }
 
@@ -615,10 +651,10 @@ mod tests {
                 Outcome::Pass,
                 Path::new(ws)
             ),
-            vec![
-                cmd("echo hi >> README.md", Outcome::Pass),
-                ToolRecord::Files(vec!["README.md".into(), "src/b.rs".into()])
-            ]
+            vec![ToolRecord::Files(vec![
+                "README.md".into(),
+                "src/b.rs".into()
+            ])]
         );
     }
 
@@ -660,11 +696,11 @@ mod tests {
         assert_eq!(
             tool_record(
                 "Bash",
-                Some(&json!({ "command": "cargo test\necho done" })),
+                Some(&json!({ "command": "cd app\ncargo test\necho done" })),
                 Outcome::Pass,
                 ws
             ),
-            Some(cmd("cargo test…", Outcome::Ran))
+            Some(test_ran(Outcome::Ran))
         );
         let patch = "*** Begin Patch\n*** Update File: src/a.rs\n@@\n-x\n+y\n*** Add File: b.md\n+z\n*** End Patch";
         assert_eq!(
@@ -689,17 +725,48 @@ mod tests {
     }
 
     #[test]
-    fn long_command_is_cut() {
-        let long = "x".repeat(500);
-        let ToolRecord::Command { command, .. } = tool_record(
-            "Bash",
-            Some(&json!({ "command": long })),
-            Outcome::Pass,
-            Path::new("/"),
-        )
-        .unwrap() else {
-            panic!()
+    fn background_test_waits_for_its_notice() {
+        let start = |command: &str, id: &str| {
+            let mut log = TurnLog::default();
+            for r in tool_records(
+                "Bash",
+                Some(&json!({ "command": command })),
+                Some(&json!({ "stdout": "", "backgroundTaskId": id })),
+                "",
+                Outcome::Pass,
+                Path::new("/"),
+            ) {
+                log.record(r);
+            }
+            log
         };
-        assert_eq!(command.chars().count(), COMMAND_MAX_CHARS + 1);
+        let notice = |id: &str, status: &str| {
+            format!(
+                "<task-notification>\n<task-id>{id}</task-id>\n<status>{status}</status>\n</task-notification>\n"
+            )
+        };
+        for (status, want) in [
+            ("completed", Outcome::Pass),
+            ("failed", Outcome::Fail),
+            ("killed", Outcome::Ran),
+        ] {
+            let mut log = start("cd app && npm test", "b1");
+            assert_eq!(log.test, Some(Outcome::Ran), "끝나기 전");
+            assert!(log.background_notice(&notice("b2", "failed")));
+            assert_eq!(log.test, Some(Outcome::Ran), "다른 작업의 알림");
+            let both = notice("b2", "failed") + &notice("b1", status);
+            assert!(log.background_notice(&both));
+            assert_eq!(log.test, Some(want), "{status}");
+        }
+        // 뒤 명령이 종료 코드를 덮으면 알림을 믿지 않는다.
+        let mut log = start("npm test; echo done", "b1");
+        log.background_notice(&notice("b1", "completed"));
+        assert_eq!(log.test, Some(Outcome::Ran));
+        // 그 뒤에 돌린 테스트가 이긴다.
+        let mut log = start("npm test", "b1");
+        log.record(test_ran(Outcome::Pass));
+        log.background_notice(&notice("b1", "failed"));
+        assert_eq!(log.test, Some(Outcome::Pass));
+        assert!(!log.background_notice("고쳐 줘 <task-notification>"));
     }
 }
