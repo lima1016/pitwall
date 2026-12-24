@@ -366,7 +366,7 @@ fn stale_days(row: &IssueRow, now: Timestamp) -> Option<i64> {
     }
     let updated = parse_jira_time(&row.updated)?;
     (updated < now - jiff::SignedDuration::from_hours(24 * STALE_DAYS))
-        .then(|| (now - updated).as_hours() / 24)
+        .then_some((now - updated).as_hours() / 24)
 }
 
 /// 우선순위 순위: Jira가 준 순서(높은 것 먼저)에서의 자리. 모르면 뒤, 우선순위가 없으면 맨 뒤.

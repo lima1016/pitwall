@@ -60,6 +60,33 @@ pub enum BoardEvent {
     TeamPaused { team_id: TeamId },
 }
 
+#[derive(Debug, Clone)]
+pub struct EventBus {
+    tx: broadcast::Sender<BoardEvent>,
+}
+
+impl EventBus {
+    pub fn new(capacity: usize) -> Self {
+        let (tx, _) = broadcast::channel(capacity);
+        EventBus { tx }
+    }
+
+    /// 구독자가 없어도 오류가 아니다.
+    pub fn publish(&self, event: BoardEvent) {
+        let _ = self.tx.send(event);
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<BoardEvent> {
+        self.tx.subscribe()
+    }
+}
+
+impl Default for EventBus {
+    fn default() -> Self {
+        EventBus::new(256)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,32 +202,5 @@ mod tests {
             serde_json::json!({"type": "memory.changed", "project_id": "p1",
                 "path": ".claude/settings.json"})
         );
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct EventBus {
-    tx: broadcast::Sender<BoardEvent>,
-}
-
-impl EventBus {
-    pub fn new(capacity: usize) -> Self {
-        let (tx, _) = broadcast::channel(capacity);
-        EventBus { tx }
-    }
-
-    /// 구독자가 없어도 오류가 아니다.
-    pub fn publish(&self, event: BoardEvent) {
-        let _ = self.tx.send(event);
-    }
-
-    pub fn subscribe(&self) -> broadcast::Receiver<BoardEvent> {
-        self.tx.subscribe()
-    }
-}
-
-impl Default for EventBus {
-    fn default() -> Self {
-        EventBus::new(256)
     }
 }
