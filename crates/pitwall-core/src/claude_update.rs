@@ -33,32 +33,71 @@ pub fn stamp(path: &Path) -> Option<ExeStamp> {
 }
 
 /// 한 번 실행을 기다리는 시간. 회사 PC에서 첫 실행이 52초 걸렸다(2026-12-23 진단).
-#[cfg(windows)]
 const WARM_TIMEOUT: Duration = Duration::from_secs(180);
 
+/// `Interrupt` hook이 생긴 Claude Code 버전.
+const INTERRUPT_SINCE: [u32; 3] = [2, 1, 335];
+
+/// 미리 실행한 claude ([`warm`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Warmed {
+    exe: PathBuf,
+    stamp: ExeStamp,
+    /// `claude --version`. 실행하지 못했거나 읽을 수 없으면 None.
+    version: Option<[u32; 3]>,
+}
+
+impl Warmed {
+    /// `Interrupt` hook을 아는 버전인지. 버전을 모르면 false.
+    pub fn knows_interrupt(&self) -> bool {
+        self.version.is_some_and(|v| v >= INTERRUPT_SINCE)
+    }
+}
+
+/// `2.1.358 (Claude Code)` → `[2, 1, 358]`.
+fn parse_version(out: &str) -> Option<[u32; 3]> {
+    let mut parts = out.split_whitespace().next()?.split('.');
+    let mut next = || {
+        let p = parts.next()?;
+        p.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+    };
+    Some([next()?, next()?, next()?])
+}
+
 /// 새 claude exe를 처음 실행할 때만 오래 걸리는 PC가 있어(백신 검사로 추정) 사용자보다 먼저 `--version`으로
-/// 한 번 실행한다. `warmed`와 같은 파일이면 하지 않는다. 실행했으면 true. 블로킹. Windows만.
-#[cfg(windows)]
-pub fn warm(exe: &Path, warmed: &mut Option<(PathBuf, ExeStamp)>) -> bool {
-    let Some(now) = stamp(exe).map(|s| (exe.to_owned(), s)) else {
+/// 한 번 실행하고 버전도 기억한다. `warmed`와 같은 파일이면 하지 않는다. 실행했으면 true. 블로킹.
+pub fn warm(exe: &Path, warmed: &mut Option<Warmed>) -> bool {
+    let Some(stamp) = stamp(exe) else {
         return false;
     };
     let (Some(dir), Some(name)) = (exe.parent(), exe.file_name()) else {
         return false;
     };
-    if warmed.as_ref() == Some(&now) {
+    if warmed
+        .as_ref()
+        .is_some_and(|w| w.exe == exe && w.stamp == stamp)
+    {
         return false;
     }
-    *warmed = Some(now);
-    // 직접 띄우지 않는다: std는 프로세스 만들기를 전역 잠금으로 하나씩 해서, 그 한 번이 느리면 그동안 서버의 git도
-    // 모두 멈춘다. 바로 뜨는 cmd가 대신 띄운다. 경로는 cmd가 풀지 않게 작업 폴더로 준다.
-    let mut cmd = crate::process::command("cmd");
-    cmd.args(["/d", "/c"])
-        .arg(Path::new(".").join(name))
-        .arg("--version")
-        .current_dir(dir)
-        .env("DISABLE_AUTOUPDATER", "1");
-    crate::process::status_with_timeout_tree(&mut cmd, WARM_TIMEOUT);
+    let program = Path::new(".").join(name);
+    // Windows에서는 직접 띄우지 않는다: std는 프로세스 만들기를 전역 잠금으로 하나씩 해서, 그 한 번이 느리면 그동안
+    // 서버의 git도 모두 멈춘다. 바로 뜨는 cmd가 대신 띄운다. 경로는 cmd가 풀지 않게 작업 폴더로 준다.
+    let mut cmd = if cfg!(windows) {
+        let mut cmd = crate::process::command("cmd");
+        cmd.args(["/d", "/c"]).arg(program).current_dir(dir);
+        cmd
+    } else {
+        crate::process::command(exe)
+    };
+    cmd.arg("--version").env("DISABLE_AUTOUPDATER", "1");
+    let version = crate::process::output_with_timeout(&mut cmd, WARM_TIMEOUT)
+        .ok()
+        .and_then(|o| parse_version(&String::from_utf8_lossy(&o.stdout)));
+    *warmed = Some(Warmed {
+        exe: exe.to_owned(),
+        stamp,
+        version,
+    });
     true
 }
 
@@ -229,6 +268,16 @@ impl Launcher {
 mod tests {
     use super::*;
 
+    #[test]
+    fn version_is_read_from_the_first_word() {
+        assert_eq!(parse_version("2.1.358 (Claude Code)\n"), Some([2, 1, 358]));
+        assert_eq!(parse_version("2.2.0-beta.1"), Some([2, 2, 0]));
+        for bad in ["", "claude", "2.1", "error: 1.2.3"] {
+            assert_eq!(parse_version(bad), None, "{bad}");
+        }
+        assert!([2, 2, 0] >= INTERRUPT_SINCE && [2, 1, 99] < INTERRUPT_SINCE);
+    }
+
     /// 폴더 이름의 빈칸·`&`·`%`에도 그 파일이 실행되고, 파일이 바뀔 때만 다시 실행한다.
     #[cfg(windows)]
     #[test]
@@ -246,12 +295,22 @@ mod tests {
         };
         let mut warmed = None;
         assert!(!warm(&exe, &mut warmed), "없는 파일");
-        std::fs::write(&exe, "@echo %*>>runs.txt\r\n").unwrap();
+        std::fs::write(
+            &exe,
+            "@echo %*>>runs.txt\r\n@echo 2.1.334 (Claude Code)\r\n",
+        )
+        .unwrap();
         assert!(warm(&exe, &mut warmed));
         assert!(!warm(&exe, &mut warmed));
+        assert!(!warmed.as_ref().unwrap().knows_interrupt());
         assert_eq!(runs(), ["--version"]);
-        std::fs::write(&exe, "@echo %*>>runs.txt\r\n@rem new\r\n").unwrap();
+        std::fs::write(
+            &exe,
+            "@echo %*>>runs.txt\r\n@echo 2.1.335 (Claude Code)\r\n@rem new\r\n",
+        )
+        .unwrap();
         assert!(warm(&exe, &mut warmed));
+        assert!(warmed.as_ref().unwrap().knows_interrupt());
         assert_eq!(runs().len(), 2);
     }
 

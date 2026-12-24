@@ -314,6 +314,11 @@ impl Launcher {
         })
     }
 
+    /// 세션 hook 파일. 세션 hook을 쓰지 않으면 None.
+    pub fn session_settings_file(&self) -> Option<&Path> {
+        self.session_settings.as_deref()
+    }
+
     /// 지금 띄우게 될 claude exe. 없으면 None.
     pub fn claude_exe(&self) -> Option<PathBuf> {
         self.find_program(Agent::Claude).ok().map(|(exe, _)| exe)
