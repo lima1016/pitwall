@@ -1348,6 +1348,13 @@ abstract class Strings {
   /// 세션 목록 줄의 안 본 완료 칩. 짧게.
   String get unseenChip;
 
+  /// 시작했지만 아직 열어 보지 않은 세션: 툴팁과 세션 목록 칩.
+  String get unseenNew;
+  String get unseenNewChip;
+
+  /// 탭 자리: 서버가 세션을 띄우는 중.
+  String get tabStarting;
+
   /// 차례 기록 칩·창 (DESIGN.md 4.10). 테스트 결과는 한 단어.
   String get turnTestPass;
   String get turnTestFail;

@@ -558,6 +558,7 @@ class BoardController extends ChangeNotifier {
 
   void _focus(Session s) {
     _unseenDone.remove(s.key);
+    _unseenNew.remove(s.key);
     if (_focusKey != s.key) {
       if (_focusKey != null) _previousKey = _focusKey;
       _answeredKey = null;
@@ -1405,6 +1406,10 @@ class BoardController extends ChangeNotifier {
   /// 작업 중·대기에서 완료(`idle`/`ended`)나 실패로 바뀌었는데 그 뒤로 열어 보지 않은 세션.
   bool isUnseenDone(Session s) => _unseenDone.contains(s.key);
 
+  /// 시작을 기다리는 동안 다른 화면으로 가서 열지 않고 둔 새 세션.
+  final _unseenNew = <String>{};
+  bool isUnseenNew(Session s) => _unseenNew.contains(s.key);
+
   /// 지금 크게 보기의 지금 칸에서 보고 있는 세션. 분할의 다른 칸은 보이더라도 안 본 것으로 친다(끝나면 칸 테두리).
   /// pitwall 창이 앞에 없으면(다른 창을 보는 중) 지금 칸도 안 본 것으로 친다.
   bool _lookingAt(String key) => _view == AppView.board && key == _focusKey && _windowFocused();
@@ -1989,8 +1994,9 @@ class BoardController extends ChangeNotifier {
 
   // ---- 사이드바·새 세션·프로젝트 관리. 모두 사용자가 누른 버튼에서만 부른다. ----
 
-  /// 프로젝트마다 응답을 기다리는 한 번 누르기 시작 수. 기다리는 중에도 또 누르면 또 보낸다.
-  final _quickStarting = <String, int>{};
+  /// 서버 응답을 기다리는 새 세션. claude를 띄우는 데 몇 초~1분 걸리는 PC가 있어 탭 자리에 "시작 중"을 보인다.
+  /// 기다리는 중에도 또 누르면 또 보낸다. [paneId]는 분할 새 칸에서 시작했을 때.
+  final _starting = <({String projectId, int? paneId, Agent agent})>[];
 
   /// 사이드바 프로젝트 목록 아래 오류 (바로 시작·등록 해제 실패).
   String? sidebarError;
@@ -2000,7 +2006,18 @@ class BoardController extends ChangeNotifier {
     _notify();
   }
 
-  bool isQuickStarting(String projectId) => _quickStarting.containsKey(projectId);
+  /// 이 프로젝트에서 시작 중인 세션의 에이전트(누른 순서).
+  /// [paneId]를 주면 그 칸에 열릴 것만: 칸을 정하지 않았거나 그 칸이 없어졌으면 활성 칸.
+  List<Agent> startingIn(String? projectId, {int? paneId}) {
+    final layout = split;
+    bool here(int? pane) =>
+        paneId == null ||
+        paneId == (pane != null && (layout?.paneIds.contains(pane) ?? false) ? pane : layout?.activeId);
+    return [
+      for (final s in _starting)
+        if (s.projectId == projectId && here(s.paneId)) s.agent,
+    ];
+  }
 
   /// 화면에 보일 오류 문구: 서버 오류 본문, 아니면 "연결되어 있지 않습니다".
   String errorText(Object e) => _failure(e);
@@ -2231,16 +2248,34 @@ class BoardController extends ChangeNotifier {
     return error;
   }
 
+  /// 새 세션 요청. 테스트는 바꿔 끼운다.
+  Future<({Session session, int includeSkipped})> requestSession(CreateSessionRequest req) =>
+      _requireApi().createSessionResult(req);
+
   /// 새 세션. 성공하면 보드에 넣고 크게 보기를 연다(팀원은 열지 않는다). 실패하면 던진다 (새 세션 창이 오류를 보여 준다).
   /// [intoPane]: 분할 새 칸에서 시작했으면 그 칸 id. 만든 세션이 그 칸에 열린다 ([openInPane]).
   Future<Session> createSession(CreateSessionRequest req, {int? intoPane}) async {
     final navigation = _navigationEpoch;
     var skipped = 0;
-    final s = await _launched(() async {
-      final r = await _requireApi().createSessionResult(reviewedRequest(req));
-      skipped = r.includeSkipped;
-      return r.session;
-    });
+    // 팀원은 탭을 만들지 않는다.
+    final starting = req.team != null ? null : (projectId: req.projectId, paneId: intoPane, agent: req.agent);
+    if (starting != null) {
+      _starting.add(starting);
+      _notify();
+    }
+    final Session s;
+    try {
+      s = await _launched(() async {
+        final r = await requestSession(reviewedRequest(req));
+        skipped = r.includeSkipped;
+        return r.session;
+      });
+    } finally {
+      if (starting != null) {
+        _starting.remove(starting);
+        _notify();
+      }
+    }
     // 새 worktree에 `.env` 같은 파일을 다 옮기지 못했다(DESIGN.md 4.6). 세션은 그대로 뜬다. 다른 오류는 덮지 않는다.
     if (skipped > 0) sidebarError ??= L.includeSkipped(skipped);
     if (req.team != null && s.team == req.team) {
@@ -2296,7 +2331,6 @@ class BoardController extends ChangeNotifier {
     int? intoPane,
     void Function(Session)? onCreated,
   }) async {
-    _quickStarting.update(p.id, (n) => n + 1, ifAbsent: () => 1);
     // 팀원은 늘 Claude Code라 사용자가 고른 것이 아니다.
     if (request().team == null) rememberAgent(request().agent);
     sidebarError = null;
@@ -2307,7 +2341,6 @@ class BoardController extends ChangeNotifier {
     } on Object catch (e) {
       sidebarError = L.quickStartFailed(p.name, _failure(e));
     } finally {
-      if (_quickStarting.update(p.id, (n) => n - 1) <= 0) _quickStarting.remove(p.id);
       _notify();
     }
   }
@@ -2346,6 +2379,9 @@ class BoardController extends ChangeNotifier {
     pty.noteSession(s);
     if (board.byKey(s.key) == null) board.apply(SessionUpserted(s));
     if (navigation != _navigationEpoch) {
+      _unseenNew
+        ..removeWhere((k) => board.byKey(k) == null)
+        ..add(s.key);
       _syncLayouts();
       _notify();
       return;

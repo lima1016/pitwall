@@ -262,13 +262,16 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   /// 프로젝트 등록 해제. 파일은 건드리지 않는다.
   Future<void> removeProject(String id) => _write('DELETE', '/api/projects/${_seg(id)}');
 
+  /// 새 세션 응답을 기다리는 시간. claude 첫 실행에만 58초 걸린 PC가 있다(2026-12-23 진단). 그동안 탭 자리에 "시작 중"이 보인다.
+  static const launchTimeout = Duration(minutes: 3);
+
   /// 새 owned 세션. 응답은 201 + Session. 못 읽으면 [FormatException].
   Future<Session> createSession(CreateSessionRequest req) async => (await createSessionResult(req)).session;
 
   /// [createSession]과 같고, 새 worktree에 `.worktreeinclude`로 복사하지 못한 항목 수(DESIGN.md 4.6)도 준다.
   Future<({Session session, int includeSkipped})> createSessionResult(CreateSessionRequest req) async {
     final recording = diag.current;
-    final json = await _send('POST', '/api/sessions', req.toJson(), const Duration(seconds: 60));
+    final json = await _send('POST', '/api/sessions', req.toJson(), launchTimeout);
     if (recording != null && identical(recording, diag.current) && json is Map) {
       for (final e in parseLaunchMs(json['launch_ms']).entries) {
         recording.timeline.stage('launch.${e.key}', e.value * 1000);
@@ -363,7 +366,7 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
 
   /// 같은 폴더에서 `claude --resume <id>`를 owned로 띄운다. 응답은 201 + Session. 못 읽으면 [FormatException].
   Future<Session> resumeSession(String sessionId) async {
-    final json = await _send('POST', '/api/sessions/resumable/${_seg(sessionId)}/resume', null, const Duration(seconds: 60));
+    final json = await _send('POST', '/api/sessions/resumable/${_seg(sessionId)}/resume', null, launchTimeout);
     return Session.fromJson(json) ?? (throw const FormatException('session'));
   }
 
@@ -377,7 +380,7 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
 
   /// 기록의 대화를 그 폴더에서 `claude --resume <id>`로 owned로 띄운다. 201 + Session.
   Future<Session> resumeHistory(String sessionId, String cwd) async {
-    final json = await _json('POST', '/api/history/${_seg(sessionId)}/resume', {'cwd': cwd}, null, const Duration(seconds: 60));
+    final json = await _json('POST', '/api/history/${_seg(sessionId)}/resume', {'cwd': cwd}, null, launchTimeout);
     return Session.fromJson(json) ?? (throw const FormatException('session'));
   }
 
