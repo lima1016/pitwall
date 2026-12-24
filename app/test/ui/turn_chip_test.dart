@@ -41,6 +41,7 @@ void main() {
       'turn': {'test': 'fail', 'files': 6},
     })!;
     expect(session.turn, const TurnSummary(test: TurnTest.fail, files: 6));
+    expect(TurnSummary.parse({'files': 2}), const TurnSummary(test: null, files: 2));
     expect(TurnSummary.parse({'test': 'weird', 'files': 1}), isNull);
     expect(TurnSummary.parse({'test': 'pass', 'files': -1}), isNull);
   });
@@ -60,5 +61,12 @@ void main() {
 
     await tester.pumpWidget(row(s(turn: const TurnSummary(test: TurnTest.none, files: 1))));
     expect(find.text('안 돌림'), findsOneWidget);
+    Color? iconColor(IconData i) => tester.widget<Icon>(find.byIcon(i)).color;
+    expect(iconColor(Icons.science_outlined), iconColor(Icons.description_outlined), reason: '흐린 색');
+
+    // 문서만 고쳤으면 파일 수만.
+    await tester.pumpWidget(row(s(turn: const TurnSummary(test: null, files: 3))));
+    expect(find.byIcon(Icons.science_outlined), findsNothing);
+    expect(find.text('3'), findsOneWidget);
   });
 }
