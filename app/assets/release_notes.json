@@ -1,5 +1,21 @@
 [
   {
+    "version": "1.5.2",
+    "date": "2026-12-25",
+    "features": [
+      { "head": true, "ko": "Claude Code가 새 버전으로 바뀌면 쉬는 세션을 같은 대화로 다시 띄워 새 버전을 씁니다.", "en": "When Claude Code updates, idle sessions restart in the same conversation on the new version." },
+      { "head": true, "ko": "세션이 뜨는 동안 탭 자리에 \"시작 중\"이 보이고, 아직 안 열어 본 새 세션은 사이드바에 표시됩니다.", "en": "A \"Starting\" tab shows while a session launches, and new sessions you haven't opened are marked in the sidebar." }
+    ],
+    "fixes": [
+      { "ko": "Esc로 멈춘 세션이 계속 작업 중으로 보이던 문제를 고쳤습니다(Claude Code 2.1.335 이상).", "en": "Fixed sessions still shown as working after you stop them with Esc (Claude Code 2.1.335 or later)." },
+      { "ko": "테스트 \"안 돌림\"은 코드를 고쳤을 때만 보이고, 백그라운드 테스트는 끝난 뒤에 결과가 나옵니다.", "en": "Tests \"not run\" shows only after code changes, and background tests show their result once they finish." },
+      { "ko": "다른 프로젝트나 대시보드에 갔다 올 때 터미널이 더 빨리 뜹니다.", "en": "Terminals come back faster after visiting another project or the dashboard." },
+      { "ko": "느린 PC에서 세션 시작이 실패로 나오거나 디스크 정리가 중간에 끊기던 문제를 고쳤습니다.", "en": "Fixed slow PCs reporting a failed session start or cutting disk cleanup short." },
+      { "ko": "여러 버전이 밀려 있어도 최신 버전으로 한 번에 업데이트합니다.", "en": "Updates go straight to the latest version, even when several are pending." },
+      { "ko": "몽이가 산타 옷을 벗고 원래 모습으로 돌아왔습니다.", "en": "Mongi is out of the Santa coat and back to normal." }
+    ]
+  },
+  {
     "version": "1.5.1",
     "date": "2026-12-22",
     "features": [
@@ -75,26 +91,6 @@
       { "ko": "터미널 안에서 /resume으로 다른 대화를 골라도 같은 탭에 남습니다.", "en": "Picking another conversation with /resume keeps it in the same tab." },
       { "ko": "지운 세션이 끝난 세션으로 다시 생기지 않습니다.", "en": "Dismissed sessions no longer come back as ended sessions." },
       { "ko": "이미 연결했는데 hook 연결 창이 다시 뜨지 않고, 첫 실행 뒤로는 자동으로 뜨지 않습니다.", "en": "The hook connect dialog no longer reappears when already connected, and opens on its own only on first run." }
-    ]
-  },
-  {
-    "version": "1.2.0",
-    "date": "2026-12-17",
-    "features": [
-      { "head": true, "ko": "색연필로 그린 낙서장 테마를 고를 수 있습니다. 밤에는 캠핑 풍경으로 바뀝니다.", "en": "Choose the Sketchbook theme, drawn in colored pencil, with a camping scene at night." },
-      { "head": true, "ko": "쉬는 세션에 마지막 답 한 줄, 대기 세션에 기다린 시간이 보입니다.", "en": "Idle sessions show the last reply line, and waiting sessions show how long they have waited." },
-      { "ko": "[파일] 탭에 바뀐 파일 표시와 [바뀐 것만] 보기, 그림·마크다운 미리 보기가 생겼습니다.", "en": "The Files tab marks changed files, can show only changes, and previews images and Markdown." },
-      { "ko": "보드의 세션 카드를 오른쪽 클릭해 이름 바꾸기·경로 복사·중지를 할 수 있습니다.", "en": "Right-click a session card on the board to rename it, copy its path or stop it." },
-      { "ko": "새 펫 몽이와 솜이가 생겼습니다.", "en": "Meet the new pets Mongi and Somi." }
-    ],
-    "fixes": [
-      { "ko": "창이 안 보이거나 한동안 쓰지 않으면 펫이 멈춰 PC 부담을 줄입니다.", "en": "Pets pause when the window is hidden or idle, easing the load on your PC." },
-      { "ko": "고주사율 모니터에서 펫이 GPU를 덜 씁니다.", "en": "Pets use less GPU on high refresh rate monitors." },
-      { "ko": "도구를 쓸 때 전역 hook을 기다리지 않습니다.", "en": "Tool calls no longer wait on global hooks." },
-      { "ko": "[끝난 세션 지우기]가 생겨도 카드/목록 버튼이 움직이지 않습니다.", "en": "The cards/list toggle no longer shifts when Clear finished appears." },
-      { "ko": "저장소 하위 폴더 프로젝트에서도 바뀐 파일이 보입니다.", "en": "Changed files show up in projects inside a repository subfolder." },
-      { "ko": "Codex 화면에서 여러 줄로 나뉜 파일 경로도 Ctrl+클릭으로 엽니다.", "en": "Ctrl+click opens file paths split across lines in Codex." },
-      { "ko": "macOS에서 오른쪽 클릭 메뉴가 열리고, 대시보드가 Mac의 임시 폴더를 정리합니다.", "en": "On macOS, right-click menus open and the dashboard cleans the Mac's temp folder." }
     ]
   }
 ]
