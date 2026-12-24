@@ -20,8 +20,7 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
 
-# macOS 작업은 develop push와 이름에 macos가 든 브랜치의 PR에서만 돈다. macOS 러너를 못 받아 실패로 끝나는 일이 잦아 PR마다 돌리면 진짜 실패가 묻힌다.
-# develop → main PR의 head는 develop push와 같은 커밋이라 릴리스 전에 그 결과를 본다.
+# macOS는 macos.yml에서 따로 돈다. 러너를 못 받아 실패로 끝나는 일이 잦아, 함께 두면 진짜 실패가 묻힌다.
 jobs:
   dependency-review:
     uses: ./.github/workflows/dependencies.yml
@@ -49,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((github.event_name == 'push' && github.ref == 'refs/heads/develop' || contains(github.head_ref, 'macos')) && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -71,23 +70,8 @@ jobs:
         if: matrix.os == 'windows-latest'
         shell: powershell
         run: ./scripts/test-install.ps1
-      - name: install.sh
-        if: matrix.os == 'macos-latest'
-        run: bash .github/test-install-sh.sh
-      # macOS 앱 테스트. 따로 작업을 만들지 않는다: 러너가 모자라 작업마다 하나씩 받다가 자주 실패했다.
-      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
-        if: matrix.os == 'macos-latest'
-        with:
-          channel: stable
-          flutter-version: 3.50.1
-          cache: true
-      # -j 기본값은 코어 수 - 2라 macOS 러너(3코어)에서는 하나씩 돈다.
-      - name: flutter test
-        if: matrix.os == 'macos-latest'
-        working-directory: app
-        run: flutter test -j 3
 
-  # 앱(Flutter). 화면 코드에 OS별 갈래가 있어 앱을 내는 두 OS에서 돌린다. macOS는 위 build 작업 안에서 돈다.
+  # 앱(Flutter). 화면 코드에 OS별 갈래가 있어 앱을 내는 두 OS에서 돌린다(macOS는 macos.yml).
   app:
     name: app (windows-latest, ${{ matrix.shard }})
     runs-on: windows-latest
