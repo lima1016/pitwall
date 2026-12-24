@@ -195,7 +195,7 @@ extension _MongActions on _Mong {
     final edges = motion == MongMotion.plush || motion == MongMotion.roll || motion == MongMotion.ball
         ? const [0.0, 358.0, 717.0, 1073.0, 1448.0]
         : const [0.0, 358.0, 717.0, 1094.0, 1448.0];
-    final src = winter?.cell(motion, col) ?? Rect.fromLTRB(edges[col], rows[row], edges[col + 1], rows[row + 1]);
+    final src = Rect.fromLTRB(edges[col], rows[row], edges[col + 1], rows[row + 1]);
 
     _shadow(pose.shift, pose.lift);
     c.save();

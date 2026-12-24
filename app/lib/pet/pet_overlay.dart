@@ -240,7 +240,6 @@ class _PetLayerState extends State<PetLayer> implements PetPointerHandler {
         key: const ValueKey('pet-figure'), mood: pet.mood, art: pet.artFor(pet.mood),
         size: size,
         crew: s.builtin,
-        christmas: pet.mongChristmas,
       ),
     );
     final figure = Tooltip(

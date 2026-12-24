@@ -23,7 +23,6 @@ import '../ui/frame_cost.dart';
 import 'crew_painter.dart';
 import 'mong_motion.dart';
 import 'mong_player.dart';
-import 'mong_sheet.dart';
 import 'pet_affine.dart';
 import 'pet_anim.dart';
 import 'pet_mood.dart';
@@ -37,48 +36,29 @@ Widget crewPicture(
   double start = 0,
   MongMotion? mongMotion,
   bool continuing = false,
-  bool christmas = false,
 }) {
   final motion = pet == BuiltinPet.mong && clock != null ? mongMotion : null;
-  Widget picture(ui.Image? decorations) {
-    final asset = pet == BuiltinPet.mong
-        ? MongSheet.asset(mood, action: motion?.row != null, christmas: decorations != null)
-        : 'assets/pets/${pet.name}-${mood.name}.png';
-    final original = Image.asset(
-      asset,
-      width: size,
-      height: size,
-      // 원화 묶음이 바뀔 때 이전 그림을 새 좌표로 잘라 그리지 않는다.
-      key: ValueKey(asset),
-      gaplessPlayback: true,
-      excludeFromSemantics: true,
-      frameBuilder: (context, child, frame, sync) {
-        if (frame == null || child is! RawImage || child.image == null) return child;
-        return CustomPaint(
-          size: Size.square(size),
-          painter: CrewPainter(
-            image: child.image!, pet: pet, mood: mood, clock: clock, start: start,
-            mongMotion: motion, christmas: decorations,
-          ),
-        );
-      },
-      errorBuilder: (_, _, _) => decorations != null ? picture(null) : SizedBox.square(dimension: size),
-    );
-    if (motion == null || clock == null) return original;
-    return MongPlayer(
-      motion: motion, continuing: continuing, size: size, clock: clock, start: start,
-      fallback: original, christmas: decorations,
-    );
-  }
-
-  if (!christmas || pet != BuiltinPet.mong) return picture(null);
-  // 정지 그림과 재생기가 같은 장식을 쓴다. 장식을 읽는 중이거나 실패하면 원화로 그린다.
-  return Image.asset(
-    'assets/pets/mong-christmas.png',
+  final name = motion?.row == null ? pet.name : 'mong-actions';
+  final asset = 'assets/pets/$name-${mood.name}.png';
+  final original = Image.asset(
+    asset,
+    width: size,
+    height: size,
+    // 원화 묶음이 바뀔 때 이전 그림을 새 좌표로 잘라 그리지 않는다.
+    key: ValueKey(asset),
+    gaplessPlayback: true,
     excludeFromSemantics: true,
-    frameBuilder: (_, child, _, _) => picture(child is RawImage ? child.image : null),
-    errorBuilder: (_, _, _) => picture(null),
+    frameBuilder: (context, child, frame, sync) {
+      if (frame == null || child is! RawImage || child.image == null) return child;
+      return CustomPaint(
+        size: Size.square(size),
+        painter: CrewPainter(image: child.image!, pet: pet, mood: mood, clock: clock, start: start, mongMotion: motion),
+      );
+    },
+    errorBuilder: (_, _, _) => SizedBox.square(dimension: size),
   );
+  if (motion == null || clock == null) return original;
+  return MongPlayer(motion: motion, continuing: continuing, size: size, clock: clock, start: start, fallback: original);
 }
 
 /// 가져온 그림이 없거나 읽히지 않을 때 기본 펫(쉬는 몽이)을 보여 준다.
@@ -273,9 +253,8 @@ const petSvgCacheBytes = 4 * 1024 * 1024;
 typedef _BakeKey = (bool, PetArt, double, double);
 
 class PetFigure extends StatefulWidget {
-  const PetFigure({super.key, required this.mood, required this.art, required this.size, this.crew, this.christmas = false});
+  const PetFigure({super.key, required this.mood, required this.art, required this.size, this.crew});
   final BuiltinPet? crew;
-  final bool christmas;
   final PetMood mood;
 
   /// 가져온 그림. null이면 내장 펫.
@@ -638,7 +617,6 @@ class _PetFigureState extends State<PetFigure> with WidgetsBindingObserver {
                 start: _moodStart,
                 mongMotion: _reduce ? null : _mongMotion,
                 continuing: _mongContinuing,
-                christmas: widget.christmas,
               ),
             )
           else
