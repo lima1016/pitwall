@@ -208,6 +208,7 @@ class SidebarSessionRow extends StatelessWidget {
     required this.onTap,
     this.open = false,
     this.unseen = false,
+    this.fresh = false,
     required this.tint,
     this.inset = 0,
     this.mainFolder = false,
@@ -233,6 +234,9 @@ class SidebarSessionRow extends StatelessWidget {
 
   /// 끝났는데 아직 열어 보지 않았: 줄 끝에 점.
   final bool unseen;
+
+  /// 시작했지만 아직 열어 보지 않은 새 세션.
+  final bool fresh;
 
   /// 지금 크게 보는 세션 (분할이면 활성 칸).
   final bool selected;
@@ -275,6 +279,11 @@ class SidebarSessionRow extends StatelessWidget {
         ? Tooltip(
             message: L.unseenDone,
             child: pill(L.unseenChip, p.ready, p.readyBg, key: ValueKey('unseen-chip-${s.key}')),
+          )
+        : fresh
+        ? Tooltip(
+            message: L.unseenNew,
+            child: pill(L.unseenNewChip, p.ready, p.readyBg, key: ValueKey('unseen-new-chip-${s.key}')),
           )
         : null;
 

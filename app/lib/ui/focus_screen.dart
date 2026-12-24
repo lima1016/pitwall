@@ -38,6 +38,7 @@ import 'stop_confirm.dart' show confirmTabStop;
 import 'terminal_pane.dart' show TerminalFontScope, TerminalSlack, TerminalSlackScope, tabShortcutDigit;
 import 'title_bar.dart' show WindowDragArea;
 import 'top_bar.dart' show WindowStripScope, WindowStripTrailing;
+import 'starting_tab.dart';
 
 /// 칸 최소 크기 (논리 픽셀). 터미널이 읽을 수 없을 만큼 작아지지 않게 한다. 나눌 수 있는지도 이것으로 정한다.
 const paneMinWidth = 240.0;
@@ -419,6 +420,7 @@ class _FocusScreenState extends State<FocusScreen> {
       tabs: [
         for (final k in layout.tabsOf(id)) ?c.tabSession(k),
       ],
+      starting: c.startingIn(layout.projectId, paneId: id),
       sessionKey: key,
       session: tab,
       active: active,
@@ -480,6 +482,7 @@ class _PaneTabs extends StatefulWidget {
   const _PaneTabs({
     required this.paneId,
     required this.sessions,
+    required this.starting,
     required this.controller,
     required this.current,
     required this.paneActive,
@@ -498,6 +501,9 @@ class _PaneTabs extends StatefulWidget {
   });
   final int paneId;
   final List<Session> sessions;
+
+  /// 이 칸에 열릴 시작 중인 세션.
+  final List<Agent> starting;
 
   /// 창 맨 위 줄을 겸할 때 (끌면 창 이동). [SplitPaneView.windowRow].
   final WindowStripScope? windowRow;
@@ -549,7 +555,11 @@ class _PaneTabsState extends State<_PaneTabs> {
   @override
   void didUpdateWidget(_PaneTabs old) {
     super.didUpdateWidget(old);
-    if (widget.current != old.current || widget.sessions.length != old.sessions.length) _revealSoon();
+    if (widget.starting.length > old.starting.length) {
+      _revealEndSoon();
+    } else if (widget.current != old.current || widget.sessions.length != old.sessions.length) {
+      _revealSoon();
+    }
   }
 
   @override
@@ -557,6 +567,14 @@ class _PaneTabsState extends State<_PaneTabs> {
     _scroll.dispose();
     super.dispose();
   }
+
+  /// 방금 누른 시작이 보이게 탭 줄 끝으로 넘긴다.
+  void _revealEndSoon() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!mounted || !_scroll.hasClients) return;
+    final end = _scroll.position.maxScrollExtent;
+    if (end - _scroll.offset < 0.5) return;
+    _scroll.animateTo(end, duration: const Duration(milliseconds: 150), curve: Curves.easeOut);
+  });
 
   /// 레이아웃 뒤 고른 탭이 탭 줄에 다 보이게 가장 적게 넘긴다.
   void _revealSoon() => WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -678,6 +696,7 @@ class _PaneTabsState extends State<_PaneTabs> {
                                     session: s,
                                     controller: widget.controller,
                                     unseen: widget.controller.isUnseenDone(s),
+                                    fresh: widget.controller.isUnseenNew(s),
                                     current: s.key == widget.current,
                                     accent: widget.split && widget.paneActive,
                                     canMove: canMove,
@@ -689,6 +708,8 @@ class _PaneTabsState extends State<_PaneTabs> {
                                   ),
                                 ),
                               ),
+                            for (final (i, agent) in widget.starting.indexed)
+                              StartingTab(agent, key: ValueKey('pane-starting-${widget.paneId}-$i')),
                             // [+]: 에이전트를 고르면 이 프로젝트의 메인 폴더에서 바로 시작하고 이 칸에 연다. 미분류면 없다.
                             if (widget.onNew case final start?)
                               AgentMenu(
@@ -916,6 +937,7 @@ class _Tab extends StatefulWidget {
     required this.session,
     this.controller,
     this.unseen = false,
+    this.fresh = false,
     required this.current,
     this.accent = false,
     required this.canMove,
@@ -929,6 +951,9 @@ class _Tab extends StatefulWidget {
 
   /// 있으면 컨텍스트 칩이 사용률만 바뀐 갱신에도 다시 그린다.
   final BoardController? controller;
+
+  /// 시작했지만 아직 열어 보지 않은 새 세션.
+  final bool fresh;
 
   /// 이 칸의 활성 탭.
   final bool current;
@@ -1084,8 +1109,15 @@ class _TabState extends State<_Tab> {
                     clipBehavior: Clip.none,
                     children: [
                       StatusGlyph(key: ValueKey('focus-tab-status-${s.key}'), s.status, size: 12),
-                      if (widget.unseen)
-                        Positioned(right: -3, top: -3, child: UnseenDot(key: ValueKey('unseen-tab-${s.key}'))),
+                      if (widget.unseen || widget.fresh)
+                        Positioned(
+                          right: -3,
+                          top: -3,
+                          child: UnseenDot(
+                            key: ValueKey('unseen-tab-${s.key}'),
+                            message: widget.unseen ? null : L.unseenNew,
+                          ),
+                        ),
                     ],
                   ),
                 const SizedBox(width: S.s1 + 2),
@@ -1133,6 +1165,7 @@ class SplitPaneView extends StatelessWidget {
     required this.controller,
     required this.paneId,
     required this.tabs,
+    this.starting = const [],
     required this.sessionKey,
     required this.session,
     required this.active,
@@ -1167,6 +1200,9 @@ class SplitPaneView extends StatelessWidget {
 
   /// 이 칸의 탭 세션 (화면 순서).
   final List<Session> tabs;
+
+  /// 이 칸에 열릴 시작 중인 세션.
+  final List<Agent> starting;
 
   /// 이 칸의 활성 탭.
   final String? sessionKey;
@@ -1222,6 +1258,7 @@ class SplitPaneView extends StatelessWidget {
                   _PaneTabs(
                     paneId: paneId,
                     sessions: tabs,
+                    starting: starting,
                     controller: controller,
                     current: sessionKey,
                     paneActive: active,

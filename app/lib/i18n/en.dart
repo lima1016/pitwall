@@ -2538,6 +2538,12 @@ class EnStrings extends Strings {
   @override
   final unseenChip = 'New';
   @override
+  final unseenNew = 'New session (not opened yet)';
+  @override
+  final unseenNewChip = 'New session';
+  @override
+  final tabStarting = 'Starting';
+  @override
   final turnTestPass = 'passed';
   @override
   final turnTestFail = 'failed';

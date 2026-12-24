@@ -2498,6 +2498,12 @@ class KoStrings extends Strings {
   @override
   final unseenChip = '새 답변';
   @override
+  final unseenNew = '새 세션 (아직 열어 보지 않음)';
+  @override
+  final unseenNewChip = '새 세션';
+  @override
+  final tabStarting = '시작 중';
+  @override
   final turnTestPass = '통과';
   @override
   final turnTestFail = '실패';

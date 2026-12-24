@@ -43,6 +43,14 @@ class FakeController extends BoardController {
     hooksPromptEnabled = false;
   }
   int retries = 0;
+
+  /// 있으면 새 세션 요청을 대신 받는다.
+  Future<({Session session, int includeSkipped})> Function(CreateSessionRequest req)? onRequestSession;
+
+  @override
+  Future<({Session session, int includeSkipped})> requestSession(CreateSessionRequest req) =>
+      onRequestSession?.call(req) ?? super.requestSession(req);
+
   Future<void> Function()? onTrustCheck;
 
   @override

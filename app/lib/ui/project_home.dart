@@ -14,6 +14,7 @@ import 'common.dart';
 import 'dialog_kit.dart' show InlineError;
 import 'focus_screen.dart' show NewTabMenuButton;
 import 'new_session_dialog.dart';
+import 'starting_tab.dart';
 
 /// 상단 바 왼쪽: 프로젝트 이름.
 /// 빈 프로젝트 머리 줄: 이름, 그리고 칸 탭 줄처럼 [+](메인 폴더에서 바로 시작)·[v].
@@ -40,6 +41,8 @@ class ProjectHomeHeader extends StatelessWidget {
           ),
         ),
         const SizedBox(width: S.s2),
+        for (final (i, agent) in controller.startingIn(project.id).indexed)
+          StartingTab(agent, key: ValueKey('home-starting-$i')),
         AgentMenu(
           onStart: (agent) => controller.quickStart(project, agent: agent),
           builder: (context, toggle) => PwIconButton(

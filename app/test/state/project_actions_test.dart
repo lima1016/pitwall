@@ -351,7 +351,8 @@ void main() {
     server.onWrite = (m, p, b) => (status: 201, body: owned('tag-q', 'tag-q'));
     final first = c.quickStart(c.board.projects.first);
     await until(() => server.writes.isNotEmpty);
-    expect(c.isQuickStarting('p1'), isTrue);
+    expect(c.startingIn('p1'), hasLength(1));
+    expect(c.startingIn('p2'), isEmpty);
     final second = c.quickStart(c.board.projects.first);
     await until(() => server.writes.length == 2);
     server.holdWrites!.complete();
@@ -359,14 +360,31 @@ void main() {
     await second;
     expect(server.writes.length, 2);
     expect(server.writes.map((w) => w.body), everyElement({'project_id': 'p1', 'location': 'main_folder', 'claude_permission': 'auto'}));
-    expect(c.isQuickStarting('p1'), isFalse);
+    expect(c.startingIn('p1'), isEmpty);
     expect(c.focused?.key, 'tag-q');
+  });
+
+  test('기다리는 동안 다른 화면으로 가면 열지 않고 "새 세션"으로 표시하고, 열어 보면 지운다', () async {
+    final c = await connected();
+    server.holdWrites = Completer<void>();
+    server.onWrite = (m, p, b) => (status: 201, body: owned('tag-n', 'tag-n'));
+    final start = c.quickStart(c.board.projects.first);
+    await until(() => server.writes.isNotEmpty);
+    c.setView(AppView.dashboard);
+    server.holdWrites!.complete();
+    await start;
+    final s = c.board.byKey('tag-n')!;
+    expect(c.view, AppView.dashboard);
+    expect(c.isUnseenNew(s), isTrue);
+    c.openSession(s);
+    expect(c.isUnseenNew(s), isFalse);
   });
 
   test('quickStart 실패는 프로젝트 이름과 서버 오류를 사이드바 오류로', () async {
     final c = await connected();
     server.onWrite = (m, p, b) => (status: 400, body: {'error': 'not a git repository'});
     await c.quickStart(c.board.projects.first);
+    expect(c.startingIn('p1'), isEmpty);
     expect(c.sidebarError, allOf(contains('app'), contains('not a git repository')));
     expect(c.focused, isNull);
   });
