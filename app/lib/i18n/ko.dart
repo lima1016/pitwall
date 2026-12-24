@@ -2512,7 +2512,7 @@ class KoStrings extends Strings {
   @override
   final turnTestNone = '안 돌림';
   @override
-  String turnChipTip(String test, int files) => '테스트 $test · 고친 파일 $files';
+  String turnChipTip(String? test, int files) => '${test == null ? '' : '테스트 $test · '}고친 파일 $files';
   @override
   final clearFinished = '끝난 세션 지우기';
   @override

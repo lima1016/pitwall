@@ -125,9 +125,9 @@ M6.3·M6.9가 쓰는 위치:
 ### 4.10 차례 기록
 - 한 차례(지시 → `Stop`) 동안 마지막 테스트 결과와 고친 파일만 서버 메모리에 모은다. 명령 글·출력은 남기지 않고 디스크·로그에 쓰지 않는다(7장 5). `UserPromptSubmit`·`SessionStart`에 비운다. 늦게 온 도구 hook(state.rs가 상태에서는 무시하는 것)도 넣는다. 하위 에이전트 것도 넣는다.
 - 고친 파일: `Edit`·`Write`·`MultiEdit`의 `file_path`, `NotebookEdit`의 `notebook_path`, Codex `apply_patch`의 `*** Add/Update/Delete File:`·`*** Move to:` 줄, Bash가 바꾼 파일 `tool_response.bashEditDiff.changedFiles`(Claude Code가 줄 때만, 베타). 중복 없이 200개까지.
-- 테스트 명령: `Bash`·`PowerShell`의 `tool_input.command`를 `&&`·`;`·`|`로 나눈 조각 중 하나가 알려진 테스트 실행기(`cargo test`·`cargo nextest`·`flutter test`·`dart test`·`npm`/`pnpm`/`yarn`/`bun` `test`·`npm run test`·`jest`·`vitest`·`pytest`·`go test`·`gradlew test`·`mvn test`·`dotnet test`·`rspec`·`phpunit`·`ctest`·`mix test`)이면 테스트.
+- 테스트 명령: `Bash`·`PowerShell`의 `tool_input.command`를 `&&`·`;`·`|`·줄 바꿈으로 나눈(따옴표·heredoc 안은 빼고) 조각 중 하나가, 앞에 붙은 `timeout 600`·`env A=1`·`(` 등을 떼고 알려진 테스트 실행기(`cargo test`·`cargo nextest`·`flutter test`·`dart test`·`npm`/`pnpm`/`yarn`/`bun` `test`·`npm run test[:이름]`·`make test`·`jest`·`vitest`·`pytest`·`go test`·`gradlew test`·`mvn test`·`dotnet test`·`rspec`·`phpunit`·`ctest`·`mix test`)이면 테스트.
 - 결과: `PostToolUse` = `pass`, `PostToolUseFailure` = `fail`(`is_interrupt`면 `ran`), Codex는 실패 이벤트가 없어 늘 `ran`. 종료 코드는 마지막 조각의 것이라, 테스트가 마지막 조각이 아니면(`npm test; echo $?`, `cargo test | tail`) 출력(stdout·stderr, `error`)의 흔한 결과 줄(`test result: FAILED`·`test result: ok` 등)로 정하고 없으면 `ran`.
-- 요약 `Session.turn` = `{ test: "pass"|"fail"|"ran"|"none", files }`: `idle`·끝난 상태이고 테스트나 고친 파일이 있을 때만. `test`는 마지막 테스트 명령의 결과, 테스트 없이 파일만 고쳤으면 `none`. 기존 upsert에 실려 `/ws` 메시지 수는 그대로. 자세한 기록을 읽는 API는 없다.
+- 요약 `Session.turn` = `{ test?: "pass"|"fail"|"ran"|"none", files }`: `idle`·끝난 상태이고 테스트나 고친 파일이 있을 때만. `test`는 마지막 테스트 명령의 결과, 테스트 없이 세션 폴더 안의 코드 파일(확장자로 봄)을 고쳤으면 `none`, 문서·설정이나 폴더 밖 파일만 고쳤으면 `test`가 없다. 기존 upsert에 실려 `/ws` 메시지 수는 그대로. 자세한 기록을 읽는 API는 없다.
 
 ### 4.7 pitwall CLI (M6.4)
 - 기존 REST·`/ws`만, `127.0.0.1`에만 Bearer. 토큰을 출력하지 않는다. 명령 `sessions`, `spawn`, `wait --until waiting|idle|done|any`, `send [--enter] [--force]`, `stop`, `tail`, 세션 안에서만 `team send <to> <text|->`(`all`|이름|쉼표 목록, `-` = stdin)·`team members`·`tasks`·`done|failed <번호> [글]`, 리더(`PITWALL_LEADER_KEY`)만 `plan -`·`ask`·`approve|deny <요청> <코드> <이유>`(4.9)(세부 `docs/cli.md`). `<id>`는 세션 id 또는 tag.

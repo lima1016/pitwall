@@ -2552,7 +2552,7 @@ class EnStrings extends Strings {
   @override
   final turnTestNone = 'not run';
   @override
-  String turnChipTip(String test, int files) => 'Tests $test · $files files changed';
+  String turnChipTip(String? test, int files) => '${test == null ? '' : 'Tests $test · '}$files files changed';
   @override
   final clearFinished = 'Clear finished';
   @override

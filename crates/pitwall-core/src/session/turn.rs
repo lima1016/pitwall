@@ -35,7 +35,9 @@ pub struct TurnLog {
 /// 세션 카드에 붙는 요약 (`Session.turn`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct TurnSummary {
-    pub test: TestState,
+    /// 테스트를 안 돌렸고 코드도 안 고쳤으면 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub test: Option<TestState>,
     pub files: usize,
 }
 
@@ -45,7 +47,7 @@ pub enum TestState {
     Pass,
     Fail,
     Ran,
-    /// 파일은 고쳤는데 테스트를 돌리지 않았다.
+    /// 세션 폴더 안의 코드를 고쳤는데 테스트를 돌리지 않았다.
     None,
 }
 
@@ -81,13 +83,15 @@ impl TurnLog {
     /// 테스트도 고친 파일도 없으면 None.
     pub fn summary(&self) -> Option<TurnSummary> {
         let test = match self.test {
-            Some(result) => match result {
-                Outcome::Pass => TestState::Pass,
-                Outcome::Fail => TestState::Fail,
-                Outcome::Ran => TestState::Ran,
-            },
+            Some(Outcome::Pass) => Some(TestState::Pass),
+            Some(Outcome::Fail) => Some(TestState::Fail),
+            Some(Outcome::Ran) => Some(TestState::Ran),
             None if self.files.is_empty() => return None,
-            None => TestState::None,
+            None => self
+                .files
+                .iter()
+                .any(|f| is_project_code(f))
+                .then_some(TestState::None),
         };
         Some(TurnSummary {
             test,
@@ -161,43 +165,95 @@ pub fn tool_records(
 /// 테스트 명령의 결과. 종료 코드는 마지막 조각의 것이라, 테스트가 마지막 조각일 때만 믿는다
 /// (`npm test; echo $?`, `cargo test | tail`은 뒤 명령의 코드). 아니면 출력의 결과 줄로 보고, 모르면 `Ran`.
 fn test_outcome(command: &str, outcome: Outcome, output: &str) -> Outcome {
-    if outcome == Outcome::Ran || is_test_part(last_segment(command).trim()) {
+    if outcome == Outcome::Ran || segments(command).last().is_some_and(|s| is_test_part(s)) {
         return outcome;
     }
     output_verdict(output).unwrap_or(Outcome::Ran)
 }
 
-/// `;`·`&&`·`||`·`|` 뒤 마지막 조각. 따옴표 안은 나누지 않는다. `2>&1`의 `&`는 나누지 않는다.
-fn last_segment(command: &str) -> &str {
+/// 셸 명령을 `;`·`&`·`&&`·`|`·`||`·줄 바꿈으로 나눈다(빈 조각은 뺀다). 따옴표·주석·heredoc 본문 안은
+/// 나누지 않는다: 커밋 메시지나 파일 내용에 적힌 `cargo test`를 실행으로 보면 안 된다.
+fn segments(command: &str) -> Vec<&str> {
     let bytes = command.as_bytes();
+    let line_end = |from: usize| {
+        command[from..]
+            .find('\n')
+            .map_or(command.len(), |n| from + n)
+    };
+    let mut out = Vec::new();
     let mut quote: Option<u8> = None;
+    let mut heredocs: Vec<&str> = Vec::new();
     let mut start = 0;
     let mut i = 0;
     while i < bytes.len() {
         let b = bytes[i];
-        match quote {
-            Some(q) if b == q => quote = None,
-            Some(_) => {}
-            None => match b {
-                b'\'' | b'"' => quote = Some(b),
-                b';' => start = i + 1,
-                b'|' => {
-                    // `||`는 두 글자 한 번.
-                    if bytes.get(i + 1) == Some(&b'|') {
-                        i += 1;
+        let next = bytes.get(i + 1).copied();
+        let prev = i.checked_sub(1).map(|p| bytes[p]);
+        if let Some(q) = quote {
+            if b == b'\\' && q == b'"' {
+                i += 1;
+            } else if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'\'' | b'"' => quote = Some(b),
+            // 이스케이프한 따옴표, 줄 잇기(`\`, PowerShell은 `` ` ``).
+            b'\\' | b'`' if matches!(next, Some(b'\n' | b'\'' | b'"')) => i += 1,
+            b'#' if prev.is_none_or(|p| p.is_ascii_whitespace() || p == b';') => {
+                out.push(&command[start..i]);
+                i = line_end(i);
+                start = i;
+                continue;
+            }
+            b'<' if command[i..].starts_with("<<<") => i += 2,
+            b'<' if next == Some(b'<') => {
+                let word = command[i + 2..line_end(i)]
+                    .trim_start_matches('-')
+                    .trim_start()
+                    .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | '>' | ')'))
+                    .next()
+                    .unwrap_or_default()
+                    .trim_matches(['\'', '"', '\\']);
+                if !word.is_empty() {
+                    heredocs.push(word);
+                }
+                i += 1;
+            }
+            b'\n' => {
+                out.push(&command[start..i]);
+                i += 1;
+                for end in heredocs.drain(..) {
+                    while i < command.len() {
+                        let stop = line_end(i);
+                        let line = command[i..stop].trim();
+                        i = (stop + 1).min(command.len());
+                        if line == end {
+                            break;
+                        }
                     }
-                    start = i + 1;
                 }
-                b'&' if bytes.get(i + 1) == Some(&b'&') => {
-                    i += 1;
-                    start = i + 1;
-                }
-                _ => {}
-            },
+                start = i;
+                continue;
+            }
+            // `2>&1`, `&>file`은 연결이 아니다.
+            b'&' if prev == Some(b'>') || next == Some(b'>') => {}
+            b';' | b'|' | b'&' => {
+                out.push(&command[start..i]);
+                start = i + 1;
+            }
+            _ => {}
         }
         i += 1;
     }
-    &command[start..]
+    out.push(&command[start..]);
+    out.retain_mut(|part| {
+        *part = part.trim();
+        !part.is_empty()
+    });
+    out
 }
 
 /// 흔한 테스트 실행기의 결과 줄. 실패 표시를 먼저 본다.
@@ -266,19 +322,61 @@ fn relative(path: &str, workspace: &Path) -> String {
     shown.to_string_lossy().replace('\\', "/")
 }
 
+/// 세션 폴더 안의 코드 파일. 문서·설정·화면 꾸밈 파일은 테스트가 없는 게 보통이라 넣지 않는다.
+fn is_project_code(path: &str) -> bool {
+    const CODE: &[&str] = &[
+        "rs", "dart", "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "vue", "svelte", "py",
+        "go", "java", "kt", "kts", "scala", "groovy", "swift", "m", "mm", "c", "h", "cc", "cpp",
+        "cxx", "hh", "hpp", "cs", "fs", "vb", "rb", "php", "ex", "exs", "erl", "clj", "hs", "ml",
+        "lua", "pl", "r", "jl", "zig",
+    ];
+    let p = Path::new(path);
+    !p.has_root()
+        && !p.is_absolute()
+        && !path.starts_with("../")
+        && p.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| CODE.contains(&e.to_ascii_lowercase().as_str()))
+}
+
 /// 알려진 테스트 실행기로 시작하는 조각이 있으면 테스트 명령 (DESIGN.md 4.10).
 pub fn is_test_command(command: &str) -> bool {
-    command
-        .split(['&', ';', '|'])
-        .any(|part| is_test_part(part.trim()))
+    segments(command).into_iter().any(is_test_part)
+}
+
+/// 명령 앞에 붙는 말(`(`, `do`, `RUST_LOG=x`, `env`, `timeout 600`)을 뗀다.
+fn strip_prefix_words<'a>(mut words: &'a [&'a str]) -> &'a [&'a str] {
+    loop {
+        words = match words {
+            ["timeout", rest @ ..] => {
+                // `-k 5 600`처럼 숫자로 시작하는 값까지 건너뛴다.
+                let n = rest
+                    .iter()
+                    .take_while(|w| {
+                        w.starts_with('-') || w.starts_with(|c: char| c.is_ascii_digit())
+                    })
+                    .count();
+                &rest[n..]
+            }
+            [
+                "{" | "!" | "if" | "then" | "else" | "while" | "do" | "time" | "env" | "sudo"
+                | "nohup" | "exec" | "command",
+                rest @ ..,
+            ] => rest,
+            [w, rest @ ..] if w.contains('=') && !w.starts_with('-') => rest,
+            _ => return words,
+        };
+    }
 }
 
 fn is_test_part(part: &str) -> bool {
     let words: Vec<&str> = part
         .split_whitespace()
-        .skip_while(|w| w.contains('=') && !w.starts_with('-')) // `RUST_LOG=x cargo test`
+        .map(|w| w.trim_matches(['(', ')']))
+        .filter(|w| !w.is_empty())
         .collect();
-    let Some(first) = words.first() else {
+    let words = strip_prefix_words(&words);
+    let Some((first, args)) = words.split_first() else {
         return false;
     };
     // `./gradlew`, `C:/x/pytest.exe` 같은 경로·확장자는 이름만 본다.
@@ -289,19 +387,22 @@ fn is_test_part(part: &str) -> bool {
         .or_else(|| name.strip_suffix(".bat"))
         .unwrap_or(name)
         .to_ascii_lowercase();
-    let second = words.get(1).copied().unwrap_or_default();
-    let third = words.get(2).copied().unwrap_or_default();
+    // `cargo +1.101 test`, `flutter --no-color test`의 앞 옵션은 건너뛴다.
+    let mut plain = args.iter().filter(|w| !w.starts_with(['-', '+']));
+    // `test`, `test:unit`, `test-ui`
+    let is_test = |w: &str| w == "test" || w.starts_with("test:") || w.starts_with("test-");
     match name.as_str() {
         "jest" | "vitest" | "pytest" | "rspec" | "phpunit" | "ctest" => true,
-        "cargo" => matches!(second, "test" | "nextest"),
-        "flutter" | "dart" | "go" | "mix" | "dotnet" | "mvn" | "gradlew" | "gradle" => {
-            second == "test"
-        }
-        "npm" | "pnpm" | "yarn" | "bun" => {
-            second == "test" || (second == "run" && third == "test") || second == "t"
-        }
-        "npx" | "bunx" => matches!(second, "jest" | "vitest" | "pytest"),
-        "python" | "python3" | "py" => second == "-m" && third == "pytest",
+        "cargo" => matches!(plain.next(), Some(&"test" | &"nextest")),
+        "flutter" | "dart" | "go" | "mix" | "dotnet" => plain.next() == Some(&"test"),
+        "make" | "mvn" | "gradlew" | "gradle" => plain.any(|w| is_test(w) || w.ends_with(":test")),
+        "npm" | "pnpm" | "yarn" | "bun" => match plain.next() {
+            Some(&"run") => plain.next().is_some_and(|w| is_test(w)),
+            Some(&w) => w == "t" || is_test(w),
+            None => false,
+        },
+        "npx" | "bunx" => matches!(plain.next(), Some(&"jest" | &"vitest" | &"pytest")),
+        "python" | "python3" | "py" => matches!(args, ["-m", "pytest", ..]),
         _ => false,
     }
 }
@@ -335,6 +436,18 @@ mod tests {
             "./gradlew test",
             "go test ./...",
             "C:/tools/pytest.exe -x",
+            "cd app\nflutter test",
+            "cd app\r\nflutter test\r\n",
+            "timeout 600 cargo test",
+            "timeout -k 5 600 env A=1 cargo test",
+            "cargo +1.101 test",
+            "for i in 0 1; do (flutter test --shard-index $i) & done",
+            "# don't skip\nmake test",
+            "make -C sub test",
+            "npm run test:unit",
+            "yarn test:unit",
+            "mvn -q clean test",
+            "cat > a.txt <<'E'\nit's\nE\ncargo test",
         ] {
             assert!(is_test_command(c), "{c}");
         }
@@ -346,6 +459,15 @@ mod tests {
             "echo cargo test",
             "flutter analyze",
             "cat test.txt",
+            "git commit -m \"fix\n\ncargo test 통과\"",
+            "git commit -m 'fix; cargo test'",
+            "cat > a.sh <<'E'\ncargo test\nE",
+            "cat > a.sh <<-E\n\tcargo test\n\tE\nls",
+            "ls # && cargo test",
+            "npm run build",
+            "npm install test",
+            "make build",
+            "timeout 5",
         ] {
             assert!(!is_test_command(c), "{c}");
         }
@@ -361,17 +483,46 @@ mod tests {
         assert_eq!(
             log.summary(),
             Some(TurnSummary {
-                test: TestState::None,
+                test: Some(TestState::None),
                 files: 1
             })
         );
         log.record(cmd("cargo test", Outcome::Pass));
         log.record(cmd("cargo test worktree", Outcome::Fail));
-        assert_eq!(log.summary().unwrap().test, TestState::Fail);
+        assert_eq!(log.summary().unwrap().test, Some(TestState::Fail));
         log.record(cmd("cargo test", Outcome::Pass));
-        assert_eq!(log.summary().unwrap().test, TestState::Pass);
+        assert_eq!(log.summary().unwrap().test, Some(TestState::Pass));
         log.clear();
         assert_eq!(log, TurnLog::default());
+    }
+
+    #[test]
+    fn missing_test_is_reported_only_for_project_code() {
+        let test_of = |files: &[&str]| {
+            let mut log = TurnLog::default();
+            log.record(ToolRecord::Files(
+                files.iter().map(|f| f.to_string()).collect(),
+            ));
+            log.summary().unwrap().test
+        };
+        let outside = if cfg!(windows) {
+            "C:/other/b.rs"
+        } else {
+            "/other/b.rs"
+        };
+        assert_eq!(
+            test_of(&["README.md", "a.yml", "Makefile", "../b.rs", outside]),
+            None
+        );
+        assert_eq!(test_of(&["README.md", "src/A.TS"]), Some(TestState::None));
+        assert_eq!(
+            serde_json::to_value(TurnSummary {
+                test: None,
+                files: 2
+            })
+            .unwrap(),
+            json!({ "files": 2 })
+        );
     }
 
     #[test]
@@ -510,10 +661,10 @@ mod tests {
             tool_record(
                 "Bash",
                 Some(&json!({ "command": "cargo test\necho done" })),
-                Outcome::Fail,
+                Outcome::Pass,
                 ws
             ),
-            Some(cmd("cargo test…", Outcome::Fail))
+            Some(cmd("cargo test…", Outcome::Ran))
         );
         let patch = "*** Begin Patch\n*** Update File: src/a.rs\n@@\n-x\n+y\n*** Add File: b.md\n+z\n*** End Patch";
         assert_eq!(

@@ -1360,7 +1360,7 @@ abstract class Strings {
   String get turnTestFail;
   String get turnTestRan;
   String get turnTestNone;
-  String turnChipTip(String test, int files);
+  String turnChipTip(String? test, int files);
   String get clearFinished;
   String treeEnded(int n);
 

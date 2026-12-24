@@ -1720,7 +1720,7 @@ mod tests {
         assert_eq!(
             b.sessions(None)[0].turn,
             Some(TurnSummary {
-                test: TestState::Fail,
+                test: Some(TestState::Fail),
                 files: 1
             })
         );
@@ -1731,7 +1731,10 @@ mod tests {
             &tool("Bash", serde_json::json!({ "command": "cargo test" })),
             now,
         );
-        assert_eq!(b.sessions(None)[0].turn.unwrap().test, TestState::Pass);
+        assert_eq!(
+            b.sessions(None)[0].turn.unwrap().test,
+            Some(TestState::Pass)
+        );
         assert_eq!(
             b.sessions(None)[0].turn_log.files,
             vec!["src/a.rs".to_owned()]
