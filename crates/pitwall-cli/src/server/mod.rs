@@ -56,7 +56,7 @@ fn session_hooked(
         return launcher;
     };
     let path = dir.join(SESSION_HOOKS_FILE);
-    if let Err(e) = crate::init::write_session_settings(&path, exe, port) {
+    if let Err(e) = crate::init::write_session_settings(&path, exe, port, false) {
         tracing::warn!("session hooks are disabled: {e}");
         return launcher;
     }
@@ -3680,7 +3680,7 @@ trusted_hash = \"sha256:x\"
         let p = parse(&body);
         assert_eq!(
             p["changes"].as_array().unwrap().len(),
-            pitwall_core::hooks::HookKind::ALL.len()
+            crate::init::CLAUDE_EVENTS.len()
         );
         assert_eq!(p["changes"][0]["action"], "add");
         assert!(

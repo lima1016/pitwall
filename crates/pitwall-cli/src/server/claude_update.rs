@@ -1,10 +1,12 @@
 //! Claude Code가 새 버전으로 바뀌면 쉬는 세션을 하나씩 다시 띄운다 (DESIGN.md 4.5).
 //! 1분마다 후보를 보고 한 번에 한 세션만 `claude --resume`으로 옮긴다.
 
+use std::path::Path;
 use std::time::Duration;
 
 use jiff::Timestamp;
-use pitwall_core::claude_update::RESTART_QUIET;
+use pitwall_core::claude_update::{RESTART_QUIET, Warmed, warm};
+use pitwall_core::launch::Launcher;
 use pitwall_core::restore::ResumeError;
 use tokio::time::{self, MissedTickBehavior};
 
@@ -14,36 +16,60 @@ const PERIOD: Duration = Duration::from_secs(60);
 
 /// 서버가 켜지면 바로, 그 뒤로는 exe가 바뀌었을 때 claude를 한 번 미리 실행한다
 /// ([`pitwall_core::claude_update::warm`]). 1분에 한 번 파일 정보만 본다.
-#[cfg(windows)]
+/// `Interrupt`를 아는 버전이면 세션 hook 파일에 그 hook을 넣는다(그 뒤에 띄우는 세션부터).
 fn spawn_warm(st: &AppState) {
-    let launcher = st.launcher.clone();
+    let (launcher, exe, port) = (st.launcher.clone(), st.hook_exe.clone(), st.port);
     tokio::spawn(async move {
         let mut timer = time::interval(PERIOD);
         timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        let mut warmed = None;
+        let mut state = (None, false);
         loop {
             timer.tick().await;
             if launcher.is_shutting_down() {
                 return;
             }
-            let l = launcher.clone();
+            let (l, exe) = (launcher.clone(), exe.clone());
             let run = tokio::task::spawn_blocking(move || {
-                if let Some(exe) = l.claude_exe() {
-                    pitwall_core::claude_update::warm(&exe, &mut warmed);
-                }
-                warmed
+                let (mut warmed, mut written) = state;
+                warm_tick(&l, exe.as_deref(), port, &mut warmed, &mut written);
+                (warmed, written)
             });
             match run.await {
-                Ok(w) => warmed = w,
+                Ok(s) => state = s,
                 Err(_) => return,
             }
         }
     });
 }
 
+/// `written`: 세션 hook 파일에 `Interrupt`가 있는지(서버가 켜질 때는 없이 쓴다). 블로킹.
+fn warm_tick(
+    launcher: &Launcher,
+    hook_exe: Option<&Path>,
+    port: u16,
+    warmed: &mut Option<Warmed>,
+    written: &mut bool,
+) {
+    let Some(claude) = launcher.claude_exe() else {
+        return;
+    };
+    if !warm(&claude, warmed) {
+        return;
+    }
+    let want = warmed.as_ref().is_some_and(Warmed::knows_interrupt);
+    if want == *written {
+        return;
+    }
+    if let (Some(file), Some(exe)) = (launcher.session_settings_file(), hook_exe) {
+        match crate::init::write_session_settings(file, exe, port, want) {
+            Ok(()) => *written = want,
+            Err(e) => tracing::warn!("session hooks were not updated: {e}"),
+        }
+    }
+}
+
 /// 1분 루프를 띄운다. 켜자마자 돌지 않고 한 주기 뒤부터 본다.
 pub fn spawn(st: AppState) {
-    #[cfg(windows)]
     spawn_warm(&st);
     tokio::spawn(async move {
         let mut timer = time::interval(PERIOD);
@@ -117,6 +143,27 @@ mod tests {
     use pitwall_core::session::registry::Board;
 
     use super::*;
+
+    /// 아는 버전일 때만 세션 hook 파일에 `Interrupt`가 들어가고, 옛 버전으로 바뀌면 빠진다.
+    #[cfg(windows)]
+    #[test]
+    fn interrupt_hook_follows_the_claude_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let claude = dir.path().join("claude.cmd");
+        let file = dir.path().join("session-hooks.json");
+        let board = Arc::new(Board::load(dir.path().join("config.toml")).unwrap());
+        let launcher = Launcher::with_program(board, claude.to_string_lossy())
+            .with_session_settings(file.clone());
+        let exe = Path::new("C:/tools/pitwall-hook.exe");
+        crate::init::write_session_settings(&file, exe, 7311, false).unwrap();
+        let (mut warmed, mut written) = (None, false);
+        for (version, want) in [("2.1.334", false), ("2.1.3350", true), ("2.1.90", false)] {
+            std::fs::write(&claude, format!("@echo {version} (Claude Code)\r\n")).unwrap();
+            warm_tick(&launcher, Some(exe), 7311, &mut warmed, &mut written);
+            let text = std::fs::read_to_string(&file).unwrap();
+            assert_eq!(text.contains("hooks/Interrupt"), want, "{version}");
+        }
+    }
 
     const A: &str = "0b6c5f5e-6d3a-4c0b-9a51-3f1f0c2d9e7a";
     const B: &str = "1c7d6e6f-7e4b-4d1c-8b62-4a2a1d3e0f8b";

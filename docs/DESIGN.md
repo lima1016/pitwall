@@ -40,7 +40,7 @@ M6.3·M6.9가 쓰는 위치:
 
 ### 4.1 hook 설치 (`pitwall init`)
 - 대상은 전역 `settings.json`만(`CLAUDE_CONFIG_DIR`가 있으면 그 아래, 없으면 `~/.claude/`). `settings.json.pitwall-backup-<timestamp>` 백업(최근 3개) → **병합**(기존 hook은 지우거나 바꾸지 않음) → diff 확인(y/N, `--yes`) → 다시 읽어 바뀌었으면 멈춤 → 원자적 쓰기. 앞 BOM은 읽고 그대로 두고, 링크면 가리키는 파일에 쓴다.
-- 이벤트 10개, matcher 없음: `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `Notification`, `Stop`, `StopFailure`, `PermissionRequest`. 명령 `"<hook exe 절대 경로>" hook <EventName>`(PATH 의존 없음). Claude Code의 `PreToolUse`·`PostToolUse`·`PostToolUseFailure`는 `"async": true`.
+- 이벤트 10개(4.3에서 `Interrupt` 빼고), matcher 없음: `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `Notification`, `Stop`, `StopFailure`, `PermissionRequest`. 명령 `"<hook exe 절대 경로>" hook <EventName>`(PATH 의존 없음). Claude Code의 `PreToolUse`·`PostToolUse`·`PostToolUseFailure`는 `"async": true`.
 - `--uninstall`: 명령에 `pitwall`/`pitwall.exe`/`pitwall-hook`/`pitwall-hook.exe`와 ` hook `이 함께 든 항목만 지운다(`is_pitwall_command`).
 - hook exe는 pitwall 홈의 사본 `bin/pitwall-hook.exe`(Windows 밖 `pitwall-hook`). 서버 시작·`init` 때 원본과 다르면 이름 바꾸기 한 번으로 바꾼다(실행 중이면 `.old`로 옮긴 뒤). 못 만들면 서버 exe 경로.
 - **Codex**(4.8)는 `$CODEX_HOME/hooks.json`(없으면 `~/.codex/`)에 같은 병합·백업으로 7개(`Notification`·`StopFailure`·`PostToolUseFailure` 빼고). 명령은 Windows `& "<hook exe>" hook <Event> --agent codex`(Codex가 PowerShell로 돌려 따옴표로 시작하면 실행되지 않는다. 경로에 `$`·백틱·`"`가 있으면 `& '<hook exe>'`, `'`는 `''`), 그 밖 `"<hook exe>" hook <Event> --agent codex`. 같은 이벤트의 pitwall 명령(옛 형태 포함)은 이것 하나로 바꾼다. `config.toml`은 쓰지 않는다.
@@ -65,8 +65,9 @@ M6.3·M6.9가 쓰는 위치:
 | `PostToolUseFailure` | `tool_name`, `tool_input`, `is_interrupt` | `PostToolUse`와 같고 차례 기록에 실패로(Bash 종료 코드 0 아님이 여기로 온다, Claude Code 2.1.352 확인) |
 | `Notification` | `message`, `title`?, `notification_type` | `permission_prompt` → `needs_permission`(보조), `elicitation_dialog`/`agent_needs_input` → `needs_input`, `idle_prompt` 무시 |
 | `PermissionRequest` | `tool_name`, `tool_input` | `needs_permission`, 대기(4.4). `AskUserQuestion`이면 `needs_input`(첫 질문), 대기 없음 |
-| `Stop` | `last_assistant_message`, `background_tasks` | `idle`. `background_tasks`가 있으면 `current_activity` = `background: N task(s)`. 사용자 중단(Esc)에는 오지 않아 다음 hook까지 그대로. `last_assistant_message` 첫 줄 → `last_reply` |
+| `Stop` | `last_assistant_message`, `background_tasks` | `idle`. `background_tasks`가 있으면 `current_activity` = `background: N task(s)`. 사용자 중단(Esc)에는 오지 않는다(`Interrupt`). `last_assistant_message` 첫 줄 → `last_reply` |
 | `StopFailure` | (없음) | API 오류로 끝난 차례. `Stop`과 같이 `idle` |
+| `Interrupt` | `source`, `reason` | 중단(Esc 등)으로 끝난 차례. `Stop`과 같이 `idle`. Claude Code 2.1.335부터라 세션 hook에만 둔다. 모르는 버전은 시작할 때마다 경고 창을 띄우므로 서버가 `claude --version`(미리 실행)으로 확인한 뒤에 파일에 넣는다 |
 | `SessionEnd` | `reason` | `ended`. `reason`이 `clear`·`resume`이면 대화만 끝난 것이라 탭은 그대로 두고 새 대화의 첫 hook을 기다린다. 보드에 없는 id면 카드를 만들지 않는다(지운 뒤 늦게 온 것, Codex는 쉰 지 30분 뒤에도 보낸다). 단, pitwall이 띄운 Codex는 대화 종료와 터미널 종료가 다를 수 있어 프로세스 종료 결과나 명시적인 중지 요청으로만 탭 종료를 판정한다. |
 
 - 공통 필드 `agent_id`?: 하위 에이전트 안에서 난 이벤트에만 있다(메인은 없음, [hooks](https://code.claude.com/docs/en/hooks)). 권한 대기를 누가 걸었는지 가리는 데만 쓴다(4.4).
@@ -98,8 +99,8 @@ M6.3·M6.9가 쓰는 위치:
 - **묶기**: `pitwall hook`은 tag를 헤더 `X-Pitwall-Session-Tag`로 보낸다(uuid 아님·모르는 tag는 버림). 첫 hook 전 id는 tag 문자열, 첫 hook에서 `session.removed`(옛 id) + `session.upserted`(새 id). 클라이언트는 `origin.tag`로 잇는다.
   - 세션의 기준은 터미널이다. 살아 있는 터미널에서 새 대화 id로 바뀌면 이전 지시와 컨텍스트 사용률을 비운다. 프로세스 종료가 확인된 탭은 늦은 시작 hook으로 되살리지 않는다. 이미 대화가 묶인 탭에 다른 id의 `source: startup`이 오면 세션 안에서 따로 띄운 claude라 버린다. `ended`여도 프로세스가 살아 있으면 다른 대화의 다음 hook이 탭을 되찾는다. 다시 묶는 조건과 버리는 hook은 `session` 모듈 테스트가 기준이다.
 - **새 버전 적용**: 띄운 claude exe의 크기·수정 시각이 바뀌고 다음 주기에도 같으면, 쉬는(`idle` 60초, 입력 60초 없음, 친 글자 없음) owned Claude 세션을 팀·`bypass`가 아니고 대화 id가 있을 때만 끄고 같은 폴더에서 `claude --resume <id>`로 다시 띄운다. 새 세션은 옛 세션의 이름·그룹·`started_at`을 받는다. 1분마다 보고, 한 번에 하나, 실패한 탭은 다시 하지 않고 [이어서 하기]에 남긴다(이렇게 끈 세션은 `stopped`로 기록하지 않는다).
-- **미리 실행**(Windows): 서버가 켜질 때와 claude exe가 바뀌었을 때 `claude --version`을 창 없이 한 번 실행한다. 새 exe의 첫 실행만 오래 걸리는 PC가 있다.
-- **세션 hook**: `--session` hook은 `X-Pitwall-Hook-Source: session`을 붙이고, owned tag가 있는데 이 헤더가 없는 hook은 204로 버린다. `PITWALL_SESSION_HOOKS=1` + tag면 `--session` 없는 `pitwall hook`은 접속 없이 exit 0. 파일을 못 쓰면 세션 hook을 끄고 전역 hook에 기댄다. 세션 hook은 `SessionStart`만 command(`pitwall hook`, http를 받지 않는 이벤트)이고 나머지 9개는 프로세스를 띄우지 않는 `"type": "http"`로 `POST http://127.0.0.1:<port>/hooks/<이벤트>`, 헤더 `Authorization: Bearer $PITWALL_HOOK_KEY`·`X-Pitwall-Session-Tag: $PITWALL_SESSION_TAG`·`X-Pitwall-Hook-Source: session`(`allowedEnvVars`는 그 둘). http hook은 async가 없어 Claude Code가 응답을 기다린다: 서버는 처리 뒤 바로 답하고(순서가 지켜진다) `timeout`은 2초, `PermissionRequest`는 310초. 서버가 없거나 응답이 없으면 Claude Code는 막지 않는다.
+- **미리 실행**: 서버가 켜질 때와 claude exe가 바뀌었을 때 `claude --version`을 창 없이 한 번 실행한다. 새 exe의 첫 실행만 오래 걸리는 PC가 있다. 읽은 버전으로 `Interrupt` 세션 hook을 넣을지 정한다.
+- **세션 hook**: `--session` hook은 `X-Pitwall-Hook-Source: session`을 붙이고, owned tag가 있는데 이 헤더가 없는 hook은 204로 버린다. `PITWALL_SESSION_HOOKS=1` + tag면 `--session` 없는 `pitwall hook`은 접속 없이 exit 0. 파일을 못 쓰면 세션 hook을 끄고 전역 hook에 기댄다. 세션 hook은 `SessionStart`만 command(`pitwall hook`, http를 받지 않는 이벤트)이고 나머지는 프로세스를 띄우지 않는 `"type": "http"`로 `POST http://127.0.0.1:<port>/hooks/<이벤트>`, 헤더 `Authorization: Bearer $PITWALL_HOOK_KEY`·`X-Pitwall-Session-Tag: $PITWALL_SESSION_TAG`·`X-Pitwall-Hook-Source: session`(`allowedEnvVars`는 그 둘). http hook은 async가 없어 Claude Code가 응답을 기다린다: 서버는 처리 뒤 바로 답하고(순서가 지켜진다) `timeout`은 2초, `PermissionRequest`는 310초. 서버가 없거나 응답이 없으면 Claude Code는 막지 않는다.
 - **컨텍스트**: `pitwall statusline`이 stdin(최대 1 MB)에서 `session_id`, `context_window.used_percentage`만 꺼내 `POST /statusline`(300 ms, 실패 무시). 사용자 원래 statusLine을 같은 stdin으로 이어 실행한다(5초). 서버 `Session.context_percent`(0~100, owned만, 모르면 `null`), 바뀔 때만 upsert, 상태 전환 아님. 아직 대화에 묶이지 않은 Claude 탭이면 이 `session_id`로 묶는다(`SessionStart` hook이 사라진 경우).
 
 ### 4.8 Codex CLI

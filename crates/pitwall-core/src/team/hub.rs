@@ -2303,6 +2303,7 @@ impl TeamHub {
             HookKind::UserPromptSubmit
                 | HookKind::Stop
                 | HookKind::StopFailure
+                | HookKind::Interrupt
                 | HookKind::SessionEnd
         ) {
             return;
@@ -2326,7 +2327,9 @@ impl TeamHub {
             let parent = slot.parent;
             match kind {
                 HookKind::UserPromptSubmit => slot.reply.prompt_submitted(),
-                HookKind::StopFailure | HookKind::SessionEnd => slot.reply.off(),
+                HookKind::StopFailure | HookKind::Interrupt | HookKind::SessionEnd => {
+                    slot.reply.off()
+                }
                 HookKind::Stop => {
                     let background = payload.background_tasks.as_ref().map_or(0, Vec::len);
                     if !slot.reply.stop(background) {
@@ -4121,7 +4124,11 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn stop_failure_and_session_end_turn_off() {
-        for kind in [HookKind::StopFailure, HookKind::SessionEnd] {
+        for kind in [
+            HookKind::StopFailure,
+            HookKind::Interrupt,
+            HookKind::SessionEnd,
+        ] {
             let e = Env::new();
             let b = e.member("sb", "spa");
             e.channel_task(b).await;
