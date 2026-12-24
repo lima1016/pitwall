@@ -13,9 +13,7 @@ extension _MongTap on _Mong {
     ..quadraticBezierTo(560, 601, 564, 593)
     ..lineTo(577, 571)
     ..close();
-  static final _gap = _gapWithBell(_bellMask);
-  static final _santaGap = _gapWithBell(_bellMask.shift(const Offset(-12, 0)));
-  static Path _gapWithBell(Path bell) => Path()
+  static final _gap = Path()
     ..moveTo(587.5, 550)
     ..lineTo(620, 526)
     ..lineTo(674, 530)
@@ -25,7 +23,7 @@ extension _MongTap on _Mong {
     ..quadraticBezierTo(575, 601, 573, 590)
     ..quadraticBezierTo(585, 566, 587.5, 550)
     ..close()
-    ..addPath(bell, Offset.zero);
+    ..addPath(_bellMask, Offset.zero);
   static final _scarf = Path()
     ..moveTo(524, 531)
     ..lineTo(586, 530)
@@ -60,15 +58,6 @@ extension _MongTap on _Mong {
     ..lineTo(336, 676)
     ..lineTo(334, 700)
     ..close();
-  static final _santaBell = Path()
-    ..moveTo(216, 701)
-    ..lineTo(222, 673)
-    ..lineTo(232, 644)
-    ..lineTo(253, 632)
-    ..lineTo(253, 601)
-    ..lineTo(335, 601)
-    ..lineTo(335, 701)
-    ..close();
 
   void tap(double t, {bool movingBell = false}) {
     final down = _ease(t, 3.69, 4.48);
@@ -87,7 +76,7 @@ extension _MongTap on _Mong {
     _shadow(x, h);
     c.save();
     pose.apply(c);
-    _turn(src, _paw, winter == null ? _gap : _santaGap, const Offset(573, 586), angle, foreground: _scarf, scale: scale);
+    _turn(src, _paw, _gap, const Offset(573, 586), angle, foreground: _scarf, scale: scale);
     c.restore();
     if (movingBell && t < .4) {
       final u = _ease(t, -.39, .4);
@@ -95,10 +84,9 @@ extension _MongTap on _Mong {
       c.translate(464 + 279 * u, 507 + 39 * u);
       c.rotate(-.18 * u);
       c.scale(1.35);
-      c.translate(winter == null ? -281 : -270, -653);
-      final bell = winter == null ? _bellShape : _santaBell;
-      c.clipPath(bell);
-      _paint(winter == null ? const Rect.fromLTRB(229, 598, 338, 701) : bell.getBounds());
+      c.translate(-281, -653);
+      c.clipPath(_bellShape);
+      _paint(const Rect.fromLTRB(229, 598, 338, 701));
       c.restore();
     }
     for (final at in const [.87, 1.4]) {
