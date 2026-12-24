@@ -17,6 +17,9 @@ pub enum BoardEvent {
     SessionUpserted { session: Box<Session> },
     #[serde(rename = "session.removed")]
     SessionRemoved { session_id: SessionId },
+    /// 새 버전 적용(DESIGN.md 4.5)으로 세션을 다시 띄웠다. 앱이 옛 tag 탭을 새 tag로 옮긴다.
+    #[serde(rename = "session.restarted")]
+    SessionRestarted { old_tag: Uuid, new_tag: Uuid },
     /// 보드에서 답할 수 있는 권한 요청이 생겼다.
     #[serde(rename = "request.created")]
     RequestCreated {
@@ -57,9 +60,47 @@ pub enum BoardEvent {
     TeamPaused { team_id: TeamId },
 }
 
+#[derive(Debug, Clone)]
+pub struct EventBus {
+    tx: broadcast::Sender<BoardEvent>,
+}
+
+impl EventBus {
+    pub fn new(capacity: usize) -> Self {
+        let (tx, _) = broadcast::channel(capacity);
+        EventBus { tx }
+    }
+
+    /// 구독자가 없어도 오류가 아니다.
+    pub fn publish(&self, event: BoardEvent) {
+        let _ = self.tx.send(event);
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<BoardEvent> {
+        self.tx.subscribe()
+    }
+}
+
+impl Default for EventBus {
+    fn default() -> Self {
+        EventBus::new(256)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restarted_event_serializes_with_type_tag() {
+        let (old_tag, new_tag) = (Uuid::nil(), Uuid::max());
+        let v = serde_json::to_value(BoardEvent::SessionRestarted { old_tag, new_tag }).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"type": "session.restarted",
+                "old_tag": old_tag.to_string(), "new_tag": new_tag.to_string()})
+        );
+    }
 
     #[test]
     fn request_events_serialize_with_type_tag() {
@@ -161,32 +202,5 @@ mod tests {
             serde_json::json!({"type": "memory.changed", "project_id": "p1",
                 "path": ".claude/settings.json"})
         );
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct EventBus {
-    tx: broadcast::Sender<BoardEvent>,
-}
-
-impl EventBus {
-    pub fn new(capacity: usize) -> Self {
-        let (tx, _) = broadcast::channel(capacity);
-        EventBus { tx }
-    }
-
-    /// 구독자가 없어도 오류가 아니다.
-    pub fn publish(&self, event: BoardEvent) {
-        let _ = self.tx.send(event);
-    }
-
-    pub fn subscribe(&self) -> broadcast::Receiver<BoardEvent> {
-        self.tx.subscribe()
-    }
-}
-
-impl Default for EventBus {
-    fn default() -> Self {
-        EventBus::new(256)
     }
 }

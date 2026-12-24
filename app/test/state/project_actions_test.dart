@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/client.dart';
 import 'package:pitwall_app/api/launch_types.dart';
 import 'package:pitwall_app/api/runtime.dart';
+import 'package:pitwall_app/api/types.dart' show SessionRestarted;
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/board_state.dart';
 import 'package:pitwall_app/i18n/strings.dart';
@@ -136,7 +137,7 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
-  Future<BoardController> connected() async {
+  Future<BoardController> connectedBoard() async {
     final rt = File('${dir.path}${Platform.pathSeparator}runtime.json')
       ..writeAsStringSync(jsonEncode({'port': server.port, 'token': token, 'pid': 1}));
     final c = controller = BoardController(
@@ -146,6 +147,8 @@ void main() {
     await until(() => c.status == ConnectionStatus.open && c.board.projects.isNotEmpty, what: 'connect');
     return c;
   }
+
+  Future<BoardController> connected() => connectedBoard();
 
   test('연결만 해서는 쓰기 요청을 하나도 보내지 않는다', () async {
     await connected();
@@ -348,7 +351,8 @@ void main() {
     server.onWrite = (m, p, b) => (status: 201, body: owned('tag-q', 'tag-q'));
     final first = c.quickStart(c.board.projects.first);
     await until(() => server.writes.isNotEmpty);
-    expect(c.isQuickStarting('p1'), isTrue);
+    expect(c.startingIn('p1'), hasLength(1));
+    expect(c.startingIn('p2'), isEmpty);
     final second = c.quickStart(c.board.projects.first);
     await until(() => server.writes.length == 2);
     server.holdWrites!.complete();
@@ -356,14 +360,31 @@ void main() {
     await second;
     expect(server.writes.length, 2);
     expect(server.writes.map((w) => w.body), everyElement({'project_id': 'p1', 'location': 'main_folder', 'claude_permission': 'auto'}));
-    expect(c.isQuickStarting('p1'), isFalse);
+    expect(c.startingIn('p1'), isEmpty);
     expect(c.focused?.key, 'tag-q');
+  });
+
+  test('기다리는 동안 다른 화면으로 가면 열지 않고 "새 세션"으로 표시하고, 열어 보면 지운다', () async {
+    final c = await connected();
+    server.holdWrites = Completer<void>();
+    server.onWrite = (m, p, b) => (status: 201, body: owned('tag-n', 'tag-n'));
+    final start = c.quickStart(c.board.projects.first);
+    await until(() => server.writes.isNotEmpty);
+    c.setView(AppView.dashboard);
+    server.holdWrites!.complete();
+    await start;
+    final s = c.board.byKey('tag-n')!;
+    expect(c.view, AppView.dashboard);
+    expect(c.isUnseenNew(s), isTrue);
+    c.openSession(s);
+    expect(c.isUnseenNew(s), isFalse);
   });
 
   test('quickStart 실패는 프로젝트 이름과 서버 오류를 사이드바 오류로', () async {
     final c = await connected();
     server.onWrite = (m, p, b) => (status: 400, body: {'error': 'not a git repository'});
     await c.quickStart(c.board.projects.first);
+    expect(c.startingIn('p1'), isEmpty);
     expect(c.sidebarError, allOf(contains('app'), contains('not a git repository')));
     expect(c.focused, isNull);
   });
@@ -397,6 +418,80 @@ void main() {
     };
     void cleanable(List<String> paths) => server.git[cleanableUrl] = (status: 200, body: {'paths': paths});
     Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 150));
+    // `stopped` 안내는 교체 틈만큼 미룬다. 여기서는 짧게.
+    Future<BoardController> connected() async => (await connectedBoard())..ownedSwapGraceOverride = const Duration(milliseconds: 20);
+
+    test('새 버전 적용으로 옮겨 간 세션은 정리 목록을 읽지도 묻지도 않는다', () async {
+      final c = await connected();
+      c.ownedSwapGraceOverride = const Duration(milliseconds: 300);
+      cleanable(['C:/git/app-monza']);
+      server.push({'type': 'session.upserted', 'session': inWorktree('working')});
+      await until(() => c.board.sessions.isNotEmpty);
+      server.push({'type': 'session.upserted', 'session': inWorktree('stopped')});
+      server.push({'type': 'session.upserted', 'session': inWorktree('starting', tag: 'tag-n')});
+      server.push({'type': 'session.restarted', 'old_tag': 'tag-w', 'new_tag': 'tag-n'});
+      server.push({'type': 'session.removed', 'session_id': 'id-tag-w'});
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      expect(c.cleanupOffer, isNull);
+      expect(server.gets, isNot(contains(cleanableUrl)));
+    });
+
+    test('정리 목록을 받았을 때 같은 폴더에 살아 있는 owned 세션이 있으면 묻지 않는다', () async {
+      final c = await connected();
+      cleanable(['C:/git/app-monza']);
+      server.push({'type': 'session.upserted', 'session': inWorktree('working')});
+      await until(() => c.board.sessions.isNotEmpty);
+      // 늦은 session.restarted: 새 세션은 먼저 떠 있다.
+      server.push({'type': 'session.upserted', 'session': inWorktree('stopped')});
+      server.push({'type': 'session.upserted', 'session': inWorktree('starting', tag: 'tag-n')});
+      await until(() => server.gets.contains(cleanableUrl), what: 'cleanable');
+      await settle();
+      expect(c.cleanupOffer, isNull);
+    });
+
+    test('안내가 뜬 뒤 session.restarted가 오면 안내를 거두고 다음에 다시 묻는다', () async {
+      final c = await connected();
+      cleanable(['C:/git/app-monza']);
+      server.push({'type': 'session.upserted', 'session': inWorktree('working')});
+      server.push({'type': 'session.upserted', 'session': inWorktree('stopped')});
+      await until(() => c.cleanupOffer != null, what: 'offer');
+      server.push({'type': 'session.upserted', 'session': inWorktree('starting', tag: 'tag-n')});
+      server.push({'type': 'session.restarted', 'old_tag': 'tag-w', 'new_tag': 'tag-n'});
+      await until(() => c.cleanupOffer == null, what: 'offer cleared');
+      server.push({'type': 'session.upserted', 'session': inWorktree('stopped', tag: 'tag-n')});
+      await until(() => c.cleanupOffer != null, what: 'asked again');
+    });
+
+    test('닫은 탭이 옮겨 가도 거둔 안내를 바로 알린다', () async {
+      final c = await connected();
+      cleanable(['C:/git/app-monza']);
+      server.push({'type': 'session.upserted', 'session': inWorktree('working')});
+      await until(() => c.board.sessions.isNotEmpty);
+      c.hideTab('tag-w');
+      server.push({'type': 'session.upserted', 'session': inWorktree('stopped')});
+      await until(() => c.cleanupOffer != null, what: 'offer');
+      var clearedSeen = false;
+      c.addListener(() => clearedSeen |= c.cleanupOffer == null);
+      server.push({'type': 'session.upserted', 'session': inWorktree('starting', tag: 'tag-n')});
+      await until(() => c.board.byKey('tag-n') != null, what: 'new session');
+      await settle(); // 앞 이벤트로 미뤄 둔 알림이 다 나간 뒤
+      clearedSeen = false;
+      c.debugApplyLive(const SessionRestarted('tag-w', 'tag-n'));
+      expect(c.cleanupOffer, isNull);
+      expect(clearedSeen, isTrue, reason: '듣는 쪽이 안내가 사라진 것을 바로 안다');
+    });
+
+    test('옮겨 가지 않은 stopped 세션은 교체 틈 뒤에 묻는다', () async {
+      final c = await connected();
+      c.ownedSwapGraceOverride = const Duration(milliseconds: 300);
+      cleanable(['C:/git/app-monza']);
+      server.push({'type': 'session.upserted', 'session': inWorktree('working')});
+      await until(() => c.board.sessions.isNotEmpty);
+      server.push({'type': 'session.upserted', 'session': inWorktree('stopped')});
+      await settle();
+      expect(server.gets, isNot(contains(cleanableUrl)), reason: '아직 교체 틈');
+      await until(() => c.cleanupOffer != null, what: 'offer');
+    });
 
     test('owned 세션이 stopped로 바뀌고 그 worktree가 정리 가능이면 안내를 하나 만든다', () async {
       final c = await connected();

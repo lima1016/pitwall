@@ -372,6 +372,24 @@ void main() {
     expect(staged, ['v0.3.0'], reason: '다시 내려받지 않는다');
   });
 
+  testWidgets('확인창이 떠 있는 사이 더 높은 버전이 나왔으면 [업데이트]는 그 버전을 받는다', (tester) async {
+    final u = make();
+    await u.checkNow();
+    await u.prepare();
+    await pumpApp(tester, update: u);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('notice-update-apply')));
+    await tester.pumpAndSettle();
+    tag = 'v0.4.0';
+    await u.autoCheckNow();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(UpdateConfirmDialog.installKey));
+    await tester.pumpAndSettle();
+    expect(launched, isEmpty);
+    expect(staged, ['v0.3.0', 'v0.4.0']);
+    expect(find.text(ko.updateReady('v0.4.0')), findsOneWidget);
+  });
+
   testWidgets('세션이 없으면 경고 줄이 없다', (tester) async {
     final u = make();
     await u.checkNow();

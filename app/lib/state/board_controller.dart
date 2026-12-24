@@ -293,7 +293,7 @@ class BoardController extends ChangeNotifier {
     final layout = SplitLayout.fromJson(saved, projectId: projectId) ?? SplitLayout(projectId: projectId);
     layout.prune((k) => _keepsTab(k) && !_closedTabs.contains(k));
     for (final s in board.sessions) {
-      if (s.projectId == projectId && !_closedTabs.contains(s.key)) layout.add(s.key);
+      if (s.projectId == projectId && !_closedTabs.contains(s.key) && !_movedFrom.contains(s.key)) layout.add(s.key);
     }
     for (final k in layout.allKeys) {
       if (board.byKey(k) case final s?) _tabSeen[k] = s;
@@ -365,7 +365,9 @@ class BoardController extends ChangeNotifier {
     Session? movedFocus;
     for (final layout in [..._layouts.values]) {
       for (final s in board.sessions) {
-        if (s.projectId == layout.projectId && !_closedTabs.contains(s.key)) layout.add(s.key);
+        if (s.projectId == layout.projectId && !_closedTabs.contains(s.key) && !_movedFrom.contains(s.key)) {
+          layout.add(s.key);
+        }
       }
       final gone = <String>[];
       for (final key in [...layout.allKeys]) {
@@ -556,6 +558,7 @@ class BoardController extends ChangeNotifier {
 
   void _focus(Session s) {
     _unseenDone.remove(s.key);
+    _unseenNew.remove(s.key);
     if (_focusKey != s.key) {
       if (_focusKey != null) _previousKey = _focusKey;
       _answeredKey = null;
@@ -929,8 +932,21 @@ class BoardController extends ChangeNotifier {
     final project = board.projects.where((p) => p.id == projectId).firstOrNull;
     final key = pathKey(s.workspace);
     if (project == null || key == pathKey(project.path) || _cleanupAsked.contains(key)) return;
+    if (s.status == Status.stopped) {
+      // 새 버전 적용은 옛 세션을 끄고 곧 `session.restarted`로 옮긴다. 교체 틈만큼 기다려 옮겨 갔으면 묻지 않는다.
+      final tag = s.key;
+      _cleanupWaits.remove(tag)?.cancel();
+      _cleanupWaits[tag] = Timer(ownedSwapGraceOverride, () {
+        _cleanupWaits.remove(tag);
+        if (!_disposed) unawaited(_checkCleanup(projectId, s));
+      });
+      return;
+    }
     unawaited(_checkCleanup(projectId, s));
   }
+
+  /// `stopped`가 된 owned 세션의 정리 확인을 미루는 타이머(tag별). [_moveTab]이 버린다.
+  final _cleanupWaits = <String, Timer>{};
 
   Future<void> _checkCleanup(String projectId, Session s) async {
     final List<String> paths;
@@ -940,7 +956,10 @@ class BoardController extends ChangeNotifier {
       return; // 판단할 수 없으면 묻지 않는다.
     }
     final key = pathKey(s.workspace);
-    if (!paths.any((p) => pathKey(p) == key) || !_cleanupAsked.add(key)) return;
+    if (!paths.any((p) => pathKey(p) == key)) return;
+    // 그 폴더에서 owned 세션이 아직 돈다(새 버전 적용으로 다시 뜬 세션 등): 묻지 않는다.
+    if (board.sessions.any((x) => x.isOwned && !x.status.isFinished && pathKey(x.workspace) == key)) return;
+    if (!_cleanupAsked.add(key)) return;
     final parts = s.workspace.split(RegExp(r'[\\/]')).where((p) => p.isNotEmpty);
     final branch = s.branch;
     final label = branch != null && branch.isNotEmpty ? branch : (parts.isEmpty ? s.workspace : parts.last);
@@ -1129,6 +1148,8 @@ class BoardController extends ChangeNotifier {
               snapshot![session.id] = session;
               return;
             }
+          case SessionRestarted():
+            if (snapshot != null) return; // 드문 경우: 이때는 탭을 옮기지 않는다
           case SessionRemoved(:final sessionId):
             pty.forgetSession(sessionId);
             if (snapshot != null) {
@@ -1385,6 +1406,10 @@ class BoardController extends ChangeNotifier {
   /// 작업 중·대기에서 완료(`idle`/`ended`)나 실패로 바뀌었는데 그 뒤로 열어 보지 않은 세션.
   bool isUnseenDone(Session s) => _unseenDone.contains(s.key);
 
+  /// 시작을 기다리는 동안 다른 화면으로 가서 열지 않고 둔 새 세션.
+  final _unseenNew = <String>{};
+  bool isUnseenNew(Session s) => _unseenNew.contains(s.key);
+
   /// 지금 크게 보기의 지금 칸에서 보고 있는 세션. 분할의 다른 칸은 보이더라도 안 본 것으로 친다(끝나면 칸 테두리).
   /// pitwall 창이 앞에 없으면(다른 창을 보는 중) 지금 칸도 안 본 것으로 친다.
   bool _lookingAt(String key) => _view == AppView.board && key == _focusKey && _windowFocused();
@@ -1455,6 +1480,7 @@ class BoardController extends ChangeNotifier {
   }
 
   void _applyLive(BoardEvent e) {
+    if (e is SessionRestarted) return _moveTab(e.oldTag, e.newTag);
     final before = e is SessionUpserted ? board.byId(e.session.id) : null;
     final prevStatus = e is SessionUpserted ? board.byKey(e.session.key)?.status : null;
     final activityOnly = e is SessionUpserted && before != null && onlyActivityChanged(before, e.session);
@@ -1492,6 +1518,7 @@ class BoardController extends ChangeNotifier {
       }
     }
     final changed = board.apply(e);
+    if (_movedFrom.isNotEmpty) _movedFrom.removeWhere((k) => board.byKey(k) == null);
     if (ownedEnded) _scheduleResumableReload();
     if (e is SessionUpserted) {
       if (diag.active) {
@@ -1967,8 +1994,9 @@ class BoardController extends ChangeNotifier {
 
   // ---- 사이드바·새 세션·프로젝트 관리. 모두 사용자가 누른 버튼에서만 부른다. ----
 
-  /// 프로젝트마다 응답을 기다리는 한 번 누르기 시작 수. 기다리는 중에도 또 누르면 또 보낸다.
-  final _quickStarting = <String, int>{};
+  /// 서버 응답을 기다리는 새 세션. claude를 띄우는 데 몇 초~1분 걸리는 PC가 있어 탭 자리에 "시작 중"을 보인다.
+  /// 기다리는 중에도 또 누르면 또 보낸다. [paneId]는 분할 새 칸에서 시작했을 때.
+  final _starting = <({String projectId, int? paneId, Agent agent})>[];
 
   /// 사이드바 프로젝트 목록 아래 오류 (바로 시작·등록 해제 실패).
   String? sidebarError;
@@ -1978,7 +2006,18 @@ class BoardController extends ChangeNotifier {
     _notify();
   }
 
-  bool isQuickStarting(String projectId) => _quickStarting.containsKey(projectId);
+  /// 이 프로젝트에서 시작 중인 세션의 에이전트(누른 순서).
+  /// [paneId]를 주면 그 칸에 열릴 것만: 칸을 정하지 않았거나 그 칸이 없어졌으면 활성 칸.
+  List<Agent> startingIn(String? projectId, {int? paneId}) {
+    final layout = split;
+    bool here(int? pane) =>
+        paneId == null ||
+        paneId == (pane != null && (layout?.paneIds.contains(pane) ?? false) ? pane : layout?.activeId);
+    return [
+      for (final s in _starting)
+        if (s.projectId == projectId && here(s.paneId)) s.agent,
+    ];
+  }
 
   /// 화면에 보일 오류 문구: 서버 오류 본문, 아니면 "연결되어 있지 않습니다".
   String errorText(Object e) => _failure(e);
@@ -2209,16 +2248,34 @@ class BoardController extends ChangeNotifier {
     return error;
   }
 
+  /// 새 세션 요청. 테스트는 바꿔 끼운다.
+  Future<({Session session, int includeSkipped})> requestSession(CreateSessionRequest req) =>
+      _requireApi().createSessionResult(req);
+
   /// 새 세션. 성공하면 보드에 넣고 크게 보기를 연다(팀원은 열지 않는다). 실패하면 던진다 (새 세션 창이 오류를 보여 준다).
   /// [intoPane]: 분할 새 칸에서 시작했으면 그 칸 id. 만든 세션이 그 칸에 열린다 ([openInPane]).
   Future<Session> createSession(CreateSessionRequest req, {int? intoPane}) async {
     final navigation = _navigationEpoch;
     var skipped = 0;
-    final s = await _launched(() async {
-      final r = await _requireApi().createSessionResult(reviewedRequest(req));
-      skipped = r.includeSkipped;
-      return r.session;
-    });
+    // 팀원은 탭을 만들지 않는다.
+    final starting = req.team != null ? null : (projectId: req.projectId, paneId: intoPane, agent: req.agent);
+    if (starting != null) {
+      _starting.add(starting);
+      _notify();
+    }
+    final Session s;
+    try {
+      s = await _launched(() async {
+        final r = await requestSession(reviewedRequest(req));
+        skipped = r.includeSkipped;
+        return r.session;
+      });
+    } finally {
+      if (starting != null) {
+        _starting.remove(starting);
+        _notify();
+      }
+    }
     // 새 worktree에 `.env` 같은 파일을 다 옮기지 못했다(DESIGN.md 4.6). 세션은 그대로 뜬다. 다른 오류는 덮지 않는다.
     if (skipped > 0) sidebarError ??= L.includeSkipped(skipped);
     if (req.team != null && s.team == req.team) {
@@ -2274,7 +2331,6 @@ class BoardController extends ChangeNotifier {
     int? intoPane,
     void Function(Session)? onCreated,
   }) async {
-    _quickStarting.update(p.id, (n) => n + 1, ifAbsent: () => 1);
     // 팀원은 늘 Claude Code라 사용자가 고른 것이 아니다.
     if (request().team == null) rememberAgent(request().agent);
     sidebarError = null;
@@ -2285,7 +2341,6 @@ class BoardController extends ChangeNotifier {
     } on Object catch (e) {
       sidebarError = L.quickStartFailed(p.name, _failure(e));
     } finally {
-      if (_quickStarting.update(p.id, (n) => n - 1) <= 0) _quickStarting.remove(p.id);
       _notify();
     }
   }
@@ -2324,6 +2379,9 @@ class BoardController extends ChangeNotifier {
     pty.noteSession(s);
     if (board.byKey(s.key) == null) board.apply(SessionUpserted(s));
     if (navigation != _navigationEpoch) {
+      _unseenNew
+        ..removeWhere((k) => board.byKey(k) == null)
+        ..add(s.key);
       _syncLayouts();
       _notify();
       return;
@@ -2448,6 +2506,49 @@ class BoardController extends ChangeNotifier {
     }
   }
 
+  /// 새 버전 적용으로 다시 뜬 세션: 옛 tag의 탭·포커스를 새 tag로 옮긴다([_wake]와 같은 모양).
+  /// 옛 세션 removed가 먼저 와도 교체 틈 안이면 탭이 아직 칸에 있어 그대로 옮겨진다.
+  /// 새 tag로 옮겨 간 옛 tag. 옛 세션이 보드에서 지워질 때까지 칸에 다시 붙이지 않는다.
+  final _movedFrom = <String>{};
+
+  void _moveTab(String from, String to) {
+    if (from == to) return;
+    _swapTimers.remove(from)?.cancel();
+    _closedSwapTimers.remove(from)?.cancel();
+    _cleanupWaits.remove(from)?.cancel(); // 다시 뜬 세션의 worktree는 그대로 쓴다
+    // 옮기기 전에 이미 뜬 정리 안내는 거둔다. 새 세션이 끝날 때 다시 묻는다.
+    if (_cleanupOffer case final o?) {
+      final key = pathKey(o.path);
+      final moved = [board.byKey(from) ?? _tabSeen[from], board.byKey(to)];
+      if (moved.any((x) => x != null && pathKey(x.workspace) == key)) {
+        _cleanupOffer = null;
+        _cleanupAsked.remove(key);
+      }
+    }
+    _tabSeen.remove(from);
+    if (_diffReviews.remove(from) case final r?) {
+      _diffReviews[to] = r;
+      reviewsChanged.value++;
+    }
+    if (_closedTabs.remove(from)) {
+      if (_focusKey != to) _dropTab(to);
+      _notify(); // 거둔 정리 안내를 바로 내린다
+      return;
+    }
+    final created = board.byKey(to);
+    if (created != null) _tabSeen[to] = created;
+    if (board.byKey(from) != null) _movedFrom.add(from); // 옛 세션이 지워질 때까지 칸에 다시 붙지 않게
+    for (final layout in _layouts.values) {
+      layout.replaceKey(from, to);
+    }
+    if (_focusKey == from && created != null) {
+      final prev = _previousKey;
+      _focus(created);
+      _previousKey = prev == to ? null : prev; // 옛 tag로 덮인 이전 세션을 되돌린다
+    }
+    _notify();
+  }
+
   /// 크게 보기 프로젝트를 기억한다(앱을 다시 켜면 그 배치로 연다). 바뀔 때만 쓴다.
   void _rememberFocusProject(String? key) {
     final store = splitStore;
@@ -2505,7 +2606,7 @@ class BoardController extends ChangeNotifier {
     _resumableReload?.cancel();
     if (_saveTimer?.isActive ?? false) _saveLayouts();
     _saveTimer?.cancel();
-    for (final t in [..._swapTimers.values, ..._closedSwapTimers.values]) {
+    for (final t in [..._swapTimers.values, ..._closedSwapTimers.values, ..._cleanupWaits.values]) {
       t.cancel();
     }
     _generation++;

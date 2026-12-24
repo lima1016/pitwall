@@ -353,13 +353,16 @@ class StatusPainter extends CustomPainter {
 
 /// 확인하지 않은 완료 점 (accent 7px). 접근성 라벨·툴팁은 "새로 끝남".
 class UnseenDot extends StatelessWidget {
-  const UnseenDot({super.key});
+  const UnseenDot({super.key, this.message});
+
+  /// 없으면 "새로 끝남".
+  final String? message;
 
   @override
   Widget build(BuildContext context) => Tooltip(
-    message: L.unseenDone,
+    message: message ?? L.unseenDone,
     child: Semantics(
-      label: L.unseenDone,
+      label: message ?? L.unseenDone,
       child: Container(
         width: 7,
         height: 7,

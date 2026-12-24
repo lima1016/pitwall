@@ -32,6 +32,20 @@ pub fn hook_command(exe: &Path, kind: HookKind) -> String {
     format!("\"{exe}\" hook {}", kind.as_str())
 }
 
+/// 전역 `settings.json`에 넣는 Claude Code hook 이벤트 (DESIGN.md 4.1). `Interrupt`는 세션 hook에만 있다.
+pub const CLAUDE_EVENTS: [HookKind; 10] = [
+    HookKind::SessionStart,
+    HookKind::SessionEnd,
+    HookKind::UserPromptSubmit,
+    HookKind::PreToolUse,
+    HookKind::PostToolUse,
+    HookKind::PostToolUseFailure,
+    HookKind::Notification,
+    HookKind::Stop,
+    HookKind::StopFailure,
+    HookKind::PermissionRequest,
+];
+
 /// Codex hook 이벤트 (DESIGN.md 4.1). Codex에 없는 `Notification`·`StopFailure`는 뺀다.
 pub const CODEX_EVENTS: [HookKind; 7] = [
     HookKind::SessionStart,
@@ -77,7 +91,7 @@ fn is_async(kind: HookKind, agent: Agent) -> bool {
 
 fn kinds(agent: Agent) -> &'static [HookKind] {
     match agent {
-        Agent::Claude => &HookKind::ALL,
+        Agent::Claude => &CLAUDE_EVENTS,
         Agent::Codex => &CODEX_EVENTS,
     }
 }
@@ -98,9 +112,11 @@ const HTTP_PERMISSION_TIMEOUT: u64 = 310;
 /// owned 세션에 `claude --settings`로 넘기는 설정. `SessionStart`는 `--session` 표시를 단 command(http를 받지 않는다),
 /// 나머지는 이 서버로 바로 보내는 http hook(이벤트마다 프로세스를 띄우지 않는다, 인증은 tag별 hook 비밀값).
 /// 상태 줄은 `pitwall statusline`(컨텍스트 사용률을 보내고 사용자 상태 줄을 이어 실행). 사용자 `settings.json`에는 쓰지 않는다.
-pub fn session_settings(exe: &Path, port: u16) -> Value {
+/// `interrupt`: `Interrupt`도 넣는다. 이 이벤트를 모르는 Claude Code는 시작할 때마다 경고 창을 띄우므로 버전을 확인한 뒤에만.
+pub fn session_settings(exe: &Path, port: u16, interrupt: bool) -> Value {
     let hooks: Map<String, Value> = HookKind::ALL
         .into_iter()
+        .filter(|k| interrupt || *k != HookKind::Interrupt)
         .map(|kind| {
             let hook = if kind == HookKind::SessionStart {
                 let command = format!("{} {SESSION_FLAG}", hook_command(exe, kind));
@@ -134,8 +150,13 @@ pub fn session_settings(exe: &Path, port: u16) -> Value {
 
 /// [`session_settings`]를 파일로 쓴다(폴더가 없으면 만든다). 같은 내용이면 다시 써도 된다.
 /// 원자적으로 쓴다: 쓰는 도중에 Claude가 읽어도 반쯤 쓴 JSON을 보지 않는다.
-pub fn write_session_settings(path: &Path, exe: &Path, port: u16) -> Result<(), InitError> {
-    let text = serde_json::to_string_pretty(&session_settings(exe, port)).expect("json");
+pub fn write_session_settings(
+    path: &Path,
+    exe: &Path,
+    port: u16,
+    interrupt: bool,
+) -> Result<(), InitError> {
+    let text = serde_json::to_string_pretty(&session_settings(exe, port, interrupt)).expect("json");
     pitwall_core::atomic_file::write_atomic(path, text.as_bytes()).map_err(|source| InitError::Io {
         path: path.to_path_buf(),
         source,
@@ -914,9 +935,9 @@ mod tests {
     /// `SessionStart`만 command(http를 받지 않는다), 나머지는 프로세스를 띄우지 않는 http (DESIGN.md 4.5).
     #[test]
     fn session_settings_use_http_except_session_start() {
-        let v = session_settings(&exe(), PORT);
+        let v = session_settings(&exe(), PORT, false);
         let hooks = v["hooks"].as_object().unwrap();
-        assert_eq!(hooks.len(), HookKind::ALL.len());
+        assert_eq!(hooks.len(), CLAUDE_EVENTS.len());
         let start = &hooks["SessionStart"][0]["hooks"][0];
         assert_eq!(start["type"], "command");
         assert_eq!(
@@ -926,7 +947,7 @@ mod tests {
                 hook_command(&exe(), HookKind::SessionStart)
             )
         );
-        for kind in HookKind::ALL
+        for kind in CLAUDE_EVENTS
             .into_iter()
             .filter(|k| *k != HookKind::SessionStart)
         {
@@ -962,7 +983,7 @@ mod tests {
     /// owned 세션의 상태 줄은 `pitwall statusline`.
     #[test]
     fn session_settings_set_the_statusline_command() {
-        let v = session_settings(&exe(), PORT);
+        let v = session_settings(&exe(), PORT, false);
         assert_eq!(v["statusLine"]["type"], "command");
         assert_eq!(v["statusLine"]["command"], statusline_command(&exe()));
         assert_eq!(v["statusLine"]["padding"], 0);
@@ -988,13 +1009,29 @@ mod tests {
         assert!(is_pitwall_command(&cmd));
     }
 
+    /// `Interrupt`는 고른 때만, 세션 hook에만 넣는다. 전역 설정에는 없다.
+    #[test]
+    fn interrupt_is_only_in_session_settings_when_asked() {
+        assert!(session_settings(&exe(), PORT, false)["hooks"]["Interrupt"].is_null());
+        let v = session_settings(&exe(), PORT, true);
+        let hook = &v["hooks"]["Interrupt"][0]["hooks"][0];
+        assert_eq!(hook["type"], "http");
+        assert_eq!(
+            hook["url"],
+            format!("http://127.0.0.1:{PORT}/hooks/Interrupt")
+        );
+        let mut global = json!({});
+        install(&mut global, &exe()).unwrap();
+        assert!(global["hooks"]["Interrupt"].is_null());
+    }
+
     #[test]
     fn write_session_settings_creates_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested").join("session-hooks.json");
-        write_session_settings(&path, &exe(), PORT).unwrap();
+        write_session_settings(&path, &exe(), PORT, false).unwrap();
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(v, session_settings(&exe(), PORT));
+        assert_eq!(v, session_settings(&exe(), PORT, false));
     }
 
     fn opts(settings: PathBuf, yes: bool, uninstall: bool) -> Options {
@@ -1045,7 +1082,7 @@ mod tests {
         let mut v = json!({});
         install(&mut v, &odd).unwrap();
         install(&mut v, &odd).unwrap();
-        for k in HookKind::ALL {
+        for k in CLAUDE_EVENTS {
             assert_eq!(v["hooks"][k.as_str()].as_array().unwrap().len(), 1, "{k:?}");
         }
         assert_eq!(state_of(&v, &odd), HookState::Installed);
@@ -1057,7 +1094,7 @@ mod tests {
     fn install_into_empty_adds_all_events() {
         let mut v = json!({});
         install(&mut v, &exe()).unwrap();
-        for k in HookKind::ALL {
+        for k in CLAUDE_EVENTS {
             assert_eq!(
                 v["hooks"][k.as_str()][0]["hooks"][0]["command"],
                 hook_command(&exe(), k)
@@ -1102,7 +1139,7 @@ mod tests {
     fn install_makes_only_claude_tool_hooks_async() {
         let mut v = json!({});
         install(&mut v, &exe()).unwrap();
-        for k in HookKind::ALL {
+        for k in CLAUDE_EVENTS {
             let tool = matches!(
                 k,
                 HookKind::PreToolUse | HookKind::PostToolUse | HookKind::PostToolUseFailure
@@ -1283,7 +1320,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
         let p = preview(&path, &exe()).unwrap();
-        assert_eq!(p.changes.len(), HookKind::ALL.len());
+        assert_eq!(p.changes.len(), CLAUDE_EVENTS.len());
         assert!(p.changes.iter().all(|c| c.action == ChangeAction::Add));
         assert!(!p.backup, "파일이 없으면 백업도 없다");
         assert!(p.diff.contains("pitwall.exe"));
@@ -1296,11 +1333,11 @@ mod tests {
         assert!(p.backup);
 
         let p = preview(&path, Path::new("/moved/pitwall")).unwrap();
-        assert_eq!(p.changes.len(), HookKind::ALL.len());
+        assert_eq!(p.changes.len(), CLAUDE_EVENTS.len());
         assert!(p.changes.iter().all(|c| c.action == ChangeAction::Update));
         assert_eq!(
             p.changes[0].command,
-            hook_command(Path::new("/moved/pitwall"), HookKind::ALL[0])
+            hook_command(Path::new("/moved/pitwall"), CLAUDE_EVENTS[0])
         );
     }
 

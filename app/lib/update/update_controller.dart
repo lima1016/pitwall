@@ -337,8 +337,8 @@ class UpdateController extends ChangeNotifier {
   };
 
   /// 앱 시작 때 한 번 부른다. 5초 뒤 한 번, 그 뒤 [autoCheckEvery]마다 확인한다.
-  /// 타이머는 늘 하나뿐이라 그 사이에는 하는 일이 없다. 자동 확인이 꺼져 있거나, 확인·준비 중이거나,
-  /// 새 버전을 이미 찾았으면 그 차례는 건너뛴다(타이머가 울릴 때마다 다시 본다).
+  /// 타이머는 늘 하나뿐이라 그 사이에는 하는 일이 없다. 자동 확인이 꺼져 있으면 그 차례는 건너뛴다
+  /// (타이머가 울릴 때마다 다시 본다).
   void scheduleAutoCheck() => _arm(autoCheckDelay);
 
   void _arm(Duration after) {
@@ -346,14 +346,32 @@ class UpdateController extends ChangeNotifier {
     if (_disposed) return;
     _timer = Timer(after, () {
       if (_disposed) return;
-      final busy =
-          _phase == UpdatePhase.checking ||
-          _phase == UpdatePhase.available ||
-          _phase == UpdatePhase.preparing ||
-          _phase == UpdatePhase.ready;
-      if (_autoCheck && !busy) checkNow();
+      if (_autoCheck) autoCheckNow();
       _arm(autoCheckEvery);
     });
+  }
+
+  /// 자동 확인 한 번. 이미 찾았거나 받아 둔 버전이 있으면 화면은 그대로 두고, 더 높은 버전이 나왔을 때만
+  /// 새 버전 있음으로 바꾼다(안 그러면 옛 버전을 거쳐 한 단계씩 올라간다). 고른 zip은 건드리지 않는다.
+  @visibleForTesting
+  Future<void> autoCheckNow() async {
+    // 시작 때 받아 둔 것을 되살리는 중이면 끝난 뒤에 본다.
+    if (_phase == UpdatePhase.preparing) await _cleanup;
+    if (_disposed || _applying) return;
+    final phase = _phase;
+    if (phase == UpdatePhase.checking || phase == UpdatePhase.preparing) return;
+    if (phase != UpdatePhase.available && phase != UpdatePhase.ready) return checkNow();
+    final known = phase == UpdatePhase.ready ? _staged?.version : _found?.version;
+    if (known == null) return;
+    final generation = ++_checkGeneration;
+    final r = await checkForUpdate(current: current, fetch: _fetch);
+    if (_disposed || _applying || generation != _checkGeneration || _phase != phase) return;
+    if (r is! UpdateAvailable || !(r.version > known)) return;
+    _found = r;
+    _staged = null;
+    _installError = null;
+    _phase = UpdatePhase.available;
+    _notify();
   }
 
   int _checkGeneration = 0;
@@ -379,12 +397,14 @@ class UpdateController extends ChangeNotifier {
     _notify();
   }
 
-  /// 찾은 새 버전을 내려받아 검증하고 작업 폴더에 풀어 둔다(준비됨). 서버·세션은 건드리지 않는다. 실패하면 앱은 그대로다.
+  /// 최신 버전을 다시 확인한 뒤(실패하면 찾아 둔 버전) 내려받아 검증하고 작업 폴더에 풀어 둔다(준비됨). 서버·세션은 건드리지 않는다. 실패하면 앱은 그대로다.
   Future<void> prepare() async {
-    final found = _found;
-    if (found == null || _phase != UpdatePhase.available || !canInstall) return;
+    if (_found == null || _phase != UpdatePhase.available || !canInstall) return;
     late String sigText;
-    await _prepare(StagedUpdate.release(found.version), () async {
+    await _prepare(() => StagedUpdate.release(_found!.version), () async {
+      final latest = await checkForUpdate(current: current, fetch: _fetch);
+      if (latest is UpdateAvailable) _found = latest;
+      final found = _found!;
       final sumText = await _download(found.sumUrl, maxSumBytes, (_, _) {});
       final want = parseSha256(String.fromCharCodes(sumText));
       if (want == null) throw const UpdateFailure(UpdateFailReason.checksum);
@@ -409,7 +429,7 @@ class UpdateController extends ChangeNotifier {
   Future<void> prepareZip(String path) async {
     if (_applying || !canInstall || _phase == UpdatePhase.preparing) return;
     final name = path.split(RegExp(r'[\\/]')).last;
-    await _prepare(StagedUpdate.zip(name), () async {
+    await _prepare(() => StagedUpdate.zip(name), () async {
       final Uint8List zip;
       try {
         zip = await _readZip(path);
@@ -430,7 +450,12 @@ class UpdateController extends ChangeNotifier {
     });
   }
 
-  Future<void> _prepare(StagedUpdate staged, Future<Uint8List> Function() obtain, {String Function()? signature}) async {
+  /// [describe]는 [obtain] 뒤에 부른다(받기 직전에 버전이 바뀔 수 있다).
+  Future<void> _prepare(
+    StagedUpdate Function() describe,
+    Future<Uint8List> Function() obtain, {
+    String Function()? signature,
+  }) async {
     // 수동 설치가 먼저 끝나더라도 이전 조회 응답이 준비 상태를 덮지 못한다.
     ++_checkGeneration;
     final before = _phase == UpdatePhase.checking
@@ -449,6 +474,7 @@ class UpdateController extends ChangeNotifier {
       if (_disposed) return;
       _progress = null;
       _notify();
+      final staged = describe();
       await _stage(installDir: installDir, zip: zip, version: staged.version, current: current);
       if (_disposed) return;
       if (signature != null) await _saveDownload(zip, signature());

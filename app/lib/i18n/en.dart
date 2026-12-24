@@ -1526,9 +1526,6 @@ class EnStrings extends Strings {
   @override
   final petList = 'Pets';
   @override
-  final petMongChristmas = 'Mongi’s Christmas outfit';
-  @override
-  final petMongChristmasHint = 'Toggle the Santa hat, coat, snow and Christmas toys together.';
   @override
   final petMong = 'Mongi';
   @override
@@ -2541,6 +2538,12 @@ class EnStrings extends Strings {
   @override
   final unseenChip = 'New';
   @override
+  final unseenNew = 'New session (not opened yet)';
+  @override
+  final unseenNewChip = 'New session';
+  @override
+  final tabStarting = 'Starting';
+  @override
   final turnTestPass = 'passed';
   @override
   final turnTestFail = 'failed';
@@ -2549,7 +2552,7 @@ class EnStrings extends Strings {
   @override
   final turnTestNone = 'not run';
   @override
-  String turnChipTip(String test, int files) => 'Tests $test · $files files changed';
+  String turnChipTip(String? test, int files) => '${test == null ? '' : 'Tests $test · '}$files files changed';
   @override
   final clearFinished = 'Clear finished';
   @override

@@ -3,6 +3,7 @@
 mod accounts;
 mod api;
 pub mod auth;
+mod claude_update;
 mod codex_update;
 mod git_cache;
 mod instance;
@@ -55,7 +56,7 @@ fn session_hooked(
         return launcher;
     };
     let path = dir.join(SESSION_HOOKS_FILE);
-    if let Err(e) = crate::init::write_session_settings(&path, exe, port) {
+    if let Err(e) = crate::init::write_session_settings(&path, exe, port, false) {
         tracing::warn!("session hooks are disabled: {e}");
         return launcher;
     }
@@ -577,6 +578,7 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
     );
     restore::spawn_recorder(board.clone(), restore.clone());
     state.restore = Some(restore);
+    claude_update::spawn(state.clone());
     state.jira.clone().spawn(state.clone());
     state.codex_update.clone().spawn(state.launcher.clone());
     // 신호가 오면 로그 → runtime.json 지우기 → 세션 프로세스 끝내기를 먼저 하고 연결 정리는 그 뒤
@@ -3678,7 +3680,7 @@ trusted_hash = \"sha256:x\"
         let p = parse(&body);
         assert_eq!(
             p["changes"].as_array().unwrap().len(),
-            pitwall_core::hooks::HookKind::ALL.len()
+            crate::init::CLAUDE_EVENTS.len()
         );
         assert_eq!(p["changes"][0]["action"], "add");
         assert!(
@@ -5271,6 +5273,9 @@ trusted_hash = \"sha256:x\"
         );
         assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
         assert_eq!(st.board.sessions(None)[0].context_percent, Some(72));
+
+        // SessionStart hook이 사라졌어도 상태 줄의 대화 id로 묶인다.
+        assert_eq!(st.board.sessions(None)[0].id, "claude-9");
 
         // tag가 없으면(바깥 세션) 아무것도 바꾸지 않는다.
         session_hook(&st, pitwall_core::hooks::HookKind::SessionStart, "outside");

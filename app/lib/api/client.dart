@@ -262,13 +262,16 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   /// 프로젝트 등록 해제. 파일은 건드리지 않는다.
   Future<void> removeProject(String id) => _write('DELETE', '/api/projects/${_seg(id)}');
 
+  /// 새 세션 응답을 기다리는 시간. claude 첫 실행에만 58초 걸린 PC가 있다(2026-12-23 진단). 그동안 탭 자리에 "시작 중"이 보인다.
+  static const launchTimeout = Duration(minutes: 3);
+
   /// 새 owned 세션. 응답은 201 + Session. 못 읽으면 [FormatException].
   Future<Session> createSession(CreateSessionRequest req) async => (await createSessionResult(req)).session;
 
   /// [createSession]과 같고, 새 worktree에 `.worktreeinclude`로 복사하지 못한 항목 수(DESIGN.md 4.6)도 준다.
   Future<({Session session, int includeSkipped})> createSessionResult(CreateSessionRequest req) async {
     final recording = diag.current;
-    final json = await _send('POST', '/api/sessions', req.toJson(), const Duration(seconds: 60));
+    final json = await _send('POST', '/api/sessions', req.toJson(), launchTimeout);
     if (recording != null && identical(recording, diag.current) && json is Map) {
       for (final e in parseLaunchMs(json['launch_ms']).entries) {
         recording.timeline.stage('launch.${e.key}', e.value * 1000);
@@ -363,7 +366,7 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
 
   /// 같은 폴더에서 `claude --resume <id>`를 owned로 띄운다. 응답은 201 + Session. 못 읽으면 [FormatException].
   Future<Session> resumeSession(String sessionId) async {
-    final json = await _send('POST', '/api/sessions/resumable/${_seg(sessionId)}/resume', null, const Duration(seconds: 60));
+    final json = await _send('POST', '/api/sessions/resumable/${_seg(sessionId)}/resume', null, launchTimeout);
     return Session.fromJson(json) ?? (throw const FormatException('session'));
   }
 
@@ -377,7 +380,7 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
 
   /// 기록의 대화를 그 폴더에서 `claude --resume <id>`로 owned로 띄운다. 201 + Session.
   Future<Session> resumeHistory(String sessionId, String cwd) async {
-    final json = await _json('POST', '/api/history/${_seg(sessionId)}/resume', {'cwd': cwd}, null, const Duration(seconds: 60));
+    final json = await _json('POST', '/api/history/${_seg(sessionId)}/resume', {'cwd': cwd}, null, launchTimeout);
     return Session.fromJson(json) ?? (throw const FormatException('session'));
   }
 
@@ -584,7 +587,7 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   // %TEMP%에 파일이 많으면 처음 재는 데 15초를 넘길 수 있어(디스크 캐시가 비어 있을 때) 디스크만 2분까지 기다린다.
 
   /// 디스크 항목 다섯 개. `days`는 1/3/5, 체크포인트·대화 기록 줄은 [historyDays] 1/3/5/7.
-  /// 서버는 결과를 45초 둔다. [refresh]면(사용자가 [다시 재기]를 눌렀을 때) 다시 잰다.
+  /// 서버는 결과를 10분 둔다. [refresh]면(사용자가 [다시 재기]를 눌렀을 때) 다시 잰다.
   Future<DiskScan> diskScan(int days, {int historyDays = DiskScan.defaultHistoryDays, bool refresh = false}) async =>
       DiskScan.parse(
         await _json('GET', '/api/maintenance/disk', null, {
@@ -596,13 +599,17 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
 
   static const _diskTimeout = Duration(minutes: 2);
 
+  /// 정리는 파일을 하나씩 지우고 `codex delete`에만 2분까지 쓴다. 회사 PC에서 110초 걸렸다(2026-12-23).
+  /// 먼저 끊으면 서버는 계속 지우는데 화면은 실패로 보인다.
+  static const cleanTimeout = Duration(minutes: 15);
+
   /// 고른 항목에서 기간이 지난 파일만 지운다.
   Future<CleanReport> cleanDisk(Set<DiskItemId> ids, int days, {int historyDays = DiskScan.defaultHistoryDays}) async =>
       CleanReport.parse(await _json('POST', '/api/maintenance/disk/clean', {
         'ids': [for (final id in ids) id.wire],
         'days': days,
         'history_days': historyDays,
-      }, null, _diskTimeout));
+      }, null, cleanTimeout));
 
   /// 서버 pid·가동 시간·세션·PTY 수.
   Future<ServerStatus> serverStatus() async => ServerStatus.parse(await _json('GET', '/api/status'));

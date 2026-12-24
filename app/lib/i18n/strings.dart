@@ -741,8 +741,6 @@ abstract class Strings {
   String get petBubbleHint;
   String get petList;
   String get petMong;
-  String get petMongChristmas;
-  String get petMongChristmasHint;
   String get petSomi;
   String get petInUse;
   String get petUse;
@@ -1350,12 +1348,19 @@ abstract class Strings {
   /// 세션 목록 줄의 안 본 완료 칩. 짧게.
   String get unseenChip;
 
+  /// 시작했지만 아직 열어 보지 않은 세션: 툴팁과 세션 목록 칩.
+  String get unseenNew;
+  String get unseenNewChip;
+
+  /// 탭 자리: 서버가 세션을 띄우는 중.
+  String get tabStarting;
+
   /// 차례 기록 칩·창 (DESIGN.md 4.10). 테스트 결과는 한 단어.
   String get turnTestPass;
   String get turnTestFail;
   String get turnTestRan;
   String get turnTestNone;
-  String turnChipTip(String test, int files);
+  String turnChipTip(String? test, int files);
   String get clearFinished;
   String treeEnded(int n);
 

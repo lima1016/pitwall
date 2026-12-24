@@ -317,6 +317,32 @@ impl Board {
         )
     }
 
+    /// 상태 줄이 알려 준 대화 id로 아직 묶이지 않은 Claude 탭을 묶는다. `SessionStart` hook이 사라져도
+    /// 첫 지시 전에 "준비됨"이 되게 한다 (DESIGN.md 4.5). 이미 묶인 탭은 그대로 둔다. 묶었으면 true.
+    pub fn bind_from_statusline(&self, session_id: &str, tag: Uuid, now: Timestamp) -> bool {
+        let workspace = {
+            let inner = self.lock();
+            let Some(s) = inner.sessions.values().find(|s| s.origin.tag() == tag) else {
+                return false;
+            };
+            let unbound = s.agent == Agent::Claude
+                && s.id == tag.to_string()
+                && !s.status.is_terminal()
+                && s.resuming.as_deref().is_none_or(|id| id == session_id);
+            if !unbound {
+                return false;
+            }
+            s.workspace.clone()
+        };
+        let payload = HookPayload {
+            session_id: session_id.to_owned(),
+            cwd: Some(workspace),
+            ..Default::default()
+        };
+        self.handle_terminal_hook(HookKind::SessionStart, &payload, tag, now)
+            .is_some()
+    }
+
     /// [`Board::handle_hook_tagged`]와 같고, tag 없는 Codex hook이면 묶을 탭을 짐작한다 (DESIGN.md 4.8).
     /// 에이전트는 띄울 때 정한 것을 그대로 둔다.
     pub fn handle_hook_agent(
@@ -828,7 +854,9 @@ impl Board {
         let mut session = inner.sessions.remove(&old)?;
         if old == tag.to_string() && crate::launch::timing_log() {
             // 띄운 세션의 첫 hook(보통 SessionStart): 등록부터 Claude Code가 hook을 부를 때까지 (세션 시작 시간, 숫자만).
-            let ms = (Timestamp::now() - session.started_at).as_millis().max(0);
+            let ms = (Timestamp::now() - session.launched_at())
+                .as_millis()
+                .max(0);
             tracing::info!(%tag, ms, "owned session first hook");
         }
         if old != tag.to_string() {
@@ -977,6 +1005,24 @@ impl Board {
         session.context_percent = value;
         inner.dirty.insert(key);
         true
+    }
+
+    /// 다시 띄운 세션에 옛 세션의 시작 시각을 물려준다(새 버전 적용). 목록 순서가 바뀌지 않는다.
+    /// 실제로 띄운 시각은 첫 hook 시간 로그용으로 따로 둔다. 상태 전환이 아니다.
+    pub fn carry_started_at(&self, id_or_tag: &str, started_at: Timestamp) {
+        let mut inner = self.lock();
+        let Some(key) = Self::find_key(&inner, id_or_tag) else {
+            return;
+        };
+        let Some(session) = inner.sessions.get_mut(&key) else {
+            return;
+        };
+        if session.started_at == started_at {
+            return;
+        }
+        session.launched_at.get_or_insert(session.started_at);
+        session.started_at = started_at;
+        inner.dirty.insert(key);
     }
 
     /// 현재 id 또는 tag 문자열로 세션 키를 찾는다 (id가 바뀌는 사이의 경합 대비).
@@ -1565,7 +1611,10 @@ fn turn_record(session: &mut Session, kind: HookKind, payload: &HookPayload) {
     use super::turn::{self, Outcome};
     let outcome = match kind {
         HookKind::SessionStart | HookKind::UserPromptSubmit => {
-            session.turn_log.clear();
+            let prompt = payload.prompt.as_deref().unwrap_or_default();
+            if kind == HookKind::SessionStart || !session.turn_log.background_notice(prompt) {
+                session.turn_log.clear();
+            }
             return;
         }
         // Codex는 실패 이벤트가 없어 결과를 모른다(`turn_id`는 Codex만 보낸다).
@@ -1674,7 +1723,7 @@ mod tests {
         assert_eq!(
             b.sessions(None)[0].turn,
             Some(TurnSummary {
-                test: TestState::Fail,
+                test: Some(TestState::Fail),
                 files: 1
             })
         );
@@ -1685,11 +1734,21 @@ mod tests {
             &tool("Bash", serde_json::json!({ "command": "cargo test" })),
             now,
         );
-        assert_eq!(b.sessions(None)[0].turn.unwrap().test, TestState::Pass);
+        assert_eq!(
+            b.sessions(None)[0].turn.unwrap().test,
+            Some(TestState::Pass)
+        );
         assert_eq!(
             b.sessions(None)[0].turn_log.files,
             vec!["src/a.rs".to_owned()]
         );
+        // 백그라운드 작업이 끝났다는 알림은 새 지시가 아니다.
+        let notice = HookPayload {
+            prompt: Some("<task-notification>\n<task-id>x</task-id>".into()),
+            ..payload("s1", &ws)
+        };
+        hook(&b, HookKind::UserPromptSubmit, &notice, now);
+        assert_eq!(b.sessions(None)[0].turn_log.files.len(), 1);
         // 새 지시는 기록을 비운다.
         hook(&b, HookKind::UserPromptSubmit, &payload("s1", &ws), now);
         assert_eq!(b.sessions(None)[0].turn_log, Default::default());
@@ -1872,6 +1931,24 @@ mod tests {
 
     fn tagged(b: &Board, kind: HookKind, session: &str, cwd: &Path, tag: Uuid) {
         b.handle_hook_tagged(kind, &payload(session, cwd), Some(tag), Timestamp::now());
+    }
+
+    #[test]
+    fn carried_started_at_keeps_the_real_launch_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let proj = dir.path().join("app");
+        std::fs::create_dir_all(&proj).unwrap();
+        let b = board(dir.path());
+        b.add_project(&proj).unwrap();
+        let tag = Uuid::new_v4();
+        let now = Timestamp::now();
+        let s = b.register_owned(tag, proj, None, now);
+        assert_eq!(s.launched_at(), now, "물려받지 않았으면 started_at");
+        let old = now - std::time::Duration::from_secs(3600);
+        b.carry_started_at(&s.id, old);
+        let s = b.sessions(None).into_iter().find(|x| x.id == s.id).unwrap();
+        assert_eq!(s.started_at, old);
+        assert_eq!(s.launched_at(), now, "첫 hook 시간은 실제로 띄운 때부터");
     }
 
     #[test]
@@ -2948,6 +3025,38 @@ mod tests {
         tagged_start(&b, "old", dir.path(), tag, "resume");
         assert_ne!(session(&b, "old").origin, Origin::Owned { tag });
         assert_eq!(b.session_id_for_tag(tag), Some(tag.to_string()));
+    }
+
+    /// 상태 줄은 아직 묶이지 않은 탭만 묶는다. 묶인 탭, 다른 대화를 여는 중인 탭은 그대로다.
+    #[test]
+    fn statusline_binds_only_an_unbound_tab() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let now = Timestamp::now();
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, now);
+        assert!(b.bind_from_statusline("first", tag, now));
+        assert_eq!(b.session_id_for_tag(tag).as_deref(), Some("first"));
+        assert!(!b.bind_from_statusline("inner", tag, now));
+        assert_eq!(b.session_id_for_tag(tag).as_deref(), Some("first"));
+        // 늦게 온 진짜 SessionStart는 같은 대화라 그대로 받는다.
+        tagged_start(&b, "first", dir.path(), tag, "startup");
+        assert_eq!(b.sessions(None).len(), 1);
+
+        let resuming = Uuid::new_v4();
+        b.register_owned_with(
+            None,
+            resuming,
+            dir.path().to_owned(),
+            None,
+            None,
+            Agent::Claude,
+            now,
+            Some("old"),
+        );
+        assert!(!b.bind_from_statusline("other", resuming, now));
+        assert!(b.bind_from_statusline("old", resuming, now));
+        assert!(!b.bind_from_statusline("x", Uuid::new_v4(), now));
     }
 
     /// 하위 claude가 물려받은 tag로 `startup`·`resume`하면 살아 있는 owned 세션을 가져가지 않고 버린다.

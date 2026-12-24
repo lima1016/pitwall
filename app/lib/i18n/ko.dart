@@ -1498,9 +1498,6 @@ class KoStrings extends Strings {
   @override
   final petList = '펫';
   @override
-  final petMongChristmas = '몽이 크리스마스 옷';
-  @override
-  final petMongChristmasHint = '산타 모자와 코트, 눈밭과 장난감을 함께 바꿉니다.';
   @override
   final petMong = '몽이';
   @override
@@ -2501,6 +2498,12 @@ class KoStrings extends Strings {
   @override
   final unseenChip = '새 답변';
   @override
+  final unseenNew = '새 세션 (아직 열어 보지 않음)';
+  @override
+  final unseenNewChip = '새 세션';
+  @override
+  final tabStarting = '시작 중';
+  @override
   final turnTestPass = '통과';
   @override
   final turnTestFail = '실패';
@@ -2509,7 +2512,7 @@ class KoStrings extends Strings {
   @override
   final turnTestNone = '안 돌림';
   @override
-  String turnChipTip(String test, int files) => '테스트 $test · 고친 파일 $files';
+  String turnChipTip(String? test, int files) => '${test == null ? '' : '테스트 $test · '}고친 파일 $files';
   @override
   final clearFinished = '끝난 세션 지우기';
   @override

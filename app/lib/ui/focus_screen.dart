@@ -38,6 +38,7 @@ import 'stop_confirm.dart' show confirmTabStop;
 import 'terminal_pane.dart' show TerminalFontScope, TerminalSlack, TerminalSlackScope, tabShortcutDigit;
 import 'title_bar.dart' show WindowDragArea;
 import 'top_bar.dart' show WindowStripScope, WindowStripTrailing;
+import 'starting_tab.dart';
 
 /// 칸 최소 크기 (논리 픽셀). 터미널이 읽을 수 없을 만큼 작아지지 않게 한다. 나눌 수 있는지도 이것으로 정한다.
 const paneMinWidth = 240.0;
@@ -419,6 +420,7 @@ class _FocusScreenState extends State<FocusScreen> {
       tabs: [
         for (final k in layout.tabsOf(id)) ?c.tabSession(k),
       ],
+      starting: c.startingIn(layout.projectId, paneId: id),
       sessionKey: key,
       session: tab,
       active: active,
@@ -480,6 +482,7 @@ class _PaneTabs extends StatefulWidget {
   const _PaneTabs({
     required this.paneId,
     required this.sessions,
+    required this.starting,
     required this.controller,
     required this.current,
     required this.paneActive,
@@ -498,6 +501,9 @@ class _PaneTabs extends StatefulWidget {
   });
   final int paneId;
   final List<Session> sessions;
+
+  /// 이 칸에 열릴 시작 중인 세션.
+  final List<Agent> starting;
 
   /// 창 맨 위 줄을 겸할 때 (끌면 창 이동). [SplitPaneView.windowRow].
   final WindowStripScope? windowRow;
@@ -549,7 +555,11 @@ class _PaneTabsState extends State<_PaneTabs> {
   @override
   void didUpdateWidget(_PaneTabs old) {
     super.didUpdateWidget(old);
-    if (widget.current != old.current || widget.sessions.length != old.sessions.length) _revealSoon();
+    if (widget.starting.length > old.starting.length) {
+      _revealEndSoon();
+    } else if (widget.current != old.current || widget.sessions.length != old.sessions.length) {
+      _revealSoon();
+    }
   }
 
   @override
@@ -557,6 +567,14 @@ class _PaneTabsState extends State<_PaneTabs> {
     _scroll.dispose();
     super.dispose();
   }
+
+  /// 방금 누른 시작이 보이게 탭 줄 끝으로 넘긴다.
+  void _revealEndSoon() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!mounted || !_scroll.hasClients) return;
+    final end = _scroll.position.maxScrollExtent;
+    if (end - _scroll.offset < 0.5) return;
+    _scroll.animateTo(end, duration: const Duration(milliseconds: 150), curve: Curves.easeOut);
+  });
 
   /// 레이아웃 뒤 고른 탭이 탭 줄에 다 보이게 가장 적게 넘긴다.
   void _revealSoon() => WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -678,6 +696,7 @@ class _PaneTabsState extends State<_PaneTabs> {
                                     session: s,
                                     controller: widget.controller,
                                     unseen: widget.controller.isUnseenDone(s),
+                                    fresh: widget.controller.isUnseenNew(s),
                                     current: s.key == widget.current,
                                     accent: widget.split && widget.paneActive,
                                     canMove: canMove,
@@ -689,6 +708,8 @@ class _PaneTabsState extends State<_PaneTabs> {
                                   ),
                                 ),
                               ),
+                            for (final (i, agent) in widget.starting.indexed)
+                              StartingTab(agent, key: ValueKey('pane-starting-${widget.paneId}-$i')),
                             // [+]: 에이전트를 고르면 이 프로젝트의 메인 폴더에서 바로 시작하고 이 칸에 연다. 미분류면 없다.
                             if (widget.onNew case final start?)
                               AgentMenu(
@@ -916,6 +937,7 @@ class _Tab extends StatefulWidget {
     required this.session,
     this.controller,
     this.unseen = false,
+    this.fresh = false,
     required this.current,
     this.accent = false,
     required this.canMove,
@@ -929,6 +951,9 @@ class _Tab extends StatefulWidget {
 
   /// 있으면 컨텍스트 칩이 사용률만 바뀐 갱신에도 다시 그린다.
   final BoardController? controller;
+
+  /// 시작했지만 아직 열어 보지 않은 새 세션.
+  final bool fresh;
 
   /// 이 칸의 활성 탭.
   final bool current;
@@ -1084,8 +1109,15 @@ class _TabState extends State<_Tab> {
                     clipBehavior: Clip.none,
                     children: [
                       StatusGlyph(key: ValueKey('focus-tab-status-${s.key}'), s.status, size: 12),
-                      if (widget.unseen)
-                        Positioned(right: -3, top: -3, child: UnseenDot(key: ValueKey('unseen-tab-${s.key}'))),
+                      if (widget.unseen || widget.fresh)
+                        Positioned(
+                          right: -3,
+                          top: -3,
+                          child: UnseenDot(
+                            key: ValueKey('unseen-tab-${s.key}'),
+                            message: widget.unseen ? null : L.unseenNew,
+                          ),
+                        ),
                     ],
                   ),
                 const SizedBox(width: S.s1 + 2),
@@ -1133,6 +1165,7 @@ class SplitPaneView extends StatelessWidget {
     required this.controller,
     required this.paneId,
     required this.tabs,
+    this.starting = const [],
     required this.sessionKey,
     required this.session,
     required this.active,
@@ -1167,6 +1200,9 @@ class SplitPaneView extends StatelessWidget {
 
   /// 이 칸의 탭 세션 (화면 순서).
   final List<Session> tabs;
+
+  /// 이 칸에 열릴 시작 중인 세션.
+  final List<Agent> starting;
 
   /// 이 칸의 활성 탭.
   final String? sessionKey;
@@ -1222,6 +1258,7 @@ class SplitPaneView extends StatelessWidget {
                   _PaneTabs(
                     paneId: paneId,
                     sessions: tabs,
+                    starting: starting,
                     controller: controller,
                     current: sessionKey,
                     paneActive: active,
@@ -1284,6 +1321,101 @@ class _WarmTabKey extends GlobalKey {
   int get hashCode => Object.hash(identityHashCode(controller), tag);
 }
 
+/// 붙여 둔 탭 하나의 자리. 칸([_WarmTabs])과 선반([WarmShelf])이 같은 key를 써서 그리기 객체째로 옮긴다.
+Widget _warmSlot(BoardController c, String key, {required bool show, required Widget child}) => KeyedSubtree(
+  key: _WarmTabKey(c, key),
+  child: Offstage(
+    offstage: !show,
+    child: TickerMode(
+      enabled: show,
+      child: ExcludeFocus(excluding: !show, child: child),
+    ),
+  ),
+);
+
+bool _warmable(BoardController c, Session s) => s.origin is OwnedOrigin && !c.isSleeping(s.key);
+
+/// 지금 크게 보기에 없는 최근 탭(다른 프로젝트의 탭, 대시보드로 나가 사라진 칸의 탭)을 화면 뒤에 붙여 둔다.
+/// 버리면 돌아올 때 글자 모양을 모두 다시 계산해 회사 PC에서 100ms 넘게 걸렸다(2026-12-23 진단).
+/// 크게 보기에 있는 탭은 칸([_WarmTabs])이 맡는다. 붙여 두는 수는 둘을 합쳐 [TerminalKeep.capacity]를 따른다.
+class WarmShelf extends StatefulWidget {
+  const WarmShelf({super.key, required this.controller, required this.child});
+  final BoardController controller;
+  final Widget child;
+
+  @override
+  State<WarmShelf> createState() => _WarmShelfState();
+}
+
+class _WarmShelfState extends State<WarmShelf> {
+  final _parked = <String, Widget>{};
+  TerminalKeep? _keep;
+
+  void _listen() {
+    final keep = TerminalKeep.of(widget.controller.pty);
+    if (identical(keep, _keep)) return;
+    _unlisten();
+    _keep = keep
+      ..capacityChanged.addListener(_changed)
+      ..expired.addListener(_changed);
+  }
+
+  void _unlisten() {
+    _keep?.capacityChanged.removeListener(_changed);
+    _keep?.expired.removeListener(_changed);
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _listen();
+  }
+
+  @override
+  void didUpdateWidget(WarmShelf old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.controller, widget.controller)) _parked.clear();
+    _listen();
+  }
+
+  @override
+  void dispose() {
+    _unlisten();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.controller, keep = _keep!;
+    final layout = widget.child is FocusScreen ? c.split : null;
+    final onScreen = {...?layout?.allKeys};
+    final tabs = <String, Session>{
+      for (final k in keep.recentHidden({...?layout?.visibleKeys}))
+        if (!onScreen.contains(k) && c.tagHasTab(k))
+          if (c.tabSession(k) case final s? when _warmable(c, s)) k: s,
+    };
+    keep.handoff = {for (final k in _parked.keys) if (onScreen.contains(k)) k};
+    _parked.removeWhere((k, _) => !tabs.containsKey(k));
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        for (final MapEntry(:key, value: s) in tabs.entries)
+          _warmSlot(
+            c,
+            key,
+            show: false,
+            child: _parked[key] ??= FocusView(controller: c, session: s, autofocus: false, hidden: true),
+          ),
+        KeyedSubtree(key: const ValueKey('shelf-front'), child: widget.child),
+      ],
+    );
+  }
+}
+
 /// 칸 본문: 활성 탭과, 최근에 본 탭 몇 개([TerminalKeep.capacity])의 터미널을 뒤에 붙여 둔다.
 /// 탭을 바꿀 때 터미널 그리기 객체를 새로 만들면 글자 모양을 모두 다시 계산해 회사 PC에서 100ms 넘게 걸렸다
 /// (2026-12-18 진단, orca와 같은 방식). 숨은 것은 그리지 않고 포커스·애니메이션도 막는다([TerminalPane.hidden]).
@@ -1311,8 +1443,6 @@ class _WarmTabsState extends State<_WarmTabs> {
 
   /// 숨은 탭의 위젯. 같은 인스턴스를 넘겨 칸이 다시 빌드돼도 숨은 탭은 다시 빌드하지 않는다.
   final _parked = <String, Widget>{};
-
-  bool _warmable(Session s) => s.origin is OwnedOrigin && !widget.controller.isSleeping(s.key);
 
   /// 붙여 둘 수([TerminalKeep.capacityChanged])와 숨은 시간이 다 된 탭([TerminalKeep.expired]).
   /// 숨은 시간은 [TerminalKeep]이 잰다: 크게 보기를 떠나 이 칸이 사라져도 이어서 잰다.
@@ -1354,32 +1484,27 @@ class _WarmTabsState extends State<_WarmTabs> {
   Widget build(BuildContext context) {
     final c = widget.controller;
     final current = widget.session;
-    if (current != null && _warmable(current)) {
+    final byKey = {for (final t in widget.tabs) t.key: t};
+    final keep = TerminalKeep.of(c.pty);
+    _recent.removeWhere((k) => byKey[k] == null);
+    // 다른 프로젝트나 대시보드에서 돌아왔다: 선반에 있던 이 칸의 탭을 이어서 붙여 둔다.
+    _recent.insertAll(0, [
+      for (final k in keep.handoff)
+        if (byKey.containsKey(k) && !_recent.contains(k)) k,
+    ]);
+    if (current != null && _warmable(c, current)) {
       _recent
         ..remove(current.key)
         ..add(current.key);
+      keep.sawTab(current.key);
     }
-    final byKey = {for (final t in widget.tabs) t.key: t};
-    _recent.removeWhere((k) => byKey[k] == null);
-    final keep = TerminalKeep.of(c.pty);
     final hidden = [
       for (final k in _recent)
-        if (k != current?.key && _warmable(byKey[k]!) && !keep.isExpired(k)) k,
+        if (k != current?.key && _warmable(c, byKey[k]!) && !keep.isExpired(k)) k,
     ];
     final capacity = keep.capacity;
     if (hidden.length > capacity) hidden.removeRange(0, hidden.length - capacity);
     _parked.removeWhere((k, _) => !hidden.contains(k));
-
-    Widget slot(String key, {required bool show, required Widget child}) => KeyedSubtree(
-      key: _WarmTabKey(c, key),
-      child: Offstage(
-        offstage: !show,
-        child: TickerMode(
-          enabled: show,
-          child: ExcludeFocus(excluding: !show, child: child),
-        ),
-      ),
-    );
 
     final Widget visible = switch (current) {
       null => const SizedBox.expand(),
@@ -1391,7 +1516,8 @@ class _WarmTabsState extends State<_WarmTabs> {
       fit: StackFit.expand,
       children: [
         for (final k in hidden)
-          slot(
+          _warmSlot(
+            c,
             k,
             show: false,
             child: _parked[k] ??= FocusView(
@@ -1402,8 +1528,8 @@ class _WarmTabsState extends State<_WarmTabs> {
               hidden: true,
             ),
           ),
-        if (current != null && _warmable(current))
-          slot(current.key, show: true, child: visible)
+        if (current != null && _warmable(c, current))
+          _warmSlot(c, current.key, show: true, child: visible)
         else
           KeyedSubtree(key: const ValueKey('warm-none'), child: visible),
       ],

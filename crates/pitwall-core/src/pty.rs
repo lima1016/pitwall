@@ -702,6 +702,11 @@ impl PtyManager {
         )
     }
 
+    /// 살아 있는 프로세스가 하나라도 있는지.
+    pub fn any_live(&self) -> bool {
+        lock(&self.shared.ptys).values().any(|p| !p.exited())
+    }
+
     /// `pid`가 든 살아 있는 세션의 tag (DESIGN.md 7장 12, 세션 안에서 온 요청).
     /// 세션 프로세스나 그 자손, Windows는 세션 Job 안(부모가 끝난 프로세스 포함)이면 그 세션.
     /// 살아 있는 세션이 없으면 프로세스 목록을 읽지 않는다.
@@ -1697,6 +1702,44 @@ mod tests {
         assert_eq!(owner_in_ancestry(40, &parent, &owners, &reused), None);
         let unknown = |pid: u32| (pid != 30).then_some(pid as u64);
         assert_eq!(owner_in_ancestry(40, &parent, &owners, &unknown), None);
+    }
+
+    /// 세션 셸이 띄운 프로그램이 연 연결은 그 세션 것이고, 테스트 프로세스가 연 연결은 아니다.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn connection_from_a_session_is_traced_to_it() {
+        use crate::process::loopback_peer_pid;
+        let dir = tempfile::tempdir().unwrap();
+        let m = PtyManager::default();
+        assert!(!m.any_live());
+        let (tag, exited) = spawn(&m, spec(interactive_shell(), vec![], dir.path()));
+        assert!(m.any_live());
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = server.local_addr().unwrap().port();
+
+        let _outside = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let (_a, peer) = server.accept().unwrap();
+        let pid = loopback_peer_pid(peer.port(), port).expect("바깥 연결의 주인");
+        assert_eq!(pid, std::process::id());
+        assert_eq!(m.session_of_process(pid), None);
+
+        m.write(tag, format!("/usr/bin/nc 127.0.0.1 {port}\n").as_bytes())
+            .unwrap();
+        server.set_nonblocking(true).unwrap();
+        let start = Instant::now();
+        let (_b, peer) = loop {
+            if let Ok(got) = server.accept() {
+                break got;
+            }
+            assert!(start.elapsed() < WAIT, "nc가 접속하지 않았다");
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let pid = loopback_peer_pid(peer.port(), port).expect("세션 연결의 주인");
+        assert_eq!(m.session_of_process(pid), Some(tag));
+
+        m.kill(tag).unwrap();
+        exited.recv_timeout(WAIT).unwrap();
+        assert!(!m.any_live());
     }
 
     /// 세션 셸 아래 손자(ping)는 세션 프로세스, 테스트 프로세스는 아니다. 세션이 끝나면 아무도 아니다.

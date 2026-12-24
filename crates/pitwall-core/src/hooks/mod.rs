@@ -23,11 +23,13 @@ pub enum HookKind {
     Stop,
     /// API 오류로 끝난 차례. 이때는 `Stop`이 오지 않는다.
     StopFailure,
+    /// 사용자 중단(Esc 등)으로 차례가 끝남. Claude Code 2.1.335부터라 세션 hook에만 넣는다 (DESIGN.md 4.5).
+    Interrupt,
     PermissionRequest,
 }
 
 impl HookKind {
-    pub const ALL: [HookKind; 10] = [
+    pub const ALL: [HookKind; 11] = [
         HookKind::SessionStart,
         HookKind::SessionEnd,
         HookKind::UserPromptSubmit,
@@ -37,6 +39,7 @@ impl HookKind {
         HookKind::Notification,
         HookKind::Stop,
         HookKind::StopFailure,
+        HookKind::Interrupt,
         HookKind::PermissionRequest,
     ];
 
@@ -51,6 +54,7 @@ impl HookKind {
             HookKind::Notification => "Notification",
             HookKind::Stop => "Stop",
             HookKind::StopFailure => "StopFailure",
+            HookKind::Interrupt => "Interrupt",
             HookKind::PermissionRequest => "PermissionRequest",
         }
     }
@@ -154,7 +158,7 @@ impl HookPayload {
                 }
             }
             // 오류 문구(`last_assistant_message`)는 답이 아니다. 지난 답 줄을 그대로 둔다.
-            HookKind::StopFailure => SessionEvent::Stopped { reply: None },
+            HookKind::StopFailure | HookKind::Interrupt => SessionEvent::Stopped { reply: None },
             HookKind::Notification => {
                 let message = self.message.clone().unwrap_or_default();
                 match self.notification_type.as_deref() {
@@ -380,6 +384,10 @@ mod tests {
         // StopFailure의 오류 문구는 답이 아니다.
         assert_eq!(
             fixture("StopFailure").to_event(HookKind::StopFailure),
+            Some(SessionEvent::Stopped { reply: None })
+        );
+        assert_eq!(
+            fixture("Interrupt").to_event(HookKind::Interrupt),
             Some(SessionEvent::Stopped { reply: None })
         );
     }

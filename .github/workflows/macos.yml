@@ -1,0 +1,51 @@
+name: macOS
+
+# develop push와 이름에 macos가 든 브랜치의 PR에서만 돈다. develop → main PR의 head는 develop push와 같은 커밋이라
+# 릴리스 전에 이 결과를 본다. "The job was not acquired by Runner"로 끝났으면 GitHub 러너가 모자란 것이니 다시 돌린다.
+on:
+  push:
+    branches: [develop]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+jobs:
+  # 러너를 하나만 쓰게 Rust와 앱을 한 작업에서 돌린다.
+  macos:
+    name: macos-latest
+    if: github.event_name == 'push' || contains(github.head_ref, 'macos')
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.event_name == 'push' }}
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: cargo test
+        run: cargo test --workspace --locked
+      - name: install.sh
+        run: bash .github/test-install-sh.sh
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+      # -j 기본값은 코어 수 - 2라 macOS 러너(3코어)에서는 하나씩 돈다.
+      - name: flutter test
+        working-directory: app
+        run: flutter test -j 3

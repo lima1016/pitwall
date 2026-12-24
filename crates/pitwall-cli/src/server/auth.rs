@@ -101,7 +101,7 @@ impl CallerCache {
 
 /// 연결한 프로세스(루프백 TCP 표의 주인)가 든 살아 있는 세션의 tag. 세션 밖이거나 주인을 못 찾으면 None.
 pub fn session_caller(st: &AppState, addr: SocketAddr) -> Option<Uuid> {
-    if !addr.ip().is_loopback() {
+    if !addr.ip().is_loopback() || !st.launcher.any_live() {
         return None;
     }
     // 연결이 막 열린 순간에는 표에 아직 없을 수 있어 한 번 더 본다.
