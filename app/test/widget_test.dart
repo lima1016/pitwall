@@ -661,7 +661,7 @@ void main() {
       expect(find.byType(TerminalView), findsNothing);
     });
 
-    testWidgets('권한 요청·안내는 터미널 위에 겹쳐 뜨고 터미널 크기는 그대로다', (tester) async {
+    testWidgets('권한 팝업·안내는 겹쳐 뜨고 터미널 크기는 그대로다', (tester) async {
       final c = await pumpApp(tester, sessions: [session('tag-p', tag: 'tag-p')]);
       await tester.tap(find.text('feat/tag-p'));
       await tester.pump();
@@ -670,7 +670,8 @@ void main() {
       c.board.apply(SessionUpserted(session('tag-p', tag: 'tag-p', status: Status.needsPermission, pending: answerable)));
       c.debugSet(status: ConnectionStatus.reconnecting);
       await tester.pump();
-      expect(find.text(ko.permAllow), findsOneWidget);
+      await tester.pump();
+      expect(find.textContaining(ko.permAllow), findsOneWidget, reason: '권한 요청은 사이드바 펫 아이콘 위 팝업 한 곳');
       expect(find.text(ko.focusDisconnected), findsOneWidget);
       expect(tester.getSize(find.byType(TerminalView)), before, reason: '칸이 터미널을 줄이지 않는다');
       final card = tester.getRect(find.byKey(const ValueKey('focus-overlay')));
@@ -742,8 +743,9 @@ void main() {
       final c = await pumpApp(tester, sessions: [session('obs33333', status: Status.needsPermission, pending: answerable)]);
       await tester.tap(find.byKey(const ValueKey('card-obs33333')));
       await tester.pump();
+      await tester.pump();
       expect(c.answers, isEmpty);
-      await tester.tap(find.text(ko.permDeny));
+      await tester.tap(find.textContaining(ko.permDeny));
       await tester.pump();
       await tester.enterText(find.byType(TextField), '안 돼요');
       await tester.tap(find.text(ko.permDenySubmit));
@@ -964,8 +966,9 @@ void main() {
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey('card-tag-9')));
       await tester.pump();
+      await tester.pump();
       expect(find.byType(TerminalView), findsOneWidget);
-      expect(find.text(ko.permAllow), findsWidgets);
+      expect(find.textContaining(ko.permAllow), findsWidgets);
 
       final pending = tester.binding.handleRequestAppExit();
       await tester.pumpAndSettle();

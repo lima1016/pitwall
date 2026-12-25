@@ -928,7 +928,7 @@ class FocusView extends StatelessWidget {
       ),
     );
 
-    final inPopup = hidden || ApprovalPopupHost.handles(context, s.answerableRequestId, split: compact);
+    final inPopup = hidden || ApprovalPopupHost.handles(context, s.answerableRequestId);
     final permission = !hidden && s.pending is PermissionPending && !inPopup
         ? Container(
             margin: const EdgeInsets.only(bottom: S.s2),

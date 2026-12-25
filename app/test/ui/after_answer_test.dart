@@ -24,7 +24,8 @@ void main() {
     await show(tester, c, 'obsa1111');
     await show(tester, c, 'obsp2222');
     expect(chip, findsNothing);
-    await tester.tap(find.text(ko.permAllow));
+    await tester.pump(); // 팝업은 다음 프레임에 뜬다
+    await tester.tap(find.textContaining(ko.permAllow));
     await tester.pump();
     expect(c.answers.single.$1, 'obsp2222');
     expect(find.text(ko.afterAnswerBack('feat/obsa1111')), findsOneWidget);
@@ -46,7 +47,8 @@ void main() {
     );
     await show(tester, c, 'obsa1111');
     await show(tester, c, 'obsp2222');
-    await tester.tap(find.text(ko.permAllow));
+    await tester.pump(); // 팝업은 다음 프레임에 뜬다
+    await tester.tap(find.textContaining(ko.permAllow));
     await tester.pump();
     expect(find.text(ko.afterAnswerNext('feat/obsw3333')), findsOneWidget);
     await tester.tap(chip);
@@ -61,7 +63,8 @@ void main() {
       sessions: [session('obsp2222', status: Status.needsPermission, pending: answerable)],
     );
     await show(tester, c, 'obsp2222');
-    await tester.tap(find.text(ko.permAllow));
+    await tester.pump(); // 팝업은 다음 프레임에 뜬다
+    await tester.tap(find.textContaining(ko.permAllow));
     await tester.pump();
     expect(chip, findsNothing);
   });

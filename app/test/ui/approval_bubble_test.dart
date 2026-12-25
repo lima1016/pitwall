@@ -1,4 +1,4 @@
-// 권한 팝업을 펫 말풍선으로 (펫·대기 말풍선을 켰을 때), 펫이 없으면 오른쪽 위 팝업, 승인함 일괄 허용.
+// 권한 팝업을 펫 말풍선으로 (펫·대기 말풍선을 켰을 때), 아니면 사이드바 펫 아이콘 위 팝업, 승인함 일괄 허용.
 
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
@@ -7,9 +7,14 @@ import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/api/team_types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/pet/pet_controller.dart';
+import 'package:pitwall_app/pet/pet_quick.dart' show PetQuickButton;
 import 'package:pitwall_app/pet/pet_settings.dart';
+import 'package:pitwall_app/settings/app_settings.dart' show SettingsStore;
 import 'package:pitwall_app/state/board_controller.dart' show ConnectionStatus;
+import 'package:pitwall_app/state/notices.dart';
+import 'package:pitwall_app/state/sidebar_tree.dart';
 import 'package:pitwall_app/ui/permission_actions.dart';
+import 'package:pitwall_app/ui/top_bar.dart' show SidebarRail;
 
 import '../pet/pet_widget_test.dart' show MemoryStore;
 import '../widget_test.dart' show FakeController, projects, pumpApp, session;
@@ -144,21 +149,83 @@ void main() {
       expect(c.answers, isEmpty);
     });
 
-    testWidgets('대기 말풍선을 끄면 오른쪽 위 팝업으로 뜬다', (tester) async {
+    // 펫 말풍선을 쓰지 않으면 사이드바 아래 펫 아이콘 위.
+    void expectAboveIcon(WidgetTester tester) {
+      expect(petApproval, findsNothing);
+      final r = tester.getRect(popup);
+      final icon = tester.getRect(find.byType(PetQuickButton));
+      expect(r.bottom, lessThanOrEqualTo(icon.top));
+      expect(icon.top - r.bottom, lessThan(30));
+      expect(r.left, lessThan(icon.center.dx));
+      expect(r.right, greaterThan(icon.center.dx));
+    }
+
+    testWidgets('대기 말풍선을 끄면 펫 아이콘 위 팝업으로 뜬다', (tester) async {
       final c = await pumpWithPet(tester, settings: const PetSettings(bubble: false));
       await arrive(tester, c, [request('perm1111')]);
-      expect(petApproval, findsNothing);
-      expect(popup, findsOneWidget);
-      final r = tester.getRect(popup);
-      expect(r.top, lessThan(150));
-      expect(r.right, greaterThan(1400 - 40));
+      expectAboveIcon(tester);
     });
 
-    testWidgets('펫이 없으면 오른쪽 위 팝업', (tester) async {
+    testWidgets('펫을 끄면 다른 세션도 보고 있는 세션도 펫 아이콘 위에 뜨고, 켜면 펫으로 옮긴다', (tester) async {
+      late PetController pet;
+      final c = await pumpApp(
+        tester,
+        sessions: [session('solo', tag: 'owned')],
+        pet: (c) => pet = PetController(board: c, store: MemoryStore(const PetSettings(enabled: false))),
+      );
+      c.openSession(c.board.sessions.single);
+      await settle(tester);
+      c.board.replace(projects, [
+        session('solo', tag: 'owned', status: Status.needsPermission, pending: request('solo').pending),
+      ]);
+      c.debugSet(status: ConnectionStatus.open);
+      await settle(tester);
+      expectAboveIcon(tester);
+      expect(find.byType(PermissionActions), findsOneWidget, reason: '터미널 위에 한 벌 더 뜨지 않는다');
+      expect(c.answers, isEmpty);
+      pet.setEnabled(true);
+      await settle(tester);
+      expect(popup, findsNothing);
+      expect(petApproval, findsOneWidget);
+    });
+
+    testWidgets('펫이 없어도 왼쪽 아래 팝업, 앱 알림은 그 위에 쌓인다', (tester) async {
       final c = await pumpApp(tester, sessions: [session('work1111')]);
       await arrive(tester, c, [request('perm1111')]);
-      expect(popup, findsOneWidget);
-      expect(tester.getRect(popup).top, lessThan(150));
+      NoticeScope.read(tester.element(popup))!.show(const AppNotice(id: 'n', title: '알림', tone: NoticeTone.bad));
+      await settle(tester);
+      final r = tester.getRect(popup);
+      expect(r.left, 8);
+      expect(tester.getRect(find.byKey(const ValueKey('notice-dock'))).bottom, lessThanOrEqualTo(r.top));
+    });
+
+    testWidgets('좁은 창: 접힌 띠 옆에 뜨고, 사이드바를 겹쳐 펴도 한 번 눌러 허용한다', (tester) async {
+      final c = await pumpApp(
+        tester,
+        sessions: [session('work1111')],
+        size: const Size(700, 500),
+        tree: SidebarTree(SettingsStore(null)),
+      );
+      await arrive(tester, c, [
+        session(
+          'perm1111',
+          status: Status.needsPermission,
+          pending: PermissionPending(requestId: 'r', toolName: 'Bash', summary: 'run ' * 900),
+        ),
+      ]);
+      expect(tester.takeException(), isNull);
+      expect(tester.getRect(popup).left, SidebarRail.width + 8);
+      expect(tester.getRect(popup).top, greaterThanOrEqualTo(0));
+      await tester.tap(find.byTooltip(ko.sidebarExpand));
+      await settle(tester);
+      expect(tester.getRect(popup).left, 8);
+      final allow = find.descendant(of: popup, matching: find.textContaining(ko.permAllow));
+      await tester.ensureVisible(allow);
+      await tester.pump();
+      await tester.tap(allow);
+      await tester.pump();
+      expect(c.answers, [('perm1111', Decision.allow, null)]);
+      expect(tester.getRect(popup).left, 8, reason: '팝업을 눌러도 사이드바가 닫히지 않는다');
     });
   });
 
