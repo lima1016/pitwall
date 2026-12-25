@@ -165,6 +165,7 @@ void main() {
       c.board.replace(projects, sessions);
       c.debugSet(status: ConnectionStatus.open);
       await tester.pump();
+      await tester.pump(); // 팝업은 다음 프레임에 바뀐다
     }
     final terminal = FocusManager.instance.primaryFocus;
     await update([request(a), b]);
@@ -239,6 +240,7 @@ void main() {
     ]);
     c.debugSet(status: ConnectionStatus.open);
     await tester.pump();
+    await tester.pump();
     await tester.tap(find.byType(TerminalView).first);
     await tester.pump();
     expect(find.text('1  ${ko.permAllow}'), findsNothing);
@@ -262,12 +264,14 @@ void main() {
       c.board.replace(projects, [a, ...pending]);
       c.debugSet(status: ConnectionStatus.open);
       await tester.pump();
+      await tester.pump(); // 팝업은 다음 프레임에 바뀐다
     }
     await update();
     final popup = find.byKey(const ValueKey('approval-popup'));
     expect(tester.getSize(popup).height, lessThan(400));
     expect(find.text(ko.inboxWaiting(8)), findsWidgets);
     await altKey(tester, LogicalKeyboardKey.digit3);
+    await tester.pump();
     await tester.pump();
     expect(c.answers, isEmpty);
     expect(find.textContaining('item1 '), findsOneWidget);
@@ -298,6 +302,7 @@ void main() {
     c.board.replace(projects, [a, session('task0001', status: Status.needsPermission, pending: answerable)]);
     c.debugSet(status: ConnectionStatus.open);
     await tester.pump();
+    await tester.pump();
     expect(FocusManager.instance.primaryFocus, terminal);
     expect(find.text('1  ${ko.permAllow}'), findsNothing);
     await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
@@ -316,6 +321,7 @@ void main() {
     expect(c.answers, [('task0001', Decision.allow, null)]);
     c.board.replace(projects, [a, session('task0001')]);
     c.debugSet(status: ConnectionStatus.open);
+    await tester.pump();
     await tester.pump();
     expect(find.byKey(const ValueKey('approval-popup')), findsNothing);
     await tester.pump();
@@ -351,12 +357,14 @@ void main() {
     c.board.replace(projects, [a, session('task0001', status: Status.needsPermission, pending: answerable)]);
     c.debugSet(status: ConnectionStatus.open);
     await tester.pump();
+    await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();
     expect(inputs(sent, a.key), ['\x1b']);
     expect(find.byKey(const ValueKey('approval-popup')), findsOneWidget);
     expect(find.text('Alt+3  ${ko.noticeLater}'), findsOneWidget);
     await altKey(tester, LogicalKeyboardKey.digit3);
+    await tester.pump();
     await tester.pump();
     expect(find.byKey(const ValueKey('approval-popup')), findsNothing);
     expect(inputs(sent, a.key), ['\x1b']);
@@ -370,6 +378,7 @@ void main() {
     await open(tester, a.key);
     c.board.replace(projects, [a, session('task0001', status: Status.needsPermission, pending: answerable)]);
     c.debugSet(status: ConnectionStatus.open);
+    await tester.pump();
     await tester.pump();
     await tester.tap(find.text('Alt+2  ${ko.permDeny}'));
     await tester.pump();
@@ -782,6 +791,7 @@ void main() {
       await open(tester, a.key);
       c.board.replace(projects, [a, session('task0001', status: Status.needsPermission, pending: answerable)]);
       c.debugSet(status: ConnectionStatus.open);
+      await tester.pump();
       await tester.pump();
       expect(find.text('⌥1  ${ko.permAllow}'), findsOneWidget);
       await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft, platform: 'macos');
