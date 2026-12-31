@@ -1166,6 +1166,7 @@ abstract class Strings {
   String get diagEventDropped;
   String get diagEventJump;
   String get diagEventMismatch;
+  String get diagEventBounce;
   String get diagEventFramework;
   String get diagEventAsyncError;
   String get diagEventApi;

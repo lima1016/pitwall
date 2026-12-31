@@ -50,6 +50,8 @@ class KoStrings extends Strings {
   @override
   String get diagEventMismatch => '크기 불일치';
   @override
+  String get diagEventBounce => '크기 튐';
+  @override
   String get diagEventFramework => '화면 예외';
   @override
   String get diagEventAsyncError => '비동기 예외';

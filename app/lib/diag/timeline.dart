@@ -37,7 +37,8 @@ enum Incident {
   resize,
   launch,
   exit,
-  output;
+  output,
+  bounce;
 
   String get label => switch (this) {
     Incident.manual => L.diagEventManual,
@@ -57,6 +58,7 @@ enum Incident {
     Incident.dropped => L.diagEventDropped,
     Incident.jump => L.diagEventJump,
     Incident.mismatch => L.diagEventMismatch,
+    Incident.bounce => L.diagEventBounce,
     Incident.framework => L.diagEventFramework,
     Incident.asyncError => L.diagEventAsyncError,
     Incident.api => L.diagEventApi,
