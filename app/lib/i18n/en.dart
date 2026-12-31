@@ -54,6 +54,8 @@ class EnStrings extends Strings {
   @override
   String get diagEventMismatch => 'Size mismatch';
   @override
+  String get diagEventBounce => 'Size bounce';
+  @override
   String get diagEventFramework => 'Flutter error';
   @override
   String get diagEventAsyncError => 'Async error';

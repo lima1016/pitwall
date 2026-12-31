@@ -427,6 +427,10 @@ class DiagSummary {
   int rowJumpRowsMax = 0;
   int cursorHidden = 0;
   int sizeMismatch = 0;
+
+  /// 서버에 알린 크기가 잠깐 바뀌었다 돌아온 횟수와 마지막 것([DiagRecorder.sizeSent]).
+  int sizeBounces = 0;
+  (int, String)? lastBounce;
   final keyboards = <String>[];
   int displays = 0;
   int dprChanges = 0;
@@ -610,7 +614,7 @@ class DiagSummary {
       'echo ${_echo()} (n ${echoMs.length})',
       'output clear $clears (composing $clearsComposing) · sync $syncs (composing $syncsComposing) · terminal-reset $terminalResets (reconnect $reconnects)'
           '${hiddenDetaches == 0 ? '' : ' · hidden-detach $hiddenDetaches'}',
-      'size-mismatch $sizeMismatch',
+      'size-mismatch $sizeMismatch · bounce $sizeBounces${lastBounce == null ? '' : ' (${lastBounce!.$2} @${at(lastBounce!.$1)})'}',
       'frames $frames · slow(${refreshHz > 0 ? '${refreshHz.round()}Hz' : '>16ms'}) $slowFrames · max $max · stall max $stall (>100ms $stalls)'
           '${backgroundStalls == 0 ? '' : ' · background $backgroundStalls (max ${backgroundMaxMs}ms)'}',
       'memory $mem'
@@ -915,6 +919,7 @@ class DiagRecorder extends ChangeNotifier {
     if (active) return;
     _startedAt = _clock();
     _s = DiagSummary._(env);
+    _sizeRuns.clear();
     if (_traceTerminal) {
       _trace = TerminalTrace(
         header: {'app': env.appVersion, 'os': env.os, 'locale': env.locale, 'dpr': env.dpr},
@@ -1462,6 +1467,30 @@ class DiagRecorder extends ChangeNotifier {
   void sizeMismatch() {
     _s?.sizeMismatch++;
     note(Incident.mismatch);
+  }
+
+  /// 이 시간 안에 이어진 크기 변경은 한 묶음으로 본다.
+  static const _bounceWithin = Duration(milliseconds: 500);
+
+  /// 칸(tag)마다 묶음의 시작 크기, 처음 옮겨 간 크기, 마지막 변경 때.
+  final _sizeRuns = <String, ((int, int), (int, int), int)>{};
+
+  /// 칸이 서버에 크기를 알렸다. [_bounceWithin] 안에 처음 크기로 돌아오면 튐이다: Claude가 다시 그리지 않아
+  /// 화면이 어긋난 채 남을 수 있다(2026-12-28 회사 PC: 입력이 대화 위에 겹침).
+  void sizeSent(String tag, {required (int, int)? from, required (int, int) to}) {
+    final s = _s;
+    if (s == null || from == null || from == to) return;
+    final now = elapsed.inMilliseconds;
+    final run = _sizeRuns[tag];
+    final (base, via, _) = run != null && now - run.$3 <= _bounceWithin.inMilliseconds ? run : (from, to, now);
+    if (to != base) {
+      _sizeRuns[tag] = (base, via, now);
+      return;
+    }
+    _sizeRuns.remove(tag);
+    s.sizeBounces++;
+    s.lastBounce = (now, '${base.$1}x${base.$2} → ${via.$1}x${via.$2}');
+    note(Incident.bounce);
   }
 
   /// 엔진 입력 버퍼가 이미 보낸 글자를 [chars]자 지웠다(앞부분부터 같은 데까지).

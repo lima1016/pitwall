@@ -3,6 +3,7 @@
 
 import 'dart:convert';
 
+import 'package:flutter/rendering.dart' show debugOnProfilePaint;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/settings/app_settings.dart' show SettingsStore, ThemeController;
@@ -71,6 +72,59 @@ void main() {
     expect(shown.buffer.lines[0].toString(), contains('hidden-out'));
   });
 
+  // 그리기 객체의 글자 모양 캐시는 다른 터미널을 물고 한 번이라도 그리면 통째로 비워진다(xterm2 updateColorOverrides).
+  testWidgets('숨기고 다시 보여도 빈 터미널을 그리지 않는다: 글자 모양 캐시가 남는다', (tester) async {
+    final c = await pumpApp(
+      tester,
+      sessions: [
+        session('aaaa1111', tag: 'aaaa1111', project: 'p1'),
+        session('bbbb2222', tag: 'bbbb2222', project: 'p2'),
+      ],
+    );
+    c.pty.connected((m) => true);
+    c.openSession(c.board.byKey('aaaa1111')!);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    final real = tester.widget<TerminalView>(_view('aaaa1111')).terminal;
+    c.pty.handleOutput('aaaa1111', base64Encode(utf8.encode('가나다')));
+    await tester.pump(const Duration(seconds: 1));
+    final size = '${real.viewWidth}x${real.viewHeight}';
+    final box = tester.state<TerminalViewState>(_view('aaaa1111')).renderTerminal;
+    final painted = <Terminal>[];
+    debugOnProfilePaint = (r) {
+      if (identical(r, box)) painted.add(tester.widget<TerminalView>(_view('aaaa1111')).terminal);
+    };
+    try {
+      for (var round = 0; round < 3; round++) {
+        c.openSession(c.board.byKey('bbbb2222')!);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        expect(tester.widget<TerminalView>(_view('aaaa1111')).terminal, isNot(same(real)), reason: '숨은 뒤에는 빈 터미널');
+        expect('${real.viewWidth}x${real.viewHeight}', size, reason: '숨기는 프레임에 선반 크기로 바뀌지 않는다');
+        c.openSession(c.board.byKey('aaaa1111')!);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+      }
+    } finally {
+      debugOnProfilePaint = null;
+    }
+    expect(painted, isNotEmpty);
+    expect(painted.where((t) => !identical(t, real)), isEmpty);
+  });
+
+  testWidgets('숨기자마자 다시 보여도 진짜 터미널을 물고 있다', (tester) async {
+    final (c, _) = await _open(tester);
+    c.openSession(c.board.byKey('aaaa1111')!);
+    await tester.pump();
+    final real = tester.widget<TerminalView>(_view('aaaa1111')).terminal;
+    c.openSession(c.board.byKey('bbbb2222')!);
+    await tester.pump();
+    c.openSession(c.board.byKey('aaaa1111')!);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(tester.widget<TerminalView>(_view('aaaa1111')).terminal, same(real));
+  });
+
   testWidgets('숨은 동안 진짜 터미널을 듣는 화면이 없다(출력이 와도 다시 그리지 않는다)', (tester) async {
     final c = await pumpApp(
       tester,
@@ -82,6 +136,7 @@ void main() {
     expect(real.listeners, isNotEmpty);
     c.openSession(c.board.byKey('bbbb2222')!);
     await tester.pump();
+    await tester.pump(); // 숨기는 프레임이 끝난 뒤 뗀다
     expect(real.listeners, isEmpty);
     c.openSession(c.board.byKey('aaaa1111')!);
     await tester.pump();

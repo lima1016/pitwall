@@ -482,6 +482,26 @@ void main() {
     expect(s.maxFrameMs, 120);
   });
 
+  test('크기 튐: 잠깐 다른 크기로 갔다가 돌아온 것만 한 번 센다', () {
+    r.start(_env);
+    r.sizeSent('a', from: (247, 74), to: (251, 79));
+    later(100);
+    r.sizeSent('a', from: (251, 79), to: (247, 73));
+    later(100);
+    r.sizeSent('a', from: (247, 73), to: (247, 74));
+    // 다른 칸은 따로 본다.
+    r.sizeSent('b', from: (120, 73), to: (120, 72));
+    later(600);
+    // 한참 뒤에 돌아온 것(창 크기를 바꿨다 되돌림)은 튐이 아니다.
+    r.sizeSent('b', from: (120, 72), to: (120, 73));
+    // 처음 알린 크기는 돌아올 곳이 없다.
+    r.sizeSent('c', from: null, to: (80, 24));
+    r.sizeSent('c', from: (80, 24), to: (80, 24));
+    final s = r.stop()!;
+    expect(s.sizeBounces, 1);
+    expect(s.toText(), contains('size-mismatch 0 · bounce 1 (247x74 → 251x79 @00:00)'));
+  });
+
   test('요약 글: 줄 순서가 정해져 있고 표본이 없으면 -', () {
     r.start(_env);
     later(65000);
@@ -498,7 +518,7 @@ void main() {
       'composing row-jump 0 · cursor-hidden 0 · at-edge 0\n'
       'echo - (n 0)\n'
       'output clear 0 (composing 0) · sync 0 (composing 0) · terminal-reset 0 (reconnect 0)\n'
-      'size-mismatch 0\n'
+      'size-mismatch 0 · bounce 0\n'
       'frames 0 · slow(>16ms) 0 · max - · stall max - (>100ms 0)\n'
       'memory -\n'
       'raster - · build - · fps 0.0 · beats 0 · heavy -\n'
