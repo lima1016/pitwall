@@ -670,8 +670,9 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     final box = view.renderTerminal;
     final cell = box.cellSize.height;
     if (!box.hasSize || cell <= 0) return;
-    var rest = (box.size.height - _inset.vertical + slack.value) % cell;
-    if (cell - rest < 0.01) rest = 0;
+    // 그리기 객체의 높이에는 [_inset]이 이미 빠져 있다. 0.001은 소수 오차로 한 줄이 모자라게 되지 않게 남긴다.
+    var rest = (box.size.height + slack.value) % cell - 0.001;
+    if (rest < 0.001 || cell - rest < 0.003) rest = 0;
     slack.report(rest);
   }
 
@@ -698,7 +699,11 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
         _hide();
       } else {
         _show();
-        WidgetsBinding.instance.addPostFrameCallback((_) => _reportSize());
+        final shown = _terminal..holdResize();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          shown.releaseResize();
+          _reportSize();
+        });
       }
     }
     if (old.readOnly != widget.readOnly) {
