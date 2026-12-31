@@ -15,8 +15,8 @@ Finder get footer => find.byKey(const ValueKey('focus-footer'));
 /// 터미널이 줄을 그리는 높이(바깥 여백 뺀 높이)와 한 줄 높이.
 (double, double) viewport(WidgetTester tester, Finder terminal) {
   final view = tester.state<TerminalViewState>(terminal);
-  final pad = tester.widget<TerminalView>(terminal).padding ?? EdgeInsets.zero;
-  return (view.renderTerminal.size.height - pad.vertical, view.renderTerminal.cellSize.height);
+  // 그리기 객체 높이에는 TerminalView의 padding이 이미 빠져 있다.
+  return (view.renderTerminal.size.height, view.renderTerminal.cellSize.height);
 }
 
 void main() {

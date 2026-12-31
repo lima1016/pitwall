@@ -665,6 +665,7 @@ void main() {
       final c = await pumpApp(tester, sessions: [session('tag-p', tag: 'tag-p')]);
       await tester.tap(find.text('feat/tag-p'));
       await tester.pump();
+      await tester.pump(); // 줄 높이 자투리를 정보 줄이 받아 간 뒤
       final before = tester.getSize(find.byType(TerminalView));
 
       c.board.apply(SessionUpserted(session('tag-p', tag: 'tag-p', status: Status.needsPermission, pending: answerable)));
@@ -684,6 +685,7 @@ void main() {
       final c = await pumpApp(tester, sessions: [session('tag-l', tag: 'tag-l')]);
       await tester.tap(find.text('feat/tag-l'));
       await tester.pump();
+      await tester.pump(); // 줄 높이 자투리를 정보 줄이 받아 간 뒤
       final before = tester.getSize(find.byType(TerminalView));
       expect(find.text(ko.focusInputLost), findsNothing);
 

@@ -72,7 +72,21 @@ class _FocusScreenState extends State<FocusScreen> {
   final _focusSink = FocusNode(debugLabel: 'focus-sink');
 
   /// 터미널을 줄 높이로 나누고 남는 자투리. 아래 정보 줄이 이만큼 높아진다(터미널 안에 빈 띠가 남지 않게).
-  final _slack = TerminalSlack();
+  /// 한 칸과 나눈 화면은 칸 높이가 다르다: 바뀌면 새로 잰다. 앞 배치의 값을 쓰면 첫 프레임에 한 줄이 줄었다 돌아온다.
+  var _slack = TerminalSlack();
+  bool? _slackSplit;
+
+  void _renewSlack() {
+    final split = _layout.isSplit;
+    if (_slackSplit == split) return;
+    if (_slackSplit != null) {
+      final old = _slack;
+      _slack = TerminalSlack();
+      // 이번 빌드에서 정보 줄이 새 값으로 옮겨 듣는다.
+      WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+    }
+    _slackSplit = split;
+  }
 
   /// 마지막으로 본 활성 칸과 그 세션. 바뀌면 키 포커스를 다시 맞춘다.
   (int, String?)? _lastActive;
@@ -165,6 +179,7 @@ class _FocusScreenState extends State<FocusScreen> {
 
   @override
   Widget build(BuildContext context) {
+    _renewSlack();
     final current = widget.session;
     // 한 칸이면 탭 줄이 창 맨 위 줄을 겸한다(빈 곳을 끌면 창 이동, 창 버튼도 이 줄). 셸은 창 버튼 줄을 두지 않는다
     // (board_view `mainOwnsTopRow`, 2026-12-05). 창 버튼은 오른쪽 패널이 펴져 있으면 패널 위, 아니면 탭 줄 끝.

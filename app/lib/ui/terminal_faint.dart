@@ -161,6 +161,10 @@ class FaintTerminal extends Terminal {
   /// 화면 크기 변경. 끌기 중이 아니면 바로, 끌기 중이면 멈춘 뒤 한 번.
   @override
   void resize(int newWidth, int newHeight, [int? pixelWidth, int? pixelHeight]) {
+    if (_held) {
+      _pending = (newWidth, newHeight, pixelWidth, pixelHeight);
+      return;
+    }
     if (_quiet?.isActive ?? false) {
       _pending = (newWidth, newHeight, pixelWidth, pixelHeight);
       _quiet!.cancel();
@@ -170,6 +174,19 @@ class FaintTerminal extends Terminal {
     _pending = null;
     _quiet = Timer(resizeSettle, () {});
     super.resize(newWidth, newHeight, pixelWidth, pixelHeight);
+  }
+
+  bool _held = false;
+
+  /// [releaseResize]까지 크기 변경을 모아 둔다. 숨겼던 그리기 객체에 이 터미널을 다시 물리면 그 객체가 숨은 동안의
+  /// 크기(선반이면 창 전체)를 배치 전에 먼저 적용한다. 그 크기로 갔다 오면 화면 아래쪽 줄이 잘린다.
+  void holdResize() => _held = true;
+
+  /// 배치가 끝났다: 모아 둔 마지막 크기만 적용한다.
+  void releaseResize() {
+    if (!_held) return;
+    _held = false;
+    flushResize();
   }
 
   /// 끌기가 아직 이어져 크기 변경을 미뤄 두었다.
@@ -197,6 +214,7 @@ class FaintTerminal extends Terminal {
 
   /// 미뤄 둔 크기 변경을 버린다(칸이 사라질 때).
   void cancelResize() {
+    _held = false;
     _quiet?.cancel();
     _pending = null;
   }
