@@ -319,11 +319,19 @@ class PtyHub {
     this.sliceBytes = 16 * 1024,
     DateTime Function()? clock,
     void Function(void Function())? defer,
-  }) : _clock = clock ?? DateTime.now,
+  }) : _clock = clock ?? steadyClock(),
        _defer = defer ?? _nextTurn,
        _windowActive = windowActive ?? _lifecycleActive;
 
   static void _nextTurn(void Function() f) => Timer.run(f);
+
+  /// 지난 시간을 재는 시계. PC 시각이 뒤로 맞춰져도 되돌아가지 않는다([DateTime.now]로 재면 그만큼 출력이 묶인다).
+  @visibleForTesting
+  static DateTime Function() steadyClock([DateTime Function() wall = DateTime.now]) {
+    final start = wall();
+    final watch = Stopwatch()..start();
+    return () => start.add(watch.elapsed);
+  }
 
   /// 앱에서 쓰는 출력 박자: 초당 12번(펫·"N초"와 같은 박자 수). 0이면 모으지 않고 바로 넘긴다(테스트 기본).
   static const paced = Duration(microseconds: 1000000 ~/ 12);

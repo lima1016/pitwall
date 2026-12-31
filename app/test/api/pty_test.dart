@@ -1183,6 +1183,14 @@ void main() {
       expect(b.text, 'other');
     });
 
+    test('PC 시각이 뒤로 가도 지난 시간은 줄지 않는다', () {
+      var wall = DateTime(2026, 12, 25, 12);
+      final clock = PtyHub.steadyClock(() => wall);
+      final before = clock();
+      wall = wall.subtract(const Duration(hours: 1));
+      expect(clock().isBefore(before), isFalse);
+    });
+
     test('창이 뒤에 있으면 더 느린 박자', () async {
       var active = false;
       final hub = PtyHub(outputInterval: tick, backgroundOutputInterval: tick * 4, windowActive: () => active);
