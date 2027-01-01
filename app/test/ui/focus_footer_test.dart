@@ -1,6 +1,6 @@
 // 크게 보기 아래 세션 정보 줄.
 // 오른쪽 검사 패널은 없다. 컨텍스트·지금 하는 일·작업 위치·브랜치를 아래 한 줄에(시작 시각은 2026-12-02에 뺌),
-// 권한 요청은 터미널 위 상자 한 벌.
+// 권한 요청은 팝업 한 벌.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -147,7 +147,7 @@ void main() {
     expect(find.descendant(of: footer, matching: find.text('75%')), findsOneWidget);
   });
 
-  testWidgets('넓은 창에서도 권한 요청은 터미널 위 상자 한 벌. 누르기 전 0건, 누르면 1건', (tester) async {
+  testWidgets('넓은 창에서도 권한 요청은 팝업 한 벌. 누르기 전 0건, 누르면 1건', (tester) async {
     final c = await pumpApp(
       tester,
       sessions: [s('tag-3', tag: 'tag-3', status: Status.needsPermission, pending: answerable)],
@@ -155,10 +155,10 @@ void main() {
     c.openSession(c.board.sessions.single);
     await tester.pump();
     expect(find.byKey(const ValueKey('inspector-permission')), findsNothing);
-    expect(find.text(ko.permAllow), findsOneWidget);
     await tester.pump(const Duration(seconds: 1));
+    expect(find.textContaining(ko.permAllow), findsOneWidget);
     expect(c.answers, isEmpty);
-    await tester.tap(find.text(ko.permAllow));
+    await tester.tap(find.textContaining(ko.permAllow));
     await tester.pump();
     expect(c.answers, [('tag-3', Decision.allow, null)]);
   });

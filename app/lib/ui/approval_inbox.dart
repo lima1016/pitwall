@@ -12,6 +12,7 @@ import '../state/board_controller.dart';
 import '../state/inbox.dart';
 import '../theme/tokens.dart';
 import 'agent_logo.dart';
+import 'approval_dock.dart';
 import 'common.dart';
 import 'permission_actions.dart';
 import 'terminal_pane.dart' show TerminalPane;
@@ -226,10 +227,10 @@ class ApprovalPopupHost extends StatefulWidget {
   final Widget child;
 
   // 미룬 요청도 터미널에 다시 뜨지 않게 한다. 승인함에서는 계속 답할 수 있다.
-  static bool handles(BuildContext context, String? id, {bool split = false}) {
+  static bool handles(BuildContext context, String? id) {
     if (id == null) return false;
     final popup = context.dependOnInheritedWidgetOfExactType<_PopupRequests>();
-    return popup != null && (split || popup.toPet) && popup.ids.contains(id);
+    return popup != null && popup.ids.contains(id);
   }
 
   @override
@@ -242,6 +243,7 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
   final _dismissed = <String>{};
   Timer? _typing;
   PetController? _pet;
+  ApprovalDockHostState? _dock;
 
   /// 지금 팝업(또는 펫 말풍선)에 보이는 요청. Alt+숫자가 여기에 답한다.
   (String, Session)? _shown;
@@ -257,7 +259,11 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
     FocusManager.instance.removeEarlyKeyEventHandler(_trackTyping);
     _typing?.cancel();
     final pet = _pet;
-    if (pet != null) WidgetsBinding.instance.addPostFrameCallback((_) => pet.releaseApproval(this));
+    final dock = _dock;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      pet?.releaseApproval(this);
+      dock?.release(this);
+    });
     super.dispose();
   }
 
@@ -337,13 +343,12 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
         (panes.isEmpty && s.key == c.focused?.key) || (c.teamChannel != null && s.team == c.teamChannel);
 
     _dismissed.retainAll(requests.keys);
-    _queue.removeWhere((id) => requests[id] == null || (!toPet && visibleInline(requests[id]!)));
-    // 이미 대기하던 요청도 해당 세션이나 팀을 열면 펫에서 답할 수 있게 한다.
+    _queue.removeWhere((id) => requests[id] == null);
+    // 이미 대기하던 요청도 해당 세션이나 팀을 열면 팝업에서 답할 수 있게 한다.
     bool? enabled;
     for (final MapEntry(key: id, value: s) in requests.entries) {
       if (_queue.contains(id) || _dismissed.contains(id)) continue;
       final visible = visibleInline(s);
-      if (visible && !toPet) continue;
       if (visible || panes.contains(s.key) || (previous != null && !previous.contains(id))) {
         if (enabled ??= readNotifyPrefsFromEnvironment().needsPermission) _queue.add(id);
       }
@@ -353,54 +358,24 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
     _shown = s != null && shown != null ? (shown, s) : null;
     // 지금 포커스를 여기서 본다: 펫 말풍선이 그릴 때는 바뀌는 중인 옛 칸을 볼 수 있다.
     final autofocus = _typing == null && !_inputFocused();
-    // 펫과 대기 말풍선을 켰으면 펫 말풍선에 그린다(빌드 중에는 다른 위젯을 바꾸지 않게 다음 프레임에 넘긴다).
-    if (pet != _pet) {
-      final old = _pet;
-      if (old != null) WidgetsBinding.instance.addPostFrameCallback((_) => old.releaseApproval(this));
-      _pet = pet;
+    // 펫과 대기 말풍선을 켰으면 펫 말풍선에, 아니면 사이드바 펫 아이콘 위(ApprovalDock)에 그린다.
+    // 빌드 중에는 다른 위젯을 바꾸지 않게 다음 프레임에 넘긴다.
+    final old = _pet;
+    if (pet != old && old != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => old.releaseApproval(this));
     }
-    if (pet != null) {
-      final value = toPet && s != null && shown != null
-          ? PetApproval(owner: this, id: shown, builder: (context) => _body(context, s, shown, autofocus))
-          : null;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        value == null ? pet.releaseApproval(this) : pet.approval.value = value;
-      });
-    }
+    _pet = pet;
+    final dock = _dock = ApprovalDockHost.maybeOf(context);
+    final value = s != null && shown != null
+        ? PetApproval(owner: this, id: shown, builder: (context) => _body(context, s, shown, autofocus))
+        : null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (pet != null) toPet && value != null ? pet.approval.value = value : pet.releaseApproval(this);
+      if (dock != null) !toPet && value != null ? dock.show(value) : dock.release(this);
+    });
 
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        _PopupRequests(
-          ids: {..._queue, ..._dismissed},
-          toPet: toPet,
-          child: widget.child,
-        ),
-        // 펫이 없으면 오른쪽 위: 오른쪽 아래는 OS 알림 자리다.
-        if (!toPet && s != null && shown != null)
-          Align(
-            alignment: Alignment.topRight,
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Material(
-                key: const ValueKey('approval-popup'),
-                elevation: 10,
-                color: context.pal.panel,
-                borderRadius: BorderRadius.circular(12),
-                child: SizedBox(
-                  width: 350,
-                  child: SingleChildScrollView(
-                    key: ValueKey(shown),
-                    padding: const EdgeInsets.fromLTRB(14, 8, 8, 10),
-                    child: _body(context, s, shown, autofocus),
-                  ),
-                ),
-              ),
-            ),
-          ),
-      ],
-    );
+    return _PopupRequests(ids: {..._queue, ..._dismissed}, child: widget.child);
   }
 
   void _dismiss(String id) {
@@ -464,10 +439,7 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
               PwIconButton(
                 icon: Icons.open_in_new,
                 tooltip: L.jiraSessionOpen,
-                onPressed: () {
-                  if (_pet?.hostsApproval != true) _dismiss(id);
-                  c.openSession(s);
-                },
+                onPressed: () => c.openSession(s),
               ),
               PwIconButton(icon: Icons.close, tooltip: L.panelClose, onPressed: () => _dismiss(id)),
             ],
@@ -514,11 +486,10 @@ class _ApprovalPopupHostState extends State<ApprovalPopupHost> {
 }
 
 class _PopupRequests extends InheritedWidget {
-  const _PopupRequests({required this.ids, required this.toPet, required super.child});
+  const _PopupRequests({required this.ids, required super.child});
   final Set<String> ids;
-  final bool toPet;
 
   @override
   bool updateShouldNotify(_PopupRequests oldWidget) =>
-      toPet != oldWidget.toPet || ids.length != oldWidget.ids.length || !ids.containsAll(oldWidget.ids);
+      ids.length != oldWidget.ids.length || !ids.containsAll(oldWidget.ids);
 }

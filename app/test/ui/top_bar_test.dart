@@ -250,11 +250,13 @@ void main() {
     ]);
     c.debugSet(status: ConnectionStatus.open);
     await tester.pump();
+    await tester.pump();
     final popup = find.byKey(const ValueKey('approval-popup'));
     expect(popup, findsOneWidget);
     await tester.tap(
       find.descendant(of: popup, matching: find.byTooltip(ko.panelClose)),
     );
+    await tester.pump();
     await tester.pump();
     expect(popup, findsNothing);
     expect(c.answers, isEmpty);

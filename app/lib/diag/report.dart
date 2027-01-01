@@ -66,7 +66,7 @@ String incidentSummary(DiagSummary s) {
     if (t.omitted + t.expiredMarks > 0) L.diagOmitted(t.omitted, t.expiredMarks),
     for (final m in t.marks) L.diagMarker(stamp(m.at), m.kind.label, m.before.length),
     if (t.counts.containsKey(Incident.stall.name)) L.diagStallHint,
-    if (t.counts.containsKey(Incident.mismatch.name)) L.diagResizeHint,
+    if (t.counts.containsKey(Incident.mismatch.name) || t.counts.containsKey(Incident.bounce.name)) L.diagResizeHint,
     if (t.longInputs > 0) L.diagEchoHint,
   ].join('\n');
 }
@@ -105,6 +105,7 @@ Uint8List encodeReport(DiagSummary s, [String comparison = '']) {
     'afterOutput': s.rowJumpAfterOut,
     'resizes': s.resizes,
     'mismatch': s.sizeMismatch,
+    'bounce': s.sizeBounces,
     'clears': s.clears,
     'resets': s.terminalResets,
     'reconnects': s.reconnects,

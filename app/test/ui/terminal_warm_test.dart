@@ -3,9 +3,13 @@
 
 import 'dart:convert';
 
+import 'package:flutter/rendering.dart' show debugOnProfilePaint;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pitwall_app/settings/app_settings.dart' show SettingsStore, ThemeController;
 import 'package:pitwall_app/state/board_controller.dart' show AppView;
+import 'package:pitwall_app/state/split_layout.dart' show DropEdge;
+import 'package:pitwall_app/ui/focus_footer.dart';
 import 'package:pitwall_app/ui/terminal_keep.dart';
 import 'package:pitwall_app/ui/terminal_pane.dart';
 import 'package:xterm2/xterm.dart';
@@ -68,6 +72,59 @@ void main() {
     expect(shown.buffer.lines[0].toString(), contains('hidden-out'));
   });
 
+  // 그리기 객체의 글자 모양 캐시는 다른 터미널을 물고 한 번이라도 그리면 통째로 비워진다(xterm2 updateColorOverrides).
+  testWidgets('숨기고 다시 보여도 빈 터미널을 그리지 않는다: 글자 모양 캐시가 남는다', (tester) async {
+    final c = await pumpApp(
+      tester,
+      sessions: [
+        session('aaaa1111', tag: 'aaaa1111', project: 'p1'),
+        session('bbbb2222', tag: 'bbbb2222', project: 'p2'),
+      ],
+    );
+    c.pty.connected((m) => true);
+    c.openSession(c.board.byKey('aaaa1111')!);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    final real = tester.widget<TerminalView>(_view('aaaa1111')).terminal;
+    c.pty.handleOutput('aaaa1111', base64Encode(utf8.encode('가나다')));
+    await tester.pump(const Duration(seconds: 1));
+    final size = '${real.viewWidth}x${real.viewHeight}';
+    final box = tester.state<TerminalViewState>(_view('aaaa1111')).renderTerminal;
+    final painted = <Terminal>[];
+    debugOnProfilePaint = (r) {
+      if (identical(r, box)) painted.add(tester.widget<TerminalView>(_view('aaaa1111')).terminal);
+    };
+    try {
+      for (var round = 0; round < 3; round++) {
+        c.openSession(c.board.byKey('bbbb2222')!);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        expect(tester.widget<TerminalView>(_view('aaaa1111')).terminal, isNot(same(real)), reason: '숨은 뒤에는 빈 터미널');
+        expect('${real.viewWidth}x${real.viewHeight}', size, reason: '숨기는 프레임에 선반 크기로 바뀌지 않는다');
+        c.openSession(c.board.byKey('aaaa1111')!);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+      }
+    } finally {
+      debugOnProfilePaint = null;
+    }
+    expect(painted, isNotEmpty);
+    expect(painted.where((t) => !identical(t, real)), isEmpty);
+  });
+
+  testWidgets('숨기자마자 다시 보여도 진짜 터미널을 물고 있다', (tester) async {
+    final (c, _) = await _open(tester);
+    c.openSession(c.board.byKey('aaaa1111')!);
+    await tester.pump();
+    final real = tester.widget<TerminalView>(_view('aaaa1111')).terminal;
+    c.openSession(c.board.byKey('bbbb2222')!);
+    await tester.pump();
+    c.openSession(c.board.byKey('aaaa1111')!);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(tester.widget<TerminalView>(_view('aaaa1111')).terminal, same(real));
+  });
+
   testWidgets('숨은 동안 진짜 터미널을 듣는 화면이 없다(출력이 와도 다시 그리지 않는다)', (tester) async {
     final c = await pumpApp(
       tester,
@@ -79,6 +136,7 @@ void main() {
     expect(real.listeners, isNotEmpty);
     c.openSession(c.board.byKey('bbbb2222')!);
     await tester.pump();
+    await tester.pump(); // 숨기는 프레임이 끝난 뒤 뗀다
     expect(real.listeners, isEmpty);
     c.openSession(c.board.byKey('aaaa1111')!);
     await tester.pump();
@@ -240,6 +298,134 @@ void main() {
     await open('cccc3333');
     expect(_view('bbbb2222'), findsOneWidget);
     expect(_view('aaaa1111'), findsNothing);
+  });
+
+  // 2026-12-28 회사 PC: 선반 크기(창 전체)로 커졌다가 바로 줄면 화면 아래쪽 줄이 잘린다. Claude는 같은 크기로
+  // 돌아온 것으로 보고 다시 그리지 않아, 다음에 친 글자가 대화 줄 위에 그려졌다.
+  for (final via in ['dashboard', 'project']) {
+    testWidgets('선반에서 돌아온 탭은 크기가 튀지 않고 아래쪽 줄도 그대로다 ($via)', (tester) async {
+      final c = await pumpApp(
+        tester,
+        sessions: [
+          session('aaaa1111', tag: 'aaaa1111', project: 'p1'),
+          session('bbbb2222', tag: 'bbbb2222', project: 'p2'),
+        ],
+      );
+      final sent = <Map<String, Object?>>[];
+      c.pty.connected((m) {
+        sent.add(m);
+        return true;
+      });
+      c.openSession(c.board.byKey('aaaa1111')!);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      final t = tester.widget<TerminalView>(_view('aaaa1111')).terminal;
+      final size = '${t.viewWidth}x${t.viewHeight}';
+      // 화면을 다 채우고, 커서는 Claude처럼 맨 아래에서 5줄 위(입력 줄)에 둔다.
+      final lines = [for (var i = 0; i < t.viewHeight; i++) 'row$i'].join('\r\n');
+      c.pty.handleOutput('aaaa1111', base64Encode(utf8.encode('$lines\x1b[5A')));
+      await tester.pump(const Duration(milliseconds: 100));
+      List<String> screen() => [
+        for (var i = t.buffer.lines.length - t.viewHeight; i < t.buffer.lines.length; i++)
+          t.buffer.lines[i].toString().trimRight(),
+      ];
+      final before = screen(), cursor = t.buffer.cursorY;
+
+      if (via == 'dashboard') {
+        c.setView(AppView.dashboard);
+      } else {
+        c.openSession(c.board.byKey('bbbb2222')!);
+      }
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      sent.clear();
+      if (via == 'dashboard') c.setView(AppView.board);
+      c.openSession(c.board.byKey('aaaa1111')!);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(_resized(sent, 'aaaa1111').toSet().difference({size}), isEmpty, reason: '선반 크기를 서버에 보내지 않는다');
+      expect(tester.widget<TerminalView>(_view('aaaa1111')).terminal, same(t));
+      expect('${t.viewWidth}x${t.viewHeight}', size);
+      expect(screen(), before);
+      expect(t.buffer.cursorY, cursor);
+    });
+
+    testWidgets('선반에 있는 동안 구독을 뗀 탭도 돌아올 때 칸 크기만 보낸다 ($via)', (tester) async {
+      final c = await pumpApp(
+        tester,
+        sessions: [
+          session('aaaa1111', tag: 'aaaa1111', project: 'p1'),
+          session('bbbb2222', tag: 'bbbb2222', project: 'p2'),
+        ],
+      );
+      final sent = <Map<String, Object?>>[];
+      c.pty.connected((m) {
+        sent.add(m);
+        return true;
+      });
+      c.openSession(c.board.byKey('aaaa1111')!);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      final size = _resized(sent, 'aaaa1111').last;
+      via == 'dashboard' ? c.setView(AppView.dashboard) : c.openSession(c.board.byKey('bbbb2222')!);
+      await tester.pump();
+      c.pty.handleOutput('aaaa1111', base64Encode(List.filled(1024 * 1024, 0)));
+      await tester.pump(const Duration(seconds: 1));
+      sent.clear();
+      if (via == 'dashboard') c.setView(AppView.board);
+      c.openSession(c.board.byKey('aaaa1111')!);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(_resized(sent, 'aaaa1111').toSet(), {size});
+    });
+  }
+
+  // 창 높이를 한 줄 넘게 훑는다: 자투리를 잘못 재면 특정 높이에서만 한 줄이 줄었다 돌아온다.
+  testWidgets('나눈 프로젝트와 한 칸 프로젝트를 오가도 줄 수가 첫 배치 그대로다', (tester) async {
+    // 기본 글꼴은 줄 높이가 두 화면의 칸 높이 차이(16px)와 같아 어긋남이 가려진다.
+    final theme = ThemeController(SettingsStore(null));
+    await theme.setTerminalFontSize(15);
+    final c = await pumpApp(
+      tester,
+      theme: theme,
+      size: const Size(1600, 900),
+      sessions: [
+        session('aaaa1111', tag: 'aaaa1111', project: 'p1'),
+        session('cccc3333', tag: 'cccc3333', project: 'p1'),
+        session('bbbb2222', tag: 'bbbb2222', project: 'p2'),
+      ],
+    );
+    final sent = <Map<String, Object?>>[];
+    c.pty.connected((m) {
+      sent.add(m);
+      return true;
+    });
+    Future<void> open(String t) async {
+      c.openSession(c.board.byKey(t)!);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    await open('aaaa1111');
+    await open('cccc3333');
+    c.split!.splitWith('aaaa1111', c.split!.activeId, DropEdge.right);
+    await tester.pump(const Duration(seconds: 1));
+    final bad = <String>[];
+    for (var h = 900.0; h < 920; h++) {
+      tester.view.physicalSize = Size(1600, h);
+      await tester.pump(const Duration(seconds: 1));
+      for (final t in ['bbbb2222', 'aaaa1111']) {
+        sent.clear();
+        await open(t);
+        final sizes = _resized(sent, t).toSet();
+        final box = tester.state<TerminalViewState>(_view(t)).renderTerminal;
+        final extra = tester.getSize(find.byType(FocusFooter)).height - FocusFooter.height;
+        final fits = (box.size.height + extra) ~/ box.cellSize.height;
+        final rows = tester.widget<TerminalView>(_view(t)).terminal.viewHeight;
+        if (sizes.length > 1 || rows != fits) bad.add('$h $t 보낸 크기 $sizes, $rows줄, 들어가는 줄 $fits');
+      }
+    }
+    expect(bad, isEmpty);
   });
 
   testWidgets('숨은 시간이 다 된 직후 탭을 눌러도, 그 탭을 다시 숨기면 남긴다', (tester) async {

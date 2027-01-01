@@ -1115,10 +1115,10 @@ void main() {
       expect(a.text, 'beforea');
     });
 
-    Future<void> wait() => Future<void>.delayed(tick * 2);
+    // 실제 시간으로 기다리면 느린 CI에서 잠깐 멈출 때 출력이 전달되기 전에 검사한다. 아래는 모두 가짜 시간으로 돈다.
 
-    test('평소 출력은 모았다가 박자에 한 번에 넘긴다, 분할 칸이 여럿이어도 한 박자', () async {
-      final hub = PtyHub(outputInterval: tick, windowActive: () => true);
+    testWidgets('평소 출력은 모았다가 박자에 한 번에 넘긴다, 분할 칸이 여럿이어도 한 박자', (tester) async {
+      final hub = PtyHub(outputInterval: tick, windowActive: () => true, clock: tester.binding.clock.now);
       hub.connected(Wire().send);
       final a = FakeView(), b = FakeView();
       hub.subscribe('t1', a);
@@ -1129,12 +1129,12 @@ void main() {
       }
       expect(a.writes, isEmpty, reason: '박자 전에는 넘기지 않는다');
       expect(b.writes, isEmpty);
-      await wait();
+      await tester.pump(tick * 2);
       expect(a.writes, ['abc'], reason: '모은 것을 한 번에');
       expect(b.writes, ['ABC']);
     });
 
-    test('늦은 응답도 동기화 시작과 첫 본문까지는 출력 박자를 기다리지 않는다', () async {
+    testWidgets('늦은 응답도 동기화 시작과 첫 본문까지는 출력 박자를 기다리지 않는다', (tester) async {
       var now = DateTime(2026);
       final hub = PtyHub(outputInterval: tick, windowActive: () => true, clock: () => now);
       hub.connected(Wire().send);
@@ -1148,12 +1148,12 @@ void main() {
       expect(view.writes, hasLength(2));
       hub.handleOutput('t1', b64('more'));
       expect(view.writes, hasLength(2));
-      await wait();
+      await tester.pump(tick * 2);
       expect(view.text, endsWith('more'));
     });
 
-    test('터미널 자동 응답은 대기 중인 출력을 비우거나 입력 우선 처리를 켜지 않는다', () async {
-      final hub = PtyHub(outputInterval: tick, windowActive: () => true);
+    testWidgets('터미널 자동 응답은 대기 중인 출력을 비우거나 입력 우선 처리를 켜지 않는다', (tester) async {
+      final hub = PtyHub(outputInterval: tick, windowActive: () => true, clock: tester.binding.clock.now);
       hub.connected(Wire().send);
       final view = FakeView();
       hub.subscribe('t1', view);
@@ -1161,12 +1161,12 @@ void main() {
       expect(hub.reply('t1', 'reply'), isTrue);
       hub.handleOutput('t1', b64('b'));
       expect(view.writes, isEmpty);
-      await wait();
+      await tester.pump(tick * 2);
       expect(view.text, 'ab');
     });
 
-    test('키를 누른 터미널의 출력은 바로 넘기고, 모아 둔 것도 그때 먼저 넘긴다', () async {
-      final hub = PtyHub(outputInterval: tick, windowActive: () => true);
+    testWidgets('키를 누른 터미널의 출력은 바로 넘기고, 모아 둔 것도 그때 먼저 넘긴다', (tester) async {
+      final hub = PtyHub(outputInterval: tick, windowActive: () => true, clock: tester.binding.clock.now);
       hub.connected(Wire().send);
       final a = FakeView(), b = FakeView();
       hub.subscribe('t1', a);
@@ -1174,43 +1174,59 @@ void main() {
       hub.handleOutput('t1', b64('old '));
       hub.handleOutput('t2', b64('other'));
       hub.input('t1', 'x');
-      await Future<void>.delayed(Duration.zero);
+      await tester.pump(Duration.zero);
       expect(a.text, 'old ', reason: '입력 전에 모아 둔 출력이 먼저');
       hub.handleOutput('t1', b64('x'));
       expect(a.text, 'old x', reason: '입력 직후 출력(글자 되돌림)은 바로');
       expect(b.writes, isEmpty, reason: '다른 터미널은 그대로 박자를 기다린다');
-      await wait();
+      await tester.pump(tick * 2);
       expect(b.text, 'other');
     });
 
-    test('창이 뒤에 있으면 더 느린 박자', () async {
+    test('PC 시각이 뒤로 가도 지난 시간은 줄지 않는다', () {
+      var wall = DateTime(2026, 12, 25, 12);
+      final clock = PtyHub.steadyClock(() => wall);
+      final before = clock();
+      wall = wall.subtract(const Duration(hours: 1));
+      expect(clock().isBefore(before), isFalse);
+    });
+
+    testWidgets('창이 뒤에 있으면 더 느린 박자', (tester) async {
+      const ms = Duration(milliseconds: 1);
       var active = false;
-      final hub = PtyHub(outputInterval: tick, backgroundOutputInterval: tick * 4, windowActive: () => active);
+      final hub = PtyHub(
+        outputInterval: tick,
+        backgroundOutputInterval: tick * 4,
+        windowActive: () => active,
+        clock: tester.binding.clock.now,
+      );
       hub.connected(Wire().send);
       final a = FakeView();
       hub.subscribe('t1', a);
       hub.handleOutput('t1', b64('bg'));
-      await wait();
+      await tester.pump(tick * 4 - ms);
       expect(a.writes, isEmpty);
-      await Future<void>.delayed(tick * 3);
+      await tester.pump(ms);
       expect(a.text, 'bg');
       active = true;
       hub.handleOutput('t1', b64('!'));
-      await wait();
+      await tester.pump(tick - ms);
+      expect(a.text, 'bg');
+      await tester.pump(ms);
       expect(a.text, 'bg!');
     });
 
-    test('뒤 창에서 모으다가 창이 앞으로 오면 다음 박자에 바로 넘긴다', () async {
+    testWidgets('뒤 창에서 모으다가 창이 앞으로 오면 다음 박자에 바로 넘긴다', (tester) async {
       var active = false;
-      final hub = PtyHub(outputInterval: tick, backgroundOutputInterval: tick * 20, windowActive: () => active);
+      final hub = PtyHub(outputInterval: tick, backgroundOutputInterval: tick * 20, windowActive: () => active, clock: tester.binding.clock.now);
       hub.connected(Wire().send);
       final a = FakeView();
       hub.subscribe('t1', a);
       hub.handleOutput('t1', b64('bg'));
-      await wait();
+      await tester.pump(tick * 2);
       expect(a.writes, isEmpty);
       active = true;
-      await wait();
+      await tester.pump(tick * 2);
       expect(a.text, 'bg', reason: '긴 뒤 창 간격을 다 기다리지 않는다');
     });
 
@@ -1223,14 +1239,14 @@ void main() {
       expect(a.text, 'now');
     });
 
-    test('모으는 중에 화면을 지우면(reset) 모아 둔 옛 출력은 그리지 않는다', () async {
-      final hub = PtyHub(outputInterval: tick, windowActive: () => true);
+    testWidgets('모으는 중에 화면을 지우면(reset) 모아 둔 옛 출력은 그리지 않는다', (tester) async {
+      final hub = PtyHub(outputInterval: tick, windowActive: () => true, clock: tester.binding.clock.now);
       hub.connected(Wire().send);
       final a = FakeView();
       hub.subscribe('t1', a);
       hub.handleOutput('t1', b64('stale'));
       hub.handleOutput('t1', b64('fresh'), reset: true);
-      await wait();
+      await tester.pump(tick * 2);
       expect(a.text, 'fresh');
     });
   });

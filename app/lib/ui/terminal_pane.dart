@@ -283,6 +283,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void initState() {
     super.initState();
     if (!widget.hidden) TerminalPane._countShown(1);
+    _viewParked = widget.hidden;
     _open();
     _lifecycle = AppLifecycleListener(onResume: () => _checkSizeOnInput = true);
     _focus.addListener(_syncInput);
@@ -318,6 +319,20 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   /// 숨은 동안 화면이 물고 있는 빈 터미널. 진짜 터미널의 변화가 그리기 객체에 닿지 않게 한다.
   final _parked = Terminal(maxLines: 1);
+
+  /// 화면이 [_parked]를 물고 있다. 숨기는 프레임에는 그리기 객체가 아직 한 번 더 그려진다. 그때 빈 터미널을 물고
+  /// 있으면 xterm2가 글자 모양 캐시를 통째로 비운다. 그래서 그 프레임이 끝난 뒤에 바꾼다.
+  bool _viewParked = false;
+
+  void _parkAfterFrame() {
+    // 이 프레임의 배치(선반 크기)가 진짜 터미널 크기를 바꾸지 않게 잡아 둔다.
+    final hiding = _terminal..holdResize();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.hidden || _viewParked) return;
+      hiding.cancelResize();
+      setState(() => _viewParked = true);
+    });
+  }
 
   /// 숨은 동안 출력이 많아(다시 연결 등) 구독을 뗐다. 보일 때 새로 받는다.
   bool _stale = false;
@@ -610,6 +625,9 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   /// 서버에 마지막으로 알린 크기. 같은 크기를 다시 보내지 않는다.
   (int, int)? _reported;
 
+  /// 진단용: 이 tag로 마지막에 알린 크기. [_reported]와 달리 숨겼다 다시 보여도 남는다.
+  (int, int)? _lastSent;
+
   /// 레이아웃 뒤 크기 알림 콜백이 이미 걸려 있다.
   bool _afterLayoutScheduled = false;
 
@@ -650,7 +668,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     if (!force && _reported == (cols, rows)) return;
     if (widget.hub.resize(widget.tag, cols, rows)) {
       _checkSizeOnInput = false;
-      _reported = (cols, rows);
+      diag.sizeSent(widget.tag, from: _lastSent, to: (cols, rows));
+      _lastSent = _reported = (cols, rows);
       _trace?.size(_tracePane, 'sent', cols, rows);
     }
   }
@@ -670,8 +689,9 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     final box = view.renderTerminal;
     final cell = box.cellSize.height;
     if (!box.hasSize || cell <= 0) return;
-    var rest = (box.size.height - _inset.vertical + slack.value) % cell;
-    if (cell - rest < 0.01) rest = 0;
+    // 그리기 객체의 높이에는 [_inset]이 이미 빠져 있다. 0.001은 소수 오차로 한 줄이 모자라게 되지 않게 남긴다.
+    var rest = (box.size.height + slack.value) % cell - 0.001;
+    if (rest < 0.001 || cell - rest < 0.003) rest = 0;
     slack.report(rest);
   }
 
@@ -691,14 +711,22 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     if (old.hidden != widget.hidden) TerminalPane._countShown(widget.hidden ? -1 : 1);
     if (old.tag != widget.tag || old.hub != widget.hub) {
       _close(old.hub, old.tag);
+      _lastSent = null;
+      _viewParked = widget.hidden;
       _open();
       _focusSoon();
     } else if (old.hidden != widget.hidden) {
       if (widget.hidden) {
         _hide();
+        _parkAfterFrame();
       } else {
+        _viewParked = false;
         _show();
-        WidgetsBinding.instance.addPostFrameCallback((_) => _reportSize());
+        final shown = _terminal..holdResize();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          shown.releaseResize();
+          _reportSize();
+        });
       }
     }
     if (old.readOnly != widget.readOnly) {
@@ -1497,7 +1525,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
                     behavior: _scrollBehavior(context),
                     // 탭 전환 진단만: 전환 프레임의 터미널 레이아웃·그리기 시간.
                     child: DiagTimedBox(child: TerminalView(
-                      widget.hidden ? _parked : _terminal,
+                      _viewParked ? _parked : _terminal,
                       key: _viewKey,
                       controller: _controller,
                       scrollController: _scroll,

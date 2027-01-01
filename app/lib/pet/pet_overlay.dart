@@ -336,7 +336,7 @@ class _PetLayerState extends State<PetLayer> implements PetPointerHandler {
 class PetApprovalView extends StatelessWidget {
   const PetApprovalView({super.key, required this.approval, required this.tail, required this.maxHeight});
   final PetApproval approval;
-  final BubbleTail tail;
+  final BubbleTail? tail;
   final double maxHeight;
 
   static const width = 340.0;
@@ -345,21 +345,25 @@ class PetApprovalView extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.pal;
     final border = p.hot.withValues(alpha: 0.45);
-    final inset = (tail.inset - BubbleTail.width / 2).clamp(R.lg, width - BubbleTail.width - R.lg).toDouble();
-    Widget tailView() => Padding(
-      padding: tail.left ? EdgeInsets.only(left: inset) : EdgeInsets.only(right: inset),
-      child: CustomPaint(
-        size: const Size(BubbleTail.width, BubbleTail.height),
-        painter: BubbleTailPainter(fill: p.surface, border: border, up: tail.up),
-      ),
-    );
+    final tail = this.tail;
+    Widget tailView(BubbleTail tail) {
+      final inset = (tail.inset - BubbleTail.width / 2).clamp(R.lg, width - BubbleTail.width - R.lg).toDouble();
+      return Padding(
+        padding: tail.left ? EdgeInsets.only(left: inset) : EdgeInsets.only(right: inset),
+        child: CustomPaint(
+          size: const Size(BubbleTail.width, BubbleTail.height),
+          painter: BubbleTailPainter(fill: p.surface, border: border, up: tail.up),
+        ),
+      );
+    }
+
     return SizedBox(
       width: width,
       child: Column(
         mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: tail.left ? CrossAxisAlignment.start : CrossAxisAlignment.end,
+        crossAxisAlignment: tail?.left ?? true ? CrossAxisAlignment.start : CrossAxisAlignment.end,
         children: [
-          if (tail.up) tailView(),
+          if (tail != null && tail.up) tailView(tail),
           Material(
             color: p.surface,
             elevation: 8,
@@ -377,7 +381,7 @@ class PetApprovalView extends StatelessWidget {
               ),
             ),
           ),
-          if (!tail.up) tailView(),
+          if (tail != null && !tail.up) tailView(tail),
         ],
       ),
     );

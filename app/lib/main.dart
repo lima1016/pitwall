@@ -27,6 +27,7 @@ import 'theme/palettes.dart';
 import 'theme/tokens.dart';
 import 'ui/terminal_faint.dart';
 import 'ui/theme_art.dart';
+import 'ui/approval_dock.dart';
 import 'ui/beat.dart';
 import 'ui/board_view.dart';
 import 'ui/terminal_keep.dart';
@@ -358,7 +359,7 @@ class PitwallApp extends StatelessWidget {
                         ),
                       ],
                     );
-                    // 펫이 없거나 꺼져 있으면 알림 말풍선은 사이드바 아래 펫 아이콘 위(접힌 띠면 띠 옆)에 뜬다 (#273).
+                    // 펫이 없거나 꺼져 있으면 알림 말풍선과 권한 팝업은 사이드바 아래 펫 아이콘 위(접힌 띠면 띠 옆)에 뜬다 (#273).
                     // 펫이 켜져 있으면 펫 오버레이가 펫 머리 위에 그린다.
                     return Stack(
                       fit: StackFit.expand,
@@ -376,22 +377,32 @@ class PitwallApp extends StatelessWidget {
                             bottom: 0,
                             width: Sidebar.width,
                             child: TapRegion(
+                              groupId: _overlaySidebar,
                               onTapOutside: (_) => toggle!(),
                               child: Material(color: context.pal.bg, elevation: 10, child: sidebar),
                             ),
                           ),
-                        collapsed
-                            ? Positioned(
-                                left: SidebarRail.width + 8,
-                                bottom: 10,
-                                child: NoticeDock(pet: this.pet, collapsed: true),
-                              )
-                            : Positioned(
-                                left: 8,
-                                width: Sidebar.width - 16,
-                                bottom: 42,
-                                child: NoticeDock(pet: this.pet, collapsed: false, width: Sidebar.width - 16),
-                              ),
+                        // 접거나 펴도 권한 팝업의 상태(적던 거부 사유)가 남게 위젯 구조를 같게 둔다.
+                        Positioned(
+                          left: collapsed ? SidebarRail.width + 8 : 8,
+                          top: 10,
+                          bottom: collapsed ? 10 : 42,
+                          child: TapRegion(
+                            // 겹쳐 뜬 사이드바의 바깥이 아니다: 누르는 순간 사이드바가 닫혀 버튼이 옮겨 가지 않게.
+                            groupId: _overlaySidebar,
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                SizedBox(
+                                  width: collapsed ? null : Sidebar.width - 16,
+                                  child: NoticeDock(pet: this.pet, collapsed: collapsed, width: Sidebar.width - 16),
+                                ),
+                                Flexible(child: ApprovalDock(tailInset: collapsed ? null : Sidebar.width - 16 - 42)),
+                              ],
+                            ),
+                          ),
+                        ),
                       ],
                     );
                   },
@@ -400,6 +411,7 @@ class PitwallApp extends StatelessWidget {
             );
           },
         );
+        body = ApprovalDockHost(child: body);
         // 펫은 셸 위 오버레이 한 곳에서만 얹는다. 펫 바깥은 hit test 대상이 아니다 (8.1 "펫 (앱)").
         final pet = this.pet;
         if (pet != null) {
@@ -463,6 +475,9 @@ class PitwallApp extends StatelessWidget {
     return lang == null ? app : LanguageScope(controller: lang, child: app);
   }
 }
+
+/// 겹쳐 뜬 사이드바와 그 아래 말풍선 자리를 한 묶음으로 보는 [TapRegion] 이름.
+const _overlaySidebar = 'overlay-sidebar';
 
 /// 가운데 영역. [BoardController.content]가 울릴 때만 다시 빌드한다. 사이드바([BoardController.shell]·트리)만
 /// 바뀌어 바깥 빌더가 다시 돌아도 같은 위젯을 돌려주어 터미널 칸까지 다시 빌드하지 않는다 (렉 개선 2026-12-08).

@@ -773,10 +773,12 @@ void main() {
     c.debugApplyLive(SessionUpserted(waiting('s2', Status.needsPermission, permPending)));
     await tester.pumpAndSettle();
     final card = find.byKey(const ValueKey('team-perm-s2'));
+    final popup = find.byKey(const ValueKey('approval-popup'));
     expect(card, findsOneWidget);
     expect(find.descendant(of: card, matching: find.textContaining('Bash')), findsOneWidget);
     expect(c.answers, isEmpty);
-    await tester.tap(find.descendant(of: card, matching: find.text(ko.permAllow)));
+    expect(find.descendant(of: card, matching: find.textContaining(ko.permAllow)), findsNothing, reason: '답은 팝업 한 곳');
+    await tester.tap(find.descendant(of: popup, matching: find.textContaining(ko.permAllow)));
     await tester.pumpAndSettle();
     expect(c.answers, [('s2', Decision.allow, null)]);
   });
@@ -790,10 +792,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final card = find.byKey(const ValueKey('team-perm-s2'));
+    final card = find.byKey(const ValueKey('approval-popup'));
     expect(find.descendant(of: card, matching: find.byKey(const ValueKey('code-toggle'))), findsOneWidget);
-    expect(find.descendant(of: card, matching: find.byKey(const ValueKey('r9'))), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('code-toggle')));
+    expect(find.descendant(of: card, matching: find.byKey(const ValueKey('r9'))), findsWidgets);
+    await tester.tap(find.descendant(of: card, matching: find.byKey(const ValueKey('code-toggle'))));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('code-full')), findsOneWidget);
     expect(c.answers, isEmpty);
