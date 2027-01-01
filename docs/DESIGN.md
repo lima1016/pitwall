@@ -387,7 +387,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - **오류 코드**: `unauthorized`(401/403), `unreachable`, `tls`, `not_found`(404), `redirect`, `http_insecure`, `unsupported_os`, `login_mismatch`, `other`. Jira는 `bad_request`(400), `jql`(400, `message` 200자), `needs_screen`(422), `unknown_result`(504), `too_many`(422), `no_active_sprint`(404). 없는 `:site` 404 `not_found`, Jira 401·403은 401, 그 밖 Jira·연결 오류 502.
 - **주기 확인 예외** (Jira 알림, 유일한 주기 접속): Jira 계정 ≥1, 알림 켬, `/ws` 클라이언트 ≥1일 때만. 간격 1·5·15분(기본 5).
   - 기준 시각만 기록하거나 건너뛰는 주기에는 자격 증명 저장소를 읽지 않는다. 조회 직전에 해당 사이트의 토큰만 읽는다.
-  - 429면 그 사이트는 두 주기 건너뛴다. 재시도 루프 없음.
+  - 429면 그 사이트는 두 주기 건너뛴다. 3번 이어서 실패하면 15분에 한 번만 묻고, 성공하거나 알림 설정을 저장하면 원래 간격으로 돌아간다. 재시도 루프 없음.
 - **PR·CI 칩 (M6.5-3)**: 읽기만, 크게 보기에서 열 때·↻ 때만 `gh` 한 번. GitLab은 `merge_requests?source_branch=`와 그 MR(`head_pipeline`) 두 번, 전체 12초.
 - **GitLab MR (M6.2-2)**: 쓰기는 MR 만들기뿐, 누를 때 한 번. `origin` 경로는 URL 인코딩해 프로젝트 id로 쓴다.
 - **Jira 작업 공간 (M6.5-J2, J3)**: 사용자가 고르거나 누를 때만, 타이머 없음.

@@ -99,7 +99,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('language-en')));
       await tester.pump();
       // 저장은 실제 파일 입출력이라 가짜 시계 밖에서 끝나기를 기다린다.
-      for (var i = 0; i < 50 && SettingsStore(file).loadLanguage() != LanguageChoice.en; i++) {
+      for (var i = 0; i < 500 && SettingsStore(file).loadLanguage() != LanguageChoice.en; i++) {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
         await tester.pump();
       }

@@ -2,7 +2,7 @@
 //!
 //! - (Jira 계정 ≥1) ∧ (알림 켬) ∧ (`/ws` 클라이언트 ≥1)일 때만 사이트마다 한 번씩 묻는다.
 //! - 처음 확인은 기준 시각만 적는다. 그 뒤로는 "지난 확인 이후 + 1분"을 묻고 본 것 기록으로 거른다.
-//! - 429면 그 사이트는 두 주기 건너뛴다. 실패는 재시도 루프 없이 다음 주기를 기다린다.
+//! - 429면 그 사이트는 두 주기 건너뛴다. 실패는 재시도 루프 없이 다음 주기를 기다리고, 이어지면 15분에 한 번만 묻는다.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -33,6 +33,8 @@ pub const KEEP_NOTICES: usize = 50;
 pub const FAILING_AFTER: u32 = 3;
 /// 요청 제한(429)이면 건너뛰는 주기 수.
 pub const RATE_LIMIT_SKIP: u32 = 2;
+/// 실패가 [`FAILING_AFTER`]번 이어진 사이트를 묻는 간격(분). 회사 밖이라 닿지 않는 Jira를 1분마다 묻지 않는다.
+const FAILING_EVERY_MINUTES: u32 = 15;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotifySettings {
@@ -84,6 +86,21 @@ struct Inner {
     /// 안 읽은 수 = `received - read_upto - read_one.len()`.
     read_one: HashSet<u64>,
     sites: HashMap<Uuid, SiteState>,
+}
+
+impl SiteState {
+    /// 실패 하나를 적고 건너뛸 주기를 정한다. 오류가 앞과 달라졌으면 `true`(그때만 로그를 남긴다).
+    fn fail(&mut self, e: &CheckError, interval_minutes: u32) -> bool {
+        self.failures += 1;
+        if *e == CheckError::Other(429) {
+            self.skip = RATE_LIMIT_SKIP;
+        }
+        if self.failures >= FAILING_AFTER {
+            let slow = (FAILING_EVERY_MINUTES / interval_minutes.max(1)).saturating_sub(1);
+            self.skip = self.skip.max(slow);
+        }
+        self.error.replace(e.code()) != Some(e.code())
+    }
 }
 
 impl Inner {
@@ -267,7 +284,11 @@ impl JiraNotify {
             return 0;
         };
         let now = Timestamp::now();
-        let next = now + jiff::SignedDuration::from_mins(i64::from(settings.interval_minutes));
+        let interval = settings.interval_minutes;
+        // 건너뛰는 주기까지 넣은 다음 확인 시각.
+        let next = move |skip: u32| {
+            now + jiff::SignedDuration::from_mins(i64::from(interval) * (i64::from(skip) + 1))
+        };
         let previous = lock(&self.inner).seen.clone();
         let mut seen = previous.clone().unwrap_or_else(|| self.seen_store.load());
         let saved = if previous.is_none() {
@@ -300,9 +321,10 @@ impl JiraNotify {
             let mut asked = 0;
             for account in &sites {
                 let state = states.entry(account.id).or_default();
-                state.next_check_at = Some(next);
+                state.next_check_at = Some(next(0));
                 if state.skip > 0 {
                     state.skip -= 1;
+                    state.next_check_at = Some(next(state.skip));
                     continue;
                 }
                 let site = seen.sites.entry(account.id).or_default();
@@ -325,18 +347,22 @@ impl JiraNotify {
                         if found.complete {
                             site.last_checked = Some(now);
                         }
+                        if state.error.take().is_some() {
+                            tracing::info!(
+                                failures = state.failures,
+                                "jira notify check recovered"
+                            );
+                        }
                         state.failures = 0;
-                        state.error = None;
                     }
                     Err(e) => {
-                        if e == CheckError::Other(429) {
-                            state.skip = RATE_LIMIT_SKIP;
+                        let changed = state.fail(&e, interval);
+                        state.next_check_at = Some(next(state.skip));
+                        if changed {
+                            // 응답이 256 KiB를 넘은 것은 코드가 `other`라 따로 남긴다(내용 없음).
+                            let too_large = e == CheckError::TooLarge;
+                            tracing::info!(error = e.code(), too_large, "jira notify check failed");
                         }
-                        state.failures += 1;
-                        state.error = Some(e.code());
-                        // 응답이 256 KiB를 넘은 것은 코드가 `other`라 따로 남긴다(내용 없음).
-                        let too_large = e == CheckError::TooLarge;
-                        tracing::info!(error = e.code(), too_large, "jira notify check failed");
                     }
                 }
             }
@@ -574,6 +600,12 @@ pub async fn put_settings(
     if !matches!(saved, Ok(Ok(()))) {
         tracing::warn!("could not save jira_notify.json");
     }
+    // 실패로 늦춘 사이트는 설정을 저장하면 바로 다시 묻는다.
+    for site in lock(&st.jira.inner).sites.values_mut() {
+        if site.failures >= FAILING_AFTER {
+            site.skip = 0;
+        }
+    }
     st.jira.wake.notify_one();
     Json(body).into_response()
 }
@@ -787,6 +819,46 @@ mod tests {
         let o = f.st.jira.overview();
         assert_eq!(o["sites"][0]["state"], "failing");
         assert_eq!(o["sites"][0]["error"], "unauthorized");
+    }
+
+    #[test]
+    fn repeated_failures_slow_down_to_15_minutes_and_log_once() {
+        for (interval, skip) in [(1, 14), (5, 2), (15, 0)] {
+            let mut s = SiteState::default();
+            assert!(
+                s.fail(&CheckError::Unreachable, interval),
+                "첫 실패는 남긴다"
+            );
+            assert!(!s.fail(&CheckError::Unreachable, interval));
+            assert_eq!(s.skip, 0, "3번 전에는 원래 간격");
+            assert!(!s.fail(&CheckError::Unreachable, interval));
+            assert_eq!(s.skip, skip, "{interval}분");
+            assert!(
+                s.fail(&CheckError::Unauthorized, interval),
+                "오류가 바뀌면 남긴다"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn failing_site_is_asked_rarely_until_settings_are_saved_or_it_recovers() {
+        let f = fixture().await; // 기본 5분
+        connect(&f);
+        f.st.jira.tick(&f.st).await;
+        *lock(&f.script.reply) = Err(CheckError::Unreachable);
+        let mut asked = Vec::new();
+        for _ in 0..7 {
+            asked.push(f.st.jira.tick(&f.st).await);
+        }
+        assert_eq!(asked, [1, 1, 1, 0, 0, 1, 0]);
+        assert_eq!(f.st.jira.overview()["sites"][0]["state"], "failing");
+
+        let saved = put_settings(State(f.st.clone()), Json(NotifySettings::default())).await;
+        assert_eq!(saved.status(), StatusCode::OK);
+        *lock(&f.script.reply) = Ok(json!({ "issues": [] }));
+        assert_eq!(f.st.jira.tick(&f.st).await, 1, "저장하면 바로 묻는다");
+        assert_eq!(f.st.jira.overview()["sites"][0]["state"], "ok");
+        assert_eq!(f.st.jira.tick(&f.st).await, 1, "성공하면 원래 간격");
     }
 
     #[tokio::test]

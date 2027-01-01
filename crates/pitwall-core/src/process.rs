@@ -467,35 +467,30 @@ mod tests {
         );
 
         let mut slow = command("cmd");
-        slow.args(["/c", "ping -n 37 127.0.0.1 > nul"]);
+        let wait = ping_wait(37);
+        slow.args(["/c", &format!("ping -n 37 -w {wait} 127.0.0.1 > nul")]);
         let t = Instant::now();
         assert!(status_with_timeout_tree(&mut slow, Duration::from_millis(800)).is_none());
         assert!(t.elapsed() < Duration::from_secs(5));
         std::thread::sleep(Duration::from_millis(500));
-        let out = command("powershell")
-            .args([
-                "-NoProfile",
-                "-Command",
-                "@(Get-CimInstance Win32_Process -Filter \"Name='PING.EXE'\" | Where-Object { $_.CommandLine -like '*-n 37 *' }).Count",
-            ])
-            .output()
-            .unwrap();
-        assert_eq!(
-            String::from_utf8_lossy(&out.stdout).trim(),
-            "0",
-            "ping이 남았다"
-        );
+        assert_eq!(pings(wait), "0", "ping이 남았다");
     }
 
-    /// `-n <n>`으로 띄운 ping 수 (Windows). 다른 시험과 겹치지 않게 시험마다 다른 n을 쓴다.
+    /// ping을 알아볼 `-w` 값. 시험마다(`n`), 실행마다(pid) 달라 같은 시험이 PC에서 동시에 돌아도 섞이지 않는다.
     #[cfg(windows)]
-    fn pings(n: u32) -> String {
+    fn ping_wait(n: u32) -> u32 {
+        100_000 + (std::process::id() % 1_000_000) * 100 + n
+    }
+
+    /// `-w <wait>`으로 띄운 ping 수 (Windows).
+    #[cfg(windows)]
+    fn pings(wait: u32) -> String {
         let out = command("powershell")
             .args([
                 "-NoProfile",
                 "-Command",
                 &format!(
-                    "@(Get-CimInstance Win32_Process -Filter \"Name='PING.EXE'\" | Where-Object {{ $_.CommandLine -like '*-n {n} *' }}).Count"
+                    "@(Get-CimInstance Win32_Process -Filter \"Name='PING.EXE'\" | Where-Object {{ $_.CommandLine -like '*-w {wait} *' }}).Count"
                 ),
             ])
             .output()
@@ -508,13 +503,14 @@ mod tests {
     #[test]
     fn output_with_timeout_kills_grandchildren() {
         let mut slow = command("cmd");
-        slow.args(["/c", "ping -n 38 127.0.0.1"]);
+        let wait = ping_wait(38);
+        slow.args(["/c", &format!("ping -n 38 -w {wait} 127.0.0.1")]);
         let t = Instant::now();
         let err = output_with_timeout(&mut slow, Duration::from_millis(800)).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
         assert!(t.elapsed() < Duration::from_secs(5));
         std::thread::sleep(Duration::from_millis(500));
-        assert_eq!(pings(38), "0", "ping이 남았다");
+        assert_eq!(pings(wait), "0", "ping이 남았다");
     }
 
     /// 제때 끝나면 뒤에 남긴 프로세스(git `gc --auto` 등)는 건드리지 않는다.
@@ -522,21 +518,27 @@ mod tests {
     #[test]
     fn output_with_timeout_leaves_background_work_on_success() {
         // 파이프를 물려받지 않는 배경 작업(창 없이)을 남기고 끝난다.
+        let wait = ping_wait(39);
         let mut quick = command("powershell");
         quick.args([
             "-NoProfile",
             "-Command",
-            "Start-Process -WindowStyle Hidden ping -ArgumentList '-n','39','127.0.0.1'",
+            &format!(
+                "Start-Process -WindowStyle Hidden ping -ArgumentList '-n','39','-w','{wait}','127.0.0.1'"
+            ),
         ]);
-        let out = output_with_timeout(&mut quick, Duration::from_secs(10)).unwrap();
+        // 바쁜 PC·CI에서는 PowerShell이 뜨는 데만 10초 가까이 걸린다. 제때 끝난 경우를 보는 시험이라 넉넉히 준다.
+        let out = output_with_timeout(&mut quick, Duration::from_secs(60)).unwrap();
         assert!(out.status.success());
         std::thread::sleep(Duration::from_millis(500));
-        let left = pings(39);
+        let left = pings(wait);
         let _ = command("powershell")
             .args([
                 "-NoProfile",
                 "-Command",
-                "Get-CimInstance Win32_Process -Filter \"Name='PING.EXE'\" | Where-Object { $_.CommandLine -like '*-n 39 *' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }",
+                &format!(
+                    "Get-CimInstance Win32_Process -Filter \"Name='PING.EXE'\" | Where-Object {{ $_.CommandLine -like '*-w {wait} *' }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force }}"
+                ),
             ])
             .output();
         assert_eq!(left, "1", "뒤에 남긴 ping까지 끝냈다");
